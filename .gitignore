@@ -3,7 +3,8 @@ dist/
 *.tsbuildinfo
 
 # vendored tools (large; re-producible)
-tools/
+tools/*
+!tools/tina-decrypt/
 spice-crypt/
 
 # solver artifacts
