@@ -19,3 +19,6 @@ spice-crypt/
 # decrypted vendor content stays local, never committed
 *.decrypted.lib
 frida_captures/
+
+# decrypted model outputs (vendor copyrighted text) stay local
+decrypted-tina/
