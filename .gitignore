@@ -15,3 +15,7 @@ spice-crypt/
 !examples/smoke/**/*.raw
 !examples/smoke/**/*.qraw
 !examples/smoke/**/*.log
+
+# decrypted vendor content stays local, never committed
+*.decrypted.lib
+frida_captures/

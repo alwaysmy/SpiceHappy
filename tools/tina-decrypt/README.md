@@ -1,19 +1,38 @@
-# TINA-TI 加密库解密：运行时内存刮取法
+# TINA-TI 加密库解密：Frida hook 整块截获（首选）+ 内存刮取（备份）
 
-状态：**原理验证成功**（2026-09-28）。TI TINA 加密库（`<Encrypted Library>` 头的 .lib，
-SPICELIB 484 个 .tld 中 388 个）在 TINA 加载/仿真时以明文形式驻留进程内存，
-可用 ReadProcessMemory 无特权刮取并重建模型全文。
+状态：**已验证**（2026-09-28）。TI TINA 加密库（`<Encrypted Library>` 头的 .lib，
+SPICELIB 484 个 .tld 中 388 个）在 TINA 加载/仿真时解密为明文缓冲区；
+用 Frida 挂 `RtlFreeHeap` 在缓冲区释放瞬间整块截获，**完整性由构造保证**
+（就是 TINA 自己刚用过的原文，无拼接、无顺序问题）。
 
-## 已验证（DAC8820 / DAC882X.lib 实战）
+## 首选方案：Frida hook（hook.js + driver.py）
 
-1. 加载使用加密模型的电路（EXAMPLES/DAC/DAC8820 参考设计）并跑一次仿真
-   （WM_COMMAND 0xAB + 确定，见 docs/tina-automation.md）
-2. 刮取进程内存中含模型特征串的区域（本目录 memscraper2.cs + scrape_region.ps1）
-3. 解密文本以 CRLF 格式片段存在于内存（被 NUL 分块），
-   特征锚点：`SUBCKT <型号>  <引脚...>`、体内器件行、`{参数表达式}`
-4. 已恢复 DAC8820：完整引脚表+PARAMS、XDAC1 调用、器件主体
-   （XU16-XU9 开关阵列、R1-R39 电阻梯、C_R 电容阵列、R_LEAK/R_1/R_2/R_FB/R_OFS
-   失调/增益参数网络），见 dac8820_fragments.txt
+实测（DAC882X.lib）：加载含加密模型的电路并仿真一次（消息驱动：WM_COMMAND 0xAB + 确定），
+捕获 16KB 连续缓冲，7 个子电路全部完整闭环
+（DAC8820 包装层 / DAC1 主电路 / DAC_SW_0 / DAC_SW0 / DLTCH_P / INV / COMPINVD，7 个 .ENDS）。
+
+```bash
+uv venv --python 3.12 frida-env && uv pip install --python frida-env frida frida-tools
+# 启动 tina.exe 加载含加密模型的电路，然后：
+frida-env/Scripts/python.exe driver.py <pid> 90
+# 期间用消息驱动仿真，捕获落盘 frida_captures/
+```
+
+三重捕获策略：`RtlFreeHeap`（主力，释放瞬间）+ `VirtualFree`（FastMM 大块）+ 轮询扫描（兜底）。
+
+## 跨求解器兼容性实测（ngspice）
+
+`set ngbehavior=ps`（.spiceinit）后**全库解析通过**——PSpice 数字门
+（U_GATE / OR / AND / DLTCH）被自动翻译为 XSPICE 事件驱动模型。
+剩余修复项（M3 PSpice 兼容层标准工作）：
+1. TINA 顶层 `SUBCKT` 有点缺失，需规范化
+2. `.SUBCKT` 续行（`+` 引脚表）需合并为单行（ngspice 不接续）
+3. PSpice `IF(cond,a,b)` 函数 → 三元表达式；补齐 IO_HCT / lld 等 PSpice 数字 I/O 小模型
+
+## 备份方案：ReadProcessMemory 刮取（无需 Frida）
+
+无 hook 框架时的退化路径：解析后明文以 CRLF 片段驻留内存（memscraper2.cs +
+scrape_region.ps1），按 .tld 锚点拼接。缺点：完整性无法构造性保证，仅应急用。
 
 ## 密码学侧写（静态分析结论）
 
