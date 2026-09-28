@@ -1,0 +1,228 @@
+import type { RawPlot, Series } from '../raw/types.js';
+
+/**
+ * Measurement semantic layer: turns raw waveforms into the structured numbers
+ * an LLM (or human) actually asks for — gain, bandwidth, phase margin proxy,
+ * overshoot, rise time — so results never have to be eyeballed from raw data.
+ */
+
+export function db20(mag: number): number {
+  return 20 * Math.log10(Math.max(mag, Number.MIN_VALUE));
+}
+
+/**
+ * The plot axis (frequency/time) as a real array. LTspice stores the AC
+ * frequency axis as a complex value with zero imaginary part, so unwrap it.
+ */
+function axisReal(plot: RawPlot): Float64Array | null {
+  const axis = plot.series[0];
+  if (!axis) return null;
+  return axis.kind === 'real' ? axis.data : axis.re;
+}
+
+export function linearToDeg(phaseRad: number): number {
+  return (phaseRad * 180) / Math.PI;
+}
+
+/** Magnitude (linear) of a series entry. */
+export function magAt(s: Series, i: number): number {
+  if (s.kind === 'real') return Math.abs(s.data[i] ?? 0);
+  const re = s.re[i] ?? 0;
+  const im = s.im[i] ?? 0;
+  return Math.hypot(re, im);
+}
+
+export function phaseDegAt(s: Series, i: number): number {
+  if (s.kind === 'real') return 0;
+  return linearToDeg(Math.atan2(s.im[i] ?? 0, s.re[i] ?? 0));
+}
+
+/** Interpolated gain (dB) at a given axis position (e.g. frequency) on a log axis. */
+export function gainDbAtAxis(plot: RawPlot, axisPos: number): number | null {
+  const axis = axisReal(plot);
+  const values = plot.series[1];
+  if (!axis || !values) return null;
+  const logPos = Math.log10(axisPos);
+  for (let i = 1; i < plot.nPoints; i++) {
+    const lo = Math.log10(axis[i - 1]!);
+    const hi = Math.log10(axis[i]!);
+    if (logPos >= Math.min(lo, hi) && logPos <= Math.max(lo, hi)) {
+      const frac = (logPos - lo) / (hi - lo);
+      const loDb = db20(magAt(values, i - 1));
+      const hiDb = db20(magAt(values, i));
+      return loDb + frac * (hiDb - loDb);
+    }
+  }
+  return null;
+}
+
+export function findCrossing(
+  plot: RawPlot,
+  varIndex: number,
+  targetDb: number,
+  rising: boolean,
+): number | null {
+  const axis = axisReal(plot);
+  const values = plot.series[varIndex];
+  if (!axis || !values) return null;
+  for (let i = 1; i < plot.nPoints; i++) {
+    const prev = db20(magAt(values, i - 1));
+    const curr = db20(magAt(values, i));
+    const crossed = rising ? prev < targetDb && curr >= targetDb : prev > targetDb && curr <= targetDb;
+    if (crossed) {
+      // Log-interpolate on the dB curve.
+      const frac = (targetDb - prev) / (curr - prev || Number.EPSILON);
+      const logLo = Math.log10(axis[i - 1]!);
+      const logHi = Math.log10(axis[i]!);
+      return 10 ** (logLo + frac * (logHi - logLo));
+    }
+  }
+  return null;
+}
+
+export interface AcMeasures {
+  analysis: 'ac';
+  peakGainDb: number;
+  peakGainFreq: number;
+  /** -3 dB bandwidth relative to the peak gain (Hz). */
+  bandwidth3dB: number | null;
+  /** Unity-gain (0 dB) crossing frequency (Hz). */
+  unityGainFreq: number | null;
+  /** Gain and phase at specific frequencies of interest. */
+  gainDbAtDcEdge: number | null;
+  phaseAtBandwidth: number | null;
+}
+
+export function measureAc(plot: RawPlot, varIndex = 1): AcMeasures | null {
+  const axis = axisReal(plot);
+  const values = plot.series[varIndex];
+  if (!axis || !values) return null;
+  let peakIdx = 0;
+  let peakDb = -Infinity;
+  for (let i = 0; i < plot.nPoints; i++) {
+    const g = db20(magAt(values, i));
+    if (g > peakDb) {
+      peakDb = g;
+      peakIdx = i;
+    }
+  }
+  const target = peakDb - 3;
+  // Bandwidth: -3dB point after the peak (high-side); if peak is at DC edge,
+  // this is the classic LPF cutoff.
+  const bw = findCrossingAfter(plot, varIndex, target, peakIdx);
+  const unity = findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) > 0);
+  return {
+    analysis: 'ac',
+    peakGainDb: peakDb,
+    peakGainFreq: axis[peakIdx] ?? 0,
+    bandwidth3dB: bw,
+    unityGainFreq: unity,
+    gainDbAtDcEdge: db20(magAt(values, 0)),
+    phaseAtBandwidth: bw !== null ? phaseAtFreq(plot, bw, varIndex) : null,
+  };
+}
+
+function findCrossingAfter(plot: RawPlot, varIndex: number, targetDb: number, fromIdx: number): number | null {
+  const axis = axisReal(plot);
+  const values = plot.series[varIndex];
+  if (!axis || !values) return null;
+  for (let i = fromIdx + 1; i < plot.nPoints; i++) {
+    const prev = db20(magAt(values, i - 1));
+    const curr = db20(magAt(values, i));
+    if (prev > targetDb && curr <= targetDb) {
+      const frac = (targetDb - prev) / (curr - prev || Number.EPSILON);
+      const logLo = Math.log10(axis[i - 1]!);
+      const logHi = Math.log10(axis[i]!);
+      return 10 ** (logLo + frac * (logHi - logLo));
+    }
+  }
+  return null;
+}
+
+export function phaseAtFreq(plot: RawPlot, freq: number, varIndex = 1): number | null {
+  const axis = axisReal(plot);
+  const values = plot.series[varIndex];
+  if (!axis || !values) return null;
+  const logF = Math.log10(freq);
+  for (let i = 1; i < plot.nPoints; i++) {
+    const lo = Math.log10(axis[i - 1]!);
+    const hi = Math.log10(axis[i]!);
+    if (logF >= Math.min(lo, hi) && logF <= Math.max(lo, hi)) {
+      const frac = (logF - lo) / (hi - lo || Number.EPSILON);
+      return phaseDegAt(values, i - 1) + frac * (phaseDegAt(values, i) - phaseDegAt(values, i - 1));
+    }
+  }
+  return null;
+}
+
+export interface TranMeasures {
+  analysis: 'tran';
+  min: number;
+  max: number;
+  final: number;
+  /** Overshoot of max above final, in percent of final span from min. */
+  overshootPct: number | null;
+  /** Time to rise from 10% to 90% of the final-step amplitude (s). */
+  riseTime1090: number | null;
+  /** 50% propagation delay from simulation start (s). */
+  t50: number | null;
+  mean: number;
+  rms: number;
+}
+
+export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
+  const axis = plot.series[0];
+  const s = plot.series[varIndex];
+  if (!axis || !s || axis.kind !== 'real' || s.kind !== 'real') return null;
+  const data = s.data;
+  const t = axis.data;
+
+  let min = Infinity;
+  let max = -Infinity;
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < plot.nPoints; i++) {
+    const v = data[i]!;
+    if (v < min) min = v;
+    if (v > max) max = v;
+    sum += v;
+    sumSq += v * v;
+  }
+  const final = data[plot.nPoints - 1]!;
+  const span = max - min;
+
+  // 10/90% rise time between the first 10% and first 90% crossings of the span.
+  const level10 = min + 0.1 * span;
+  const level90 = min + 0.9 * span;
+  const level50 = min + 0.5 * span;
+  let t10: number | null = null;
+  let t90: number | null = null;
+  let t50: number | null = null;
+  for (let i = 1; i < plot.nPoints; i++) {
+    const prev = data[i - 1]!;
+    const curr = data[i]!;
+    const cross = (level: number): boolean => prev < level && curr >= level;
+    if (t10 === null && cross(level10)) t10 = interpTime(t, data, i, level10);
+    if (t90 === null && cross(level90)) t90 = interpTime(t, data, i, level90);
+    if (t50 === null && cross(level50)) t50 = interpTime(t, data, i, level50);
+  }
+
+  return {
+    analysis: 'tran',
+    min,
+    max,
+    final,
+    overshootPct: span > 0 && final > min ? ((max - final) / (final - min)) * 100 : null,
+    riseTime1090: t10 !== null && t90 !== null ? t90 - t10 : null,
+    t50,
+    mean: sum / plot.nPoints,
+    rms: Math.sqrt(sumSq / plot.nPoints),
+  };
+}
+
+function interpTime(t: Float64Array, v: Float64Array, i: number, level: number): number {
+  const v0 = v[i - 1]!;
+  const v1 = v[i]!;
+  const frac = (level - v0) / (v1 - v0 || Number.EPSILON);
+  return (t[i - 1] ?? 0) + frac * ((t[i] ?? 0) - (t[i - 1] ?? 0));
+}

@@ -1,0 +1,28 @@
+{
+  "name": "spicehappy",
+  "version": "0.1.0",
+  "description": "Multi-solver SPICE agent toolkit: drive LTspice / ngspice / QSPICE headless, cross-validate, sweep, manage model libraries, decrypt LTspice-encrypted models.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "spicehappy": "dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx",
+    "spicehappy": "tsx src/cli/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "commander": "^14.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

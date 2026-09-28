@@ -1,0 +1,15 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# vendored tools (large; re-producible)
+tools/
+spice-crypt/
+
+# solver artifacts
+*.raw
+*.op.raw
+*.qraw
+*.log
+!examples/smoke/**/*.raw
+!examples/smoke/**/*.log
