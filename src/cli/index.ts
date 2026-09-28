@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import { isSolverEnabled, loadConfig, resolveSpiceCryptDir } from '../config.js';
 import { detectAll } from '../solvers/registry.js';
 import { runCommand } from './run.js';
+import { tinaExtract, tinaInventory } from './tina.js';
 
 const program = new Command();
 
@@ -44,6 +45,19 @@ program
     const anyMissing = [...detected.entries()].some(([id, s]) => isSolverEnabled(id, config) && !s.available);
     if (anyMissing) process.exitCode = 1;
   });
+
+program
+  .command('tina-extract <file.tsc>')
+  .description('Extract embedded PSpice text (macros/models) from a TINA-TI .TSC schematic')
+  .option('-o, --out <file>', 'write to a .lib file instead of stdout')
+  .option('--json', 'machine-readable output', false)
+  .action((file: string, opts: { out?: string; json?: boolean }) => tinaExtract(file, opts));
+
+program
+  .command('tina-inventory <dir>')
+  .description('Index TINA-TI .tld library descriptions in a directory (name/pins/category/encryption)')
+  .option('--json', 'machine-readable output', false)
+  .action((dir: string, opts: { json?: boolean }) => tinaInventory(dir, opts));
 
 program.parseAsync(process.argv).catch((err: Error) => {
   console.error(err.stack ?? err.message);
