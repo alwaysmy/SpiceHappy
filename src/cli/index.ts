@@ -4,6 +4,7 @@ import { isSolverEnabled, loadConfig, resolveSpiceCryptDir } from '../config.js'
 import { detectAll } from '../solvers/registry.js';
 import { runCommand } from './run.js';
 import { tinaExtract, tinaInventory } from './tina.js';
+import { tinaDecrypt } from './tina-decrypt.js';
 
 const program = new Command();
 
@@ -58,6 +59,17 @@ program
   .description('Index TINA-TI .tld library descriptions in a directory (name/pins/category/encryption)')
   .option('--json', 'machine-readable output', false)
   .action((dir: string, opts: { json?: boolean }) => tinaInventory(dir, opts));
+
+program
+  .command('tina-decrypt <model|all>')
+  .description('Decrypt TINA-TI encrypted model libraries headlessly (Frida capture; example circuits as triggers)')
+  .option('-o, --out <dir>', 'output directory for decrypted .lib files', 'decrypted-tina')
+  .option('--timeout <sec>', 'per-library timeout in seconds', '60')
+  .option('--json', 'machine-readable output', false)
+  .option('-c, --config <path>', 'path to spicehappy.json (tinaExe / fridaPython)')
+  .action((target: string, opts: { out: string; timeout: string; json?: boolean; config?: string }) =>
+    tinaDecrypt(target, opts),
+  );
 
 program.parseAsync(process.argv).catch((err: Error) => {
   console.error(err.stack ?? err.message);

@@ -43,7 +43,16 @@
   2. `.SUBCKT` 的 `+` 续行引脚表 → 合并单行
   3. PSpice `IF(cond,a,b)` → 三元表达式；补 IO_HCT/lld 等 PSpice 数字 I/O 小模型
 
-## 四、待办
+## 四、当前状态（2026-09-28 晚更新）
+
+**`spicehappy tina-decrypt <model|all>` 已落地**（提交 598bc7d）：
+- 无头方案：窗口 SetWindowPos 移出屏幕(-32000)+NOACTIVATE（硬拦 ShowWindow 会卡死 Delphi 启动链，勿用）
+- 加载电路即触发解密，无需跑仿真
+- 349/388 加密库有现成示例电路（model_map.json）；余 39 个需造触发电路（TINA 支持 PSpice 网表导入，可程序化生成）
+- 规范化含 PSpice IF()→ngspice 三元翻译（平衡括号扫描+嵌套递归）
+- ngspice ngbehavior=ps 库解析零错误
+
+## 五、待办
 
 - [ ] `spicehappy tina-decrypt <lib|all>`：无头化（隐藏/不显示窗口）→ 自动触发 → 捕获 → 规范化 → ngspice 冒烟验证，一条命令全量解密
 - [ ] pywinauto/IFileDialog 补完结果导出（或改走 XML 导出路径）
