@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { loadConfig } from '../config.js';
+import { isSolverEnabled, loadConfig } from '../config.js';
 import { measureAc, measureTran } from '../core/measure/measure.js';
-import { parseRaw, RawParseError } from '../core/raw/parse.js';
+import { parseRaw } from '../core/raw/parse.js';
 import type { RawFile } from '../core/raw/types.js';
 import { runNetlist } from '../core/sim/run.js';
 import { SOLVERS } from '../solvers/registry.js';
@@ -37,13 +37,7 @@ interface SolverRunReport {
 }
 
 function parseRawForSolver(solverId: SolverId, rawPath: string): Promise<RawFile> {
-  return readFile(rawPath).then((buf) => {
-    // QSPICE .qraw uses its own format; the LTspice/ngspice parser does not read it yet.
-    if (solverId === 'qspice') {
-      throw new RawParseError('QSPICE .qraw parsing not implemented yet (M1 scope: LTspice + ngspice)');
-    }
-    return parseRaw(buf);
-  });
+  return readFile(rawPath).then((buf) => parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined));
 }
 
 function measuresFor(plot: RawFile['plots'][number]): Record<string, unknown> | undefined {
@@ -72,9 +66,14 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
   const solverIds: SolverId[] = [];
   for (const r of requested) {
     if (r === 'all') {
-      solverIds.push(...SOLVER_IDS);
+      // `all` = every enabled solver; the user decides per backend in spicehappy.json.
+      solverIds.push(...SOLVER_IDS.filter((id) => isSolverEnabled(id, config)));
     } else if ((SOLVER_IDS as readonly string[]).includes(r)) {
-      solverIds.push(r as SolverId);
+      const id = r as SolverId;
+      if (!isSolverEnabled(id, config)) {
+        throw new Error(`solver '${id}' is disabled in spicehappy.json (solvers.${id}.enabled) — enable it there or remove it from the request`);
+      }
+      solverIds.push(id);
     } else {
       throw new Error(`Unknown solver '${r}'. Valid: ${SOLVER_IDS.join(', ')}, all`);
     }

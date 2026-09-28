@@ -12,4 +12,5 @@ spice-crypt/
 *.qraw
 *.log
 !examples/smoke/**/*.raw
+!examples/smoke/**/*.qraw
 !examples/smoke/**/*.log

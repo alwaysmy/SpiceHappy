@@ -15,6 +15,8 @@ import type { SolverId } from './solvers/types.js';
 export interface SolverConfig {
   /** Explicit executable path. */
   exe?: string;
+  /** Set false to exclude this backend from `all` and from doctor's requirements. */
+  enabled?: boolean;
 }
 
 export interface SpiceHappyConfig {
@@ -23,6 +25,11 @@ export interface SpiceHappyConfig {
   spiceCryptDir?: string;
   /** Directories to scan for .lib/.mod model libraries. */
   modelDirs?: string[];
+}
+
+/** A solver is enabled unless its config explicitly says `enabled: false`. */
+export function isSolverEnabled(id: SolverId, config?: SpiceHappyConfig): boolean {
+  return config?.solvers?.[id]?.enabled !== false;
 }
 
 const CONFIG_FILENAMES = ['spicehappy.json', '.spicehappy.json'];
