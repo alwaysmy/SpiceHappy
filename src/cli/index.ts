@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
-import { loadConfig, resolveSpiceCryptDir } from '../config.js';
+import { isSolverEnabled, loadConfig, resolveSpiceCryptDir } from '../config.js';
 import { detectAll } from '../solvers/registry.js';
 import { runCommand } from './run.js';
 
@@ -32,14 +32,16 @@ program
     console.log('SpiceHappy environment check');
     console.log('='.repeat(60));
     for (const info of detected.values()) {
-      const status = info.available ? 'OK  ' : 'MISS';
+      const enabled = isSolverEnabled(info.id, config);
+      const status = !enabled ? 'DISA' : info.available ? 'OK  ' : 'MISS';
       console.log(`[${status}] ${info.name.padEnd(10)} ${info.exePath ?? '-'}`);
       if (info.version) console.log(`           version: ${info.version}`);
+      if (!enabled) console.log('           disabled in config (spicehappy.json -> solvers.*.enabled)');
       for (const p of info.problems) console.log(`           ! ${p}`);
     }
     console.log('='.repeat(60));
     console.log(`[${cryptDir ? 'OK  ' : 'MISS'}] spice-crypt ${cryptDir ?? '- (clone spice-crypt next to the project or set spiceCryptDir)'}`);
-    const anyMissing = [...detected.values()].some((s) => !s.available);
+    const anyMissing = [...detected.entries()].some(([id, s]) => isSolverEnabled(id, config) && !s.available);
     if (anyMissing) process.exitCode = 1;
   });
 

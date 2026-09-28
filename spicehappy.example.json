@@ -1,0 +1,18 @@
+{
+  "solvers": {
+    "ltspice": {
+      "exe": "C:\\Users\\dell\\AppData\\Local\\Programs\\ADI\\LTspice\\LTspice.exe",
+      "enabled": true
+    },
+    "ngspice": {
+      "exe": "D:\\WorkDesigns\\3_WorkTools\\SpiceHappy\\tools\\ngspice\\Spice64\\bin\\ngspice_con.exe",
+      "enabled": true
+    },
+    "qspice": {
+      "exe": "C:\\Program Files\\QSPICE\\QSPICE64.exe",
+      "enabled": true
+    }
+  },
+  "spiceCryptDir": "D:\\WorkDesigns\\3_WorkTools\\SpiceHappy\\spice-crypt",
+  "modelDirs": []
+}
