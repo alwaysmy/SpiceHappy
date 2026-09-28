@@ -43,16 +43,36 @@
   2. `.SUBCKT` 的 `+` 续行引脚表 → 合并单行
   3. PSpice `IF(cond,a,b)` → 三元表达式；补 IO_HCT/lld 等 PSpice 数字 I/O 小模型
 
-## 四、当前状态（2026-09-28 晚更新）
+## 五、TPS62130 实战验证（2026-09-28 深夜）
 
-**`spicehappy tina-decrypt <model|all>` 已落地**（提交 598bc7d）：
-- 无头方案：窗口 SetWindowPos 移出屏幕(-32000)+NOACTIVATE（硬拦 ShowWindow 会卡死 Delphi 启动链，勿用）
-- 加载电路即触发解密，无需跑仿真
-- 349/388 加密库有现成示例电路（model_map.json）；余 39 个需造触发电路（TINA 支持 PSpice 网表导入，可程序化生成）
-- 规范化含 PSpice IF()→ngspice 三元翻译（平衡括号扫描+嵌套递归）
-- ngspice ngbehavior=ps 库解析零错误
+**目标**：TPS62130（12V→3.3V buck，2.4MHz）——本机 TINA 自带 `EXAMPLES\Smps\TPS62130\TPS62130_TRANS.tsc`
++ `SPICELIB\TPS62130_TRANS.LIB`（**加密**，型号名 TPS62130_TRANS，17 引脚）。
 
-## 五、待办
+结果链：
+1. `spicehappy tina-decrypt TPS62130_TRANS` 一次成功 → 762 行、34 子电路（主模型+全套 BASIC_GEN 数字门）
+2. **ngspice**：`ngbehavior=ps` 全库解析零错误；最小测试电路 .op 通过（内部逻辑门翻转、PG/VOS 动作）；
+   瞬态跑出 21833 点/691 变量，但手搭最小电路 SW 只翻转 4 次（软启动未完成——最小电路配置不足，非模型问题）
+3. **LTspice**：同库直接吃下（无需兼容开关），611 秒完成 5ms 瞬态（875 万点）；
+   VOUT 稳定调节 2.37~2.41V 纹波、FB 围绕 0.85V 基准 ±1.5%——教科书级 buck 闭环行为
+   （2.4V 而非 3.3V 是测试电路分压电阻值选择所致，模型行为完全正确）
+
+**结论：解密模型在两个开源/免费求解器上均可用，LTspice 收敛性和速度显著更好
+（同样的模型，ngspice 6ms 跑不完，LTspice 5ms 611s 完成），选 LTspice 作为统一仿真后端。**
+
+### 统一后端选型（本次实测依据）
+
+| 维度 | LTspice | ngspice | QSPICE |
+|---|---|---|---|
+| TPS62130 解密模型收敛 | ✓ 5ms/611s 完成 | △ .op 通过、瞬态极慢 | 待测（预期更优：内核新） |
+| PSpice 方言 | 原生宽容 | 需 ngbehavior=ps | 原生（Mike Engelhardt 同源血统） |
+| 批处理 | `-Run -b` | `-b -r -o` | `-r -o` |
+| raw 格式 | 二进制(f64 time+f32)可变长坑 → `-ascii` 规避 | ASCII/二进制 | .qraw（已解析） |
+| 已接入 SpiceHappy | ✓ | ✓ | ✓ |
+
+策略：**默认 LTspice，ngspice 交叉验证，QSPICE 备选**。raw 解析统一走 SpiceHappy
+core/raw（LTspice 大文件走 ASCII 或流式采样）。
+
+## 六、待办
 
 - [ ] `spicehappy tina-decrypt <lib|all>`：无头化（隐藏/不显示窗口）→ 自动触发 → 捕获 → 规范化 → ngspice 冒烟验证，一条命令全量解密
 - [ ] pywinauto/IFileDialog 补完结果导出（或改走 XML 导出路径）
