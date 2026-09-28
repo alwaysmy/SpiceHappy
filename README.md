@@ -36,6 +36,7 @@ npm test                              # 单元测试（golden raw 固化解析�
 
 - [x] M0 环境就绪（ngspice-46 / LTspice 26.0.2 / spice-crypt；QSPICE 待安装）
 - [x] M1 基础仿真闭环：Solver 驱动 + raw 解析（LTspice 二进制 / ngspice ASCII）+ 测量层 + `run` 命令
+- [x] TINA-TI 挖矿：`tina-extract`（.TSC 内嵌 PSpice 模型明文提取）/ `tina-inventory`（.tld 库索引，标记加密状态）
 - [ ] M2 交叉验证 + 参数扫描 / Monte Carlo
 - [ ] M3 模型库管理 + spice-crypt 解密集成 + PSpice→ngspice 兼容层
 - [ ] M4 MCP server（6 工具面）+ agent 全流程验证
