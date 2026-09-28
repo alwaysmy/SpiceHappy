@@ -1,0 +1,157 @@
+import { readFile } from 'node:fs/promises';
+import { loadConfig } from '../config.js';
+import { measureAc, measureTran } from '../core/measure/measure.js';
+import { parseRaw, RawParseError } from '../core/raw/parse.js';
+import type { RawFile } from '../core/raw/types.js';
+import { runNetlist } from '../core/sim/run.js';
+import { SOLVERS } from '../solvers/registry.js';
+import type { SolverId } from '../solvers/types.js';
+import { SOLVER_IDS } from '../solvers/types.js';
+
+export interface RunCliOptions {
+  solver: string;
+  json?: boolean;
+  timeout?: string;
+  keep?: boolean;
+  config?: string;
+}
+
+interface SolverRunReport {
+  solver: SolverId;
+  ok: boolean;
+  durationMs: number;
+  rawPath: string | null;
+  logPath: string | null;
+  workDir: string;
+  error?: string;
+  raw?: {
+    dialect: string;
+    rawType: string;
+    plots: Array<{
+      plotname: string;
+      nPoints: number;
+      variables: string[];
+      measures?: Record<string, unknown>;
+    }>;
+  };
+}
+
+function parseRawForSolver(solverId: SolverId, rawPath: string): Promise<RawFile> {
+  return readFile(rawPath).then((buf) => {
+    // QSPICE .qraw uses its own format; the LTspice/ngspice parser does not read it yet.
+    if (solverId === 'qspice') {
+      throw new RawParseError('QSPICE .qraw parsing not implemented yet (M1 scope: LTspice + ngspice)');
+    }
+    return parseRaw(buf);
+  });
+}
+
+function measuresFor(plot: RawFile['plots'][number]): Record<string, unknown> | undefined {
+  const name = plot.plotname.toLowerCase();
+  if (name.includes('ac')) {
+    const vars: Record<string, unknown> = {};
+    for (let v = 1; v < plot.series.length; v++) {
+      vars[plot.variables[v]?.name ?? `var${v}`] = measureAc(plot, v);
+    }
+    return { ac: vars };
+  }
+  if (name.includes('transient')) {
+    const vars: Record<string, unknown> = {};
+    for (let v = 1; v < plot.series.length; v++) {
+      const m = measureTran(plot, v);
+      if (m) vars[plot.variables[v]?.name ?? `var${v}`] = m;
+    }
+    return { transient: vars };
+  }
+  return undefined;
+}
+
+export async function runCommand(netlist: string, opts: RunCliOptions): Promise<void> {
+  const config = await loadConfig(opts.config);
+  const requested = opts.solver.split(',').map((s) => s.trim().toLowerCase());
+  const solverIds: SolverId[] = [];
+  for (const r of requested) {
+    if (r === 'all') {
+      solverIds.push(...SOLVER_IDS);
+    } else if ((SOLVER_IDS as readonly string[]).includes(r)) {
+      solverIds.push(r as SolverId);
+    } else {
+      throw new Error(`Unknown solver '${r}'. Valid: ${SOLVER_IDS.join(', ')}, all`);
+    }
+  }
+
+  const reports: SolverRunReport[] = [];
+  for (const id of solverIds) {
+    const solver = SOLVERS[id];
+    const info = await solver.detect(config);
+    if (!info.available || !info.exePath) {
+      reports.push({
+        solver: id,
+        ok: false,
+        durationMs: 0,
+        rawPath: null,
+        logPath: null,
+        workDir: '',
+        error: `solver not available: ${info.problems.join('; ')}`,
+      });
+      continue;
+    }
+    const result = await runNetlist(id, info.exePath, netlist, {
+      ...(opts.timeout ? { timeoutMs: Number(opts.timeout) } : {}),
+      ...(opts.keep ? { keepWorkDir: true } : {}),
+    });
+    const report: SolverRunReport = {
+      solver: id,
+      ok: result.ok,
+      durationMs: result.durationMs,
+      rawPath: result.rawPath,
+      logPath: result.logPath,
+      workDir: result.workDir,
+    };
+    if (!result.ok) {
+      const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-5).join('\n');
+      report.error = `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''}\n${tail}`;
+    } else if (result.rawPath) {
+      try {
+        const raw = await parseRawForSolver(id, result.rawPath);
+        report.raw = {
+          dialect: raw.dialect,
+          rawType: raw.rawType,
+          plots: raw.plots.map((p) => {
+            const m = measuresFor(p);
+            return {
+              plotname: p.plotname,
+              nPoints: p.nPoints,
+              variables: p.variables.map((v) => v.name),
+              ...(m ? { measures: m } : {}),
+            };
+          }),
+        };
+      } catch (err) {
+        report.error = `raw parse failed: ${(err as Error).message}`;
+      }
+    } else {
+      report.error = 'solver exited 0 but produced no raw file';
+    }
+    reports.push(report);
+  }
+
+  if (opts.json) {
+    console.log(JSON.stringify(reports, null, 2));
+  } else {
+    for (const r of reports) {
+      console.log(`--- ${r.solver} ${'—'.repeat(40)}`);
+      if (!r.ok) {
+        console.log(`  FAILED: ${r.error}`);
+        continue;
+      }
+      console.log(`  ok in ${r.durationMs} ms, workDir: ${r.workDir}`);
+      for (const p of r.raw?.plots ?? []) {
+        console.log(`  plot "${p.plotname}" (${p.nPoints} pts): ${p.variables.join(', ')}`);
+        if (p.measures) console.log(`  measures: ${JSON.stringify(p.measures, null, 2)}`);
+      }
+      if (r.error) console.log(`  warning: ${r.error}`);
+    }
+  }
+  if (reports.some((r) => !r.ok)) process.exitCode = 1;
+}
