@@ -80,3 +80,63 @@
      → 需要波形细节时再解析 .raw（measureAc/measureTran/noise-integrate）
      → 结构化测量值（供 MCP 工具面直接返回给 LLM）
 ```
+
+## 参数扫描与蒙特卡洛（`spicehappy sweep`，2026-09-29 落地）
+
+### 两种执行模式（自动选择）
+
+| 模式 | 触发条件 | 特点 |
+|---|---|---|
+| **native-step** | 求解器支持 `.step`（LTspice）且是纯扫描 | **一次启动跑完所有点**，最快 |
+| **external** | MC、或求解器无 `.step`（ngspice/QSPICE）、或 `--external` | 每组合一个网表分别跑，求解器无关 |
+
+外部展开前会自动**剥离网表里已有的 `.step`** 与同名 `.param`（避免冲突，实测交互动网表会因此报错）。
+
+### 用法
+
+```bash
+# 参数扫描（lin / log / list）
+spicehappy sweep rc.net --sweep Rval=log:1k:100k:3
+spicehappy sweep rc.net --sweep Rval=lin:1k:10k:11 --sweep Cval=list:1u,10u
+spicehappy sweep rc.net --sweep Rval=log:1k:100k:3 --external   # 强制外部展开
+
+# 蒙特卡洛（Name:nominal:tol，tol 是相对值）
+spicehappy sweep rc.net --mc "Rval:1k:0.05,Cval:1u:0.1" --runs 100 --seed 42
+spicehappy sweep rc.net --mc "R:1k:0.01" --runs 500 --distribution normal
+```
+
+**数值支持 SPICE 工程后缀**：`1k` `100Meg` `1u` `4.7n` `2.2p`。
+注意 SPICE 约定：`M`/`m` 都是 milli，mega 必须写 `Meg`。
+
+### 输出
+
+每个 `.meas` 名称给出一组统计量 + 逐样本表：
+
+```
+out_step  (n=10)
+  mean=-0.00503  σ=7.45e-4  CV=14.82%
+  min=-0.00628  max=-0.00422  range=0.00206
+  3σ=[-0.00727, -0.00279]
+```
+
+### 实测验证（理论对照）
+
+| 测试 | 结果 | 理论 |
+|---|---|---|
+| RC 扫 R（1k→100k 对数 3 段，7 点） | f3db = 158.8 / 15.88 / 1.588 Hz | 159.15 / 15.92 / 1.592 Hz（**误差 <0.3%**，AC 网格分辨率） |
+| RC MC（R±5%, C±10%, 20 样本） | mean=158.67Hz，σ=12.89Hz（CV 8.1%） | fc∝1/RC；均匀分布合成 σ≈6.4%（含逆关系，实测合理） |
+| TIA MC（Rf±1%, Cf±10%, 10 样本） | mean=-5.03mV，σ=14.8% | mean 对应 50pA×100MΩ=5mV ✓ |
+
+### 采样器设计（可复现性）
+
+- **确定性 LCG**（Numerical Recipes 参数）+ Box-Muller 正态
+- 同 `--seed` 完美复现；不同 seed 不同样本
+- 均匀分布：`nominal × (1 + tol × U[-1,1])`；正态：`nominal × (1 + tol × N(0,1))`
+- **与 LTspice `rand()` 的差异**：`rand()` 每次运行结果不同，无法复现——工具用 LCG 取而代之（实测 TIA 案例：LCG σ=14.8% vs rand 版 28.5%，样本集不同但都在容差带内）
+
+### `.meas` 语法的坑（扫描/ MC 必读）
+
+1. **`.meas ac` 不支持 `vdb()`**（报 `No such function defined`）→ 用 `mag(v(out))` 配合幅值阈值（-3dB = 0.7079）
+2. **`WHEN` 型结果的值是横轴位置**（如频率），不是阈值 —— 解析时要取 `AT <x>` 后的数
+3. **`FIND` 型结果的值是表达式值**，格式带括号与单位后缀
+4. LTspice 的 `.step + .meas` 输出**表格**格式；单次运行的 `.meas` 是**逐行**格式；解析器需同时支持两者（已实现）
