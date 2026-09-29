@@ -69,3 +69,54 @@ dbreak 是第一个完成此流程的案例。
 - **调节验证未完成**：最小测试电路 ILIM 接 0 疑似关闭过流保护 → 电感电流失控（VOUT 冲到 601V——boost 失控的物理行为，模型在"正确地"响应错误的外围）
 - **后续**：按 TINA 参考设计（TSC 可用 tina-extract 提取外围参数）搭数据表典型应用电路 + 后台长算力 .tran（预计 10ms 电路时间需数小时）→ 验证 VOUT=5V 闭环
 - 溯源成果：dbreak 真实参数（IS=10f RS=.1 CJO=100f）来自官方 zip 内 Test.out 模型卡
+
+## 补丁审计与 LTspice 手册遗漏项（2026-09-29 补）
+
+### 剩余 C 类（启发式）补丁清点
+
+| 补丁 | 状态 |
+|---|---|
+| VF_F1 感流源串 1mΩ（TPS61376） | **C 类**：阻值启发式选择（电气论证：感流支路 1mΩ vs 电路 kΩ 级，可忽略），已入账 |
+| 其余 | **A/B/D 类，无 C 类残留**；TPS61376 修复后 LTspice 解析 0 错误（0 undefined 残留） |
+
+### LTspice 手册遗漏项（通读 LTspiceHelp 后发现，均已实测验证）
+
+1. **`.options plotwinsize=0`**（compression.htm + options）——**raw 解析问题的真正根因**：
+   LTspice 默认做**有损压缩**（300 点窗口），这才是二进制 raw 固定 stride 读失败的主因
+   （此前误判为"f32→f64 变长"）。设 0 后二进制 raw 可被 SpiceHappy 解析器直接读，
+   **取代 -ascii 方案**（体积小 ~40 倍、无 ASCII 解析开销）。
+   实测：BUF634A AC 141 点固定 stride 解析成功，BW 84.2MHz 与 ASCII 版一致。
+   **已批量应用到全部四模型网表**。注意：压缩设置每次调用后重置，须写进网表。
+2. **`.meas` 无头可用**（measure.htm）：批量模式结果直接写 .log。
+   实测：`out_max/out_min/out_avg/t_out1`（tran）与 `gbw AT`/`gain_1k AT`（ac）全部出值
+   （BUF634A: GBW 73.4MHz@100pF、增益 -0.0007dB@1kHz）。
+   注意：AC 测量表达式无 `vdb()`，用 `v(out)`（complex，meascplxfmt 控制格式）。
+   **管道意义**：测量层可以生成 .meas 语句 → 解析 .log 拿结果 → 免去大 raw 传输；
+   SpiceHappy 测量层保留作为跨求解器统一接口（ngspice .meas 语法不同）。
+3. **`.options allow_ambiguous_models=true`**——重复 .subckt 从错误降级为警告。
+   实测：未去重的原始解密库在该选项下通过解析（仅剩续行修复必须）。
+   **保留去重补丁为默认**（哪份定义生效未文档化，语义不确定性）；
+   此选项作为去重出问题时的备选。
+4. 其他有价值项：`.options solver=alt`（备选求解器，精度 +3 量级）、
+   `.options cshunt/gshunt/rseries 类比 ngspice RSHUNT`、`.options debugtran`
+   （收敛难度评分写入 log）、`.keepnode`、`.SAVESTATE/.LOADSTATE`（断点续算）、
+   `-FastAccess`/`-netlist`/`-PCBnetlist` 命令行、`.FRA` 时域频响、
+   `.MEASURE ... meascplxfmt`、`allow_ambiguous_models`。
+
+### 修正记录
+
+- architecture.md 早前"raw 可变长（f32→f64 自动升级）"的判断**不完整**——
+  主因是 plotwinsize 有损压缩；变长 f64 升级也存在但非主要障碍。
+
+## HSPICE 兼容性评估
+
+**结论：不值得为 HSPICE 专门做 LTspice 兼容层；HSPICE-only 模型路由给 ngspice。**
+
+依据：
+- TI 只有少量器件 HSPICE-only（多数同时提供 PSpice/TINA 版）；其他厂商同类
+- HSPICE 方言差异点：`.lib 'file' corner` 角度选择（tt/ss/ff）、`$` 行内注释、
+  AGAUSS/GOOGLE 蒙特卡洛分布、.ALTER、.PROT/.UNPROT、LAPLACE 表达
+- LTspice 对上述多数不支持（无角度选择语义）；**ngspice 原生支持 .lib 角度选择**
+  和多数 HSPICE 构造
+- 策略：兼容层加 HSPICE 方言探测器（发现 .LIB corner 语法/AGAUSS/.ALTER →
+  标记 hspice 方言）→ 路由 ngspice + 自动生成角选择包装（默认 tt）
