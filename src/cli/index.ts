@@ -8,6 +8,8 @@ import { tinaExtract, tinaInventory } from './tina.js';
 import { tinaDecrypt } from './tina-decrypt.js';
 import { serveCommand } from '../server/server.js';
 import { setupCommand } from './setup.js';
+import { tinaRunCommand } from './tina-run.js';
+import { modelsCommand } from './models.js';
 
 const program = new Command();
 
@@ -126,6 +128,33 @@ program
   .option('--tolerances <json>', 'override tolerances (JSON)')
   .option('--json', 'machine-readable report', false)
   .action((opts: Parameters<typeof compareRawCommand>[0]) => compareRawCommand(opts));
+
+program
+  .command('tina-run <file.tsc>')
+  .description('Run an existing TINA-TI schematic and export results/netlist headlessly (Frida-assisted)')
+  .requiredOption('-e, --export <path>', 'output file path')
+  .option('--analysis <cmd>', 'analysis command id (0xAB=tran, 0xA7=AC, none=skip)', '0xA7')
+  .option('--export-cmd <cmd>', 'export command id (0x19=PSpice netlist, 0x1C=XML, 0x177=result text)', '0x19')
+  .option('--export-target <t>', 'editor | result (result = plot window)', 'editor')
+  .option('--dialog-title <s>', 'file dialog title fragment', '导出')
+  .option('--timeout <sec>', 'overall timeout in seconds', '90')
+  .option('--json', 'machine-readable output', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((tsc: string, opts: Parameters<typeof tinaRunCommand>[1]) => tinaRunCommand(tsc, opts));
+
+program
+  .command('models')
+  .description('List model sources and encrypted-library counts (lightweight lookup, no index)')
+  .option('--json', 'machine-readable output', false)
+  .option('--dirs <dirs>', 'extra directories (comma-separated)')
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((opts: { json?: boolean; dirs?: string; config?: string }) =>
+    modelsCommand({
+      ...(opts.json !== undefined ? { json: opts.json } : {}),
+      ...(opts.config !== undefined ? { config: opts.config } : {}),
+      ...(opts.dirs ? { dirs: opts.dirs.split(',') } : {}),
+    }),
+  );
 
 program
   .command('serve')
