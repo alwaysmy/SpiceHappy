@@ -65,7 +65,10 @@ npm run spicehappy -- serve -p 8787                 # HTTP API（/health /run /c
 # TINA-TI 挖矿与解密
 npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpice 明文
 npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/引脚/加密状态）
+npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cmd 0x19
+                                                    # 跑现成 .TSC 并导出（网表/结果）
 npm run spicehappy -- tina-decrypt <model|all>      # 解密 TINA 加密库（无头 Frida 截获）
+npm run spicehappy -- models                        # 模型来源清单（含加密统计，轻量查找）
 
 # 测试
 npm test
@@ -88,5 +91,6 @@ npm test
 - [x] TINA-TI 挖矿：`.TSC` 提取、`.tld` 索引、加密库无头解密（Frida）
 - [x] **M2 交叉验证引擎**（core + CLI + HTTP API 三层，噪声/AC/瞬态指标可比对）+ 测量闭环（带宽/噪声/MC/FFT）
 - [x] **适配性**：分层部署 + 路径来源标注 + setup 命令
-- [ ] M3 模型库管理（扫描/索引/加密标记/解密注入）
+- [x] **现成图运行**：LTspice  原生支持；TINA  消息驱动+Frida 导出（）
+- [x] **模型查找（M3 轻量版）**： 列出各来源与加密统计（不做索引库，符合"用时知道在哪"的需求）
 - [ ] M4 MCP server（包 core，工具面）
