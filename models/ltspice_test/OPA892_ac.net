@@ -1,0 +1,12 @@
+* OPA892 LTspice validation (non-inverting x11, AC sweep)
+Vcm inp 0 DC 0 AC 1
+Vcc vcc 0 DC 5
+Vee vee 0 DC -5
+Rg inn 0 1k
+Rf out inn 10k
+X1 inp inn out vcc vee OPA892
+Cload out 0 10p
+.include OPA892.lib
+.options gminsteps=0
+.ac dec 20 1 100Meg
+.end
