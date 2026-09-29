@@ -45,6 +45,10 @@
     实测 12.92 fA/√Hz = 1.00x）。
 12. 噪声源与参考：`.noise v(out) Iin` 时输入噪声以 Iin 为参考；换电压源参考则
     inoise 变 V/√Hz——报告的物理量取决于激励类型。
+13. **噪声已进 M2 交叉验证**：变量名归一（LTspice `v(onoise)`/ ⇄
+    ngspice `onoise_spectrum`/inoise`）；比对项为
+    1kHz/10Hz 谱密度 + 积分 RMS。实测 RC 网络两求解器噪声差 7e-7（相对），
+    且数值与 √(4kT·R) 理论吻合（4.0714 nV/√Hz for 1kΩ）。
 
 ### 蒙特卡洛（LTspice 无内建 MC）
 11. LTspice **没有** HSPICE 的 AGAUSS，也没有 `frac()`——用 `.step param seed list`

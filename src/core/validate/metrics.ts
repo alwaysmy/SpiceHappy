@@ -6,14 +6,24 @@ import type { RawFile, RawPlot } from '../raw/types.js';
  * AC 图 → 增益/带宽/相位类指标；Tran/OP 图 → 幅值/统计类指标。
  */
 
-export type PlotKind = 'ac' | 'tran' | 'op' | 'other';
+export type PlotKind = 'ac' | 'tran' | 'op' | 'noise' | 'other';
 
 export function classifyPlot(plotname: string): PlotKind {
   const n = plotname.toLowerCase();
+  if (n.includes('noise')) return 'noise';
   if (n.includes('ac')) return 'ac';
   if (n.includes('transient')) return 'tran';
   if (n.includes('operating')) return 'op';
   return 'other';
+}
+
+/** 噪声谱变量名的跨求解器归一：LTspice v(onoise) ⇄ ngspice onoise_spectrum */
+export function normalizeNoiseVar(name: string): string {
+  const n = name.toLowerCase();
+  if (n === 'v(onoise)' || n === 'onoise_spectrum' || n === 'onoise') return 'onoise';
+  if (n === 'i(inoise)' || n === 'inoise_spectrum' || n === 'inoise') return 'inoise';
+  if (n === 'v(inoise)') return 'inoise';
+  return n;
 }
 
 export interface AcVarMetrics {
@@ -36,7 +46,24 @@ export interface RealVarMetrics {
   riseTime1090: number | null;
 }
 
-export type VarMetrics = AcVarMetrics | RealVarMetrics;
+/** 噪声谱指标：spot 密度 + 积分 RMS（输入归算噪声的积分必须声明带宽）。 */
+export interface NoiseVarMetrics {
+  kind: 'noise';
+  /** 谱密度 @1kHz（与求解器无关的参考频点） */
+  densityAt1k: number;
+  /** 谱密度 @10Hz（低频平台） */
+  densityAt10: number;
+  /**
+   * 积分 RMS（V 或 A）。输入归算噪声在全带会发散（过极点后上升），
+   * 因此对 inoise 类变量默认只积 0.1..10Hz；输出噪声可取全带。
+   */
+  integratedRms: number;
+  /** 积分所用带宽（Hz），随报告一起给出以免误读 */
+  integratedLo: number;
+  integratedHi: number;
+}
+
+export type VarMetrics = AcVarMetrics | RealVarMetrics | NoiseVarMetrics;
 
 export interface PlotMetrics {
   plotname: string;
@@ -56,14 +83,61 @@ export function extractMetrics(raw: RawFile): SolverMetrics {
     const kind = classifyPlot(plot.plotname);
     const variables: Record<string, VarMetrics> = {};
     for (let v = 1; v < plot.series.length; v++) {
-      const name = plot.variables[v]?.name;
-      if (!name) continue;
-      const key = name.toLowerCase();
+      const rawName = plot.variables[v]?.name;
+      if (!rawName) continue;
+      if (kind === 'noise') {
+        const norm = normalizeNoiseVar(rawName);
+        // 只纳入总噪声（onoise/inoise）；器件分量不跨求解器比对
+        if (norm !== 'onoise' && norm !== 'inoise') continue;
+        variables[norm] = noiseMetricsOf(plot, v);
+        continue;
+      }
+      const key = rawName.toLowerCase();
       variables[key] = kind === 'ac' ? acMetricsOf(plot, v) : realMetricsOf(plot, v, kind === 'op' ? 'op' : 'tran');
     }
     plots.push({ plotname: plot.plotname, kind, variables });
   }
   return { plots };
+}
+
+/** 噪声谱：spot 密度 + 积分（输入归算噪声仅积 0.1..10Hz，避免发散）。 */
+function noiseMetricsOf(plot: RawPlot, varIndex: number): NoiseVarMetrics {
+  const axis = plot.series[0];
+  const s = plot.series[varIndex];
+  if (!axis || !s || axis.kind !== 'real' || s.kind !== 'real') {
+    return { kind: 'noise', densityAt1k: NaN, densityAt10: NaN, integratedRms: NaN, integratedLo: 0.1, integratedHi: 10 };
+  }
+  const f = axis.data;
+  const isInputReferred = (plot.variables[varIndex]?.name ?? '').toLowerCase().includes('inoise');
+  // 输入归算噪声过极点后随频率上升，全带积分发散 → 固定 0.1..10Hz（DC 应用惯例）；
+  // 输出噪声全带积分（自然滚降）。
+  const lo = isInputReferred ? 0.1 : (f[0] ?? 0.1);
+  const hi = isInputReferred ? 10 : (f[plot.nPoints - 1] ?? 1e6);
+
+  const spot = (target: number): number => {
+    for (let i = 1; i < plot.nPoints; i++) {
+      if (f[i - 1]! <= target && f[i]! >= target) {
+        const t = (Math.log10(target) - Math.log10(f[i - 1]!)) / (Math.log10(f[i]!) - Math.log10(f[i - 1]!));
+        const a = s.data[i - 1]!;
+        const b = s.data[i]!;
+        return Math.sqrt(Math.max(0, a * a + t * (b * b - a * a)));
+      }
+    }
+    return NaN;
+  };
+  let acc = 0;
+  for (let i = 1; i < plot.nPoints; i++) {
+    if (f[i]! < lo || f[i - 1]! > hi) continue;
+    acc += 0.5 * (s.data[i - 1]! ** 2 + s.data[i]! ** 2) * (f[i]! - f[i - 1]!);
+  }
+  return {
+    kind: 'noise',
+    densityAt1k: spot(1000),
+    densityAt10: spot(10),
+    integratedRms: Math.sqrt(acc),
+    integratedLo: lo,
+    integratedHi: hi,
+  };
 }
 
 function acMetricsOf(plot: RawPlot, varIndex: number): AcVarMetrics {

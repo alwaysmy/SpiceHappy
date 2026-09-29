@@ -123,7 +123,20 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
     }
     return out;
   }
-  if (ref.kind !== 'ac' && other.kind !== 'ac') {
+  if (ref.kind === 'noise' && other.kind === 'noise') {
+    // 噪声谱：密度用相对容差，积分 RMS 用相对容差
+    for (const key of ['densityAt1k', 'densityAt10', 'integratedRms'] as const) {
+      const a = ref[key];
+      const b = other[key];
+      if (Number.isFinite(a) && Number.isFinite(b)) out.push(judgeValue(plot, variable, key, a, b, tol));
+    }
+    return out;
+  }
+  if (ref.kind === 'tran' || ref.kind === 'op') {
+    if (other.kind !== 'tran' && other.kind !== 'op') {
+      out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
+      return out;
+    }
     for (const key of ['final', 'mean', 'rms', 'max', 'min'] as const) {
       const a = ref[key];
       const b = other[key];

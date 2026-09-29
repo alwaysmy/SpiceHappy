@@ -56,3 +56,35 @@ describe('cross-solver metric extraction', () => {
     expect(cmp.verdict).toBe('fail');
   });
 });
+
+describe('noise metric extraction (cross-solver naming)', () => {
+  const tmp = path.resolve(import.meta.dirname, 'fixtures', 'noise');
+  it('maps LTspice v(onoise)/i(inoise) and ngspice *_spectrum to the same keys', () => {
+    const lt = metricsOf(path.join(tmp, 'ltspice_rc_noise.raw')).plots.find((p) => p.kind === 'noise');
+    const ng = metricsOf(path.join(tmp, 'ngspice_rc_noise.raw')).plots.find((p) => p.kind === 'noise');
+    expect(Object.keys(lt?.variables ?? {})).toEqual(expect.arrayContaining(['onoise', 'inoise']));
+    expect(Object.keys(ng?.variables ?? {})).toEqual(expect.arrayContaining(['onoise', 'inoise']));
+  });
+
+  it('noise spectra agree between solvers (RC thermal noise ~4.07nV/rthz input-referred)', () => {
+    const lt = metricsOf(path.join(tmp, 'ltspice_rc_noise.raw'));
+    const ng = metricsOf(path.join(tmp, 'ngspice_rc_noise.raw'));
+    const cmp = compareSolverMetrics('ltspice', 'ngspice', lt, ng);
+    expect(cmp.verdict).toBe('pass');
+    const ngNoise = ng.plots.find((p) => p.kind === 'noise')!.variables['inoise'];
+    if (ngNoise?.kind === 'noise') {
+      // 1kΩ 电阻热噪声理论值 √(4kT·R) ≈ 4.07 nV/√Hz
+      expect(ngNoise.densityAt1k).toBeGreaterThan(3.9e-9);
+      expect(ngNoise.densityAt1k).toBeLessThan(4.2e-9);
+    }
+  });
+
+  it('input-referred noise integrates over the declared 0.1-10Hz band, not full band', () => {
+    const ng = metricsOf(path.join(tmp, 'ngspice_rc_noise.raw')).plots.find((p) => p.kind === 'noise')!;
+    const inoise = ng.variables['inoise'];
+    if (inoise?.kind === 'noise') {
+      expect(inoise.integratedLo).toBe(0.1);
+      expect(inoise.integratedHi).toBe(10);
+    }
+  });
+});
