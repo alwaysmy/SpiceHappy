@@ -4,39 +4,89 @@
 
 ## 架构决策（调研结论）
 
-- **形态**：TypeScript/Node 核心库 + 双外壳（MCP server、CLI）
-- **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。定位为模型来源 + 人工 GUI 验证环节。
+- **形态**：TypeScript/Node 核心库 + 多层外壳（CLI / HTTP API / MCP）
+- **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。它的角色是**解密提供者**（从加密库取明文模型），见下文 TINA 小节。
 - **PSpice for TI 不做无人值守后端**：登录激活 + 3 设备上限 + 许可证年检，agent 场景不可靠。
-- **spice-crypt 解密集成**：以子进程调用（`uv run spice-decrypt`），保持 AGPL-3.0 许可边界，不移植其代码。
-- **TI 模型**：未加密 PSpice 方言 `.lib` 在 LTspice/ngspice 约 7~8 成可用（运放类），电源类 3~5 成且常无解；加密 PSpice 模型是硬墙。ngspice 喂 TI 模型需 `set ngbehavior=ps`。
-- **raw 解析**：参照 Python spicelib 移植。LTspice=UTF-16LE 头+二进制（time f64/值 f32）；ngspice-46 Windows 默认 ASCII raw（`\r\n` 换行）；AC 全家都是 complex128（2×f64）。
-- **交叉验证有真实价值**：LTspice/ngspice 失败集合不重叠，且 ngspice 存在"翻译通过但结果错误"案例（如 LM4562）。
+- **解密**：`spice-crypt` v3（AGPL-3.0，内置）负责 LTspice/PSpice/QSPICE 加密格式；TINA 加密库用 Frida 内存截获（`tina-decrypt`）。
+- **TI 模型**：未加密 PSpice 方言 `.lib` 在 LTspice/ngspice 约 7~8 成可用（运放类），电源类 3~5 成且常无解；加密 PSpice 模型由 spice-crypt 解开。ngspice 喂 TI 模型需 `set ngbehavior=ps`。
+- **统一后端**：**LTspice 主力**（收敛/速度实测最优），ngspice 交叉验证，QSPICE 备选。
+- **交叉验证有真实价值**：两引擎失败集合不重叠，且 ngspice 存在"翻译通过但结果错误"案例（如 LM4562）。
 
-## 环境要求
+## 环境与部署（分层策略）
 
-- Node 20+，uv（spice-crypt 用）
-- LTspice（自动探测 `%LOCALAPPDATA%\Programs\ADI\LTspice\LTspice.exe`）
-- ngspice：解压官方包到 `tools/ngspice/`（含 `Spice64/bin/ngspice_con.exe`）
-- QSPICE：从 https://p.qorvo.com/qspice 下载安装（免费，需邮箱注册）
-- spice-crypt：`git clone` 到项目根目录，`uv sync`
+可内置的（宽松许可）随仓库分发，专有软件由用户安装：
 
-所有路径都可用 `spicehappy.json` 或环境变量（`SPICEHAPPY_LTSPICE` / `SPICEHAPPY_NGSPICE` / `SPICEHAPPY_QSPICE` / `SPICEHAPPY_SPICE_CRYPT`）覆盖。
+| 组件 | 体积 | 许可 | 部署方式 |
+|---|---|---|---|
+| **ngspice** | 24MB | Modified BSD（允许二进制再分发） | **内置**（`tools/ngspice/`，精简版 bin+lib+share，保留 COPYING） |
+| **spice-crypt** | 49MB | AGPL-3.0 | **内置**（源码 checkout） |
+| Frida venv | 152MB | MIT 等 | **`spicehappy setup` 自动创建**（`.venv-frida/`，不入 git） |
+| LTspice | 145MB | ADI 专有 | 用户安装（自动探测常见路径） |
+| QSPICE | 140MB | Qorvo 专有 | 用户安装（自动探测） |
+| TINA-TI | 595MB | TI/DesignSoft 专有 | 用户安装；**仅作解密提供者** |
+
+首次使用：
+
+```bash
+npm install
+npm run spicehappy -- setup     # 校验内置工具 + 自动创建 Frida 环境（需 uv）
+npm run spicehappy -- doctor    # 查看每个路径的来源与缺失指引
+```
+
+### 路径解析优先级
+
+```
+config(spicehappy.json) > env(SPICEHAPPY_*) > bundled(项目内 tools/) > known-path(常见安装位置) > PATH
+```
+
+`doctor` 会显示每条命中的**来源**（`bundled` / `config` / `known-path` …）。
+
+**ngspice 特别说明**：默认使用内置副本（source 显示 `bundled`）。要改用你自己安装的版本：
+在 `spicehappy.json` 的 `solvers.ngspice.exe` 填路径（source 变为 `config`），或设环境变量
+`SPICEHAPPY_NGSPICE`（source 变为 `env`）。**配置的路径不存在时报错而非静默回退**——避免
+"以为用了自己的版本、实际用了别的"这类静默错误。
+
+示例配置见 [spicehappy.example.json](spicehappy.example.json)。TINA 相关配置在 `decrypt.tina`
+块（`exe` / `installDir` / `fridaPython`），与 `solvers` 分离。
 
 ## 用法
 
 ```bash
-npm install
-npm run spicehappy -- doctor          # 检测求解器/解密工具就绪状态
-npm run spicehappy -- run circuit.cir -s ltspice,ngspice          # 跑仿真 + 结构化测量
-npm run spicehappy -- run circuit.cir -s all --json               # 机器可读输出
-npm test                              # 单元测试（golden raw 固化解析器行为）
+# 环境
+npm run spicehappy -- doctor                        # 求解器/解密提供者状态 + 路径来源
+npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida 环境
+
+# 仿真与测量
+npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
+npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
+npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
+npm run spicehappy -- serve -p 8787                 # HTTP API（/health /run /compare /compare-raw）
+
+# TINA-TI 挖矿与解密
+npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpice 明文
+npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/引脚/加密状态）
+npm run spicehappy -- tina-decrypt <model|all>      # 解密 TINA 加密库（无头 Frida 截获）
+
+# 测试
+npm test
 ```
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | 项目定位、后端选型与实测依据、组件现状、M2 交叉验证引擎 |
+| [docs/measurement-playbook.md](docs/measurement-playbook.md) | 测量闭环经验：带宽/噪声（含等效输入噪声）/MC/FFT 四类 + 17 条实测踩坑 |
+| [docs/tina-research.md](docs/tina-research.md) | TINA-TI 逆向与自动化（能力边界、消息自动化、加密库解密、触发电路） |
+| [docs/patches-and-convergence.md](docs/patches-and-convergence.md) | 补丁账本（A/B/C/D 分级 + 溯源流程）与收敛技巧手册 |
+| [examples/tia-ada4530-composite/](examples/tia-ada4530-composite/) | 复合 TIA 案例（ADA4530 + 高压输出级，自包含） |
 
 ## 里程碑
 
-- [x] M0 环境就绪（ngspice-46 / LTspice 26.0.2 / spice-crypt；QSPICE 待安装）
-- [x] M1 基础仿真闭环：Solver 驱动 + raw 解析（LTspice 二进制 / ngspice ASCII）+ 测量层 + `run` 命令
-- [x] TINA-TI 挖矿：`tina-extract`（.TSC 内嵌 PSpice 模型明文提取）/ `tina-inventory`（.tld 库索引，标记加密状态）
-- [ ] M2 交叉验证 + 参数扫描 / Monte Carlo
-- [ ] M3 模型库管理 + spice-crypt 解密集成 + PSpice→ngspice 兼容层
-- [ ] M4 MCP server（6 工具面）+ agent 全流程验证
+- [x] M0 环境就绪（ngspice-46 / LTspice 26.0.2 / QSPICE / spice-crypt v3）
+- [x] M1 基础仿真闭环：三求解器驱动 + 三方 raw 解析 + 测量语义层 + `run`
+- [x] TINA-TI 挖矿：`.TSC` 提取、`.tld` 索引、加密库无头解密（Frida）
+- [x] **M2 交叉验证引擎**（core + CLI + HTTP API 三层，噪声/AC/瞬态指标可比对）+ 测量闭环（带宽/噪声/MC/FFT）
+- [x] **适配性**：分层部署 + 路径来源标注 + setup 命令
+- [ ] M3 模型库管理（扫描/索引/加密标记/解密注入）
+- [ ] M4 MCP server（包 core，工具面）
