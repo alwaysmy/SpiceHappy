@@ -1,0 +1,195 @@
+# 接手说明（HANDOVER）
+
+> **新接手者从这里开始。** 本文回答三个问题：这是什么、现在到哪了、下一步做什么。
+> 30 分钟读完本文 + `README.md` + `docs/README.md` 就能上手开发。
+
+---
+
+## 1. 这是什么
+
+**SpiceHappy** —— 多求解器 SPICE agent 工具链。驱动外部求解器（LTspice / ngspice /
+QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处理加密模型的解密。
+
+**不做什么**：不自研求解内核；不做 GUI。
+
+**核心价值**（与同类项目的差异）：
+1. **模型解密闭环** —— TI/LTspice/PSpice 加密模型 → 明文 → 喂给任意开源求解器
+2. **跨求解器交叉验证** —— 同一网表跑多个引擎，自动比对测量值（捕捉"收敛但结果错"）
+3. **求解器无关的扫描/MC** —— ngspice 没有 `.step`，工具层展开
+4. **多层外壳共享同一核心** —— CLI / HTTP API /（待做）MCP，都只是 core 的薄壳
+
+---
+
+## 2. 当前状态（2026-09-29）
+
+### 已完成的里程碑
+
+| 里程碑 | 状态 | 关键提交 |
+|---|---|---|
+| M0 环境就绪 | ✅ | `e26a082` |
+| M1 仿真闭环（三求解器 + raw 解析 + 测量层） | ✅ | `e26a082` |
+| M2 交叉验证引擎（core/CLI/HTTP） | ✅ | `17625e5` |
+| M2 参数扫描 + 蒙特卡洛 | ✅ | `d1fd15f` |
+| M3 模型解密（统一入口 + TINA 无头） | ✅ | `22065f4` |
+| 适配性（分层部署 + 路径配置） | ✅ | `6ac04a2` |
+| TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
+
+### 未完成 / 已知问题
+
+| 项目 | 状态 | 说明 |
+|---|---|---|
+| **M4 MCP server** | ⏳ **下一步首选** | core 已就绪，包一层工具面即可（约半天工作量） |
+| TINA 导出窗口 | ⚠️ 闪一下 | 解密路径已完全隐形；导出路径需点对话框，无法全隐形（记录在 `docs/tina-automation.md`） |
+| TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
+| 剩余 39 个 TINA 加密库 | ⏳ | 无现成触发电路，需生成（方案已记录） |
+| 直调 TINA 解密函数 | 🔬 探索性 | 已定位函数头 `0x17112c`，天级工作量，不保证成功 |
+| HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
+
+### 代码规模
+
+- 27 个 TS 源文件，约 4000 行；57 个测试全绿（`npm test`）
+- 测试覆盖：raw 解析 / 测量层 / 交叉验证 / HSPICE 探测 / 配置优先级 / 扫描统计 / TINA 提取
+
+---
+
+## 3. 立刻能跑起来
+
+```bash
+cd D:\WorkDesigns\3_WorkTools\SpiceHappy
+npm install
+npm run spicehappy -- setup     # 校验内置工具 + 自动创建 Frida 环境（需 uv）
+npm run spicehappy -- doctor    # 看环境就绪状态与路径来源
+npm test                        # 57 个测试
+```
+
+冒烟测试（应该全通过）：
+
+```bash
+# 单求解器
+npm run spicehappy -- run examples/smoke/rc_ac.net -s ltspice
+
+# 交叉验证（LTspice vs ngspice）
+npm run spicehappy -- compare examples/smoke/rc_ac.net -s ltspice,ngspice
+
+# 参数扫描（RC 截止频率随 R 变化）
+npm run spicehappy -- sweep examples/sweep/rc_sweep.net --sweep Rval=log:1k:100k:3
+
+# 蒙特卡洛
+npm run spicehappy -- sweep examples/sweep/rc_sweep.net --mc "Rval:1k:0.05,Cval:1u:0.1" --runs 20 --seed 42
+
+# 解密（TINA 加密库 → 明文）
+npm run spicehappy -- tina-decrypt DAC8820
+
+# 统一解密入口（自动识别格式）
+npm run spicehappy -- decrypt <file>
+```
+
+---
+
+## 4. 下一步做什么（推荐顺序）
+
+### 首选：M4 MCP server
+
+**为什么**：整条链路的出口。做完后可以在对话里直接说"扫一下这个 R 从 1k 到 100k
+看带宽怎么变"，而不是手敲 CLI。core 已完全就绪，MCP 只是薄壳。
+
+**怎么做**：
+1. 装 MCP SDK：`npm i @modelcontextprotocol/sdk`
+2. 新建 `src/mcp/server.ts`，把现有 core 函数映射成工具：
+   | MCP 工具 | 底层调用 |
+   |---|---|
+   | `sim_run` | `core/validate/run-compare.ts` 的 `runOne()` |
+   | `sim_compare` | 同文件的 `crossValidateByRun()` |
+   | `sweep` | `core/sweep/run-sweep.ts` 的 `runSweep()` |
+   | `decrypt` | `cli/decrypt.ts` 的 `detectModelFormat()` + 路由逻辑 |
+   | `tina_extract` | `core/tina/tsc.ts` 的 `extractSpiceFromTsc()` |
+   | `measure` | `core/measure/measure.ts`（对已有 raw 做后处理） |
+
+3. 工具设计要点（来自同类项目 `Cognitohazard/ltspice-mcp` 的经验）：
+   - **工具面收敛为 6 个左右**，不要做成 49 个（那个项目从 49 收敛到 6）
+   - **服务端算好结构化测量值再返回**，不要让 LLM 解析 raw 文件
+   - **warning 作为结构化 observation 返回**（ngspice/LTspice 的收敛警告很有价值）
+4. 在 `package.json` 加 `bin` 入口，注册到 ZCode/Claude 的 MCP 配置验证
+
+**验收标准**：
+- 在 ZCode 里能让 agent 完成"跑仿真 → 看结果 → 改参数 → 再跑"的完整循环
+- 工具返回的测量值与 CLI 一致
+
+### 次选：TPS61376 完整启动验证
+
+用 `.tran` + `uic`（跳过难收敛的 `.op`）后台跑几小时，验证 VOUT 稳态调节。
+外围电路需按数据表搭（之前的测试电路 ILIM 接 0 导致失控）。
+
+### 再次：剩余 39 个 TINA 加密库
+
+方案已记录在 `docs/tina-research.md`：生成最小触发网表 → 走 tina-decrypt。
+
+---
+
+## 5. 关键决策与陷阱（避免重走弯路）
+
+### 已确认的架构决策
+
+| 决策 | 理由 | 文档 |
+|---|---|---|
+| LTspice 主力后端 | 收敛/速度实测最优（同模型 611s vs ngspice 跑不完） | `docs/architecture.md` |
+| TINA-TI 只做解密提供者 | 无法程序化驱动仿真（CLI 是商业版独有） | `docs/tina-research.md` |
+| 解密用 Frida 内存截获 | 破解算法不可行（每文件密钥流密码）；截获的是 TINA 自己用的原文，完整性由构造保证 | `docs/tina-research.md` |
+| 模型不随工具分发 | 网表自带 `.include` 路径；模型量大用 Everything 检索 | `docs/architecture.md` |
+| sweep 用确定性 LCG | LTspice `rand()` 每次不同，无法复现 | `docs/measurement-playbook.md` |
+
+### 硬性陷阱（都踩过，务必先读）
+
+1. **`.meas` 引用不存在节点 → LTspice 26 静默跳过整个瞬态分析**（现象：改拓扑结果 8 位小数不变）
+2. **`.options plotwinsize=0` 必须写**（默认有损压缩 raw，解析器会读错位）
+3. **`.meas ac` 不支持 `vdb()`** → 用 `mag(v(out))` + 幅值阈值
+4. **PS 脚本一律用 pwsh 7**（PS 5.1 编码/引号坑太多）—— 见 `docs/DEVELOPMENT.md`
+5. **TINA 隐藏窗口会破坏库加载**（`SW_HIDE` 导致解密缓冲不完整）—— 只能隐形不隐藏
+
+完整清单见 `docs/patches-and-convergence.md` 与 `docs/measurement-playbook.md`。
+
+---
+
+## 6. 项目地图
+
+```
+SpiceHappy/
+├── HANDOVER.md          ← 本文（接手起点）
+├── README.md            ← 项目概览 + 命令速查
+├── docs/
+│   ├── README.md        ← 文档地图与阅读顺序
+│   ├── DEVELOPMENT.md   ← 开发规范 + 文档维护机制 ← 改代码前必读
+│   ├── architecture.md  ← 架构与选型依据
+│   ├── measurement-playbook.md  ← 测量/扫描/MC 实操经验
+│   ├── patches-and-convergence.md ← 补丁账本 + 收敛技巧
+│   ├── tina-research.md ← TINA 逆向研究总账
+│   └── tina-automation.md ← TINA 自动化配方
+├── src/
+│   ├── core/     ← 纯逻辑（无 IO 依赖，可单测）
+│   │   ├── raw/       raw 文件解析（三方方言）
+│   │   ├── measure/   测量语义层
+│   │   ├── sim/       子进程运行器
+│   │   ├── validate/  交叉验证引擎
+│   │   ├── sweep/     扫描/MC
+│   │   ├── compat/    方言探测
+│   │   └── tina/      .TSC 提取 / .tld 索引
+│   ├── solvers/  ← 三求解器驱动（统一接口）
+│   ├── cli/      ← CLI 薄壳
+│   ├── server/   ← HTTP API 薄壳
+│   └── config.ts ← 路径解析（带来源标注）
+├── tools/        ← 内置工具（ngspice 24MB / tina-decrypt / tina-run）
+├── spice-crypt/  ← vendored（AGPL，PSpice/LTspice 解密）
+├── examples/     ← 可运行示例（smoke / sweep / tia-ada4530-composite）
+└── tests/        ← 测试 + probes（一次性实验脚本）
+```
+
+---
+
+## 7. 联系上下文（如果接手者也是 AI agent）
+
+- 项目根 `AGENTS.md`（若无则参照）与用户全局规则
+- 用户偏好记录在 `.zcode/cli/memories/projects/chatworkspace-*/memory/`：
+  - `spicehappy-project.md` —— 本项目调研结论汇总
+  - `spicehappy-tina-automation.md` —— TINA 自动化实证细节
+  - `use-pwsh7-not-powershell5.md` —— PowerShell 版本要求
+- 用户是硬件/模拟电路工程师，重视：实测验证 > 声称、可复现性、不过度设计

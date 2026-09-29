@@ -1,0 +1,48 @@
+# 文档地图
+
+> 按"你想做什么"选文档。标注 ⭐ 的是必读。
+
+## 我刚开始接手
+
+1. ⭐ [`../HANDOVER.md`](../HANDOVER.md) —— 项目是什么、现在到哪、下一步做什么
+2. ⭐ [`../README.md`](../README.md) —— 概览与命令速查，含"立刻能跑起来"
+3. ⭐ [`DEVELOPMENT.md`](DEVELOPMENT.md) —— 开发规范与**文档维护机制**
+
+## 我要改代码
+
+| 我要做的事 | 看这里 |
+|---|---|
+| 新增求解器 | [`architecture.md`](architecture.md)（组件现状）+ [`DEVELOPMENT.md`](DEVELOPMENT.md) §5 |
+| 新增 CLI 命令 | [`DEVELOPMENT.md`](DEVELOPMENT.md) §2 分层原则 + §4.2 文档更新要求 |
+| 改测量/统计逻辑 | [`measurement-playbook.md`](measurement-playbook.md)（先看有哪些坑） |
+| 处理模型补丁 | [`patches-and-convergence.md`](patches-and-convergence.md)（补丁分级与溯源流程） |
+| 碰 TINA 相关 | [`tina-research.md`](tina-research.md) + [`tina-automation.md`](tina-automation.md) |
+
+## 我在排查问题
+
+| 症状 | 看这里 |
+|---|---|
+| 仿真不收敛 / 结果异常 | [`patches-and-convergence.md`](patches-and-convergence.md)（收敛技巧手册） |
+| 测量值不对 / `.meas` 不生效 | [`measurement-playbook.md`](measurement-playbook.md)（`.meas` 的 4 个坑） |
+| 扫描/MC 结果奇怪 | 同上（采样器设计与可复现性） |
+| 求解器路径找不到 | [`../HANDOVER.md`](../HANDOVER.md) §3 + `spicehappy doctor` |
+| TINA 自动化失败 | [`tina-automation.md`](tina-automation.md)（实现要点与三个坑） |
+
+## 我要了解为什么这么设计
+
+[`architecture.md`](architecture.md) —— 每个选型都有实测依据（含失败方案的对比数据）
+
+## 文档清单
+
+| 文档 | 性质 | 更新时机 |
+|---|---|---|
+| [`../HANDOVER.md`](../HANDOVER.md) | 状态快照 | 完成/放弃待办时 |
+| [`../README.md`](../README.md) | 面向用户 | 新增命令/部署方式变化时 |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | 规范（稳定） | 规范本身变化时 |
+| [`architecture.md`](architecture.md) | 决策记录 | 新架构决策时（含依据） |
+| [`measurement-playbook.md`](measurement-playbook.md) | 实操经验（累积） | 踩新坑/学新技巧时 |
+| [`patches-and-convergence.md`](patches-and-convergence.md) | 补丁账本 + 收敛技巧 | 对模型做补丁时 |
+| [`tina-research.md`](tina-research.md) | 逆向研究总账 | TINA 研究有进展时 |
+| [`tina-automation.md`](tina-automation.md) | 自动化配方 | TINA 自动化改动时 |
+
+**维护机制细则见 [`DEVELOPMENT.md`](DEVELOPMENT.md) §4**（含提交前检查清单）。
