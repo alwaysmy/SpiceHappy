@@ -38,6 +38,7 @@ HOOK_TEMPLATE = r"""
 'use strict';
 const TARGET = __PATTERN__;
 const MAX_CAPTURES = __MAXCAP__;
+const IMPORT_PATH = __IMPORT_PATH__;
 let captured = 0;
 
 function containsPattern(bytes, pat) {
@@ -61,6 +62,35 @@ function tryCapture(base, size, source) {
   captured++;
   return true;
 }
+
+// ---- GetOpenFileNameW/A hook: never show the dialog; inject our path ----
+// x86 OPENFILENAMEW: lpstrFile @ +28 (ptr), nMaxFile @ +32 (u32)
+let importDone = false;
+function makeFileDialogHook(isWide) {
+  return new NativeCallback(function (ofn) {
+    if (!importDone && !ofn.isNull()) {
+      try {
+        const lpstrFile = ofn.add(28).readPointer();
+        const nMaxFile = ofn.add(32).readU32();
+        if (!lpstrFile.isNull() && IMPORT_PATH.length * 2 + 2 <= nMaxFile) {
+          if (isWide) lpstrFile.writeUtf16String(IMPORT_PATH);
+          else lpstrFile.writeAnsiString(IMPORT_PATH);
+          importDone = true;
+          send({ type: 'import-path', path: IMPORT_PATH, api: isWide ? 'W' : 'A' });
+          return 1; // TRUE: dialog "succeeded" without ever showing
+        }
+      } catch (e) {
+        send({ type: 'import-error', msg: String(e) });
+      }
+    }
+    return 0; // cancel any further dialogs
+  }, 'int', ['pointer']);
+}
+
+const ofnW = Module.getGlobalExportByName('GetOpenFileNameW');
+const ofnA = Module.getGlobalExportByName('GetOpenFileNameA');
+if (ofnW && !ofnW.isNull()) Interceptor.replace(ofnW, makeFileDialogHook(true));
+if (ofnA && !ofnA.isNull()) Interceptor.replace(ofnA, makeFileDialogHook(false));
 
 const RtlSizeHeap = new NativeFunction(Module.getGlobalExportByName('RtlSizeHeap'), 'size_t', ['pointer', 'uint32', 'pointer']);
 Interceptor.attach(Module.getGlobalExportByName('RtlFreeHeap'), {
@@ -140,9 +170,12 @@ def title_of(h):
     return buf.value
 
 
-def make_pattern_hook(pattern, maxcap):
+def make_pattern_hook(pattern, maxcap, import_path=''):
     import json as _json
-    return HOOK_TEMPLATE.replace('__PATTERN__', _json.dumps(pattern)).replace('__MAXCAP__', str(maxcap))
+    return (HOOK_TEMPLATE
+            .replace('__PATTERN__', _json.dumps(pattern))
+            .replace('__MAXCAP__', str(maxcap))
+            .replace('__IMPORT_PATH__', _json.dumps(import_path)))
 
 
 def sweep_offscreen(tina_pid, hidden):
@@ -337,12 +370,15 @@ def kill_tina():
 def main():
     global TINA
     ap = argparse.ArgumentParser()
-    ap.add_argument('--tsc', required=True, help='circuit .TSC that uses the target library')
+    ap.add_argument('--tsc', help='circuit .TSC that uses the target library (direct open)')
+    ap.add_argument('--cir', help='generated trigger .CIR netlist (opened via File>Import PSpice netlist, WM_COMMAND 0x2C)')
     ap.add_argument('--pattern', required=True, help='unique text inside the decrypted lib (e.g. SUBCKT DAC8820)')
     ap.add_argument('--out', required=True, help='output .lib path')
     ap.add_argument('--timeout', type=float, default=60, help='overall seconds')
     ap.add_argument('--tina', default=TINA, help='path to tina.exe')
     args = ap.parse_args()
+    if not args.tsc and not args.cir:
+        ap.error('either --tsc or --cir is required')
 
     TINA = args.tina
 
@@ -355,6 +391,10 @@ def main():
             if p.get('type') == 'capture' and data:
                 captures.append((p.get('source'), data))
                 print(f'[capture] {len(data)} bytes via {p.get("source")}', flush=True)
+            elif p.get('type') == 'import-path':
+                print(f'[import] dialog answered invisibly with {p.get("path")} (api {p.get("api")})', flush=True)
+            elif p.get('type') == 'import-error':
+                print(f'[import-error] {p.get("msg")}', flush=True)
         elif message.get('type') == 'error':
             print('[script-error]', message.get('description'), flush=True)
 
@@ -362,28 +402,51 @@ def main():
     time.sleep(1)
 
     device = frida.get_local_device()
-    pid = device.spawn([TINA, args.tsc])
+    spawn_args = [TINA, args.tsc] if args.tsc else [TINA]
+    pid = device.spawn(spawn_args)
     session = device.attach(pid)
     device.resume(pid)
 
     hidden = set()
+    script = None
     try:
+        # attach hooks EARLY: file-dialog hook must be in place before we send
+        # the import command; capture hook active from the start is harmless.
+        script = session.create_script(make_pattern_hook(args.pattern, 4, args.cir or ''))
+        script.on('message', on_message)
+        script.load()
+
         # wait for editor window (sweeping windows off-screen as they appear)
         editor = wait_for_window('TSchematicEditor', pid, 30, hidden)
         if not editor:
             print('[error] TSchematicEditor never appeared', flush=True)
             return 3
         time.sleep(3)  # let TINA finish loading libraries
-        # attach capture hook AFTER load (avoid startup interference)
-        script = session.create_script(make_pattern_hook(args.pattern, 4))
-        script.on('message', on_message)
-        script.load()
-        script.post('scan')
+
+        if args.cir:
+            # generated trigger netlist: File > Import > PSpice netlist (0x2C).
+            # The GetOpenFileNameW/A hook answers the dialog invisibly with our path.
+            print('[i] sending import command for', args.cir, flush=True)
+            user32.PostMessageW(editor, 0x111, 0x2C, 0)
+            # wait for the netlist editor, then Compile (0x187) — compilation
+            # parses .include and decrypts the referenced library
+            netlist = wait_for_window('TNetlistEditor', pid, 15, hidden)
+            if not netlist:
+                print('[error] TNetlistEditor never appeared', flush=True)
+                return 3
+            time.sleep(2)
+            print('[i] netlist editor up; sending Compile (0x187)', flush=True)
+            user32.PostMessageW(netlist, 0x111, 0x187, 0)
+        else:
+            # .TSC trigger: circuit already references the lib at load time;
+            # nudge with one transient sim if needed later.
+            pass
+
         deadline = time.time() + args.timeout
         while time.time() < deadline and not captures:
             script.post('scan')
             time.sleep(2)
-        if not captures:
+        if not captures and args.tsc:
             # last resort: drive one transient sim to force decrypt
             user32.PostMessageW(editor, 0x111, 0xAB, 0)
             time.sleep(3)

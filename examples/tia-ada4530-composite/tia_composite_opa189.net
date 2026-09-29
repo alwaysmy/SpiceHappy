@@ -1,0 +1,28 @@
+* ====================================================================
+* TIA composite v3 (textbook): A1 = ADA4530-1 precision TIA amp
+*   A2 = OPAx189 (HV +-18V) unity buffer output stage.
+*   TIA loop: Rf/Cf from A2.out back to A1.IN-. A1 runs on +-10V local
+*   rails (CM safe); A2 buffer provides the +-18V output swing.
+* ====================================================================
+V18p v18p 0 DC 18
+V18n v18n 0 DC -18
+V10p v10p 0 DC 10
+V10n v10n 0 DC -10
+* ---- A1: ADA4530-1 precision TIA amp (In+ In- V+ V- OUT GDR) ----
+X1 0 sj v10p v10n a1out gdr ADA4530-1
+* ---- A2: OPAx189 HV buffer (IN+ IN- VCC VEE OUT) ----
+X2 a1out 0 v18p v18n out OPAx189
+* ---- TIA network (feedback from HV output back to A1 input) ----
+Rf  out sj 100Meg
+Cf  out sj 3p
+Rb  out 0 1G
+* ---- input test current: 0 -> 50pA step at 2ms ----
+Iin 0 sj PULSE(0 50p 2m 10u 10u 4m 8m)
+* ---- options & measurements ----
+.options plotwinsize=0
+.tran 0 4m 0 0.5u
+.meas tran out_offset AVG v(out) FROM 1m TO 2m
+.meas tran out_step  AVG v(out) FROM 3.5m TO 4m
+.include OPAx189.lib
+.include ADI1.lib
+.end

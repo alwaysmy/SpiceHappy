@@ -1,0 +1,12 @@
+* A2-only TIA isolation test
+V18p v18p 0 DC 18
+V18n v18n 0 DC -18
+Rb   inp 0   100k
+X2   inp  sj  v18p v18n out OPAx189
+Rf   out sj  100Meg
+Cf   out sj  3p
+Iin  0 sj  DC 50p
+.include OPAx189.lib
+.options plotwinsize=0
+.op
+.end

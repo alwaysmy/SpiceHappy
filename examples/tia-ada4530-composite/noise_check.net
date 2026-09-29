@@ -1,0 +1,15 @@
+* TIA noise analysis (example-2 topology): output noise 0.1Hz..1MHz
+V18p v18p 0 DC 18
+V18n v18n 0 DC -18
+V10p v10p 0 DC 10
+V10n v10n 0 DC -10
+Iin 0 sj DC 0 AC 0
+X1 0 sj v10p v10n a1out gdr ADA4530-1
+X2 a1out 0 v18p v18n out ADA4700-1
+Rf  out sj 100Meg
+Cf  out sj 3p
+Rb  out 0 1G
+.include ADI1.lib
+.options plotwinsize=0
+.noise v(out) Iin dec 20 0.1 1Meg
+.end
