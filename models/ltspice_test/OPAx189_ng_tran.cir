@@ -1,0 +1,12 @@
+* OPAx189 GWL model - ngspice transient
+Vcm inp 0 PULSE(0 1 0 1u 1u 30u 60u)
+Vcc vcc 0 DC 5
+Vee vee 0 DC -5
+Rg inn 0 1k
+Rf out inn 10k
+X1 inp inn vcc vee out OPAx189
+Cload out 0 10p
+.include OPAx189.lib
+.print tran v(out)
+.tran 0.5u 60u
+.end

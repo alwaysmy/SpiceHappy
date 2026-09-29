@@ -1,0 +1,10 @@
+* BUF634A GWL model - ngspice transient
+Vin in 0 PULSE(-1 1 0 100n 100n 50u 100u)
+Vcc vcc 0 DC 5
+Vee vee 0 DC -5
+X1 in out vcc vee BUF634A
+Cload out 0 100p
+.include BUF634A.lib
+.print tran v(out) v(in)
+.tran 0.1u 120u
+.end
