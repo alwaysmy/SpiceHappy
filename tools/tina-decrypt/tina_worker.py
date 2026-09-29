@@ -405,11 +405,30 @@ def main():
     spawn_args = [TINA, args.tsc] if args.tsc else [TINA]
     pid = device.spawn(spawn_args)
     session = device.attach(pid)
-    device.resume(pid)
 
     hidden = set()
     script = None
+    hide_script = None
     try:
+        # 0) 装载可见性 hook（splash 模式）：闪屏从不显示；编辑器等窗口由下方
+        #    sweep_offscreen 移到屏幕外（SWP_NOACTIVATE 不抢焦点）。
+        #    注意：不要在此处全藏窗口——实测会破坏 TINA 的库加载时序（解密缓冲不完整）。
+        quiet_js_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tina-run', 'tina_quiet.js')
+        if os.path.exists(quiet_js_path):
+            quiet_script = session.create_script(open(quiet_js_path, encoding='utf-8').read())
+            quiet_script.on('message', lambda m, d: None)  # 诊断日志默认静默
+            quiet_script.load()
+        device.resume(pid)
+
+        # Python 侧看门狗（保险层；主防线是 Frida hook 的零延迟 alpha=0）
+        try:
+            import sys as _sys
+            _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tina-run'))
+            from tina_quiet import QuietWatchdog
+            watchdog = QuietWatchdog(pid, interval_ms=3).start()
+        except Exception:
+            watchdog = None
+
         # attach hooks EARLY: file-dialog hook must be in place before we send
         # the import command; capture hook active from the start is harmless.
         script = session.create_script(make_pattern_hook(args.pattern, 16, args.cir or ''))
@@ -488,6 +507,11 @@ def main():
                 script.post('scan')
                 time.sleep(3)
     finally:
+        try:
+            if 'watchdog' in dir() and watchdog is not None:
+                watchdog.stop()
+        except Exception:
+            pass
         kill_tina()
 
     if not captures:
