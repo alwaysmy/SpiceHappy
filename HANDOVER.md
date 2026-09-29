@@ -3,6 +3,8 @@
 > **新接手者从这里开始。** 本文回答三个问题：这是什么、现在到哪了、下一步做什么。
 > 30 分钟读完本文 + `README.md` + `docs/README.md` 就能上手开发。
 
+**仓库**：https://github.com/alwaysmy/SpiceHappy（私有）
+
 ---
 
 ## 1. 这是什么
