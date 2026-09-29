@@ -1,0 +1,18 @@
+* bisect test 4: ADA4530 TIA + OPAx189 buffer cascade
+Iin 0 sj PULSE(0 50p 2m 10u 10u 4m 8m)
+X1 0 sj v10p v10n a1out gdr ADA4530-1
+V10p v10p 0 DC 10
+V10n v10n 0 DC -10
+Rf out sj 100Meg
+Cf out sj 3p
+Cload out 0 100p
+X2 a1out 0 v18p v18n out OPAx189
+V18p v18p 0 PWL(0 0 2m 18)
+V18n v18n 0 PWL(0 0 2m -18)
+.include ADI1.lib
+.include OPAx189.lib
+.options plotwinsize=0
+.tran 0 6m 0 0.5u
+.meas tran out_step AVG v(out) FROM 5.5m TO 6m
+.meas tran a1out_step AVG v(a1out) FROM 5.5m TO 6m
+.end

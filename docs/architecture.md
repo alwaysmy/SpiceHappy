@@ -74,6 +74,8 @@
 
 补丁账本与收敛手册见 [patches-and-convergence.md](patches-and-convergence.md)。
 
+测量闭环流程经验见 [measurement-playbook.md](measurement-playbook.md)。
+
 ## GWL 宏模型架构通用性调研（2026-09-29）
 
 **GWL = Green-Williams-Lis**，TI 内部的运放/缓冲器宏模型生成架构（三位工程师姓氏；

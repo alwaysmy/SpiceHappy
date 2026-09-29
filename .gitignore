@@ -25,5 +25,21 @@ frida_captures/
 
 # decrypted model outputs (vendor copyrighted text) stay local
 decrypted-tina/
+# downloaded vendor models (copyright) stay local
+models/*.zip
+models/*.TSC
+models/BUF634A_PSPICE/
+models/OPAx189_PSPICE/
+models/OPAx189_TINA/
+models/OPA891_TINA/
+models/OPA892_PSPICE/
+models/ltspice_test/*.lib
+models/ltspice_test/*.raw
+models/ltspice_test/*.log
 tests/probes/*.bin
 tests/probes/*.log
+
+# example sim artifacts
+examples/*/*.raw
+examples/*/*.log
+examples/*/*.op.raw

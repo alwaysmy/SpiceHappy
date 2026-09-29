@@ -1,0 +1,20 @@
+* Monte-Carlo style tolerance sweep: Rf +-1%, Cf +-10% over 10 samples
+V18p v18p 0 DC 18
+V18n v18n 0 DC -18
+V10p v10p 0 DC 10
+V10n v10n 0 DC -10
+Iin 0 sj PULSE(0 50p 2m 10u 10u 4m 8m)
+X1 0 sj v10p v10n a1out gdr ADA4530-1
+X2 a1out 0 v18p v18n out ADA4700-1
+Rf  out sj {RfVal}
+Cf  out sj {CfVal}
+Rb  out 0 1G
+.include ADI1.lib
+.options plotwinsize=0
+.tran 0 4m 0 0.5u
+.meas tran out_step AVG v(out) FROM 3.5m TO 4m
+* deterministic pseudo-MC: 10 combos from stepped seeds
+.step param seed list 0 1 2 3 4 5 6 7 8 9
+.param RfVal = 100Meg*(1+0.01*(2*rand(seed*7919+1)-1))
+.param CfVal = 3p*(1+0.10*(2*rand(seed*104729+2)-1))
+.end

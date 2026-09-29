@@ -1,0 +1,13 @@
+* ADA4530-1 alone as TIA amp - bisect test 3
+Iin 0 sj PULSE(0 50p 2m 10u 10u 4m 8m)
+X1 0 sj v10p v10n a1out gdr ADA4530-1
+V10p v10p 0 DC 10
+V10n v10n 0 DC -10
+Rf a1out sj 100Meg
+Cf a1out sj 3p
+Cload a1out 0 100p
+.include ADI1.lib
+.options plotwinsize=0
+.tran 0 4m 0 0.5u
+.meas tran out_step AVG v(a1out) FROM 3.5m TO 4m
+.end

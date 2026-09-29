@@ -1,0 +1,13 @@
+* OPAx189 minimal inverting amp x-100: DC source test
+Vin in 0 DC 0.01
+Vcc vp 0 DC 18
+Vee vn 0 DC -18
+Rin in nn 1k
+Rf out nn 100k
+X1 0 nn vp vn out OPAx189
+.include OPAx189.lib
+.options plotwinsize=0
+.tran 0 1m 0 0.5u
+.meas tran out_avg AVG v(out) FROM 0.5m TO 1m
+.op
+.end
