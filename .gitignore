@@ -6,7 +6,9 @@ dist/
 # vendored tools (large; re-producible)
 tools/*
 !tools/tina-decrypt/
-spice-crypt/
+# spice-crypt v3 IS vendored (AGPL-3.0, PSpice+LTspice+QSpice decrypt) — do not ignore
+!spice-crypt/
+spice-crypt-ltspice-1.0/
 
 # solver artifacts
 *.raw
