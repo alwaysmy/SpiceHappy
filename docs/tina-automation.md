@@ -110,3 +110,73 @@ save_dlg['保存(&S)'].click()
 | 运行方式 | `LTspice.exe -Run -b x.asc`（原生支持） | 消息驱动 + Frida（本工具） |
 | 是否需要 Frida | 否 | **是**（对话框交互） |
 | 导出 | 自动产 .raw/.log（无需对话框） | 需答文件对话框（本轮解决） |
+
+## 静默运行：实测结论（2026-09-29 收尾）
+
+**目标**：TINA 运行过程对用户不可见、不抢焦点。
+
+**结论：解密路径已达标；导出路径只做到"快速闪过"（用户已接受，不再深究）。**
+
+### 两条路径的窗口策略差异（根因）
+
+| 路径 | 能力要求 | 可用策略 | 实测结果 |
+|---|---|---|---|
+| **解密**（tina-decrypt） | 只需读内存，无需与窗口交互 | `alpha=0` 全隐形 + `WS_EX_NOACTIVATE` + 位置钳制 | ✅ **0 次用户可见窗口、0 次焦点抢占**（连跑 3 次稳定） |
+| **导出**（tina-run） | 需点击文件对话框 | **不能用 alpha=0**（layered 全透明窗口会干扰输入处理，实测导出失败） | ⚠️ 窗口闪一下即被移出屏幕（用户已接受） |
+
+关键机制（解密路径）：
+1. **零延迟隐形**：在 `ShowWindow` 的 hook 内**同一次调用**里设 `WS_EX_LAYERED|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW` + `SetLayeredWindowAttributes(alpha=0)` —— 不能等外部轮询（实测 8ms 轮询会让窗口暴露 50ms）
+2. **顶层判定必须用 `WS_CHILD` 位**，不能用 `parent.isNull()` —— 实测 `TSchematicEditor` 创建时带 parent（owned 窗口），用 parent 判断会漏掉它（这是"窗口闪现 350ms"的根因）
+3. **`alpha=0` 只解决可见性，不解决焦点** —— 焦点靠 `WS_EX_NOACTIVATE`（创建时加）+ `SetForegroundWindow`/`SetActiveWindow`/`BringWindowToTop`/`SwitchToThisWindow` 拦截
+4. Python 侧 3ms 看门狗作保险层（实测在解密路径上**零出手**，说明 Frida hook 已足够）
+
+### 验证工具（可复现）
+
+```bash
+# 硬门禁验证（G1 零可见窗口 / G2 零焦点抢占 / G3 产物完整 / G4 无残留）
+.venv-frida/Scripts/python.exe tests/probes/verify_quiet.py
+
+# 用户视角验证（独立观察线程 10ms 采样两条生产路径）
+python tests/probes/verify_user_perspective.py
+```
+
+关键文件：
+- `tools/tina-run/tina_quiet.js` —— 静默 hook（解密路径用）
+- `tools/tina-run/tina_quiet.py` —— Python 看门狗（保险层）
+- `tools/tina-run/tina_hide.js` —— 轻量 hook（导出路径用）
+
+### 未能做到的部分（诚实记录）
+
+**完全无窗口运行 TINA 未实现**，尝试过并失败的方案：
+- 全隐藏窗口（`SW_HIDE`）→ 破坏 Delphi 异步加载，解密缓冲不完整（只捕到 8192B 索引块，缺 16384B 完整库文本）
+- 剥离 `WS_VISIBLE` → 同样破坏内部状态判断
+- 在 `NtUserSetWindowPos` / `SetWindowPos` / `MoveWindow` / `SetWindowPlacement` / WndProc 五层拦位置 → 仍被 `SC_MAXIMIZE`（最大化窗口由窗口管理器锁死位置）绕过
+
+**彻底解决需要**：逆向 TINA 的初始化/解密逻辑直调（见下节"直调路线"），或接受当前"闪一下"。
+
+## 直调路线评估（DLL 路线已排除）
+
+**DLL 调用路径：不可行（已实证）**
+
+| DLL | 导出内容 | 能否做 SPICE 仿真 |
+|---|---|---|
+| `sparse_dll.dll` | 11 个矩阵原语（`_SMPcLUfac`/`_SMPcSolve`/`_SMPmakeElt`） | ❌ 只有 LU 分解/求解，无器件模型、无网表解析、无时间步进 |
+| `tinaintf.dll` | 269 个导出，全是 TINALab 硬件接口 | ❌ 无关 |
+| `vhdl_dll.dll` / `vhdl_dll2.dll` | VHDL/AVR/ARM 数字仿真 | ❌ 数字域 |
+| `env.dll` / `Roboex32.dll` | 授权 / 文件引擎 | ❌ 无关 |
+
+**SPICE 引擎不在任何 DLL 里，静态编译进 tina.exe。**
+
+**直调解密函数：未完成，但有明确进展**
+
+- `tina.exe` **无导出表**（PE Export Directory RVA=0）→ 只能 Frida 进程内调用，不能用标准 `GetProcAddress`
+- 已抓到解密缓冲的调用栈：`0x171128 → 0x5a6b46 → 0x597e5d`（都在已解密的内存镜像中）
+- **关键发现**：调用栈给的是**返回地址**（调用点之后），不是函数入口 → Frida 拒绝插桩（`unable to intercept`）。
+  实际函数头在 `0x17112c`（`push ebp; mov ebp,esp`），`0x171128` 落在前一个函数的 `pop edi; pop esi; pop ebx; ret` 里
+- **下一步**（若继续攻）：反汇编 `0x17112c` 及其调用者，定位"路径 → 明文"函数的入口与签名，
+  然后在 TINA 正常解密自家库时**热路径劫持**（替换路径参数为目标 .LIB）——
+  全局状态天然正确（TINA 已初始化），不需要冷启动直调
+- 风险与工作量：函数签名需试错、Delphi 对象调用约定未知；天级工作量，不保证成功
+
+**当前可用方案（已闭环，推荐）**：保持 Frida 内存截获（解密完整率 100%，连跑稳定），
+接受"窗口闪一下"或"用解密路径的完全隐形模式"。
