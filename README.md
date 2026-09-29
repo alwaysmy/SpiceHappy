@@ -2,6 +2,10 @@
 
 多求解器 SPICE agent 工具链：驱动外部求解器（**LTspice / ngspice / QSPICE**）做无头仿真、交叉验证、参数扫描与模型库管理，并通过 MCP 暴露给 LLM agent。不自研求解内核。
 
+> **新手/接手者先看**：[HANDOVER.md](HANDOVER.md)（现状 · 待办 · 关键决策）·
+> [docs/README.md](docs/README.md)（文档地图）·
+> [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（开发规范与文档维护机制）
+
 ## 架构决策（调研结论）
 
 - **形态**：TypeScript/Node 核心库 + 多层外壳（CLI / HTTP API / MCP）
@@ -79,7 +83,6 @@ npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描�
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto]  # 统一解密入口（自动识别格式并路由）
 npm run spicehappy -- tina-decrypt <model|all>      # TINA 加密库（按型号，需触发电路映射）
-npm run spicehappy -- models                        # 模型来源清单（含加密统计，轻量查找）
 
 # 测试
 npm test

@@ -14,7 +14,9 @@
     "dev": "tsx",
     "spicehappy": "tsx src/cli/index.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "docs:check": "node scripts/docs-consistency.mjs",
+    "check": "tsc --noEmit && vitest run && node scripts/docs-consistency.mjs"
   },
   "dependencies": {
     "commander": "^14.0.0"
