@@ -9,7 +9,7 @@ Rfb2 fb 0 330k
 Vcomp fb 0 DC 0.6
 Cout vout 0 22u
 Rload vout 0 10
-.model Dbreak D
+.model Dbreak D(IS=10f RS=0.1 CJO=100f)
 .include generic_blocks.lib
 .include TPS61376_TRANS.lib
 .op

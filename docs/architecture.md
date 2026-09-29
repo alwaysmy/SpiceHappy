@@ -72,6 +72,8 @@
 - Frida venv：`%TEMP%\tina_probe\frida-env`（Python 3.12；建议迁到项目内并配置化）
 - 所有路径可被 `spicehappy.json` / 环境变量覆盖（见 spicehappy.example.json）
 
+补丁账本与收敛手册见 [patches-and-convergence.md](patches-and-convergence.md)。
+
 ## GWL 宏模型架构通用性调研（2026-09-29）
 
 **GWL = Green-Williams-Lis**，TI 内部的运放/缓冲器宏模型生成架构（三位工程师姓氏；
