@@ -7,7 +7,15 @@
 - **形态**：TypeScript/Node 核心库 + 多层外壳（CLI / HTTP API / MCP）
 - **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。它的角色是**解密提供者**（从加密库取明文模型），见下文 TINA 小节。
 - **PSpice for TI 不做无人值守后端**：登录激活 + 3 设备上限 + 许可证年检，agent 场景不可靠。
-- **解密**：`spice-crypt` v3（AGPL-3.0，内置）负责 LTspice/PSpice/QSPICE 加密格式；TINA 加密库用 Frida 内存截获（`tina-decrypt`）。
+- **解密**（`spicehappy decrypt <file>` 统一入口，自动识别格式并路由）：
+  - `**$ENCRYPTED_LIB`（PSpice）→ `spice-crypt`（内置，AGPL-3.0）
+  - `* LTspice Encrypted File` → `spice-crypt`
+  - `<Encrypted Library>`（TINA）→ Frida 内存截获（需 TINA-TI + Frida 环境）
+  - 明文模型 → 直接报告"无需解密"
+
+  **模型不随工具分发**：解密产物与厂商模型都是本地资产，输出目录可配置
+  （`decryptedDir` / `SPICEHAPPY_DECRYPTED_DIR`，默认 `./decrypted-tina`）；
+  仿真网表自带 `.include`/`.LIB` 路径，工具不接管模型解析——模型量大时用 Everything 之类检索即可。
 - **TI 模型**：未加密 PSpice 方言 `.lib` 在 LTspice/ngspice 约 7~8 成可用（运放类），电源类 3~5 成且常无解；加密 PSpice 模型由 spice-crypt 解开。ngspice 喂 TI 模型需 `set ngbehavior=ps`。
 - **统一后端**：**LTspice 主力**（收敛/速度实测最优），ngspice 交叉验证，QSPICE 备选。
 - **交叉验证有真实价值**：两引擎失败集合不重叠，且 ngspice 存在"翻译通过但结果错误"案例（如 LM4562）。
@@ -67,7 +75,8 @@ npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpi
 npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/引脚/加密状态）
 npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cmd 0x19
                                                     # 跑现成 .TSC 并导出（网表/结果）
-npm run spicehappy -- tina-decrypt <model|all>      # 解密 TINA 加密库（无头 Frida 截获）
+npm run spicehappy -- decrypt <file> [--format auto]  # 统一解密入口（自动识别格式并路由）
+npm run spicehappy -- tina-decrypt <model|all>      # TINA 加密库（按型号，需触发电路映射）
 npm run spicehappy -- models                        # 模型来源清单（含加密统计，轻量查找）
 
 # 测试

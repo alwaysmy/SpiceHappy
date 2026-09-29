@@ -1,7 +1,7 @@
 {
   "solvers": {
     "ltspice": {
-      "exe": "C:\\Users\\dell\\AppData\\Local\\Programs\\ADI\\LTspice\\LTspice.exe",
+      "exe": "",
       "enabled": true
     },
     "ngspice": {
@@ -9,7 +9,7 @@
       "enabled": true
     },
     "qspice": {
-      "exe": "C:\\Program Files\\QSPICE\\QSPICE64.exe",
+      "exe": "",
       "enabled": true
     }
   },
@@ -20,5 +20,9 @@
     }
   },
   "spiceCryptDir": "",
-  "modelDirs": []
+  "decryptedDir": "D:\\Models\\decrypted",
+  "modelDirs": [
+    "D:\\Models\\ti",
+    "D:\\Models\\adi"
+  ]
 }

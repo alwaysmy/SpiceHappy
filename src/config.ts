@@ -41,7 +41,15 @@ export interface SpiceHappyConfig {
   decrypt?: DecryptConfig;
   /** Path to the spice-crypt working copy (for LTspice/PSpice model decryption). */
   spiceCryptDir?: string;
-  /** Directories to scan for .lib/.mod model libraries. */
+  /**
+   * 解密产物输出目录（默认为工作目录下 decrypted-tina/）。
+   * 模型不随工具分发——解密产物、下载的厂商模型都留在本地并按需配置。
+   */
+  decryptedDir?: string;
+  /**
+   * 模型搜索目录（可选，仅用于提示/给用户参考；仿真网表本身自带 .include/.LIB 路径，
+   * 工具不接管模型解析）。用户模型量大时建议用 Everything 等工具检索。
+   */
   modelDirs?: string[];
 }
 
@@ -300,4 +308,15 @@ export function resolveFridaPythonDetailed(config?: SpiceHappyConfig): ResolvedP
 
 export function resolveFridaPython(config?: SpiceHappyConfig): string | null {
   return resolveFridaPythonDetailed(config).path;
+}
+
+/**
+ * 解密产物输出目录解析：config > env > 默认（cwd/decrypted-tina）。
+ * 模型不随工具分发；产物留在本地，路径可配置。
+ */
+export function resolveDecryptedDir(config?: SpiceHappyConfig): ResolvedPath {
+  if (config?.decryptedDir) return { path: path.resolve(config.decryptedDir), source: 'config' };
+  const envDir = process.env['SPICEHAPPY_DECRYPTED_DIR'];
+  if (envDir) return { path: path.resolve(envDir), source: 'env' };
+  return { path: path.resolve(process.cwd(), 'decrypted-tina'), source: 'bundled' };
 }
