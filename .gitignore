@@ -1,4 +1,5 @@
 node_modules/
+.venv-frida/
 dist/
 *.tsbuildinfo
 
@@ -22,3 +23,5 @@ frida_captures/
 
 # decrypted model outputs (vendor copyrighted text) stay local
 decrypted-tina/
+tests/probes/*.bin
+tests/probes/*.log

@@ -93,3 +93,13 @@ TINA 只解密"当前电路用到的库"。`tina-decrypt` 的原理是：**让 T
 - [ ] TINA 结果导出最后一公里（IFileDialog/pywinauto）
 - [ ] M3 兼容层：PSpice 数字 IO 小模型（IO_HCT/lld 等）补齐——这些是 TINA
       仿真时运行时注入的，解密库里没有；对公开 PSpice 模型同样是需求
+
+## 六、解密入口逆向（进行中，2026-09-29）
+
+- **tina.exe 磁盘文件加壳**（代码节 VSize 0x60b000 ≈ 3× RawSize，磁盘字节伪随机）——静态反汇编无效；必须运行时 dump
+- 已完成：内存映像 dump 工具（tests/probes/dump_module.py → tina_mem_dump.bin 31.5MB，运行时已自解密，反汇编有效）
+- RtlFreeHeap 截获点回溯（DAC8820 解密释放链）：`tina.exe+0x9a86`(堆封装) → +0x5a0d3d → +0x59b035 → **+0xb5efb**(`call [ebp-0xc]` 动态分发) → +0x52b88e
+- 文件访问事实（watch_all_files）：DAC8820 加载全程 **.LIB 零打开**，仅 .TLD 索引（全库 1940 次）→ **密文内嵌 TSC**；且 TSC 无大密文块/无 base64 长串 → 密文按"每行一记录"分散存储（解释 16KB 一次性拼接缓冲）
+- S-box 扫描：99 个 256B 置换候选（含误报），待引用分析过滤
+- 网表编译路线证伪：`.include` 加密 .LIB 报"无效器件: <ENCRYPTED"——网表路径不解密，宏向导才是官方 .LIB 解密入口（向导自动化未走通：跨进程 BM_CLICK/Enter 均不翻页）
+- spice-crypt v3（镜像 vendored）：PSpice 全 6 加密模式支持，TPS61376 一步解密成功
