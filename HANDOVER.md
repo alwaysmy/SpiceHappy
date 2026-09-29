@@ -38,10 +38,9 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
-| **M4 MCP server** | ⏳ **下一步首选** | core 已就绪，包一层工具面即可（约半天工作量） |
-| TINA 导出窗口 | ⚠️ 闪一下 | 解密路径已完全隐形；导出路径需点对话框，无法全隐形（记录在 `docs/tina-automation.md`） |
+| **M4 MCP server** | ⏳ **下一步首选** | core 已就绪；工具面设计要点见 architecture.md §9 |
+| **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
-| 剩余 39 个 TINA 加密库 | ⏳ | 无现成触发电路，需生成（方案已记录） |
 | 直调 TINA 解密函数 | 🔬 探索性 | 已定位函数头 `0x17112c`，天级工作量，不保证成功 |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 
@@ -162,6 +161,7 @@ SpiceHappy/
 │   ├── architecture.md  ← 架构与选型依据
 │   ├── measurement-playbook.md  ← 测量/扫描/MC 实操经验
 │   ├── patches-and-convergence.md ← 补丁账本 + 收敛技巧
+│   ├── tina-issues.md ⭐ TINA 问题清单（唯一权威）
 │   ├── tina-research.md ← TINA 逆向研究总账
 │   └── tina-automation.md ← TINA 自动化配方
 ├── src/

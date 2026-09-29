@@ -27,6 +27,7 @@
 | 扫描/MC 结果奇怪 | 同上（采样器设计与可复现性） |
 | 求解器路径找不到 | [`../HANDOVER.md`](../HANDOVER.md) §3 + `spicehappy doctor` |
 | TINA 自动化失败 | [`tina-automation.md`](tina-automation.md)（实现要点与三个坑） |
+| TINA 有什么遗留问题 | [`tina-issues.md`](tina-issues.md)（16 项清单 + 处理顺序） |
 
 ## 我要了解为什么这么设计
 
@@ -42,7 +43,8 @@
 | [`architecture.md`](architecture.md) | 决策记录 | 新架构决策时（含依据） |
 | [`measurement-playbook.md`](measurement-playbook.md) | 实操经验（累积） | 踩新坑/学新技巧时 |
 | [`patches-and-convergence.md`](patches-and-convergence.md) | 补丁账本 + 收敛技巧 | 对模型做补丁时 |
-| [`tina-research.md`](tina-research.md) | 逆向研究总账 | TINA 研究有进展时 |
-| [`tina-automation.md`](tina-automation.md) | 自动化配方 | TINA 自动化改动时 |
+| [`tina-issues.md`](tina-issues.md) | 问题清单（唯一权威） | 完成/新增 TINA 问题时 |
+| [`tina-research.md`](tina-research.md) | 逆向研究总账 | 研究有进展时 |
+| [`tina-automation.md`](tina-automation.md) | 自动化配方 | 自动化改动时 |
 
 **维护机制细则见 [`DEVELOPMENT.md`](DEVELOPMENT.md) §4**（含提交前检查清单）。

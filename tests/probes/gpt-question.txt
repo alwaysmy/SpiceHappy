@@ -1,0 +1,42 @@
+我在设计一个多求解器 SPICE 仿真工具的 MCP server，想请你从 MCP 工具设计的角度给建议。
+
+背景：工具叫 SpiceHappy，TypeScript 写的 SPICE 工具链。核心能力：
+1. 驱动外部求解器仿真（LTspice / ngspice / QSPICE 三个引擎）
+2. 跨求解器交叉验证（同一网表跑多个引擎，比对测量值，捕捉"收敛但结果错"）
+3. 参数扫描 / 蒙特卡洛（求解器无关，ngspice 没有 .step 所以工具层展开）
+4. 模型解密（TI/LTspice/PSpice 加密模型 → 明文，供任意求解器使用）
+5. 测量语义层（AC 增益/带宽/相位裕度、瞬态过冲/上升时间、噪声谱积分等，服务端算好返回结构化值）
+
+我已调研的同类项目结论：
+- Cognitohazard/ltspice-mcp 从 49 个工具收敛到 6-8 个，作者明说"工具 schema 无论是否被调用都要消耗模型上下文，工具选择准确率在约 15 个之后下降"。收敛手法是判别式参数（jobs.action = status/wait/cancel/list/runs；analyze_results.metric = 21 个 recipe；inspect.kind = 8 个分支）
+- oniondas/SpiceMCP 有 26 个工具，其中 13 个是 get_* 状态查询，命名高度相似（get_candidate/get_previous_candidates/get_similar_candidates），我判断这是反面教材
+- KiCAD MCP 项目曾试图用 execute_tool 路由器藏工具（只暴露名字不给 schema），实测导致模型凭空编造 tool schema，已回滚删除。作者现在的立场是"discovery 不减少 context，每个 schema 仍会发给客户端，这是 correctness over token savings 的取舍"
+- 有项目用配置级 tool profile（core|experiment|optimization|full）限制可见工具
+- 共识：测量值 inline 返回、原始波形走 artifact handle、warning 与 error 分离不用打"可信度分"
+
+我的候选工具面：
+方案 A（8 个工具）：
+- sim_run（跑仿真，返回测量值）
+- sim_compare（交叉验证）
+- sweep（扫描/MC）
+- decrypt（解密模型）
+- tina_extract（从 TINA 原理图提取内嵌模型）
+- jobs（任务状态）
+- inspect（查询能力/模型状态）
+- measure（对已有结果做后处理测量）
+
+方案 B（5 个工具，更激进的判别式）：
+- simulate（含 mode: run | compare | sweep 三个分支）
+- models（含 action: decrypt | extract | inventory | find）
+- jobs（任务管理）
+- inspect（能力探测）
+- measure（后处理）
+
+我的疑问：
+1. 应该选方案 A 还是 B？判别式参数（把 run/compare/sweep 合成 simulate(mode=...)）在什么情况下反而有害？我担心的是这三个操作的参数差异较大（compare 需要多引擎选项、sweep 需要参数规格），强行合并会不会让 schema 变成难以理解的大杂烩。
+2. 三个求解器的选择应该作为工具参数（solver: "ltspice"|"ngspice"|"qspice"）还是启动时配置？我倾向参数化因为交叉验证需要在一次调用里用多个引擎，但担心每次都传会不会是冗余。
+3. 渐进式披露（progressive disclosure）在这个场景下值得做吗？具体用哪种形式——判别式参数、compact listing（剥掉参数描述但保留结构）、还是配置级 profile？考虑到 KiCAD 的 execute_tool 失败案例。
+4. 关于返回粒度：我的测量层能算出"AC -3dB 带宽""瞬态过冲百分比""噪声积分 RMS"这类值。应该全默认返回，还是让模型用 metric 参数指定要什么？返回全部会不会太冗长，只返回指定的会不会让模型不知道该问什么？
+5. 有没有我没想到的 MCP 设计陷阱？
+
+请给出具体的工具面建议（含工具名与参数设计），并说明每个决策的理由。回答用中文。
