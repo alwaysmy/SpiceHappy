@@ -9,7 +9,7 @@ import { tinaDecrypt } from './tina-decrypt.js';
 import { serveCommand } from '../server/server.js';
 import { setupCommand } from './setup.js';
 import { tinaRunCommand } from './tina-run.js';
-import { modelsCommand } from './models.js';
+import { decryptCommand } from './decrypt.js';
 
 const program = new Command();
 
@@ -130,6 +130,16 @@ program
   .action((opts: Parameters<typeof compareRawCommand>[0]) => compareRawCommand(opts));
 
 program
+  .command('decrypt <file>')
+  .description('Decrypt any encrypted model file: auto-detects TINA / PSpice / LTspice format and routes')
+  .option('-o, --out <path>', 'explicit output file path')
+  .option('--format <f>', 'force format: tina | pspice | ltspice | auto', 'auto')
+  .option('--timeout <sec>', 'per-step timeout in seconds')
+  .option('--json', 'machine-readable output', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((file: string, opts: Parameters<typeof decryptCommand>[1]) => decryptCommand(file, opts));
+
+program
   .command('tina-run <file.tsc>')
   .description('Run an existing TINA-TI schematic and export results/netlist headlessly (Frida-assisted)')
   .requiredOption('-e, --export <path>', 'output file path')
@@ -141,20 +151,6 @@ program
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((tsc: string, opts: Parameters<typeof tinaRunCommand>[1]) => tinaRunCommand(tsc, opts));
-
-program
-  .command('models')
-  .description('List model sources and encrypted-library counts (lightweight lookup, no index)')
-  .option('--json', 'machine-readable output', false)
-  .option('--dirs <dirs>', 'extra directories (comma-separated)')
-  .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((opts: { json?: boolean; dirs?: string; config?: string }) =>
-    modelsCommand({
-      ...(opts.json !== undefined ? { json: opts.json } : {}),
-      ...(opts.config !== undefined ? { config: opts.config } : {}),
-      ...(opts.dirs ? { dirs: opts.dirs.split(',') } : {}),
-    }),
-  );
 
 program
   .command('serve')
