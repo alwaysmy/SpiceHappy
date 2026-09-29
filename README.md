@@ -75,6 +75,8 @@ npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpi
 npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/引脚/加密状态）
 npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cmd 0x19
                                                     # 跑现成 .TSC 并导出（网表/结果）
+npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
+npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto]  # 统一解密入口（自动识别格式并路由）
 npm run spicehappy -- tina-decrypt <model|all>      # TINA 加密库（按型号，需触发电路映射）
 npm run spicehappy -- models                        # 模型来源清单（含加密统计，轻量查找）

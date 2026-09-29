@@ -10,6 +10,7 @@ import { serveCommand } from '../server/server.js';
 import { setupCommand } from './setup.js';
 import { tinaRunCommand } from './tina-run.js';
 import { decryptCommand } from './decrypt.js';
+import { sweepCommand } from './sweep.js';
 
 const program = new Command();
 
@@ -128,6 +129,22 @@ program
   .option('--tolerances <json>', 'override tolerances (JSON)')
   .option('--json', 'machine-readable report', false)
   .action((opts: Parameters<typeof compareRawCommand>[0]) => compareRawCommand(opts));
+
+program
+  .command('sweep <netlist>')
+  .description('Parameter sweep / Monte Carlo: native LTspice .step or external expansion')
+  .option('-s, --solver <id>', 'solver to use', 'ltspice')
+  .option('--sweep <spec...>', 'sweep spec: Name=lin:start:stop:points | Name=log:... | Name=list:v1,v2')
+  .option('--mc <spec>', 'monte carlo: Name:nominal:tol[,Name2:nominal:tol...]')
+  .option('--runs <n>', 'monte carlo sample count', '100')
+  .option('--seed <n>', 'monte carlo RNG seed (reproducible)', '1')
+  .option('--distribution <d>', 'uniform | normal', 'uniform')
+  .option('--external', 'force external expansion (do not use native .step)', false)
+  .option('--timeout <ms>', 'per-run timeout in ms')
+  .option('-k, --keep', 'keep working directories', false)
+  .option('--json', 'machine-readable output', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((netlist: string, opts: Parameters<typeof sweepCommand>[1]) => sweepCommand(netlist, opts));
 
 program
   .command('decrypt <file>')
