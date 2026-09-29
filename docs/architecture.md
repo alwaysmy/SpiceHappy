@@ -1,82 +1,293 @@
 # SpiceHappy 架构与决策
 
-## 定位
+> 本文回答"**为什么这样设计**"与"**模块之间怎么接线**"。
+> 操作步骤见各 playbook；开发规范见 [DEVELOPMENT.md](DEVELOPMENT.md)；现状见 [../HANDOVER.md](../HANDOVER.md)。
 
-多求解器 SPICE agent 工具链：驱动外部求解器做无头仿真、交叉验证、参数扫描与模型库管理，经 MCP 暴露给 LLM agent。不自研求解内核。
+## 1. 定位
+
+多求解器 SPICE agent 工具链：驱动外部求解器做无头仿真、交叉验证、参数扫描与模型库管理，
+经 MCP 暴露给 LLM agent。**不自研求解内核。**
 
 ```
-模型来源 ──► 模型库管理 ──► 仿真引擎 ──► 测量/交叉验证 ──► MCP / CLI
-(TINA挖矿      (加密状态      (LTspice      (测量语义层
- spice-crypt    索引/标记)     ngspice       比对引擎
- TINA解密)                     QSPICE)
+模型来源 ──► 模型库管理 ──► 仿真引擎 ──► 测量/交叉验证 ──► 外壳
+(TINA挖矿      (加密状态      (LTspice      (测量语义层      (CLI
+ spice-crypt    索引/标记)     ngspice       比对引擎         HTTP API
+ TINA解密)                     QSPICE)                        MCP[待做])
 ```
 
-## 求解器后端选型（2026-09-28 定，依据见下）
+**四条核心价值**（与同类工具链的差异点）：
+1. **模型解密闭环**——TI/LTspice/PSpice 加密模型 → 明文 → 任意开源求解器可用
+2. **跨求解器交叉验证**——捕捉"收敛但结果错"（LM4562 案例：ngspice 能跑但结果偏）
+3. **求解器无关的扫描/MC**——ngspice 无 `.step`，由工具层做参数展开
+4. **多层外壳共享同一核心**——CLI / HTTP / MCP 都只是 `core/` 的薄壳
+
+## 2. 分层与依赖规则
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ 外壳层  cli/  ·  server/  ·  mcp/(待做)                    │
+│   职责：参数解析、输出排版、协议适配                          │
+│   规则：不含业务逻辑；逻辑一律委托 core                     │
+├──────────────────────────────────────────────────────────┤
+│ 驱动层  solvers/                                          │
+│   职责：定位可执行文件、拼命令行、探测版本、声明能力           │
+│   规则：只跟"一个具体求解器"打交道；不做结果解析              │
+├──────────────────────────────────────────────────────────┤
+│ 核心层  core/                                             │
+│   职责：纯逻辑——解析、测量、统计、比对、展开                  │
+│   规则：输入数据（Buffer/文本/结构），输出结构；不 spawn 进程  │
+│        （例外：core/sim 是唯一的进程运行器，被 core 调用）     │
+└──────────────────────────────────────────────────────────┘
+```
+
+**依赖方向严格单向**：`外壳 → 驱动 → 核心`。核心层不 import 外壳或驱动。
+
+**判断新代码放哪**：
+| 特征 | 落位 |
+|---|---|
+| 能被 CLI 和 HTTP 同时用 | `core/` |
+| 命令行拼装、版本探测、能力声明 | `solvers/<id>.ts` |
+| 纯参数解析、输出格式化 | `cli/` 或 `server/` |
+| 新外部工具集成（Python 子进程等） | `tools/` + 在 core 里写调用 | 
+
+## 3. 模块地图
+
+```
+src/
+├── config.ts               路径解析（6 个 resolve* 函数，每个返回 {path, source}）
+├── core/
+│   ├── sim/run.ts          唯一进程运行器：spawn 求解器、超时、临时目录、产物定位
+│   ├── raw/parse.ts        raw 解析器入口 parseRaw(buf, dialectHint)：四方言自动识别
+│   ├── raw/types.ts        RawFile / RawPlot / Series 数据结构
+│   ├── measure/measure.ts  测量语义层：measureAc / measureTran / findCrossing（时间加权）
+│   ├── validate/
+│   │   ├── metrics.ts      规范化指标提取（跨求解器可比的中间表示）
+│   │   ├── compare.ts      compareSolverMetrics()：四类容差判定（纯函数）
+│   │   └── run-compare.ts  runOne() / crossValidateByRun()：编排（跑 or 读 raw → 比对）
+│   ├── sweep/
+│   │   ├── sweep.ts        expandSweep / expandMonteCarlo / parseSpiceValue / 注入器
+│   │   ├── run-sweep.ts    runSweep()：双模式编排（native-step / external）
+│   │   └── stats.ts        parseSweepLog() / statsOf()：双格式日志解析 + 统计量
+│   ├── compat/hspice.ts    HSPICE 方言探测器（已实现未接入编排）
+│   └── tina/
+│       ├── tsc.ts          .TSC 二进制里提取内嵌 SPICE 文本
+│       └── (tld 索引)       .tld 库索引
+├── solvers/
+│   ├── types.ts            Solver 接口 + SolverCapabilities + RawFormat
+│   ├── registry.ts         SOLVERS 表：id → Solver 实现
+│   ├── ltspice.ts          -Run -b；nativeStep=true；raw 可能 f32/f64 混排
+│   ├── ngspice.ts          -b -r -o；nativeStep=false（我们外部展开）；.control 支持
+│   └── qspice.ts           -r -o；.qraw 格式
+├── cli/                    12 个命令（见 README）
+└── server/server.ts        HTTP：GET /health / ，POST /run /compare /compare-raw
+```
+
+## 4. 求解器后端选型（2026-09-28 定）
 
 **策略：LTspice 主力，ngspice 交叉验证，QSPICE 备选。**
 
 | 维度 | LTspice | ngspice | QSPICE |
 |---|---|---|---|
 | PSpice 方言（TI 模型） | 原生宽容，无需开关 | 需 `set ngbehavior=ps`（.spiceinit） | 原生（与 LTspice 同源血统） |
-| 收敛鲁棒性 | 最强（自动 gmin/source stepping，容差更紧） | 一般；"翻译通过≠结果正确"风险（LM4562 案例） | 强（新内核） |
+| 收敛鲁棒性 | 最强（自动 gmin/source stepping） | 一般；"翻译通过≠结果正确"（LM4562 案例） | 强（新内核） |
 | 批处理 | `-Run -b` | `-b -r -o` | `-r -o` |
-| raw 格式 | 二进制可变长（f32→f64 自动升级）；大仿真用 `-ascii` + 流式扫描 | ASCII（`\r\n`）/二进制 | .qraw（已解析，f64+complex128） |
+| raw 格式 | 二进制可变长（f32→f64 自动升级） | ASCII（`\r\n`）/二进制 | .qraw（f64+complex128） |
 | 平台 | Windows/macOS | 全平台 | 仅 Windows |
+| 原生 `.step` | ✓（扫描用它最快） | ✗（必须外部展开） | ✓ |
 
 ### 选型实测依据：TPS62130（12V→3.3V buck，2.4MHz）
 
-用 TINA-TI 加密库解密产物（`TPS62130_TRANS.lib`，762 行 34 子电路，来自
-`tina-decrypt` 管道，详见 [tina-research.md](tina-research.md)）在两个求解器做同一仿真：
+用 TINA-TI 加密库解密产物（`TPS62130_TRANS.lib`，762 行 34 子电路）做同一仿真：
 
-- **ngspice**（`ngbehavior=ps`）：全库解析零错误，`.op` 工作点正常（内部逻辑门
-  翻转、PG/VOS 动作）；瞬态 2ms 内软启动未完成——模型能跑但慢。
-- **LTspice**（无任何兼容开关）：同库直接仿真，5ms 瞬态 875 万点 611 秒完成，
+- **ngspice**（`ngbehavior=ps`）：全库解析零错误，`.op` 工作点正常（内部逻辑门翻转、
+  PG/VOS 动作）；瞬态 2ms 内软启动未完成——**模型能跑但慢**。
+- **LTspice**（无任何兼容开关）：同库直接仿真，5ms 瞬态 875 万点 **611 秒**完成，
   **VOUT 稳定 2.37~2.41V、FB 围绕 0.85V 基准 ±1.5% 纹波——闭环调节正确**
   （2.4V 而非 3.3V 是测试电路分压电阻选择，模型行为完全正确）。
 
-结论：解密后的 TINA 加密模型在免费求解器上**完全可用**；LTspice 收敛与速度
-显著更优，作为默认后端；ngspice 作为第二意见捕捉"收敛但结果错"类风险
-（两引擎失败集合不重叠，交叉验证有真实价值）。
+结论：解密后的 TINA 加密模型在免费求解器上**完全可用**；LTspice 收敛与速度显著更优，
+作为默认后端；ngspice 作为第二意见（两引擎失败集合不重叠，交叉验证有真实价值）。
 
-### raw 解析注意事项（本机实测）
+## 5. 关键接口契约
 
-- LTspice raw 是**可变长记录**：时间步不均匀处 f32 自动升级 f64，固定 stride
-  读取必错位。对策：大仿真一律 `-ascii` 输出 + 逐行流式扫描（数据从
-  `Values:\r\n` 后开始，每点 `idx\t\ttime` + N 值行）。
+### 5.1 Solver 接口（`src/solvers/types.ts`）
+
+```ts
+interface Solver {
+  readonly id: SolverId;              // 'ltspice' | 'ngspice' | 'qspice'
+  readonly name: string;
+  capabilities: SolverCapabilities;   // 能力声明，编排层据此选策略
+  detect(config?): Promise<SolverInfo>;  // 定位可执行文件 + 探版本；永不抛异常
+}
+
+interface SolverCapabilities {
+  batchMode: boolean;      // 支持无头批处理
+  nativeStep: boolean;     // 支持 .step（决定扫描走 native 还是 external）
+  controlBlock: boolean;   // 支持 .control（ngspice 独有）
+  asciiRaw: boolean;       // 可输出 ASCII raw
+  rawFormat: RawFormat;    // 'ltspice-binary'|'ltspice-ascii'|'ngspice'|'qraw'
+  analyses: readonly ('.op'|'.tran'|'.ac'|'.dc'|'.noise'|'.tf'|'.pz')[];
+}
+```
+
+**设计要点**：
+- `detect()` **永不抛异常**——不可用时返回 `available:false` + `problems[]`，
+  让编排层能一次检查全部求解器并给出完整诊断（而不是第一个失败就中断）。
+- **能力声明驱动策略**：`nativeStep` 决定扫描模式；`rawFormat` 决定解析方言。
+  新增求解器 = 实现接口 + 注册 + 声明能力，编排层不改。
+
+### 5.2 路径解析链（`src/config.ts`）
+
+所有外部依赖路径走统一的**三级解析**，且**返回来源标注**：
+
+```
+优先 config（spicehappy.json / --config）
+  → 次之 env（SPICEHAPPY_* 环境变量）
+  → 兜底 bundled（项目内默认位置 / 系统默认安装路径）
+```
+
+```ts
+interface ResolvedPath {
+  path: string | null;
+  source: 'config' | 'env' | 'bundled' | 'missing';
+}
+```
+
+**为什么返回 source**：`doctor` 要能回答"这个路径是从哪来的"——排查"配置没生效"
+类问题时，只报路径不够，必须能看出是哪一级提供的。`resolveXxxDetailed()` 返回详情，
+`resolveXxx()` 是其便捷包装（只取 path）。
+
+### 5.3 进程运行契约（`src/core/sim/run.ts`）
+
+`runNetlist(solverId, exePath, netlistPath, opts)` 是所有求解器调用的**唯一入口**：
+
+| 职责 | 实现 |
+|---|---|
+| 超时 | `opts.timeoutMs`，超时杀进程并标记 `timedOut: true` |
+| 临时工作目录 | `opts.workDir` 指定；不指定则创建临时目录 |
+| 产物定位 | 返回 `.raw` / `.log` 的绝对路径（找不到则为 null） |
+| 退出码 | 原样返回 `exitCode` + stdout + stderr |
+
+**为什么收敛到单一入口**：三个求解器的命令行差异封装在各自的 `Solver` 实现里，
+但"如何安全地跑一个子进程"是共通的——超时/清理/产物定位只写一次。
+
+### 5.4 错误模型
+
+| 层 | 策略 |
+|---|---|
+| `detect()` | 不抛；返回 `problems[]` |
+| `core/` 纯函数 | 抛 `Error`，消息含上下文（哪个文件、哪个阶段） |
+| `runNetlist()` | 不抛；返回 `ok: false` + 诊断（求解器失败是**预期内的正常结果**） |
+| 编排层 | 失败附输出尾部（stdout/stderr 最后几行）便于诊断 |
+| CLI | 捕获后打印可读消息 + 非零退出码 |
+| MCP（待做） | 结构化 error `{code, message, stage, retryable}`，见 §9 |
+
+**原则**：可预期的失败（求解器不收敛、文件不存在）用返回值；不可预期的
+（编程错误、IO 异常）用异常。不要把"求解器不收敛"当异常。
+
+## 6. raw 解析注意事项（本机实测）
+
+- LTspice raw 是**可变长记录**：时间步不均匀处 f32 自动升级 f64，
+  固定 stride 读取**必错位**。对策：大仿真一律 `-ascii` + 逐行流式扫描
+  （数据从 `Values:\r\n` 后开始，每点 `idx\t\ttime` + N 值行）。
 - ngspice-46 Windows 默认 ASCII raw（探针多时必然），`\r\n` 换行。
 - LTspice AC 频率轴以复数形式存储（虚部 0），测量层已归一化。
 - QSPICE .qraw：文本头 + 二进制（AC: freq f64 + complex128 值）。
+- `.options plotwinsize=0` 必须写，否则默认有损压缩导致解析错位。
 
-## 组件现状
+## 7. 里程碑设计与实测（M2/M3）
 
-| 组件 | 状态 | 位置 |
+### 7.1 交叉验证引擎（M2）
+
+```
+core/validate/metrics.ts      规范化指标提取（AC→增益/带宽/相位；Tran/OP→幅值/统计）
+core/validate/compare.ts      compareSolverMetrics()：四类容差判定（纯函数）
+core/validate/run-compare.ts  runOne() / crossValidateByRun()：编排
+cli/compare.ts                spicehappy compare / compare-raw
+server/server.ts              POST /compare /compare-raw
+```
+
+**容差四类**：dB 绝对（±0.5dB）、相位绝对（±5°）、频率相对（±5%）、
+幅值相对（±1% 或绝对 1e-6）。可用 `--tolerances '{"gainDbAbs":0.3}'` 覆盖。
+
+**两个关键实现决策**：
+1. **瞬态 mean/rms 用时间加权积分**（∫v dt/∫dt）而非算术平均——
+   不同求解器存储点数不同，算术平均不可跨求解器比对（实测差 2-5%，
+   时间加权后 18/18 指标全过）。
+2. **空比对判 warn 不判 pass**——图种类不匹配（AC vs tran）时不能静默通过。
+
+### 7.2 参数扫描 / 蒙特卡洛（M2）
+
+**双模式**（自动选择，`--external` 可强制）：
+
+| 模式 | 触发 | 机制 |
 |---|---|---|
-| 求解器驱动（3 引擎批量+超时） | ✓ | src/core/sim |
-| raw 解析（LTspice/ngspice/qraw 方言） | ✓ | src/core/raw |
-| 测量语义层（AC/瞬态结构化测量） | ✓ | src/core/measure |
-| TINA .TSC 模型提取 / .tld 索引 | ✓ | src/core/tina |
-| TINA 加密库解密（Frida 无头管道） | ✓ 单库验证 | tools/tina-decrypt |
-| CLI：doctor / run / tina-* | ✓ | src/cli |
-| 交叉验证比对引擎（M2） | 未开始 | — |
-| 参数扫描 / Monte Carlo（M2） | 未开始 | — |
-| PSpice 兼容层收尾（M3）：数字 IO 小模型补齐 | 未开始 | — |
-| MCP server（M4） | 未开始 | — |
+| native-step | 求解器支持 `.step` 且为纯扫描 | 注入 `.step`，**一次启动跑完** |
+| external | MC / 求解器无 `.step` / `--external` | 每组合一个网表分别跑 |
 
-## 环境事实（本机）
+**设计要点**：
+- **确定性 LCG 采样**替代 LTspice `rand()`——后者每次运行结果不同，无法复现。
+  Box-Muller 支持正态分布；同 `--seed` 完美复现。
+- 外部展开前**剥离网表里已有的 `.step` 与同名 `.param`**（否则冲突报错）。
+- 统计量：mean / σ / CV / min / max / range / 3σ 区间 / 离群点步骤号。
+- `.meas` 日志有两种格式（`.step` 表格 / 单次逐行），解析器同时支持；
+  `WHEN` 型取 `AT <x>` 的值（横轴位置），`FIND` 型取表达式值。
+- 实测精度：RC 扫 R 7 点与理论误差 **<0.3%**（AC 网格分辨率限制）。
+
+### 7.3 模型解密（M3）
+
+```
+CLI: decrypt（统一入口，自动识别格式并路由）
+  ├── PSpice/LTspice 加密 → spice-crypt（子进程，AGPL 隔离）
+  └── TINA 加密库        → tools/tina-decrypt（Frida 内存截获）
+TINA 原理图内嵌模型      → tina-extract（core/tina/tsc.ts）
+```
+
+**为什么 spice-crypt 走子进程而非移植**：它是 AGPL-3.0，进程隔离调用保持许可边界
+（不传染本项目的 MIT 许可）。
+
+**为什么 TINA 用 Frida 内存截获而非算法破解**：加密是每文件密钥流密码，
+算法破解已评估不可行；截获的是 TINA 自己用的明文，完整性由构造保证
+（详见 [tina-research.md](tina-research.md)）。
+
+**为什么 TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，
+TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。
+
+## 8. 环境事实（本机，2026-09-29）
 
 - LTspice 26.0.2：`%LOCALAPPDATA%\Programs\ADI\LTspice\LTspice.exe`
-- ngspice-46：`tools/ngspice/Spice64/bin/ngspice_con.exe`
+- ngspice-46：`tools/ngspice/Spice64/bin/ngspice_con.exe`（vendored，Modified BSD）
 - QSPICE：`C:\Program Files\QSPICE\QSPICE64.exe`
 - TINA-TI 9.3.150：`C:\Program Files (x86)\DesignSoft\Tina 9 - TI\`
-- spice-crypt：项目根 `spice-crypt/`（uv 管理，v3 CLI 名 `uv run spice-crypt`）
-- Frida venv：项目内 `.venv-frida/`（由 `spicehappy setup` 创建，Python 3.12；解析链 config > env > bundled）
-- 所有路径可被 `spicehappy.json` / 环境变量覆盖（见 spicehappy.example.json），`doctor` 会显示每条路径的**来源**
+- spice-crypt：项目根 `spice-crypt/`（uv 管理，AGPL，CLI 名 `spice-crypt`）
+- Frida venv：项目内 `.venv-frida/`（`spicehappy setup` 创建，Python 3.12）
+- 路径解析：config > env > bundled（§5.2），`doctor` 显示每条的来源
 
-补丁账本与收敛手册见 [patches-and-convergence.md](patches-and-convergence.md)。
+## 9. MCP 设计要点（开工前定稿）
 
-测量闭环流程经验见 [measurement-playbook.md](measurement-playbook.md)。
+**背景调研结论**（同类项目横向对比，2026-09-29）：
+- 工具选择准确率在**约 15 个工具之后下降**（ltspice-mcp 作者语，多方印证）
+- 纯 SPICE MCP 工具数中位数 **7~8 个**；用判别式参数收细节
+- **反面教材**：KiCAD MCP 的 `execute_tool` 隐藏式路由器 → 模型编造 schema，已删除。
+  结论：**不做隐藏式 dispatcher**；`discovery 不减少 context`
+- 反面教材：SpiceMCP 26 个工具里 13 个 `get_*` 高度相似 → 选择困难
+- 共识：测量值 inline、波形走 artifact handle、warning 与 error 分离、
+  **不打"可信度分"**（surface facts, let the model judge）
 
-## GWL 宏模型架构通用性调研（2026-09-29）
+**待定项**（与 GPT 讨论后定稿，讨论记录见 `docs/gpt_qa/`）：
+- 工具面 A 方案（8 个）vs B 方案（5 个判别式）
+- 求解器选择：参数 vs 配置
+- 返回粒度：全默认返回 vs `metric` 参数指定
+
+**已定的设计原则**：
+1. 工具面 ≤ 10 个，靠判别式参数（`action` / `kind` / `metric`）收细节
+2. 求解器作为**每次调用的参数**（交叉验证要在一次调用里用多引擎）
+3. 结果解析**跟随 job 记录的求解器方言**，不跟 session 默认
+4. 三通道分离：`observations`（数据可信度事实）/ `warnings`（测量假设）/ `failures`
+5. 默认回结构化测量值；波形走 artifact handle（含 sha256）
+6. 不把网表文本编辑包成工具（宿主 agent 的文件工具更合适）
+
+## 10. 附录：GWL 宏模型架构通用性调研（2026-09-29）
 
 **GWL = Green-Williams-Lis**，TI 内部的运放/缓冲器宏模型生成架构（三位工程师姓氏；
 无公开论文，只在 TI 模型文件头署名 "Green-Williams-Lis Current Sense Amp
@@ -92,7 +303,7 @@ Macro-model Architecture"）。**不是文件格式，是电路拓扑模板**—
 | OPA891 | ✓ GBW 325MHz（数据表 300） | — |
 | OPA892 | ✓ GBW 988MHz（需 gminsteps=0） | — |
 
-### 原语清单（BUF634A 解剖，典型 GWL 构成）
+### 原语清单（BUF634A 解剖）
 
 核心通用原语（Berkeley SPICE，任何求解器都支持）：R×76、G(VCCS)×25、C×20、
 E(VCVS)×7、V×9、I×6、L×1、H×1、D×4；**边缘原语**：S(压控开关)×4、W(流控开关)×2
@@ -102,37 +313,7 @@ LTspice 原生；ngspice 需 ngbehavior=ps；QSPICE 原生。
 
 ### 收敛风险评估
 
-- 风险点：S/W 开关 + 高增益 G 块使系统偏刚（stiff）；TABLE 语义差异
-  （老 ngspice 表外推 bug 已在新版修复）；表达式中 `0^0` 类病态点
+- 风险点：S/W 开关 + 高增益 G 块使系统偏刚；TABLE 语义差异；表达式 `0^0` 类病态点
 - 实测：4/4 在 LTspice 一次通过；2/2 在 ngspice 瞬态零错误秒级完成
-- 已知难例：开关电源行为模型（TPS61376 等，GWL 系 BASIC_GEN 门+
-  691 节点）的 `.op` 阶段难收敛——用 `.tran + uic + gminsteps=0` 绕过
-  （这是开关电源模型通病，非 GWL 特有）
-
-## M2 交叉验证引擎（已落地，2026-09-29）
-
-**三层结构**（server/CLI 都是核心库的薄壳，MCP 后续只包一层）：
-
-```
-src/core/validate/metrics.ts     规范化指标提取（AC→增益/带宽/相位；Tran/OP→幅值/统计）
-src/core/validate/compare.ts     比对引擎（四类容差判定，纯函数）
-src/core/validate/run-compare.ts 编排（跑仿真 or 读已有 raw → 提取 → 比对 → 报告）
-src/cli/compare.ts               CLI: spicehappy compare / compare-raw
-src/server/server.ts             HTTP API: /health /run /compare /compare-raw
-```
-
-**容差四类**：dB 绝对（±0.5dB）、相位绝对（±5°）、频率相对（±5%）、
-幅值相对（±1% 或绝对 1e-6）。可用 `--tolerances '{"gainDbAbs":0.3}'` 覆盖。
-
-**两个关键实现决策**：
-1. **瞬态 mean/rms 用时间加权积分**（∫v dt/∫dt）而非算术平均——
-   不同求解器的存储点数不同，算术平均不可跨求解器比对（实测差 2-5%，
-   时间加权后 18/18 指标全过）。
-2. **空比对判 warn 不判 pass**——图种类不匹配（AC vs tran）时不能静默通过。
-
-**用法**：
-```bash
-spicehappy compare circuit.net -s ltspice,ngspice        # 跑仿真+比对
-spicehappy compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
-spicehappy serve -p 8787                                 # HTTP API
-```
+- 已知难例：开关电源行为模型（TPS61376 等）的 `.op` 阶段难收敛——用
+  `.tran + uic + gminsteps=0` 绕过（开关电源模型通病，非 GWL 特有）

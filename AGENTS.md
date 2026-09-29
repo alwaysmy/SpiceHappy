@@ -25,6 +25,7 @@
    | 踩新坑 / 新技巧 | `docs/measurement-playbook.md` 或 `patches-and-convergence.md` |
    | 模型补丁 | `docs/patches-and-convergence.md`（A/B/C/D 分级 + 溯源） |
    | 待办状态 | `HANDOVER.md` 状态表 |
+   | TINA 问题（完成/新增） | `docs/tina-issues.md`（唯一权威清单） |
 
 4. **实测优先**：任何性能/正确性主张都要有实测数据（例如"误差 <0.3%"而非"精度良好"）。
    失败的方案也要写进文档（避免重走），注明确切原因。
