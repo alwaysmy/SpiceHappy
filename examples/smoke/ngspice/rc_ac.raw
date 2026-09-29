@@ -1,5 +1,5 @@
 Title: * rc lowpass ac smoke test (solver-neutral netlist)
-Date: Mon Sep 28 14:10:45  2026
+Date: Tue Sep 29 16:40:14  2026
 Command: ngspice-46, Build Mar 29 2026   15:02:07
 Plotname: AC Analysis
 Flags: complex

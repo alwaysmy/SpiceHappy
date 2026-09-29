@@ -1,15 +1,16 @@
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
+import { resolveFridaPython, resolveTinaExe, type SpiceHappyConfig } from '../config.js';
 
 /**
  * spicehappy tina-decrypt: orchestrate the headless Frida worker per library.
  *
- * Requires: frida venv (tools/tina-decrypt/../../.venv-frida or frida-env),
- * tina_worker.py (same dir), TINA-TI installed (config tinaExe or default path).
+ * TINA-TI 是"解密提供者"而非仿真后端（无法程序化驱动仿真，见 docs/tina-research.md）。
+ * 路径解析全部走 config.ts 的统一链路（config > env > bundled > known > PATH），
+ * 不再硬编码 %TEMP% 回退（临时目录会被系统清理，导致环境静默失效）。
  */
 
 export interface DecryptOptions {
@@ -25,34 +26,10 @@ interface ModelMap {
 
 const WORKER = path.resolve(import.meta.dirname, '..', '..', 'tools', 'tina-decrypt', 'tina_worker.py');
 const MODEL_MAP = path.resolve(import.meta.dirname, '..', '..', 'tools', 'tina-decrypt', 'model_map.json');
-const DEFAULT_VENV_PY = path.resolve(os.homedir(), 'AppData', 'Local', 'Temp', 'tina_probe', 'frida-env', 'Scripts', 'python.exe');
-
-async function findVenvPython(config?: { fridaPython?: string }): Promise<string> {
-  const candidates = [
-    config?.fridaPython ?? '',
-    process.env['SPICEHAPPY_FRIDA_PY'] ?? '',
-    DEFAULT_VENV_PY,
-  ];
-  for (const c of candidates) if (c && existsSync(c)) return c;
-  throw new Error(
-    'frida venv python not found. Create one: uv venv --python 3.12 <dir> && uv pip install --python <dir> frida frida-tools\n' +
-      'then set SPICEHAPPY_FRIDA_PY or spicehappy.json -> fridaPython',
-  );
-}
 
 async function loadModelMap(): Promise<ModelMap> {
   if (!existsSync(MODEL_MAP)) throw new Error(`model map missing: ${MODEL_MAP} (run the mapping scan)`);
   return JSON.parse(await readFile(MODEL_MAP, 'utf8')) as ModelMap;
-}
-
-async function findTinaExe(config?: { tinaExe?: string }): Promise<string> {
-  const candidates = [
-    config?.tinaExe ?? '',
-    process.env['SPICEHAPPY_TINA'] ?? '',
-    'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe',
-  ];
-  for (const c of candidates) if (c && existsSync(c)) return c;
-  throw new Error('tina.exe not found; set SPICEHAPPY_TINA or spicehappy.json -> tinaExe');
 }
 
 function runWorker(
@@ -75,17 +52,27 @@ function runWorker(
 }
 
 export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise<void> {
-  const pyExe = await findVenvPython(opts.config ? JSON.parse(await readFile(opts.config, 'utf8')) : undefined);
-  const cfg = opts.config ? (JSON.parse(await readFile(opts.config, 'utf8')) as { tinaExe?: string; fridaPython?: string }) : {};
-  const tinaExe = await findTinaExe(cfg);
+  const { loadConfig } = await import('../config.js');
+  const cfg: SpiceHappyConfig = await loadConfig(opts.config);
+
+  // 解密提供者的路径全部走统一解析链（带来源标注，便于诊断）
+  const frida = resolveFridaPython({ ...cfg, ...(opts.config ? {} : {}) });
+  if (!frida) throw new Error(
+    'Frida environment not found. Run `spicehappy setup` to create it (needs uv), ' +
+    'or set decrypt.tina.fridaPython / SPICEHAPPY_FRIDA_PY.',
+  );
+  const tinaExe = resolveTinaExe(cfg);
+  if (!tinaExe) throw new Error(
+    'tina.exe not found. Install TINA-TI (https://www.ti.com/tool/TINA-TI) and/or set ' +
+    'decrypt.tina.exe / decrypt.tina.installDir / SPICEHAPPY_TINA.',
+  );
+
   const map = await loadModelMap();
   const timeoutS = opts.timeout ? Number(opts.timeout) : 60;
   const outDir = opts.out ?? path.resolve('decrypted-tina');
   await mkdir(outDir, { recursive: true });
 
   const targets: Array<{ model: string; lib: string }> = [];
-  const spiceLibDir = path.dirname(MODEL_MAP).replace(/tools.tina-decrypt$/, '') + 'SPICELIB-placeholder';
-  void spiceLibDir;
 
   if (target === 'all') {
     for (const [model, tsc] of Object.entries(map)) {
@@ -108,7 +95,7 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
       continue;
     }
     const pattern = `SUBCKT ${model}`;
-    const r = await runWorker(pyExe, tinaExe, tscAbs, pattern, outPath, timeoutS);
+    const r = await runWorker(frida, tinaExe, tscAbs, pattern, outPath, timeoutS);
     const ok = r.code === 0 && existsSync(outPath);
     results.push(
       ok
@@ -125,6 +112,3 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   if (failed) process.exitCode = 1;
 }
 
-void readline; // keep import list minimal
-void copyFile;
-void writeFile;

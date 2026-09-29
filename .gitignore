@@ -3,10 +3,13 @@ node_modules/
 dist/
 *.tsbuildinfo
 
-# vendored tools (large; re-producible)
+# vendored tools
+# ngspice IS vendored (Modified BSD — binary redistribution permitted with
+# copyright notice; trimmed to bin+lib+share, COPYING kept in docs/)
+# spice-crypt v3 IS vendored (AGPL-3.0, PSpice+LTspice+QSpice decrypt)
 tools/*
+!tools/ngspice/
 !tools/tina-decrypt/
-# spice-crypt v3 IS vendored (AGPL-3.0, PSpice+LTspice+QSpice decrypt) — do not ignore
 !spice-crypt/
 spice-crypt-ltspice-1.0/
 

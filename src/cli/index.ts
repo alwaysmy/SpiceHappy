@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
-import { isSolverEnabled, loadConfig, resolveSpiceCryptDir } from '../config.js';
+import { isSolverEnabled, loadConfig, resolveFridaPythonDetailed, resolveSolverExeDetailed, resolveSpiceCryptDirDetailed, resolveTinaExeDetailed } from '../config.js';
 import { detectAll } from '../solvers/registry.js';
 import { runCommand } from './run.js';
 import { compareCommand, compareRawCommand } from './compare.js';
 import { tinaExtract, tinaInventory } from './tina.js';
 import { tinaDecrypt } from './tina-decrypt.js';
 import { serveCommand } from '../server/server.js';
+import { setupCommand } from './setup.js';
 
 const program = new Command();
 
@@ -26,28 +27,58 @@ program
 
 program
   .command('doctor')
-  .description('Detect installed solvers, spice-crypt and model library readiness')
+  .description('Detect installed solvers, decrypt providers and their path sources')
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action(async (opts: { config?: string }) => {
     const config = await loadConfig(opts.config);
     const detected = await detectAll(config);
-    const cryptDir = resolveSpiceCryptDir(config);
+    const cryptDir = resolveSpiceCryptDirDetailed(config);
+    const tina = resolveTinaExeDetailed(config);
+    const frida = resolveFridaPythonDetailed(config);
 
     console.log('SpiceHappy environment check');
-    console.log('='.repeat(60));
+    console.log('='.repeat(70));
+    console.log('Simulation backends:');
     for (const info of detected.values()) {
       const enabled = isSolverEnabled(info.id, config);
+      const resolved = resolveSolverExeDetailed(info.id, config);
       const status = !enabled ? 'DISA' : info.available ? 'OK  ' : 'MISS';
-      console.log(`[${status}] ${info.name.padEnd(10)} ${info.exePath ?? '-'}`);
-      if (info.version) console.log(`           version: ${info.version}`);
-      if (!enabled) console.log('           disabled in config (spicehappy.json -> solvers.*.enabled)');
-      for (const p of info.problems) console.log(`           ! ${p}`);
+      console.log(`  [${status}] ${info.name.padEnd(10)} ${info.exePath ?? '-'}`);
+      if (info.exePath) console.log(`             source: ${resolved.source}`);
+      if (info.version) console.log(`             version: ${info.version}`);
+      if (!enabled) console.log('             disabled in config (solvers.*.enabled)');
+      for (const p of info.problems) console.log(`             ! ${p}`);
+      if (!info.available && resolved.hint) console.log(`             -> ${resolved.hint}`);
     }
-    console.log('='.repeat(60));
-    console.log(`[${cryptDir ? 'OK  ' : 'MISS'}] spice-crypt ${cryptDir ?? '- (clone spice-crypt next to the project or set spiceCryptDir)'}`);
+    console.log('-'.repeat(70));
+    console.log('Decrypt providers:');
+    const cryptTag = cryptDir.path ? 'OK  ' : 'MISS';
+    console.log(`  [${cryptTag}] spice-crypt ${cryptDir.path ?? '-'}`);
+    if (cryptDir.path) console.log(`             source: ${cryptDir.source}`);
+    else if (cryptDir.hint) console.log(`             -> ${cryptDir.hint}`);
+    const tinaTag = tina.path ? 'OK  ' : 'MISS';
+    console.log(`  [${tinaTag}] tina.exe    ${tina.path ?? '-'}`);
+    if (tina.path) console.log(`             source: ${tina.source} (decrypt provider only — not a simulation backend)`);
+    else if (tina.hint) console.log(`             -> ${tina.hint}`);
+    const fridaTag = frida.path ? 'OK  ' : 'MISS';
+    console.log(`  [${fridaTag}] frida env   ${frida.path ?? '-'}`);
+    if (frida.path) console.log(`             source: ${frida.source}`);
+    else if (frida.hint) console.log(`             -> ${frida.hint}`);
+    console.log('='.repeat(70));
     const anyMissing = [...detected.entries()].some(([id, s]) => isSolverEnabled(id, config) && !s.available);
-    if (anyMissing) process.exitCode = 1;
+    if (anyMissing) {
+      console.log('hint: run `spicehappy setup` to prepare bundled tooling and see install guidance');
+      process.exitCode = 1;
+    }
   });
+
+program
+  .command('setup')
+  .description('Prepare zero-install tooling: bundled ngspice/spice-crypt check + create Frida venv')
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .option('--check', '只检测不创建（CI 友好）', false)
+  .option('--json', 'machine-readable output', false)
+  .action((opts: { config?: string; check?: boolean; json?: boolean }) => setupCommand(opts));
 
 program
   .command('tina-extract <file.tsc>')

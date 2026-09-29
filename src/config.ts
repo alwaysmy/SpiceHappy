@@ -19,12 +19,40 @@ export interface SolverConfig {
   enabled?: boolean;
 }
 
+/**
+ * 解密提供者（不是仿真后端）。
+ * TINA-TI 的唯一作用是从其加密库中取得明文模型；它无法被程序化驱动仿真
+ * （见 docs/tina-research.md），因此与 solvers 分开配置。
+ */
+export interface DecryptConfig {
+  tina?: {
+    /** tina.exe 路径 */
+    exe?: string;
+    /** TINA 安装目录（用于定位 SPICELIB 加密库）；给目录时 exe 自动推导 */
+    installDir?: string;
+    /** Frida venv 的 python.exe（解密 hook 的运行环境） */
+    fridaPython?: string;
+  };
+}
+
 export interface SpiceHappyConfig {
   solvers?: Partial<Record<SolverId, SolverConfig>>;
-  /** Path to the spice-crypt working copy (for LTspice model decryption). */
+  /** 解密提供者配置（TINA-TI + spice-crypt） */
+  decrypt?: DecryptConfig;
+  /** Path to the spice-crypt working copy (for LTspice/PSpice model decryption). */
   spiceCryptDir?: string;
   /** Directories to scan for .lib/.mod model libraries. */
   modelDirs?: string[];
+}
+
+/** 路径来源标注，doctor 用它告诉用户"这个路径是怎么来的"。 */
+export type PathSource = 'config' | 'env' | 'bundled' | 'known-path' | 'path-lookup' | 'missing';
+
+export interface ResolvedPath {
+  path: string | null;
+  source: PathSource;
+  /** 缺失时的获取/修复指引 */
+  hint?: string;
 }
 
 /** A solver is enabled unless its config explicitly says `enabled: false`. */
@@ -114,21 +142,162 @@ const PATH_LOOKUPS: Partial<Record<SolverId, string[]>> = {
   ltspice: ['LTspice.exe', 'XVIIx64.exe'],
 };
 
-export function resolveSolverExe(id: SolverId, config?: SpiceHappyConfig): string | null {
+/** 每个求解器的获取指引（缺失时展示给用户）。 */
+export const SOLVER_HINTS: Record<SolverId, string> = {
+  ltspice: 'install from https://www.analog.com/en/resources/design-tools-and-calculators/ltspice-simulator.html (free; ADI proprietary — not bundleable)',
+  ngspice: 'bundled with SpiceHappy (tools/ngspice) — if missing, re-clone or extract the official package into tools/ngspice/Spice64/',
+  qspice: 'install from https://p.qorvo.com/qspice (free; email registration)',
+};
+
+/**
+ * 解析求解器可执行文件，并标注来源。
+ * 优先级：config > env > bundled（项目内 tools/）> 已知安装路径 > PATH。
+ */
+export function resolveSolverExeDetailed(id: SolverId, config?: SpiceHappyConfig): ResolvedPath {
   const configured = config?.solvers?.[id]?.exe;
   if (configured) {
-    if (existsSync(configured)) return configured;
-    return null; // user pinned a path that does not exist — do not silently fall back
+    return existsSync(configured)
+      ? { path: configured, source: 'config' }
+      : { path: null, source: 'config', hint: `configured path does not exist: ${configured}` };
   }
-  return firstExisting(KNOWN_PATHS[id]) ?? findOnPath(PATH_LOOKUPS[id] ?? []);}
+  const envExe = process.env[`SPICEHAPPY_${id.toUpperCase()}`];
+  if (envExe) {
+    return existsSync(envExe)
+      ? { path: envExe, source: 'env' }
+      : { path: null, source: 'env', hint: `env SPICEHAPPY_${id.toUpperCase()} points to a missing file: ${envExe}` };
+  }
+  // bundled（仅 ngspice 会有；其它求解器的已知路径列表是"安装探测"，不算 bundled）
+  const bundled = BUNDLED_PATHS[id] ?? [];
+  const bundledHit = firstExisting(bundled);
+  if (bundledHit) return { path: bundledHit, source: 'bundled' };
+  const knownHit = firstExisting(KNOWN_PATHS[id]);
+  if (knownHit) return { path: knownHit, source: 'known-path' };
+  const pathHit = findOnPath(PATH_LOOKUPS[id] ?? []);
+  if (pathHit) return { path: pathHit, source: 'path-lookup' };
+  return { path: null, source: 'missing', hint: SOLVER_HINTS[id] };
+}
 
-/** spice-crypt checkout used for decrypting LTspice-encrypted models. */
+/** 项目内自带的求解器（可离线、零安装）。目前仅 ngspice（BSD 许可）。 */
+const BUNDLED_PATHS: Partial<Record<SolverId, string[]>> = {
+  ngspice: [
+    path.join(packageRoot(), 'tools', 'ngspice', 'Spice64', 'bin', 'ngspice_con.exe'),
+    path.join(packageRoot(), 'tools', 'ngspice', 'bin', 'ngspice_con.exe'),
+  ],
+};
+
+export function resolveSolverExe(id: SolverId, config?: SpiceHappyConfig): string | null {
+  return resolveSolverExeDetailed(id, config).path;
+}
+
+/** spice-crypt checkout used for decrypting LTspice/PSpice-encrypted models. */
+export function resolveSpiceCryptDirDetailed(config?: SpiceHappyConfig): ResolvedPath {
+  const configured = config?.spiceCryptDir;
+  if (configured) {
+    return isSpiceCryptDir(configured)
+      ? { path: configured, source: 'config' }
+      : { path: null, source: 'config', hint: `configured spiceCryptDir is not a spice-crypt checkout: ${configured}` };
+  }
+  const envDir = process.env['SPICEHAPPY_SPICE_CRYPT'];
+  if (envDir) {
+    return isSpiceCryptDir(envDir)
+      ? { path: envDir, source: 'env' }
+      : { path: null, source: 'env', hint: `env SPICEHAPPY_SPICE_CRYPT is not a checkout: ${envDir}` };
+  }
+  const bundled = path.join(packageRoot(), 'spice-crypt');
+  if (isSpiceCryptDir(bundled)) return { path: bundled, source: 'bundled' };
+  return {
+    path: null,
+    source: 'missing',
+    hint: 'bundled spice-crypt checkout missing — re-clone the repo, or set spiceCryptDir / SPICEHAPPY_SPICE_CRYPT',
+  };
+}
+
 export function resolveSpiceCryptDir(config?: SpiceHappyConfig): string | null {
-  const candidates = [
-    config?.spiceCryptDir ?? '',
-    process.env['SPICEHAPPY_SPICE_CRYPT'] ?? '',
-    path.join(packageRoot(), 'spice-crypt'),
-  ];
-  const hit = firstExisting(candidates);
-  return hit && existsSync(path.join(hit, 'pyproject.toml')) ? hit : null;
+  return resolveSpiceCryptDirDetailed(config).path;
+}
+
+function isSpiceCryptDir(dir: string): boolean {
+  return existsSync(path.join(dir, 'pyproject.toml'));
+}
+
+/* ------------------------------------------------------------------ *
+ * TINA-TI 解密提供者（不是仿真求解器）
+ * ------------------------------------------------------------------ */
+
+const KNOWN_TINA_PATHS = [
+  'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe',
+  'C:\\Program Files\\DesignSoft\\Tina 9 - TI\\tina.exe',
+];
+
+const TINA_HINT =
+  'install TINA-TI from https://www.ti.com/tool/TINA-TI (free; TI/DesignSoft proprietary — not bundleable). ' +
+  'TINA-TI is only needed to decrypt its encrypted model libraries; simulation backends do not require it.';
+
+/** tina.exe 解析：config(exe|installDir) > env > 已知安装路径 > PATH。 */
+export function resolveTinaExeDetailed(config?: SpiceHappyConfig): ResolvedPath {
+  const tina = config?.decrypt?.tina;
+  if (tina?.exe) {
+    return existsSync(tina.exe)
+      ? { path: tina.exe, source: 'config' }
+      : { path: null, source: 'config', hint: `configured tina exe does not exist: ${tina.exe}` };
+  }
+  if (tina?.installDir) {
+    const p = path.join(tina.installDir, 'tina.exe');
+    return existsSync(p)
+      ? { path: p, source: 'config' }
+      : { path: null, source: 'config', hint: `configured tina installDir has no tina.exe: ${tina.installDir}` };
+  }
+  const envExe = process.env['SPICEHAPPY_TINA'];
+  if (envExe) {
+    return existsSync(envExe)
+      ? { path: envExe, source: 'env' }
+      : { path: null, source: 'env', hint: `env SPICEHAPPY_TINA points to a missing file: ${envExe}` };
+  }
+  const known = firstExisting(KNOWN_TINA_PATHS);
+  if (known) return { path: known, source: 'known-path' };
+  const pathHit = findOnPath(['tina.exe']);
+  if (pathHit) return { path: pathHit, source: 'path-lookup' };
+  return { path: null, source: 'missing', hint: TINA_HINT };
+}
+
+export function resolveTinaExe(config?: SpiceHappyConfig): string | null {
+  return resolveTinaExeDetailed(config).path;
+}
+
+/** TINA 安装目录（用于定位 SPICELIB 加密库）。 */
+export function resolveTinaInstallDir(config?: SpiceHappyConfig): ResolvedPath {
+  const exe = resolveTinaExeDetailed(config);
+  if (!exe.path) return exe;
+  return { path: path.dirname(exe.path), source: exe.source };
+}
+
+/**
+ * Frida venv 的 python.exe（tina-decrypt 的 hook 运行环境）。
+ * 优先级：config > env > 项目内 .venv-frida > 错误提示。
+ * 注意：不再回退到 %TEMP%（临时目录会被清理，环境会静默失效）。
+ */
+export function resolveFridaPythonDetailed(config?: SpiceHappyConfig): ResolvedPath {
+  const configured = config?.decrypt?.tina?.fridaPython;
+  if (configured) {
+    return existsSync(configured)
+      ? { path: configured, source: 'config' }
+      : { path: null, source: 'config', hint: `configured fridaPython does not exist: ${configured}` };
+  }
+  const envPy = process.env['SPICEHAPPY_FRIDA_PY'];
+  if (envPy) {
+    return existsSync(envPy)
+      ? { path: envPy, source: 'env' }
+      : { path: null, source: 'env', hint: `env SPICEHAPPY_FRIDA_PY points to a missing file: ${envPy}` };
+  }
+  const bundled = path.join(packageRoot(), '.venv-frida', 'Scripts', 'python.exe');
+  if (existsSync(bundled)) return { path: bundled, source: 'bundled' };
+  return {
+    path: null,
+    source: 'missing',
+    hint: 'run `spicehappy setup` to create the Frida environment (needs uv), or set decrypt.tina.fridaPython / SPICEHAPPY_FRIDA_PY',
+  };
+}
+
+export function resolveFridaPython(config?: SpiceHappyConfig): string | null {
+  return resolveFridaPythonDetailed(config).path;
 }

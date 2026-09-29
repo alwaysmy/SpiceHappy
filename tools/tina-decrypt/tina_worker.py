@@ -412,7 +412,7 @@ def main():
     try:
         # attach hooks EARLY: file-dialog hook must be in place before we send
         # the import command; capture hook active from the start is harmless.
-        script = session.create_script(make_pattern_hook(args.pattern, 4, args.cir or ''))
+        script = session.create_script(make_pattern_hook(args.pattern, 16, args.cir or ''))
         script.on('message', on_message)
         script.load()
 
@@ -443,9 +443,24 @@ def main():
             pass
 
         deadline = time.time() + args.timeout
-        while time.time() < deadline and not captures:
+        # 等到出现"完整"捕获或超时：TINA 的内部读取可能先产生中间分块缓冲
+        # （实测偶发只抓到 8192B 半截块），必须等到含 ENDS 的完整库文本。
+        def has_complete_capture():
+            for _src, data in captures:
+                text = data.decode('latin1', errors='ignore')
+                if args.pattern in text and '.ENDS' in text.upper():
+                    return True
+            return False
+
+        while time.time() < deadline and not has_complete_capture():
             script.post('scan')
             time.sleep(2)
+            # 定期给 worker 增加捕获配额：TINA 会回收/重分配同一缓冲区
+            if len(captures) >= 3 and not has_complete_capture():
+                try:
+                    script.post('scan')
+                except Exception:
+                    pass
         if not captures and args.tsc:
             # last resort: drive one transient sim to force decrypt
             user32.PostMessageW(editor, 0x111, 0xAB, 0)
@@ -479,8 +494,11 @@ def main():
         print('[error] no captures', flush=True)
         return 2
 
-    # pick the largest capture and extract
-    captures.sort(key=lambda c: len(c[1]), reverse=True)
+    # pick the largest COMPLETE capture (contains .ENDS); fall back to largest
+    def complete(c):
+        t = c[1].decode('latin1', errors='ignore')
+        return args.pattern in t and '.ENDS' in t.upper()
+    captures.sort(key=lambda c: (complete(c), len(c[1])), reverse=True)
     lib_text = None
     for src, data in captures:
         lib_text = extract_lib_text(data, args.pattern)
