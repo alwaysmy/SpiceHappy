@@ -3,8 +3,10 @@ import { Command } from 'commander';
 import { isSolverEnabled, loadConfig, resolveSpiceCryptDir } from '../config.js';
 import { detectAll } from '../solvers/registry.js';
 import { runCommand } from './run.js';
+import { compareCommand, compareRawCommand } from './compare.js';
 import { tinaExtract, tinaInventory } from './tina.js';
 import { tinaDecrypt } from './tina-decrypt.js';
+import { serveCommand } from '../server/server.js';
 
 const program = new Command();
 
@@ -70,6 +72,37 @@ program
   .action((target: string, opts: { out: string; timeout: string; json?: boolean; config?: string }) =>
     tinaDecrypt(target, opts),
   );
+
+program
+  .command('compare <netlist>')
+  .description('Run a netlist on multiple solvers and cross-validate the measurements (M2)')
+  .option('-s, --solver <ids>', 'solvers to compare (comma list or all)', 'ltspice,ngspice')
+  .option('--ref <id>', 'reference solver (default: first of --solver)')
+  .option('--tolerances <json>', 'override tolerances, e.g. \'{"gainDbAbs":0.5,"freqRelPct":5}\'')
+  .option('--timeout <ms>', 'per-solver timeout in milliseconds', '120000')
+  .option('-k, --keep', 'keep working directories', false)
+  .option('--json', 'machine-readable report', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((netlist: string, opts: Parameters<typeof compareCommand>[1]) => compareCommand(netlist, opts));
+
+program
+  .command('compare-raw')
+  .description('Offline cross-validation of existing raw files (no simulation)')
+  .option('--ltspice <path>', 'LTspice .raw file')
+  .option('--ngspice <path>', 'ngspice .raw file')
+  .option('--qspice <path>', 'QSPICE .qraw file')
+  .option('--ref <id>', 'reference solver')
+  .option('--tolerances <json>', 'override tolerances (JSON)')
+  .option('--json', 'machine-readable report', false)
+  .action((opts: Parameters<typeof compareRawCommand>[0]) => compareRawCommand(opts));
+
+program
+  .command('serve')
+  .description('Start the SpiceHappy HTTP API (thin shell over the core; MCP later wraps the same core)')
+  .option('-p, --port <port>', 'listen port', '8787')
+  .option('--host <host>', 'bind address', '127.0.0.1')
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((opts: { port: string; host?: string; config?: string }) => serveCommand(opts));
 
 program.parseAsync(process.argv).catch((err: Error) => {
   console.error(err.stack ?? err.message);

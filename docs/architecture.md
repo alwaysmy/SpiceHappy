@@ -108,3 +108,31 @@ LTspice 原生；ngspice 需 ngbehavior=ps；QSPICE 原生。
 - 已知难例：开关电源行为模型（TPS61376 等，GWL 系 BASIC_GEN 门+
   691 节点）的 `.op` 阶段难收敛——用 `.tran + uic + gminsteps=0` 绕过
   （这是开关电源模型通病，非 GWL 特有）
+
+## M2 交叉验证引擎（已落地，2026-09-29）
+
+**三层结构**（server/CLI 都是核心库的薄壳，MCP 后续只包一层）：
+
+```
+src/core/validate/metrics.ts     规范化指标提取（AC→增益/带宽/相位；Tran/OP→幅值/统计）
+src/core/validate/compare.ts     比对引擎（四类容差判定，纯函数）
+src/core/validate/run-compare.ts 编排（跑仿真 or 读已有 raw → 提取 → 比对 → 报告）
+src/cli/compare.ts               CLI: spicehappy compare / compare-raw
+src/server/server.ts             HTTP API: /health /run /compare /compare-raw
+```
+
+**容差四类**：dB 绝对（±0.5dB）、相位绝对（±5°）、频率相对（±5%）、
+幅值相对（±1% 或绝对 1e-6）。可用 `--tolerances '{"gainDbAbs":0.3}'` 覆盖。
+
+**两个关键实现决策**：
+1. **瞬态 mean/rms 用时间加权积分**（∫v dt/∫dt）而非算术平均——
+   不同求解器的存储点数不同，算术平均不可跨求解器比对（实测差 2-5%，
+   时间加权后 18/18 指标全过）。
+2. **空比对判 warn 不判 pass**——图种类不匹配（AC vs tran）时不能静默通过。
+
+**用法**：
+```bash
+spicehappy compare circuit.net -s ltspice,ngspice        # 跑仿真+比对
+spicehappy compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
+spicehappy serve -p 8787                                 # HTTP API
+```
