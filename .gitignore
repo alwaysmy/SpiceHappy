@@ -59,3 +59,13 @@ examples/**/*.LIB
 tests/fixtures/*.tsc.bak
 tests/fixtures/tps40140_tina-ti_transient_reference_design.tsc
 tests/fixtures/dac8820.tsc
+
+# RE 工作区：大文件与敏感产物不入库
+re/*.bin
+re/caps/
+re/tl431_caps/
+re/procmon64.exe
+re/procmon.zip
+re/pm.pml
+re/*.log
+re/.venv/
