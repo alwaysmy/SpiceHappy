@@ -89,8 +89,7 @@ TINA 只解密"当前电路用到的库"。`tina-decrypt` 的原理是：**让 T
 ## 五、待办
 
 - [ ] 剩余 39 库的触发电路生成 + `all` 全量跑通
-- [ ] Frida venv 迁入项目 + 路径配置化
-- [ ] TINA 结果导出最后一公里（IFileDialog/pywinauto）
+- [x] TINA 结果导出（已通过 tina-run 的 Frida 进程内对话框驱动解决）
 - [ ] M3 兼容层：PSpice 数字 IO 小模型（IO_HCT/lld 等）补齐——这些是 TINA
       仿真时运行时注入的，解密库里没有；对公开 PSpice 模型同样是需求
 

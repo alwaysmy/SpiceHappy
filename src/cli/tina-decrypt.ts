@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveFridaPython, resolveTinaExe, type SpiceHappyConfig } from '../config.js';
+import { resolveFridaPython, resolveTinaExe, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
 
 /**
  * spicehappy tina-decrypt: orchestrate the headless Frida worker per library.
@@ -87,9 +87,17 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   }
 
   const results: Array<{ model: string; status: string; out?: string; note?: string }> = [];
+  // TINA 安装目录走统一解析（支持 config/env 覆盖；非默认安装时不会失效）
+  const tinaDir = resolveTinaInstallDir(cfg);
+  if (!tinaDir.path) {
+    throw new Error(
+      'TINA install directory not found — cannot locate example circuits. ' +
+      'Install TINA-TI or set decrypt.tina.installDir / decrypt.tina.exe / SPICEHAPPY_TINA.',
+    );
+  }
   for (const { model, lib: tsc } of targets) {
     const outPath = path.join(outDir, `${model}.lib`);
-    const tscAbs = path.resolve('C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI', tsc);
+    const tscAbs = path.resolve(tinaDir.path, tsc);
     if (!existsSync(tscAbs)) {
       results.push({ model, status: 'skip', note: `example missing: ${tsc}` });
       continue;
