@@ -1,0 +1,11 @@
+* OPAx189 LTspice validation (non-inverting x11, AC sweep)
+Vcm inp 0 DC 0 AC 1
+Vcc vcc 0 DC 5
+Vee vee 0 DC -5
+Rg inn 0 1k
+Rf out inn 10k
+X1 inp inn vcc vee out OPAx189
+Cload out 0 10p
+.include OPAx189.lib
+.ac dec 20 1 100Meg
+.end

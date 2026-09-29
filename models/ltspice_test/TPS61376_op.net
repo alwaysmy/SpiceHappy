@@ -1,0 +1,16 @@
+* TPS61376 decrypted PSpice model - LTspice parse/smoke
+Vin vin 0 DC 3.3
+Cin vin 0 10u
+L1 vin sw 1u
+X1 agnd bst 0 vcc fb ilim 0 pgnd sw vcc vin vout 0 tps61376_trans
+Cbst bst vout 22n
+Rfb1 vout fb 1.8Meg
+Rfb2 fb 0 330k
+Vcomp fb 0 DC 0.6
+Cout vout 0 22u
+Rload vout 0 10
+.model Dbreak D
+.include generic_blocks.lib
+.include TPS61376_TRANS.lib
+.op
+.end
