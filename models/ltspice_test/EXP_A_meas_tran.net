@@ -1,0 +1,14 @@
+* BUF634A plotwinsize=0 + .meas tran
+Vin in 0 PULSE(-1 1 0 100n 100n 50u 100u)
+Vcc vcc 0 DC 5
+Vee vee 0 DC -5
+X1 in out vcc vee BUF634A
+Cload out 0 100p
+.include BUF634A.lib
+.options plotwinsize=0
+.meas tran out_max MAX v(out)
+.meas tran out_min MIN v(out)
+.meas tran out_avg AVG v(out)
+.meas tran t_out1 WHEN v(out)=0.5 rise=1
+.tran 0.1u 120u
+.end

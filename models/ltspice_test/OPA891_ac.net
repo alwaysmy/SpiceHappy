@@ -6,6 +6,7 @@ Rg inn 0 1k
 Rf out inn 10k
 X1 inp inn out vp vn OPA891
 Cload out 0 10p
+.options plotwinsize=0
 .include OPA891.lib
 .ac dec 20 1 100Meg
 .end
