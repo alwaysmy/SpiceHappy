@@ -17,7 +17,7 @@ function pstr(va) {
 function doWalk() {
   const out = { steps: [] };
   try {
-    const clsGlobal = BASE.add(0x21c3c);
+    const clsGlobal = BASE.add(0x628b64);  // 解密器类全局（0x16a8b0 getter 的源）
     const vmt = ptr(rd32(clsGlobal));
     out.vmt = vmt.toString();
     out.steps.push('vmt=' + vmt.toString());

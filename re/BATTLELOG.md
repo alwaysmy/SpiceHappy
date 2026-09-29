@@ -104,3 +104,56 @@
   反而绕过解密——模型本地就解析了）。
 - TSC fixture 用 `D:\WorkDesigns\3_WorkTools\SpiceHappy\tests\fixtures\dac8820.tsc`
   （worktree 里已被清出 git，用主区本地副本）。
+
+## 破局（2026-09-30 凌晨）：密码算法确认为 TEA 变体 ✅
+
+**完整重建（两条方向都反汇编到位）**：
+
+加密（vtable+0，0x16cf5c）与解密（vtable+4，0x16cfb4），TEA 变体轮函数：
+
+```
+加密: sum=0; 循环 n 次: sum+=δ(0x9E3779B9);
+  v0 += ((((v1<<4)+k0) ^ v1) + sum) ^ ((v1>>5)+k1)
+  v1 += ((((v0<<4)+k2) ^ v0) + sum) ^ ((v0>>5)+k3)
+解密: sum=δ*n; 循环 n 次:
+  v1 -= ((((v0<<4)+k2) ^ v0) + sum) ^ ((v0>>5)+k3)
+  v0 -= ((((v1<<4)+k0) ^ v1) + sum) ^ ((v1>>5)+k1))
+  sum-=δ
+```
+注意与标准 TEA 的差别：`(A^v1)+sum)^B` 而非 `A^(v1+sum)^B`（+ 与 ^ 位置不同）。
+
+**参数**（vtable+0 = 0x16cf18 返回三常数）：块 8B / **密钥 16B (4 dword)** / **轮数 32**。
+密钥指针在解密器对象 +0x38，轮数在 +0x40（init 方法 vtable+8 = 0x16d010 从调用者参数拷入）。
+
+**调用机制**：`0x171084`（向导/TSC 共用解密入口）→ 工厂 0x170bfc（6 个调用者全在 0x170xxx-0x171xxx）→
+`call [vt+0xc]`（接口 vtable 位于 RVA 0x16a43c-0x16a45c，静态可见：
+QI/相关方法+blob getter(0x56cf34)+TEA 加密+TEA 解密+init）。
+解密器对象是**瞬态**的（每库创建→用完→销毁），加载完成后 hunt 不到。
+
+**vtable 表（RVA 0x16a43c 起）**：
+```
+0x56ab5c / 0x56ac68 / 0x56cf18(返回 8,16,32) / 0x56cf34(返回 0x16cf3a 的 32B blob)
+0x56cf5c(TEA enc) / 0x56cfb4(TEA dec) / 0x56d010(init: 拷 key+设 rounds)
+0x56aeb4 / 0x56aee8
+```
+0x16cf3a 处 32B 静态 blob（运行时=dump 一致，非动态密钥）：
+`b7 b8 aa bb 26 4b 06 f9 70 86 b0 e4 56 04 29 cc bf 55 ea 4e ef 59 26 18 19 b0 03 7c 29 8c e2 77`
+
+**ECB 排除**：明文有 1226 个全零 8B 块而密文零重复 → 非逐块独立 ECB，
+调用方有链接（CBC/CTR）或 TEA 块做计数器流。**密文从未以 .lib 文件字节形态出现在内存**
+（20 秒 100ms 级扫描零命中）→ 内部存储是压缩+加密的另一种形态。
+
+**修复的坑**：`Backtracer.ACCURATE` 在 RtlFreeHeap hook 内使用会破坏 TINA 加载
+（出现"警告"模态框，editor 永不出现）——栈扫描（读 esp 附近 0x800B 自适应）可安全替代；
+esp+0x2000 会越过栈顶未提交页（access violation 0x3220000），须自适应减半。
+
+## 下一步（拿密钥，万事俱备）
+1. **加载期间轮询 hunt**：把 hunt rpc 放到 50ms 轮询循环里（另一线程/独立 script），
+   从 resume 起持续猎 VMT=0x56a44x 的对象（对象存活期 = 单库解密的瞬间），
+   读 obj+0x38 → 16B 密钥 + obj+0x40 → 轮数。hunt 本体已写好（capture_stack.js 内），
+   需要改成加载窗口轮询而非事后单次。
+2. 拿到密钥后：实现解密（变体 TEA + 确定链接模式：对已知 (C,P) 块对试 ECB/CBC/CTR），
+   用 pt_base.bin 10KB 明文验证，然后全 388 库批量验证。
+3. 备选：若 hunt 轮询仍抓不稳，用 Stalker 定界（TSC 读完成→明文出现）拿解密循环的执行 trace。
+4. 加载偶发失败（"警告"模态框）与脚本内容相关而非纯随机——accurate_bt.js 系(ACCURATE 回溯)
+   必挂；capture_stack.js 系基本稳定；hunt rpc 尚需验证是否触发同款问题。

@@ -17,7 +17,7 @@ TINA = r'C:\Program Files (x86)\DesignSoft\Tina 9 - TI\tina.exe'
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_TSC = r'D:\WorkDesigns\3_WorkTools\SpiceHappy\tests\fixtures\dac8820.tsc'
 WORK_TSC = r'C:\Users\dell\AppData\Local\Temp\tina_probe\flip_test.tsc'
-PATTERN = b'TL431'
+PATTERN = b'SUBCKT DAC8820'
 
 mode = sys.argv[1] if len(sys.argv) > 1 else 'base'
 flip_off = None
@@ -42,6 +42,7 @@ subprocess.run(['taskkill', '/F', '/IM', 'tina.exe'], capture_output=True)
 time.sleep(1)
 
 captures = []  # bytes
+stacks = []
 
 device = frida.get_local_device()
 pid = device.spawn([TINA, WORK_TSC])
@@ -53,14 +54,19 @@ def on_message(message, data):
         p = message['payload']
         if p.get('type') == 'capture' and data is not None:
             captures.append(data)
-            print(f"[capture] {len(data)} B via {p.get('source')}", flush=True)
+            stacks.append(p.get('stack', []))
+            print(f"[capture] {len(data)} B via {p.get('source')} stack={len(p.get('stack', []))}", flush=True)
+        else:
+            print('[msg]', p, flush=True)
+        if False: p and None
+        elif False: pass
         elif p.get('type') == 'info':
             print('[i]', p['msg'], flush=True)
     elif message.get('type') == 'error':
         print('[!]', message.get('description'), flush=True)
 
 
-script = session.create_script(open(os.path.join(HERE, 'capture_full.js'), encoding='utf-8').read())
+script = session.create_script(open(os.path.join(HERE, 'capture_stack.js'), encoding='utf-8').read())
 script.on('message', on_message)
 script.load()
 device.resume(pid)
@@ -113,6 +119,17 @@ if best is None:
     print('[!] 无捕获（解密可能被破坏）')
     sys.exit(2)
 
+import json
+json.dump(stacks, open(os.path.join(HERE, 'stacks.json'), 'w'))
+try:
+    objs = script.exports_sync.hunt()
+    print('=== 解密器对象 ===', flush=True)
+    for o in objs:
+        print(json.dumps(o), flush=True)
+    if objs:
+        open(os.path.join(HERE, 'key_found.txt'), 'w').write(objs[0]['key'])
+except Exception as e:
+    print('[hunt-err]', e, flush=True)
 out = os.path.join(HERE, 'pt_base.bin' if mode == 'base' else f'pt_flip_{flip_off:x}.bin')
 if best is not None:
     open(out, 'wb').write(best)
