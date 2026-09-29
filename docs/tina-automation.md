@@ -68,3 +68,45 @@ save_dlg = app.window(title='另存为')
 save_dlg.window(class_name='Edit').set_edit_text(out_path)  # pywinauto 走 SendInput
 save_dlg['保存(&S)'].click()
 ```
+
+## 现成图运行（2026-09-29 打通）
+
+**`tools/tina-run/tina_run.py`** —— 驱动现成 .TSC：打开 → 跑分析 → 导出网表/结果。
+
+```bash
+.venv-frida/Scripts/python.exe tools/tina-run/tina_run.py \
+    --tsc circuit.tsc --export out.cir \
+    [--analysis 0xA7] [--export-cmd 0x19] [--export-target editor|result] \
+    [--dialog-title 导出文件]
+```
+
+实测：DAC8820 参考设计 → PSpice 网表（6234B，52 器件，含 .AC/.TRAN 指令与 .LIB 引用）。
+
+### 关键实现要点（三个坑，都踩过）
+
+1. **跨进程 SendMessage 对 Delphi 对话框无效** —— `SetWindowText` + `BM_CLICK` 从外部进程
+   发过去，编辑框显示变了但内部状态没变，文件不落盘。**必须在 TINA 进程内执行**
+   （Frida 注入脚本 `tina_dialog_answer.js` 只做这一步）。
+2. **Frida 脚本里所有窗口操作必须放进 `setTimeout`** —— `script.load()` 返回前同步阻塞在
+   `SendMessageW` 上，会被 TINA 的模态消息循环拖死（`TransportError: timeout`）。
+3. **Frida 里直接调 `EnumWindows` 会访问冲突** —— 回调线程上下文不对。窗口查找/命令发送
+   交给 Python ctypes（稳定），Frida 只保留"进程内点击"这一必需能力。混合方案最可靠。
+
+### 分工总结
+
+| 环节 | 实现 | 原因 |
+|---|---|---|
+| 打开 .TSC | `frida.spawn([tina, tsc])` | 需要 spawn 期注入 |
+| 窗口移出屏幕 | Python ctypes `SetWindowPos` | 简单可靠，无焦点抢占 |
+| 发分析/导出命令 | Python ctypes `PostMessage` | 异步，不会阻塞 |
+| **文件对话框填名+保存** | **Frida 进程内** | 跨进程对 Delphi 无效（坑 1） |
+| 等结果落盘 | Python 轮询 | 简单 |
+
+### 与 LTspice 现成图的对比
+
+| | LTspice | TINA-TI |
+|---|---|---|
+| 现成图格式 | `.asc` | `.tsc` |
+| 运行方式 | `LTspice.exe -Run -b x.asc`（原生支持） | 消息驱动 + Frida（本工具） |
+| 是否需要 Frida | 否 | **是**（对话框交互） |
+| 导出 | 自动产 .raw/.log（无需对话框） | 需答文件对话框（本轮解决） |
