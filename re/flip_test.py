@@ -122,14 +122,14 @@ if best is None:
 import json
 json.dump(stacks, open(os.path.join(HERE, 'stacks.json'), 'w'))
 try:
-    objs = script.exports_sync.hunt()
-    print('=== 解密器对象 ===', flush=True)
-    for o in objs:
+    tb = script.exports_sync.teab()
+    print('=== TEA 解密命中 ===', flush=True)
+    for o in tb[:4]:
         print(json.dumps(o), flush=True)
-    if objs:
-        open(os.path.join(HERE, 'key_found.txt'), 'w').write(objs[0]['key'])
+    if tb:
+        open(os.path.join(HERE, 'key_found.txt'), 'w').write(tb[0]['key'] + ' rounds=' + str(tb[0]['rounds']))
 except Exception as e:
-    print('[hunt-err]', e, flush=True)
+    print('[teab-err]', e, flush=True)
 out = os.path.join(HERE, 'pt_base.bin' if mode == 'base' else f'pt_flip_{flip_off:x}.bin')
 if best is not None:
     open(out, 'wb').write(best)

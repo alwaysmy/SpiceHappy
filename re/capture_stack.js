@@ -100,7 +100,74 @@ recv('scan', function () {
   }
 });
 
+const huntHits = [];
+let huntTimer = null;
+function huntOnce() {
+  const BASE2 = Process.getModuleByName('tina.exe').base;
+  for (const vmt of [0x56a440, 0x56a444, 0x56a448, 0x56a43c]) {
+    const pat = vmt.toString(16).padStart(8, '0').replace(/(..)(..)(..)(..)/, '$4 $3 $2 $1');
+    const ranges = Process.enumerateRanges('rw-');
+    for (const r of ranges) {
+      if (r.size > 512 * 1024 * 1024) continue;
+      let ms = [];
+      try { ms = Memory.scanSync(r.base, r.size, pat); } catch (e) { continue; }
+      for (const m of ms) {
+        const k = m.address.toString();
+        if (huntHits.some(h => h.obj === k)) continue;
+        try {
+          const obj = m.address;
+          const keyPtr = obj.add(0x38).readPointer();
+          const rounds = obj.add(0x40).readU32();
+          const key = keyPtr.readByteArray(32);
+          huntHits.push({ vmt: vmt, obj: k, keyPtr: keyPtr.toString(), rounds: rounds,
+            key: Array.from(new Uint8Array(key)).map(x => ('0' + x.toString(16)).slice(-2)).join(' ') });
+          send({ type: 'hunt-hit', obj: k, rounds: rounds });
+        } catch (e) { }
+      }
+    }
+  }
+}
+
+// TEA 解密函数自愈 hook: 命中即读 obj 密钥/轮数
+const teabListeners = [];
+let teabHits = [];
+function teabAttach() {
+  try {
+    const BASE = Process.getModuleByName('tina.exe').base;
+    const l = Interceptor.attach(BASE.add(0x16cfb4), {
+      onEnter: function () {
+        try {
+          const obj = this.context.eax;
+          const keyPtr = obj.add(0x38).readPointer();
+          const rounds = obj.add(0x40).readU32();
+          const key = Array.from(new Uint8Array(keyPtr.readByteArray(16))).map(x => ('0' + x.toString(16)).slice(-2)).join(' ');
+          const blk = Array.from(new Uint8Array(this.context.edx.readByteArray(8))).map(x => ('0' + x.toString(16)).slice(-2)).join(' ');
+          teabHits.push({ key: key, rounds: rounds, blk: blk });
+          if (teabHits.length <= 3) send({ type: 'teab', key: key, rounds: rounds, blk: blk });
+        } catch (e) { }
+      }
+    });
+    teabListeners.push(l);
+    return true;
+  } catch (e) { return false; }
+}
+function teabAlive() {
+  const BASE = Process.getModuleByName('tina.exe').base;
+  const b = new Uint8Array(BASE.add(0x16cfb4).readByteArray(1))[0];
+  return b === 0xe9 || b === 0xeb;
+}
+if (teabAttach()) {
+  setInterval(function () {
+    if (!teabAlive()) {
+      while (teabListeners.length) { try { teabListeners.pop().detach(); } catch (e) { } }
+      teabAttach();
+    }
+  }, 200);
+}
 rpc.exports = {
+  huntStart: function () { if (!huntTimer) huntTimer = setInterval(huntOnce, 120); return true; },
+  hits: function () { return huntHits; },
+  teab: function () { return teabHits; },
   hunt: function () {
     const BASE = Process.getModuleByName('tina.exe').base;
     const out = [];
@@ -127,4 +194,5 @@ rpc.exports = {
     return out;
   }
 };
+setInterval(huntOnce, 150);
 send({ type: 'info', msg: 'capture_full ready' });

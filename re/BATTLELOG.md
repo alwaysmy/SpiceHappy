@@ -157,3 +157,18 @@ esp+0x2000 会越过栈顶未提交页（access violation 0x3220000），须自�
 3. 备选：若 hunt 轮询仍抓不稳，用 Stalker 定界（TSC 读完成→明文出现）拿解密循环的执行 trace。
 4. 加载偶发失败（"警告"模态框）与脚本内容相关而非纯随机——accurate_bt.js 系(ACCURATE 回溯)
    必挂；capture_stack.js 系基本稳定；hunt rpc 尚需验证是否触发同款问题。
+
+## 收尾补记（同夜晚些）
+- **0x16cfb4（TEA 解密）自愈 hook 同样触发 ASProtect 守卫 → TINA 崩溃**：整个密码类模块都在守卫下，hook 路线对该模块全线不可行。
+- 静态指针扫描（c7 x0 38 imm32 模式）找到的三个 +0x38 初始化都是函数表项，非密钥数组。
+- **密钥提取的可行路线（下会话首选）**：
+  a. **Stalker 跟 0x16cfb4 入口**（不改字节）：onEnter 无法用 Stalker……正确做法是
+     Stalker.follow 全程 + call 事件里出现 0x16cfb4 时，从事件流前后无法读寄存器——
+     改用：Stalker 的 transform 回调在 0x16cfb4 的 block 头部插 putIntrumentation
+     （Stalker 插桩跑在复制代码上，不碰原页）读 eax 指向对象的 key。
+  b. 或 **硬件断点**（Frida 17 `Thread.setHardwareBreakpoint`，若 Windows x86 可用）：
+     字节零修改，绕过还原机制；异常处理里读寄存器。
+  c. 或 **密钥派生分析**：init(0x16d010) 的调用者传入 key 指针——若 key 派生自
+     文件头 8 字节（0x171084 存过 [ebx+0x40]/[ebx+0x44] 到全局 0xa64318），
+     静态分析该 8B 如何变成 16B key 即可零动态依赖。
+- 环境已全部恢复（DAC882X.lib 原样）。
