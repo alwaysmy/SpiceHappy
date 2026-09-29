@@ -38,7 +38,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
-| **M4 MCP server** | ⏳ **下一步首选** | core 已就绪；工具面设计要点见 architecture.md §9 |
+| **M4 MCP server** | ⏳ **下一步首选** | **设计已定稿**（7 工具面，见 `docs/mcp-design.md`）；core 已就绪 |
 | **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
 | 直调 TINA 解密函数 | 🔬 探索性 | 已定位函数头 `0x17112c`，天级工作量，不保证成功 |
@@ -90,7 +90,12 @@ npm run spicehappy -- decrypt <file>
 ### 首选：M4 MCP server
 
 **为什么**：整条链路的出口。做完后可以在对话里直接说"扫一下这个 R 从 1k 到 100k
-看带宽怎么变"，而不是手敲 CLI。core 已完全就绪，MCP 只是薄壳。
+看带宽怎么变"，而不是手敲 CLI。
+
+**工具面已定稿**（7 个，见 `docs/mcp-design.md`）：
+`sim_run` / `sim_compare` / `sim_sweep` / `models` / `measure` / `jobs` / `inspect`
+——run/compare/sweep 保持独立（参数拓扑不同，合并会让模型同时解两个问题）；
+models 用判别式合并 decrypt/extract/inventory/find。
 
 **怎么做**：
 1. 装 MCP SDK：`npm i @modelcontextprotocol/sdk`

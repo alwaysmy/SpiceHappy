@@ -29,6 +29,10 @@
 | TINA 自动化失败 | [`tina-automation.md`](tina-automation.md)（实现要点与三个坑） |
 | TINA 有什么遗留问题 | [`tina-issues.md`](tina-issues.md)（16 项清单 + 处理顺序） |
 
+## 我要做 MCP
+
+[`mcp-design.md`](mcp-design.md) —— 7 工具面设计决策（调研 + 外部评审 + 与 core 的对应关系）
+
 ## 我要了解为什么这么设计
 
 [`architecture.md`](architecture.md) —— 每个选型都有实测依据（含失败方案的对比数据）
@@ -41,6 +45,7 @@
 | [`../README.md`](../README.md) | 面向用户 | 新增命令/部署方式变化时 |
 | [`DEVELOPMENT.md`](DEVELOPMENT.md) | 规范（稳定） | 规范本身变化时 |
 | [`architecture.md`](architecture.md) | 决策记录 | 新架构决策时（含依据） |
+| [`mcp-design.md`](mcp-design.md) | MCP 设计（已定稿） | MCP 工具面变化时 |
 | [`measurement-playbook.md`](measurement-playbook.md) | 实操经验（累积） | 踩新坑/学新技巧时 |
 | [`patches-and-convergence.md`](patches-and-convergence.md) | 补丁账本 + 收敛技巧 | 对模型做补丁时 |
 | [`tina-issues.md`](tina-issues.md) | 问题清单（唯一权威） | 完成/新增 TINA 问题时 |
