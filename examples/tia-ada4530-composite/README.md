@@ -4,6 +4,17 @@
 > .meas/.four 测量 → raw 解析）能否处理**多器件混合、跨电源域、微电流测量**的真实拓扑。
 > **电路参数是流程演示用的，不是产品设计。** 本文档自包含；通用文档在 `../../docs/`。
 
+> ⚠️ **模型文件不随仓库分发**（见 `../../docs/DEVELOPMENT.md` §6）。
+> 运行含 OPAx189 的网表前，请先按下方「模型获取」准备好 `OPAx189.lib`。
+
+## 模型获取
+
+| 模型 | 获取方式 |
+|---|---|
+| `OPAx189.lib` | 从 ti.com 下载 PSpice 模型（OPAx189 产品页 → 设计与开发 → SPICE 模型，文档号 SBOMAE9），放到本目录 |
+| `TL431_AVG.LIB` | `spicehappy tina-decrypt TL431_AVG`（从本机 TINA-TI 安装目录提取；探索用，非本示例必需） |
+| ADA4530-1 / ADA4700-1 | LTspice 自带 ADI 库，无需获取 |
+
 ## 电路
 
 复合跨阻放大器（TIA），±18V 供电，测量 pA 级电流：
@@ -30,7 +41,9 @@
 | `tia_composite_opa189.net` | 例 1：OPAx189 输出级（DC 轨版——已知会闩锁，见下） |
 | `tia_composite_opa189_ss.net` | 例 1 软启动变体（±18V PWL 缓升） |
 | `fft_check.net` | FFT/.four 验证（1kHz 正弦电流输入） |
-| `OPAx189.lib` | TI PSpice lib（明文，ti.com SBOMAE9） |
+
+> `OPAx189.lib` / `TL431_AVG.LIB` 曾在本目录但**已移出仓库**（厂商模型不分发），
+> 获取方式见上方「模型获取」。
 
 ## 验证结果（LTspice 26.0.2）
 

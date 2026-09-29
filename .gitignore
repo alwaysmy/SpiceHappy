@@ -51,3 +51,11 @@ examples/*/*.op.raw
 # python cache
 __pycache__/
 *.pyc
+
+# 厂商模型 / 解密产物（不随工具分发；本地用 tina-decrypt 或从 ti.com 获取）
+examples/**/*.lib
+examples/**/*.LIB
+!examples/**/*.net
+tests/fixtures/*.tsc.bak
+tests/fixtures/tps40140_tina-ti_transient_reference_design.tsc
+tests/fixtures/dac8820.tsc
