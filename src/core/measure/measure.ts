@@ -179,17 +179,32 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
 
   let min = Infinity;
   let max = -Infinity;
-  let sum = 0;
-  let sumSq = 0;
   for (let i = 0; i < plot.nPoints; i++) {
     const v = data[i]!;
     if (v < min) min = v;
     if (v > max) max = v;
-    sum += v;
-    sumSq += v * v;
   }
   const final = data[plot.nPoints - 1]!;
   const span = max - min;
+
+  // 时间加权均值/RMS（梯形积分）——不同求解器存的点数不同，算术平均不可跨求解器
+  // 比对；积分形式与采样密度无关。时间轴非单调或零跨度时退化回算术平均。
+  let sum = 0;
+  let sumSq = 0;
+  let totalDt = 0;
+  let monotonic = true;
+  for (let i = 1; i < plot.nPoints; i++) {
+    const dt = t[i]! - t[i - 1]!;
+    if (dt < 0) {
+      monotonic = false;
+      break;
+    }
+    sum += 0.5 * (data[i - 1]! + data[i]!) * dt;
+    sumSq += 0.5 * (data[i - 1]! * data[i - 1]! + data[i]! * data[i]!) * dt;
+    totalDt += dt;
+  }
+  const mean = monotonic && totalDt > 0 ? sum / totalDt : data[0] !== undefined ? avg(data, plot.nPoints) : 0;
+  const rms = monotonic && totalDt > 0 ? Math.sqrt(sumSq / totalDt) : Math.sqrt(avgSq(data, plot.nPoints));
 
   // 10/90% rise time between the first 10% and first 90% crossings of the span.
   const level10 = min + 0.1 * span;
@@ -215,9 +230,21 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
     overshootPct: span > 0 && final > min ? ((max - final) / (final - min)) * 100 : null,
     riseTime1090: t10 !== null && t90 !== null ? t90 - t10 : null,
     t50,
-    mean: sum / plot.nPoints,
-    rms: Math.sqrt(sumSq / plot.nPoints),
+    mean,
+    rms,
   };
+}
+
+function avg(data: Float64Array, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) s += data[i]!;
+  return s / n;
+}
+
+function avgSq(data: Float64Array, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) s += data[i]! * data[i]!;
+  return s / n;
 }
 
 function interpTime(t: Float64Array, v: Float64Array, i: number, level: number): number {
