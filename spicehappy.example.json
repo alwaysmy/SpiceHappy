@@ -5,7 +5,7 @@
       "enabled": true
     },
     "ngspice": {
-      "exe": "D:\\WorkDesigns\\3_WorkTools\\SpiceHappy\\tools\\ngspice\\Spice64\\bin\\ngspice_con.exe",
+      "exe": "",
       "enabled": true
     },
     "qspice": {
@@ -13,6 +13,12 @@
       "enabled": true
     }
   },
-  "spiceCryptDir": "D:\\WorkDesigns\\3_WorkTools\\SpiceHappy\\spice-crypt",
+  "decrypt": {
+    "tina": {
+      "installDir": "C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI",
+      "fridaPython": ""
+    }
+  },
+  "spiceCryptDir": "",
   "modelDirs": []
 }
