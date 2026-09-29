@@ -1,0 +1,21 @@
+* TPS61376 decrypted model - steady-state regulation check (3.3V->5V boost)
+Vin vin 0 DC 3.3
+Cin vin 0 10u
+L1 vin sw 1u
+*      AGND  BST  CMP  EN   FB   ILIM ISEL PGND SW   VCC  VIN  VOUT VP
+X1    agnd  bst  cmp  vin  fb   0    0    0    sw   vc   vin  vout 0    tps61376_trans
+Cbst  bst   vout 22n
+Rcmp  cmp   0    10k
+Ccmp  cmp   0    10n
+Rfb1  vout  fb   499k
+Rfb2  fb    agnd 55k
+Cout  vout  0    22u
+Rload vout  0    10
+.model Dbreak D(IS=10f RS=0.1 CJO=100f)
+.include TPS61376_TRANS.lib
+.include generic_blocks.lib
+.ic v(vout)=5
+.options gminsteps=0
+.tran 0 1m 0 0.2u uic
+.print tran v(vout) v(fb) v(sw)
+.end
