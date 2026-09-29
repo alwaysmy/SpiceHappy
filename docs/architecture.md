@@ -71,3 +71,36 @@
 - spice-crypt：项目根 `spice-crypt/`（uv 管理，`uv run spice-decrypt`）
 - Frida venv：`%TEMP%\tina_probe\frida-env`（Python 3.12；建议迁到项目内并配置化）
 - 所有路径可被 `spicehappy.json` / 环境变量覆盖（见 spicehappy.example.json）
+
+## GWL 宏模型架构通用性调研（2026-09-29）
+
+**GWL = Green-Williams-Lis**，TI 内部的运放/缓冲器宏模型生成架构（三位工程师姓氏；
+无公开论文，只在 TI 模型文件头署名 "Green-Williams-Lis Current Sense Amp
+Macro-model Architecture"）。**不是文件格式，是电路拓扑模板**——产物是标准 SPICE
+原语网表，因此与 TINA-TI 无绑定关系。
+
+### 本机 4/4 模型均为 GWL 架构，双引擎实测
+
+| 模型 | LTspice | ngspice (ngbehavior=ps) |
+|---|---|---|
+| BUF634A（缓冲） | ✓ AC 通过，BW 84MHz@100pF | ✓ 瞬态 0.043s 零错误，输出跟随 ±1V 方波 |
+| OPAx189 | ✓ GBW 10.8MHz（数据表 10） | ✓ 瞬态 0.26s 零错误 |
+| OPA891 | ✓ GBW 325MHz（数据表 300） | — |
+| OPA892 | ✓ GBW 988MHz（需 gminsteps=0） | — |
+
+### 原语清单（BUF634A 解剖，典型 GWL 构成）
+
+核心通用原语（Berkeley SPICE，任何求解器都支持）：R×76、G(VCCS)×25、C×20、
+E(VCVS)×7、V×9、I×6、L×1、H×1、D×4；**边缘原语**：S(压控开关)×4、W(流控开关)×2
+——LTspice/ngspice 原生支持。
+指令层：.PARAM×29（数学表达式）、TABLE{}×2、IF()/LIMIT()/pwr() 表达式——
+LTspice 原生；ngspice 需 ngbehavior=ps；QSPICE 原生。
+
+### 收敛风险评估
+
+- 风险点：S/W 开关 + 高增益 G 块使系统偏刚（stiff）；TABLE 语义差异
+  （老 ngspice 表外推 bug 已在新版修复）；表达式中 `0^0` 类病态点
+- 实测：4/4 在 LTspice 一次通过；2/2 在 ngspice 瞬态零错误秒级完成
+- 已知难例：开关电源行为模型（TPS61376 等，GWL 系 BASIC_GEN 门+
+  691 节点）的 `.op` 阶段难收敛——用 `.tran + uic + gminsteps=0` 绕过
+  （这是开关电源模型通病，非 GWL 特有）
