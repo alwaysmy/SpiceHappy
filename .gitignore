@@ -10,6 +10,7 @@ dist/
 tools/*
 !tools/ngspice/
 !tools/tina-decrypt/
+!tools/tina-run/
 !spice-crypt/
 spice-crypt-ltspice-1.0/
 
@@ -46,3 +47,7 @@ tests/probes/*.log
 examples/*/*.raw
 examples/*/*.log
 examples/*/*.op.raw
+
+# python cache
+__pycache__/
+*.pyc

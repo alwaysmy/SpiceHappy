@@ -68,9 +68,9 @@
 - ngspice-46：`tools/ngspice/Spice64/bin/ngspice_con.exe`
 - QSPICE：`C:\Program Files\QSPICE\QSPICE64.exe`
 - TINA-TI 9.3.150：`C:\Program Files (x86)\DesignSoft\Tina 9 - TI\`
-- spice-crypt：项目根 `spice-crypt/`（uv 管理，`uv run spice-decrypt`）
-- Frida venv：`%TEMP%\tina_probe\frida-env`（Python 3.12；建议迁到项目内并配置化）
-- 所有路径可被 `spicehappy.json` / 环境变量覆盖（见 spicehappy.example.json）
+- spice-crypt：项目根 `spice-crypt/`（uv 管理，v3 CLI 名 `uv run spice-crypt`）
+- Frida venv：项目内 `.venv-frida/`（由 `spicehappy setup` 创建，Python 3.12；解析链 config > env > bundled）
+- 所有路径可被 `spicehappy.json` / 环境变量覆盖（见 spicehappy.example.json），`doctor` 会显示每条路径的**来源**
 
 补丁账本与收敛手册见 [patches-and-convergence.md](patches-and-convergence.md)。
 
