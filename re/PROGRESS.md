@@ -59,7 +59,15 @@
 | 库文件被外部改动 | "警告"重汇编模态框 → 配 frida 则 Error 45 |
 - 环境修复法：`clean_rebuild.py`（无注入重汇编，已验证）。
 
-## 二、密钥状态
+## 二、密钥与算法终态（第九轮）
+
+- **算法 = Blowfish 命名的自定义实现**：标准 π P-array（imm 初始化）+ 变体
+  schedule（P[i]+=delta）+ 自定义轮函数（AND/XOR 树+ROTL7/21+S 盒加法）。
+- **密钥串已定位**：40B （VA 0x98fad0）
+- 算法选择串：'Blowfish'（VA 0x98fabc）
+- 终局：逆向 0x166e00..0x167100 单函数 → 重实现 → DAC882X 校准 → CLI
+
+## 二b、密钥状态（历史）
 
 **尚未提取到；形态已定性为字符串**（0x16adfc=SetKey(string) 实证）。已排除：
 静态 blob（32B/34B 两处）直用、dump 全窗口二进制形态、RC4、32 位 LCG、
