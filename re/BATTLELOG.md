@@ -611,3 +611,17 @@ Stalker 对非密码区函数安全（0x171084 不可 hook 但 0x1597f8 区未�
 | 解密 CLI（单库/全量/cir 模式） | re/tina_export.py |
 | 质量报告 + 可复跑校验脚本 | re/quality_report.txt, re/.libtest/run_check.mjs |
 | 缺口清单 + 精确引脚触发生成器 | re/retry_missing.py（--list 出 147 缺口+引脚数）|
+
+## 第二十三轮：OPA2835 修复 + 脱壳镜像 + 引擎地图
+
+- **OPA2835 修复**（多块拼接）：40 段捕获→按末尾 40B 前缀互补拼接→14259B 无 NUL，
+  ngspice 解析 0 Error。**307/307 全部通过解析验证**（fix_opa2835.py 可复用）。
+- **认知修正**：ASProtect 对主代码区是**启动时全量解密**（非按需）——v1 dump
+  一直是完整解密代码镜像；"按需解密"仅字节还原反 hook 机制。仿真前后 diff 26 页
+  为数据变化非代码解密。22MB 虚拟区 501 页非零=运行时数据。
+- **脱壳镜像交付**：tina_unpacked_static.exe（31.5MB）= v1+多分析时刻合并 +
+  节表 raw=virtual 修正——IDA/Ghidra 可直接载入（dump 时 IAT 已解析）。
+  这不是可独立运行的脱壳（ASProtect 虚拟化不可行），是**可静态分析的完整脱壳**。
+- **SPICE 引擎地图**（ENGINE_MAP.md）：数值求解器核心 RVA 0x177000-0x185000
+  （GMIN/RELTOL/TEMP/TRA 聚类）；分析编排 0x330000-0x350000；线性代数 0x2e7000
+  + sparse_dll.dll（独立 LU 原语）。

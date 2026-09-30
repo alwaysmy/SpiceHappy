@@ -1,268 +1,270 @@
-* SUBCKT OPA2835 INP INN VCC  VEE OUT PD
-* ENDS
-*****************************************************************************
-*$
-.SUBCKT OPA2835 INP INN VCC  VEE OUT PD
-*X_Ugnd       VCC 0 VEE 0 GND_FLOAT 0 EPOLY2 PARAMS: COEFF1=0.5 COEFF2=0.5
-Egnd          GND_FLOAT 0 POLY(2) VCC 0 VEE 0  0  0.5  0.5
-*Egnd         GND_FLOAT 0 VALUE = {(V(VCC,0)+V(VEE,0))*0.5}
-E_E1          VCC_BUF GND_FLOAT VCC GND_FLOAT 1
-E_E2          VEE_BUF GND_FLOAT VEE GND_FLOAT 1
-R_Rinp        INP INP1  1 TC=0,0 
-R_Rinn        INN INN1  1 TC=0,0 
-V_Vos         INP2 INP_CMRR 70uVdc
-C_Cinp        GND_FLOAT INP1  200f  TC=0,0 
-C_Cinn        GND_FLOAT INN1  200f  TC=0,0 
-X_U12         INP1 INP2 vnse 
-*
-*
-X_Upsrr       N02795 GND_FLOAT INN1 INN2   VCVS_LIMIT  PARAMS: 
-+             GAIN=-1 VPOS=20M  VNEG=-20M
-*
-G_G2          GND_FLOAT N02795 VCC VEE 224n
-R_Rpsr        N02795  N027510    1 TC=0,0 
-L_Lpsr        N027510 GND_FLOAT  2uH  
-E_Ecmrr       INN2 INN3 N01819 GND_FLOAT 1
-G_G1          GND_FLOAT N01819 INP_CMRR GND_FLOAT 710n
-R_Rcmr        N01819  N013640    1 TC=0,0 
-L_Lcmr        N013640 GND_FLOAT  560nH  
-X_U9          VCC VEE PD VIMON GND_FLOAT INP2 INN1 HPA_PD_I  PARAMS: 
-+             VTH=1.4 IMAX=245U IMIN=3N IIBP=0.12U IIBN=0.10U
-*
-*V_V1          VCC      N08751   2.54Vdc
-*V_V4          N08964   VEE      1.87Vdc
-V_V1          VCC      N08751   2.09Vdc
-V_V4          N08964   VEE      0.74Vdc
-X_Ud1         INP_CMRR N08751   D_ideal
-X_Ud2         INN3     N08751   D_ideal
-X_Ud3         N08964   INP_CMRR D_ideal
-X_Ud4         N08964   INN3     D_ideal
-*
-*
-X_Ug0         INP_CMRR INN3 GND_FLOAT N13447 VCCS_LIMIT PARAMS: 
-+             GAIN=100e-6  IPOS=0.5 INEG=-0.5
-*
-X_Ug4         N13447  GND_FLOAT GND_FLOAT OVER_CLAMP VCCS_LIMIT PARAMS:  
-+             GAIN=1.7E-3 IPOS=0.100 INEG=-0.165
-*
-*
-X_U1          GND_FLOAT  N13447    RNOISELESS PARAMS: R=1e6
-X_U2          OVER_CLAMP GND_FLOAT RNOISELESS PARAMS: R=8.3e6
-X_U3          VSENSE     GND_FLOAT RNOISELESS PARAMS: R=1e6
-X_U5          GND_FLOAT  P0Z       RNOISELESS PARAMS: R=1e6
-X_U6          P0ZP1      GND_FLOAT RNOISELESS PARAMS: R=1e6
-X_U7          CLAW_CLAMP GND_FLOAT RNOISELESS PARAMS: R=1e3
-X_U8          CL_CLAMP   GND_FLOAT RNOISELESS PARAMS: R=1e3
-*
-G_G3          GND_FLOAT  VSENSE     OVER_CLAMP GND_FLOAT 1u
-G_G4          GND_FLOAT  P0Z        VSENSE     GND_FLOAT 1u
-G_G5          GND_FLOAT  P0ZP1      P0Z        GND_FLOAT 1u
-G_G6          GND_FLOAT  CLAW_CLAMP P0ZP1      GND_FLOAT 1m
-G_G7          GND_FLOAT  CL_CLAMP   CLAW_CLAMP GND_FLOAT 1m
-*
-C_Cc          OVER_CLAMP GND_FLOAT  613.5p  TC=0,0 
-C_Cc2         CLAW_CLAMP GND_FLOAT  411f    TC=0,0 
-C_Cc3         GND_FLOAT  GND_FLOAT  4.11f   TC=0,0 
-R_R2          GND_FLOAT  N107583    1G TC=0,0 
-R_R3          GND_FLOAT  N127440    1G TC=0,0 
-C_Cc1         P0ZP1      GND_FLOAT  1.6f  TC=0,0 
-X_U10         CL_CLAMP   GND_FLOAT PD N118253 GND_FLOAT VCC VEE HPA_PD_SGNL PARAMS: 
-+             GAIN=1
-*X_Uthd       N118253  GND_FLOAT VCLP GND_FLOAT EPOLY1 PARAMS:  
-*+            COEFF1=0.0  COEFF2=0.0
-Ethd          VCLP GND_FLOAT POLY(1) N118253 GND_FLOAT 0  1  0 0
-*
-*
-*** Output Impedance
-R_Uz_Rg1      GND_FLOAT Uz_N36964  10e6 TC=0,0 
-R_Uz_Rf1      Uz_N36964 Uz_VZO_1   10e6 TC=0,0 
-R_Uz_Rg2      Uz_VZO_2  Uz_N37614  1e6  TC=0,0 
-R_Uz_Rf2      Uz_N37614 Uz_VZO_3   1e6  TC=0,0 
-X_Uz_Uamp1    VCLP Uz_N36964 Uz_VZO_1 GND_FLOAT VCVS_LIMIT 
-+             PARAMS:  GAIN=1e6 VPOS=6e4 VNEG=-6e4
-X_Uz_Uamp2    GND_FLOAT Uz_N37614 Uz_VZO_3 GND_FLOAT VCVS_LIMIT
-+             PARAMS:GAIN=1e6 VPOS=6e4 VNEG=-6e4
-E_Uz_E1       Uz_VZO_2 GND_FLOAT Uz_VZO_1 Uz_VZO_4 -1
-X_Uz_S1       N107583 GND_FLOAT Uz_N45387 Uz_VZO_3 Zout_Uz_S1 
-X_Uz_S2       N107583 GND_FLOAT Uz_N45507 Uz_VZO_3 Zout_Uz_S2 
-R_Uz_Ra       Uz_N45387 Uz_VZO_4  10 TC=0,0 
-R_Uz_Rb       Uz_N45507 Uz_VZO_4  10 TC=0,0 
-R_Uz_Rm       Uz_VZO_3  Uz_VZO_4  10 TC=0,0 
-X_Uz_H1       Uz_VZO_4 N105089 VIMON GND_FLOAT Zout_Uz_H1 
-*** End of Output Impedance
-*
-*
-X_U11         VCC VEE PD N105089 OUT GND_FLOAT dyn_curr
-*
-*
-*** Output Voltage Clamp
-V_Uvcl_Vclo1  VCC_BUF Uvcl_N498511 0.94Vdc
-V_Uvcl_Vclo2  Uvcl_N50894 VEE_BUF  0.94Vdc
-X_Uvcl_Uclo2  Uvcl_N50894 OVER_CLAMP  D_ideal 
-X_Uvcl_Uclo1  OVER_CLAMP Uvcl_N498511 D_ideal 
-*** End of Output Voltage Clamp
-*
-*** Current Limit
-X_Ucl_Ucl1    Ucl_N50037 Ucl_N01131 D_ideal 
-X_Ucl_Ucl2    Ucl_N01226 Ucl_N50037 D_ideal 
-R_Ucl_Rcl1    Ucl_N01131 N127440     1   TC=0,0 
-R_Ucl_Rcl2    N127440    Ucl_N01226  1   TC=0,0 
-R_Ucl_Rcl3    Ucl_N50037 CL_CLAMP   0.01 TC=0,0 
-C_Ucl_Ccl1    Ucl_N01131 GND_FLOAT   1p  TC=0,0 
-C_Ucl_Ccl2    GND_FLOAT  Ucl_N01226  1p  TC=0,0 
-V_Ucl_Vclp    Ucl_N00774 GND_FLOAT  40Vdc
-V_Ucl_Vcln    Ucl_N00760 GND_FLOAT -40Vdc
-E_Ucl_E1      Ucl_N01131 GND_FLOAT Ucl_N00774 VIMON 100
-E_Ucl_E2      Ucl_N01226 GND_FLOAT Ucl_N00760 VIMON 100
-*** End of Current Limit
-*
-.ends OPA2835
-*
-*
-*$
-.subckt Zout_Uz_S2 1 2 3 4  
-S_Uz_S2       3 4 1 2 _Uz_S2
-RS_Uz_S2      1 2 1G
-.MODEL       _Uz_S2 VSWITCH Roff=10e6 Ron=1.0 Voff=0.1V Von=-0.1V
-.ends Zout_Uz_S2
-*$
-*
-.subckt Zout_Uz_S1 1 2 3 4  
-S_Uz_S1      3 4 1 2 _Uz_S1
-RS_Uz_S1     1 2 1G
-.MODEL      _Uz_S1 VSWITCH Roff=10e6 Ron=1.0 Voff=-0.1V Von=0.1V
-.ends Zout_Uz_S1
-*$
-*
-.subckt Zout_Uz_H1 1 2 3 4  
-H_Uz_H1       3 4 VH_Uz_H1 1e3
-VH_Uz_H1      1 2 0V
-.ends Zout_Uz_H1
-*$
-*
-.subckt D_ideal a c
-d1 a c dnom
-.model dnom d
-+ tt=1e-011
-+ cjo=1e-018
-+ is=1e-016
-+ rs=0.001
-.ends D_ideal
-*$
-*
-* BEGIN PROG NSE NANO VOLT/RT-HZ
-.SUBCKT VNSE 1 2
-* SET UP VNSE 1/F v [NV/RHZ]
-* FREQ FOR 1/F VAL
-* VNSE FB  -NV/RHZ FLATBAND
-.PARAM NLF=35
-.PARAM FLW=4
-.PARAM NVR=9.4
-* START CALC VALS
-.PARAM GLF={PWR(FLW,0.25)*NLF/1164}
-.PARAM RNV={1.184*PWR(NVR,2)}
-.MODEL DVN D KF={PWR(FLW,0.5)/1E11} IS=1.0E-16
-* END CALC VALS
-I1 0 7 10E-3
-I2 0 8 10E-3
-D1 7 0 DVN
-D2 8 0 DVN
-E1 3 6 7 8 {GLF}
-R1 3 0 1E9
-R2 3 0 1E9
-R3 3 6 1E9
-E2 6 4 5 0 10
-R4 5 0 {RNV}
-R5 5 0 {RNV}
-R6 3 4 1E9
-R7 4 0 1E9
-E3 1 2 3 4 1
-C1 1 0 1E-15
-C2 2 0 1E-15
-C3 1 2 1E-15
-.ENDS
-* END PROG NSE NANOV/RT-HZ*$
-*
-*$
-* 
-.SUBCKT FEMT 1 2 PARAMS: NLFF=25e3 FLWF=260 NVRF=3530
-**************************
-* BEGIN SETUP OF NOISE GEN - FEMPTOAMPS/RT-HZ
-* INPUT THREE VARIABLES
-* NLFF - SET UP INSE 1/F
-* FLWF - FA/RHZ AT 1/F FREQ
-* NVRF - FA/RHZ FLATBAND
-**************************
-* START CALC VALS
-.PARAM GLFF={PWR(FLWF,0.25)*NLFF/1164}
-.PARAM RNVF={1.184*PWR(NVRF,2)}
-.MODEL DVNF D KF={PWR(FLWF,0.5)/1E11} IS=1.0E-16
-* END CALC VALS
-I1 0 7 10E-3
-I2 0 8 10E-3
-D1 7 0 DVNF
-D2 8 0 DVNF
-E1 3 6 7 8 {GLFF}
-R1 3 0 1E9
-R2 3 0 1E9
-R3 3 6 1E9
-E2 6 4 5 0 10
-R4 5 0 {RNVF}
-R5 5 0 {RNVF}
-R6 3 4 1E9
-R7 4 0 1E9
-G1 1 2 3 4 1E-6
-C1 1 0 1E-15
-C2 2 0 1E-15
-C3 1 2 1E-15
-.ENDS FEMT
-*$
-
-.subckt rnoiseless a b PARAMS: R=1k
-*H_H1 c b VH_H1 {R}
-*VH_H1 a c 0
-ERES a 3 VALUE = { I(VSENSE) * R }
-Rdummy 30 3 1
-VSENSE 30 b DC 0V
-.ends
-*$
-*
-*
-*Voltage Controlled Source with Limits
-.subckt VCCS_Limit VCP VCN IOUTP IOUTN PARAMS: Gain = 1.7e-3
-+ Ipos = 0.100 Ineg = -0.165
-G1 IOUTP IOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Ipos,Ineg)}
-.ends VCCS_Limit
-*$
-*
-.subckt VCVS_Limit VCP VCN VOUTP VOUTN PARAMS: Gain = -1
-+ Vpos = 20m Vneg = -20m
-E1 VOUTP VOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Vpos,Vneg)}
-.ends VCVS_Limit
-*$
-*$
-.SUBCKT HPA_PD_I VCC VEE PD Vimon AGND Ninp Ninn PARAMS: Vth = 1.4 Imax = 245u  Imin = 3n 
-+       IIBP= 0.12u  IIBN= 0.10u
-*GBIAS    VCC  VEE    VALUE = {IF(V(PD)   >= (V(VEE)+Vth),Imax,Imin)}
-GBIAS     VCC  VEE    VALUE = {IF(V(PD)   >= V(VCC),Imax,Imin)}
-Ebuf      VDD  0      VCC  0   1
-Ginp      VDD  Ninp   VALUE = {IF(V(PD)   >= V(VCC),IIBP,0)}
-Ginn      VDD  Ninn   VALUE = {IF(V(PD)   >= V(VCC),IIBN,0)}
-.ENDS
-*$
-.SUBCKT HPA_PD_Sgnl  CP  CN  DIS  VP  VN  VCC VEE PARAMS:  GAIN = 1
-EVCVS  VP  VN  VALUE = {IF(V(DIS,VEE) >= 1.4,V(CP,CN)*GAIN,0)}
-.ENDS HPA_PD_Sgnl
-*$
-*$
-.SUBCKT Dyn_Curr VCC VEE PD NS1 NS2 AGND 
-VRO1      NS1   NS2  0
-DPASSTOP  VCC   NET1  Ddefault    1
-DBLOCKTOP AGND  NET1  Ddefault    1
-FGTOP     NET1  AGND  VRO1  1
-FBOTT     NET2  AGND  VRO1  1
-DBLOCKB   NET2  AGND  Ddefault    1
-DPASSB    NET2  VEE   Ddefault    1
-*SW2    NS4 VEE  PD  0  VSWITCH_1
-.MODEL Ddefault D IS=8.000E-16   RS=5  BV=6
-.ENDS
+* SUBCKT OPA2835 INP INN VCC  VEE OUT PD
+* ENDS
+*****************************************************************************
+*$
+.SUBCKT OPA2835 INP INN VCC  VEE OUT PD
+*X_Ugnd       VCC 0 VEE 0 GND_FLOAT 0 EPOLY2 PARAMS: COEFF1=0.5 COEFF2=0.5
+Egnd          GND_FLOAT 0 POLY(2) VCC 0 VEE 0  0  0.5  0.5
+*Egnd         GND_FLOAT 0 VALUE = {(V(VCC,0)+V(VEE,0))*0.5}
+E_E1          VCC_BUF GND_FLOAT VCC GND_FLOAT 1
+E_E2          VEE_BUF GND_FLOAT VEE GND_FLOAT 1
+R_Rinp        INP INP1  1 TC=0,0 
+R_Rinn        INN INN1  1 TC=0,0 
+V_Vos         INP2 INP_CMRR 70uVdc
+C_Cinp        GND_FLOAT INP1  200f  TC=0,0 
+C_Cinn        GND_FLOAT INN1  200f  TC=0,0 
+X_U12         INP1 INP2 vnse 
+*
+*
+X_Upsrr       N02795 GND_FLOAT INN1 INN2   VCVS_LIMIT  PARAMS: 
++             GAIN=-1 VPOS=20M  VNEG=-20M
+*
+G_G2          GND_FLOAT N02795 VCC VEE 224n
+R_Rpsr        N02795  N027510    1 TC=0,0 
+L_Lpsr        N027510 GND_FLOAT  2uH  
+E_Ecmrr       INN2 INN3 N01819 GND_FLOAT 1
+G_G1          GND_FLOAT N01819 INP_CMRR GND_FLOAT 710n
+R_Rcmr        N01819  N013640    1 TC=0,0 
+L_Lcmr        N013640 GND_FLOAT  560nH  
+X_U9          VCC VEE PD VIMON GND_FLOAT INP2 INN1 HPA_PD_I  PARAMS: 
++             VTH=1.4 IMAX=245U IMIN=3N IIBP=0.12U IIBN=0.10U
+*
+*V_V1          VCC      N08751   2.54Vdc
+*V_V4          N08964   VEE      1.87Vdc
+V_V1          VCC      N08751   2.09Vdc
+V_V4          N08964   VEE      0.74Vdc
+X_Ud1         INP_CMRR N08751   D_ideal
+X_Ud2         INN3     N08751   D_ideal
+X_Ud3         N08964   INP_CMRR D_ideal
+X_Ud4         N08964   INN3     D_ideal
+*
+*
+X_Ug0         INP_CMRR INN3 GND_FLOAT N13447 VCCS_LIMIT PARAMS: 
++             GAIN=100e-6  IPOS=0.5 INEG=-0.5
+*
+X_Ug4         N13447  GND_FLOAT GND_FLOAT OVER_CLAMP VCCS_LIMIT PARAMS:  
++             GAIN=1.7E-3 IPOS=0.100 INEG=-0.165
+*
+*
+X_U1          GND_FLOAT  N13447    RNOISELESS PARAMS: R=1e6
+X_U2          OVER_CLAMP GND_FLOAT RNOISELESS PARAMS: R=8.3e6
+X_U3          VSENSE     GND_FLOAT RNOISELESS PARAMS: R=1e6
+X_U5          GND_FLOAT  P0Z       RNOISELESS PARAMS: R=1e6
+X_U6          P0ZP1      GND_FLOAT RNOISELESS PARAMS: R=1e6
+X_U7          CLAW_CLAMP GND_FLOAT RNOISELESS PARAMS: R=1e3
+X_U8          CL_CLAMP   GND_FLOAT RNOISELESS PARAMS: R=1e3
+*
+G_G3          GND_FLOAT  VSENSE     OVER_CLAMP GND_FLOAT 1u
+G_G4          GND_FLOAT  P0Z        VSENSE     GND_FLOAT 1u
+G_G5          GND_FLOAT  P0ZP1      P0Z        GND_FLOAT 1u
+G_G6          GND_FLOAT  CLAW_CLAMP P0ZP1      GND_FLOAT 1m
+G_G7          GND_FLOAT  CL_CLAMP   CLAW_CLAMP GND_FLOAT 1m
+*
+C_Cc          OVER_CLAMP GND_FLOAT  613.5p  TC=0,0 
+C_Cc2         CLAW_CLAMP GND_FLOAT  411f    TC=0,0 
+C_Cc3         GND_FLOAT  GND_FLOAT  4.11f   TC=0,0 
+R_R2          GND_FLOAT  N107583    1G TC=0,0 
+R_R3          GND_FLOAT  N127440    1G TC=0,0 
+C_Cc1         P0ZP1      GND_FLOAT  1.6f  TC=0,0 
+X_U10         CL_CLAMP   GND_FLOAT PD N118253 GND_FLOAT VCC VEE HPA_PD_SGNL PARAMS: 
++             GAIN=1
+*X_Uthd       N118253  GND_FLOAT VCLP GND_FLOAT EPOLY1 PARAMS:  
+*+            COEFF1=0.0  COEFF2=0.0
+Ethd          VCLP GND_FLOAT POLY(1) N118253 GND_FLOAT 0  1  0 0
+*
+*
+*** Output Impedance
+R_Uz_Rg1      GND_FLOAT Uz_N36964  10e6 TC=0,0 
+R_Uz_Rf1      Uz_N36964 Uz_VZO_1   10e6 TC=0,0 
+R_Uz_Rg2      Uz_VZO_2  Uz_N37614  1e6  TC=0,0 
+R_Uz_Rf2      Uz_N37614 Uz_VZO_3   1e6  TC=0,0 
+X_Uz_Uamp1    VCLP Uz_N36964 Uz_VZO_1 GND_FLOAT VCVS_LIMIT 
++             PARAMS:  GAIN=1e6 VPOS=6e4 VNEG=-6e4
+X_Uz_Uamp2    GND_FLOAT Uz_N37614 Uz_VZO_3 GND_FLOAT VCVS_LIMIT
++             PARAMS:GAIN=1e6 VPOS=6e4 VNEG=-6e4
+E_Uz_E1       Uz_VZO_2 GND_FLOAT Uz_VZO_1 Uz_VZO_4 -1
+X_Uz_S1       N107583 GND_FLOAT Uz_N45387 Uz_VZO_3 Zout_Uz_S1 
+X_Uz_S2       N107583 GND_FLOAT Uz_N45507 Uz_VZO_3 Zout_Uz_S2 
+R_Uz_Ra       Uz_N45387 Uz_VZO_4  10 TC=0,0 
+R_Uz_Rb       Uz_N45507 Uz_VZO_4  10 TC=0,0 
+R_Uz_Rm       Uz_VZO_3  Uz_VZO_4  10 TC=0,0 
+X_Uz_H1       Uz_VZO_4 N105089 VIMON GND_FLOAT Zout_Uz_H1 
+*** End of Output Impedance
+*
+*
+X_U11         VCC VEE PD N105089 OUT GND_FLOAT dyn_curr
+*
+*
+*** Output Voltage Clamp
+V_Uvcl_Vclo1  VCC_BUF Uvcl_N498511 0.94Vdc
+V_Uvcl_Vclo2  Uvcl_N50894 VEE_BUF  0.94Vdc
+X_Uvcl_Uclo2  Uvcl_N50894 OVER_CLAMP  D_ideal 
+X_Uvcl_Uclo1  OVER_CLAMP Uvcl_N498511 D_ideal 
+*** End of Output Voltage Clamp
+*
+*** Current Limit
+X_Ucl_Ucl1    Ucl_N50037 Ucl_N01131 D_ideal 
+X_Ucl_Ucl2    Ucl_N01226 Ucl_N50037 D_ideal 
+R_Ucl_Rcl1    Ucl_N01131 N127440     1   TC=0,0 
+R_Ucl_Rcl2    N127440    Ucl_N01226  1   TC=0,0 
+R_Ucl_Rcl3    Ucl_N50037 CL_CLAMP   0.01 TC=0,0 
+C_Ucl_Ccl1    Ucl_N01131 GND_FLOAT   1p  TC=0,0 
+C_Ucl_Ccl2    GND_FLOAT  Ucl_N01226  1p  TC=0,0 
+V_Ucl_Vclp    Ucl_N00774 GND_FLOAT  40Vdc
+V_Ucl_Vcln    Ucl_N00760 GND_FLOAT -40Vdc
+E_Ucl_E1      Ucl_N01131 GND_FLOAT Ucl_N00774 VIMON 100
+E_Ucl_E2      Ucl_N01226 GND_FLOAT Ucl_N00760 VIMON 100
+*** End of Current Limit
+*
+.ends OPA2835
+*
+*
+*$
+.subckt Zout_Uz_S2 1 2 3 4  
+S_Uz_S2       3 4 1 2 _Uz_S2
+RS_Uz_S2      1 2 1G
+.MODEL       _Uz_S2 VSWITCH Roff=10e6 Ron=1.0 Voff=0.1V Von=-0.1V
+.ends Zout_Uz_S2
+*$
+*
+.subckt Zout_Uz_S1 1 2 3 4  
+S_Uz_S1      3 4 1 2 _Uz_S1
+RS_Uz_S1     1 2 1G
+.MODEL      _Uz_S1 VSWITCH Roff=10e6 Ron=1.0 Voff=-0.1V Von=0.1V
+.ends Zout_Uz_S1
+*$
+*
+.subckt Zout_Uz_H1 1 2 3 4  
+H_Uz_H1       3 4 VH_Uz_H1 1e3
+VH_Uz_H1      1 2 0V
+.ends Zout_Uz_H1
+*$
+*
+.subckt D_ideal a c
+d1 a c dnom
+.model dnom d
++ tt=1e-011
++ cjo=1e-018
++ is=1e-016
++ rs=0.001
+.ends D_ideal
+*$
+*
+* BEGIN PROG NSE NANO VOLT/RT-HZ
+.SUBCKT VNSE 1 2
+* SET UP VNSE 1/F v [NV/RHZ]
+* FREQ FOR 1/F VAL
+* VNSE FB  -NV/RHZ FLATBAND
+.PARAM NLF=35
+.PARAM FLW=4
+.PARAM NVR=9.4
+* START CALC VALS
+.PARAM GLF={PWR(FLW,0.25)*NLF/1164}
+.PARAM RNV={1.184*PWR(NVR,2)}
+.MODEL DVN D KF={PWR(FLW,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVN
+D2 8 0 DVN
+E1 3 6 7 8 {GLF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNV}
+R5 5 0 {RNV}
+R6 3 4 1E9
+R7 4 0 1E9
+E3 1 2 3 4 1
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS
+* END PROG NSE NANOV/RT-HZ*$
+*
+*$
+* 
+.SUBCKT FEMT 1 2 PARAMS: NLFF=25e3 FLWF=260 NVRF=3530
+**************************
+* BEGIN SETUP OF NOISE GEN - FEMPTOAMPS/RT-HZ
+* INPUT THREE VARIABLES
+* NLFF - SET UP INSE 1/F
+* FLWF - FA/RHZ AT 1/F FREQ
+* NVRF - FA/RHZ FLATBAND
+**************************
+* START CALC VALS
+.PARAM GLFF={PWR(FLWF,0.25)*NLFF/1164}
+.PARAM RNVF={1.184*PWR(NVRF,2)}
+.MODEL DVNF D KF={PWR(FLWF,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVNF
+D2 8 0 DVNF
+E1 3 6 7 8 {GLFF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNVF}
+R5 5 0 {RNVF}
+R6 3 4 1E9
+R7 4 0 1E9
+G1 1 2 3 4 1E-6
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS FEMT
+*$
+
+.subckt rnoiseless a b PARAMS: R=1k
+*H_H1 c b VH_H1 {R}
+*VH_H1 a c 0
+ERES a 3 VALUE = { I(VSENSE) * R }
+Rdummy 30 3 1
+VSENSE 30 b DC 0V
+.ends
+*$
+*
+*
+*Voltage Controlled Source with Limits
+.subckt VCCS_Limit VCP VCN IOUTP IOUTN PARAMS: Gain = 1.7e-3
++ Ipos = 0.100 Ineg = -0.165
+G1 IOUTP IOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Ipos,Ineg)}
+.ends VCCS_Limit
+*$
+*
+.subckt VCVS_Limit VCP VCN VOUTP VOUTN PARAMS: Gain = -1
++ Vpos = 20m Vneg = -20m
+E1 VOUTP VOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Vpos,Vneg)}
+.ends VCVS_Limit
+*$
+*$
+.SUBCKT HPA_PD_I VCC VEE PD Vimon AGND Ninp Ninn PARAMS: Vth = 1.4 Imax = 245u  Imin = 3n 
++       IIBP= 0.12u  IIBN= 0.10u
+*GBIAS    VCC  VEE    VALUE = {IF(V(PD)   >= (V(VEE)+Vth),Imax,Imin)}
+GBIAS     VCC  VEE    VALUE = {IF(V(PD)   >= V(VCC),Imax,Imin)}
+Ebuf      VDD  0      VCC  0   1
+Ginp      VDD  Ninp   VALUE = {IF(V(PD)   >= V(VCC),IIBP,0)}
+Ginn      VDD  Ninn   VALUE = {IF(V(PD)   >= V(VCC),IIBN,0)}
+.ENDS
+*$
+.SUBCKT HPA_PD_Sgnl  CP  CN  DIS  VP  VN  VCC VEE PARAMS:  GAIN = 1
+EVCVS  VP  VN  VALUE = {IF(V(DIS,VEE) >= 1.4,V(CP,CN)*GAIN,0)}
+.ENDS HPA_PD_Sgnl
+*$
+*$
+.SUBCKT Dyn_Curr VCC VEE PD NS1 NS2 AGND 
+VRO1      NS1   NS2  0
+DPASSTOP  VCC   NET1  Ddefault    1
+DBLOCKTOP AGND  NET1  Ddefault    1
+FGTOP     NET1  AGND  VRO1  1
+FBOTT     NET2  AGND  VRO1  1
+DBLOCKB   NET2  AGND  Ddefault    1
+DPASSB    NET2  VEE   Ddefault    1
+*SW2    NS4 VEE  PD  0  VSWITCH_1
+.MODEL Ddefault D IS=8.000E-16   RS=5  BV=6
+.ENDS
+*$
+ TC=0,0 1R_Ucl_Rcl2    N127440    Ucl_N01226  1   TC=0,0 1R_Ucl_Rcl3    Ucl_N50037 CL_CLAMP   0.01 TC=0,0 1C_Ucl_Ccl1    Ucl_N01131 GND_FLOAT   1p  TC=0,0 1C_Ucl_Ccl2    GND_FLOAT  Ucl_N01226  1p  TC=0,0 *V_Ucl_Vclp    Ucl_N00774 GND_FLOAT  40Vdc*V_Ucl_Vcln    Ucl_N00760 GND_FLOAT -40Vdc8E_Ucl_E1      Ucl_N01131 GND_FLOAT Ucl_N00774 VIMON 1008E_Ucl_E2      Ucl_N01226 GND_FLOAT Ucl_N00760 VIMON 100*** End of Current Limit*.ends OPA2835***$.subckt Zout_Uz_S2 1 2 3 4  S_Uz_S2       3 4 1 2 _Uz_S2RS_Uz_S2      1 2 1GB.MODEL       _Uz_S2 VSWITCH Roff=10e6 Ron=1.0 Voff=0.1V Von=-0.1V.ends Zout_Uz_S2*$*.subckt Zout_Uz_S1 1 2 3 4  S_Uz_S1      3 4 1 2 _Uz_S1RS_Uz_S1     1 2 1GA.MODEL      _Uz_S1 VSWITCH Roff=10e6 Ron=1.0 Voff=-0.1V Von=0.1V.ends Zout_Uz_S1*$*.subckt Zout_Uz_H1 1 2 3 4  H_Uz_H1       3 4 VH_Uz_H1 1e3VH_Uz_H1      1 2 0V.ends Zout_Uz_H1*$*.subckt D_ideal a cd1 a c dnom.model dnom d+ tt=1e-011+ cjo=1e-018+ is=1e-016+ rs=0.001.ends D_ideal*$*!* BEGIN PROG NSE NANO VOLT/RT-HZ.SUBCKT VNSE 1 2* SET UP VNSE 1/F v [NV/RHZ]* FREQ FOR 1/F VAL* VNSE FB  -NV/RHZ FLATBAND.PARAM NLF=35.PARAM FLW=4.PARAM NVR=9.4* START CALC VALS$.PARAM GLF={PWR(FLW,0.25)*NLF/1164}.PARAM RNV={1.184*PWR(NVR,2)}/.MODEL DVN D KF={PWR(FLW,0.5)/1E11} IS=1.0E-16* END CALC VALSI1 0 7 10E-3I2 0 8 10E-3D1 7 0 DVND2 8 0 DVNE1 3 6 7 8 {GLF}R1 3 0 1E9R2 3 0 1E9R3 3 6 1E9E2 6 4 5 0 10R4 5 0 {RNV}R5 5 0 {RNV}R6 3 4 1E9R7 4 0 1E9E3 1 2 3 4 1C1 1 0 1E-15C2 2 0 1E-15C3 1 2 1E-15.ENDS* END PROG NSE NANOV/RT-HZ*$**$* 6.SUBCKT FEMT 1 2 PARAMS: NLFF=25e3 FLWF=260 NVRF=3530**************************.* BEGIN SETUP OF NOISE GEN - FEMPTOAMPS/RT-HZ* INPUT THREE VARIABLES* NLFF - SET UP INSE 1/F* FLWF - FA/RHZ AT 1/F FREQ* NVRF - FA/RHZ FLATBAND*************************** START CALC VALS'.PARAM GLFF={PWR(FLWF,0.25)*NLFF/1164} .PARAM RNVF={1.184*PWR(NVRF,2)}1.MODEL DVNF D KF={PWR(FLWF,0.5)/1E11} IS=1.0E-16* END CALC VALSI1 0 7 10E-3I2 0 8 10E-3D1 7 0 DVNFD2 8 0 DVNFE1 3 6 7 8 {GLFF}R1 3 0 1E9R2 3 0 1E9R3 3 6 1E9E2 6 4 5 0 10R4 5 0 {RNVF}R5 5 0 {RNVF}R6 3 4 1E9R7 4 0 1E9G1 1 2 3 4 1E-6C1 1 0 1E-15C2 2 0 1E-15C3 1 2 1E-15.ENDS FEMT*$$.subckt rnoiseless a b PARAMS: R=1k*H_H1 c b VH_H1 {R}*VH_H1 a c 0#ERES a 3 VALUE = { I(VSENSE) * R }Rdummy 30 3 1VSENSE 30 b DC 0V.ends*$**'*Voltage Controlled Source with Limits=.subckt VCCS_Limit VCP VCN IOUTP IOUTN PARAMS: Gain = 1.7e-3+ Ipos = 0.100 Ineg = -0.1658G1 IOUTP IOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Ipos,Ineg)}.ends VCCS_Limit*$*9.subckt VCVS_Limit VCP VCN VOUTP VOUTN PARAMS: Gain = -1+ Vpos = 20m Vneg = -20m8E1 VOUTP VOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Vpos,Vneg)}.ends VCVS_Limit*$*$[.SUBCKT HPA_PD_I VCC VEE PD Vimon AGND Ninp Ninn PARAMS: Vth = 1.4 Imax = 245u  Imié¨§ñÉH3å `àP= 0.12u  IIBN= 0.10uF*GBIAS    VCC  VEE    VALUE = {IF(V(PD)   >= (V(VEE)+Vth),Imax,Imin)}@GBIAS     VCC  VEE    VALUE = {IF(V(PD)   >= V(VCC),Imax,Imin)}!Ebuf      VDD  0      VCC  0   1=Ginp      VDD  Ninp   VALUE = {IF(V(PD)   >= V(VCC),IIBP,0)}=Ginn      VDD  Ninn   VALUE = {IF(V(PD)   >= V(VCC),IIBN,0)}.ENDS*$D.SUBCKT HPA_PD_Sgnl  CP  CN  DIS  VP  VN  VCC VEE PARAMS:  GAIN = 1?EVCVS  VP  VN  VALUE = {IF(V(DIS,VEE) >= 1.4,V(CP,CN)*GAIN,0)}.ENDS HPA_PD_Sgnl*$*$*.SUBCKT Dyn_Curr VCC VEE PD NS1 NS2 AGND VRO1      NS1   NS2  0$DPASSTOP  VCC   NET1  Ddefault    1$DBLOCKTOP AGND  NET1  Ddefault    1FGTOP     NET1  AGND  VRO1  1FBOTT     NET2  AGND  VRO1  1$DBLOCKB   NET2  AGND  Ddefault    1$DPASSB    NET2  VEE   Ddefault    1"*SW2    NS4 VEE  PD  0  VSWITCH_1,.MODEL Ddefault D IS=8.000E-16   RS=5  BV=6.ENDS*$INPINNVCCVEEOUTPDÿÿÿ:9Û/HhU3T_04B9F00820110908115031	OPA2835OPA2835aC:\ELAB_MODEL_WS\ELAB_MODEL_DS\Part_Numbers\OPA2835\Release_TI\TINA\OPA2835_TINA_AIO\OPA2835.libSCK#OPA2835LabelÕÿÕÿßÿ×ÿ	PP(d*INPam Files\Desi Øÿ @d*INNø£¬s¢<* Øÿàÿ @d*VCC ðÿ @d*VEEà¢` ðÿØÿ @d*OUT ðÿ @d*PD0 @h àÿØÿ€ÿÿ00g"+Courier Newìÿòÿð?€€g"+Courier Newãÿ÷ÿð?€€gPDArialøÿ·mÛ¶mÛæ?ÿeýÿùÿ€dþÿÿÿdþÿÿÿ2˜"ÂOëã@2˜"ÂOëã@0N*****************************************************************************J* (C) Copyright 2011 Texas Instruments Incorporated. All rights reserved.N*****************************************************************************H** This model is designed as an aid for customers of Texas Instruments.K** TI and its licensors and suppliers make no warranties, either expressedG** or implied, with respect to this model, including the warranties ofE** merchantability or fitness for a particular purpose. The model isJ** provided solely on an "as is" basis. The entire risk as to its quality)** and performance is with the customer.N*****************************************************************************A* Released by: Analog eLab Design Center, Texas Instruments Inc.* Part:          OPA2835H* DUAL, ULTRA LOW-POWER, RAIL-TO-RAIL OUT, NEGATINE RAIL IV, VFB OP AMP* Date:          2011-09-12* Model Type:    PSpice"* TINA Version:  7.0.30.267 SF-TI* Datasheet:     SLOS713B*N****************************************************************************** * Updates:** Version 1.0 : * Release to Web*N*****************************************************************************C* The OPA2835 Macro Model represents the following parameters for * a 5-V Application:O* AC small-signal response, input-referred voltage noise, the quiescent and PDN* currents, output swing, input offset voltage, input bias current, PSRR and F* CMRR, the SR is closed to the measured value only at G=2, Vout=2VppD* and it remains constant for any output amplitude or gain setting.N******************************************************************************N*****************************************************************************)* SUBCKT OPA2835 INP INN VCC  VEE OUT PD* ENDSN***
