@@ -1,0 +1,4 @@
+* trig
+X1 na nb nc nd ne nf WE
+.include D:\WorkDesigns\3_WorkTools\SpiceHappy-tina-re\re\decrypted\_trig\WE.lib
+.end

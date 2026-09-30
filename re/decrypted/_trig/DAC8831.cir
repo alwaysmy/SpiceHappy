@@ -1,0 +1,4 @@
+* trig
+X1 na nb nc nd ne nf DAC8831
+.include D:\WorkDesigns\3_WorkTools\SpiceHappy-tina-re\re\decrypted\_trig\DAC8831.lib
+.end
