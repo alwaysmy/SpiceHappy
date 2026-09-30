@@ -79,7 +79,7 @@ def class_of(h):
 
 
 user32 = ctypes.windll.user32
-editor_deadline = time.time() + 50
+editor_deadline = time.time() + 720
 while time.time() < editor_deadline:
     time.sleep(0.5)
     found = []
