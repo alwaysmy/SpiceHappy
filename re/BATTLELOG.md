@@ -780,3 +780,19 @@ loop 每块:
 - **数据侧已到极限**(无法在不知道 generate 函数时解 P 链)
 - 下轮唯一动作: 拆 0x1599c0 的流创建(0x427934 TMemoryStream)+
   0x40cb88 双流比较的两个对象来源 → 初始缓冲内容定案
+
+## 第三十轮: 静态缓冲定性 + vtable 真语义修正
+
+**进度(诚实): 纯静态解密仍 0 文件成功。**
+- 0x55b326 静态 32B = **InitKey 运行时产物**(boot 快照零/v1 dump 有 →
+  128 轮变换在模块初始化时已跑完, 结果存此) — 非常量!
+- vtable 全槽位真语义(修正):
+  +0x10=0x15cbf0(absorb) +0x14=0x15cc28(generate 链) +0x18=0x15cc50(主分派)
+  +0x20=0x1599c0(流处理/生成调度) +0x24=0x159b58(字符串流加密器=mode5 循环
+  实际调用的) +0x28=0x159af0(生成) +0x2c=0x15ca40(取静态缓冲→0x15b320 getter)
+- **0x1599c0 生成调度完整语义**: 双流比较(0x40cb88 Size+Pos)相等→mode2,
+  不等→建 TMemoryStream(0x427934, Capacity=0x40/0xffff) → 读流 →
+  经主分派([vt+0xc]) 递归处理
+- 已测未中: LCG(P_init 各 dword 为种纯流) / static^ks / static^ct 直接关系
+- **剩余: 递归 base(mode 何时变 1)与 generate 的字节发射点** — 0x159b58 内
+  [edi+0x10]=0x427d84(TMemoryStream vt+0x10=Read?) 是下一个精确拆解点
