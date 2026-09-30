@@ -130,22 +130,46 @@ try:
         open(os.path.join(HERE, 'key_found.txt'), 'w').write(tb[0]['key'] + ' rounds=' + str(tb[0]['rounds']))
 except Exception as e:
     print('[teab-err]', e, flush=True)
-# 全量 rw- 转储（编辑器成功出现后执行）
+# ---- 外部转储: editor 成功出现后, 从本进程用 ctypes 读 TINA 全部内存 ----
 try:
-    ranges = script.exports_sync.dumpRanges()
-    print(f'[dump] {len(ranges)} regions', flush=True)
-    blob = bytearray()
-    CH = 1 << 20
-    for r in ranges:
-        size = r['size']
-        for off in range(0, size, CH):
-            n = min(CH, size - off)
-            hx = script.exports_sync.chunk(r['base'], off, n)
-            blob.extend(bytes.fromhex(hx) if hx else b'' * n)
-    open(os.path.join(HERE, 'rw_dump2.bin'), 'wb').write(bytes(blob))
-    print(f'[dump] 已存 {len(blob):,} B', flush=True)
+    import ctypes as C
+    import ctypes.wintypes as WT
+    k32 = C.windll.kernel32
+    PROCESS_VM_READ = 0x10; PROCESS_QUERY_INFORMATION = 0x400
+    handle = k32.OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, False, pid)
+    print('[dump] OpenProcess:', bool(handle), flush=True)
+    class MBI(C.Structure):
+        _fields_ = [('BaseAddress', C.c_void_p), ('AllocationBase', C.c_void_p),
+                    ('AllocationProtect', WT.DWORD), ('RegionSize', C.c_size_t),
+                    ('State', WT.DWORD), ('Protect', WT.DWORD), ('Type', WT.DWORD)]
+    regions = []
+    addr = 0x10000
+    while addr < 0x7FFF0000:
+        mbi = MBI()
+        sz = k32.VirtualQueryEx(handle, C.c_void_p(addr), C.byref(mbi), C.sizeof(mbi))
+        if sz == 0:
+            addr += 0x1000; continue
+        if mbi.State == 0x1000 and mbi.Protect in (0x02, 0x04, 0x20, 0x40, 0x08):
+            regions.append((mbi.BaseAddress, mbi.RegionSize))
+        addr = (mbi.BaseAddress or addr) + mbi.RegionSize
+    print(f'[dump] {len(regions)} 区, 总 {sum(r[1] for r in regions):,} B', flush=True)
+    blob = bytearray(); buf = C.create_string_buffer(1 << 22)
+    for base, size in regions:
+        off = 0
+        while off < size:
+            n = min(1 << 22, size - off)
+            rd = C.c_size_t(0)
+            ok = k32.ReadProcessMemory(handle, C.c_void_p(base + off), buf, n, C.byref(rd))
+            if ok and rd.value:
+                blob.extend(buf.raw[:rd.value]); off += rd.value
+            else:
+                blob.extend(b'' * (size - off)); off = size
+    k32.CloseHandle(handle)
+    open(os.path.join(HERE, 'good_dump.bin'), 'wb').write(bytes(blob))
+    print(f'[dump] 已存 good_dump.bin {len(blob):,} B', flush=True)
 except Exception as e:
     print('[dump-err]', e, flush=True)
+
 out = os.path.join(HERE, 'pt_base.bin' if mode == 'base' else f'pt_flip_{flip_off:x}.bin')
 if best is not None:
     open(out, 'wb').write(best)

@@ -128,42 +128,6 @@ function huntOnce() {
   }
 }
 
-// TEA 解密函数自愈 hook: 命中即读 obj 密钥/轮数
-const teabListeners = [];
-let teabHits = [];
-function teabAttach() {
-  try {
-    const BASE = Process.getModuleByName('tina.exe').base;
-    const l = Interceptor.attach(BASE.add(0x16cfb4), {
-      onEnter: function () {
-        try {
-          const obj = this.context.eax;
-          const keyPtr = obj.add(0x38).readPointer();
-          const rounds = obj.add(0x40).readU32();
-          const key = Array.from(new Uint8Array(keyPtr.readByteArray(16))).map(x => ('0' + x.toString(16)).slice(-2)).join(' ');
-          const blk = Array.from(new Uint8Array(this.context.edx.readByteArray(8))).map(x => ('0' + x.toString(16)).slice(-2)).join(' ');
-          teabHits.push({ key: key, rounds: rounds, blk: blk });
-          if (teabHits.length <= 3) send({ type: 'teab', key: key, rounds: rounds, blk: blk });
-        } catch (e) { }
-      }
-    });
-    teabListeners.push(l);
-    return true;
-  } catch (e) { return false; }
-}
-function teabAlive() {
-  const BASE = Process.getModuleByName('tina.exe').base;
-  const b = new Uint8Array(BASE.add(0x16cfb4).readByteArray(1))[0];
-  return b === 0xe9 || b === 0xeb;
-}
-if (teabAttach()) {
-  setInterval(function () {
-    if (!teabAlive()) {
-      while (teabListeners.length) { try { teabListeners.pop().detach(); } catch (e) { } }
-      teabAttach();
-    }
-  }, 200);
-}
 rpc.exports = {
   dumpRanges: function () {
     const out = [];
@@ -179,9 +143,7 @@ rpc.exports = {
       return b ? Array.from(new Uint8Array(b)).map(x => ('0' + x.toString(16)).slice(-2)).join('') : null;
     } catch (e) { return null; }
   },
-  huntStart: function () { if (!huntTimer) huntTimer = setInterval(huntOnce, 120); return true; },
   hits: function () { return huntHits; },
-  teab: function () { return teabHits; },
   hunt: function () {
     const BASE = Process.getModuleByName('tina.exe').base;
     const out = [];
@@ -208,5 +170,4 @@ rpc.exports = {
     return out;
   }
 };
-setInterval(huntOnce, 150);
 send({ type: 'info', msg: 'capture_full ready' });
