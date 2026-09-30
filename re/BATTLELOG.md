@@ -796,3 +796,14 @@ loop 每块:
 - 已测未中: LCG(P_init 各 dword 为种纯流) / static^ks / static^ct 直接关系
 - **剩余: 递归 base(mode 何时变 1)与 generate 的字节发射点** — 0x159b58 内
   [edi+0x10]=0x427d84(TMemoryStream vt+0x10=Read?) 是下一个精确拆解点
+
+## 第三十一轮: 第三个 InitKey 产物发现 + 递归 base 分析
+
+- 0x16fbc0-0x16fc5b = 查表加密函数(表@0xa26564, 运行时填充, v1 dump 有值)
+  写 [ecx+8]/[ecx+0xc] —— TProtection 链构造/密钥展开的一部分
+- **InitKey 产物清单(3 个运行时数据, 全在 v1 dump)**:
+  ① 对象 P[0..7](+0x98..b4) ② 0x55b326 静态 32B ③ 0xa26564 查表
+- 递归 base 分析: mode5→0x159b58→主分派(仍 mode5)→…→链尾层
+  bt [链尾+0x10] 能力位 — 未设则返回 = base
+- keystream 最终形态仍未定(需要完整重实现 InitKey 3 产物 + 生成器)
+- **上下文耗尽。纯静态解密 0 文件。下一会话从 InitKey 完整重实现入手**
