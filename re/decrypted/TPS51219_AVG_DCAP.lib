@@ -1,0 +1,8 @@
+.SUBCKT TPS51219_AVG_DCAP VINAC VDDQgain PARAMS: cc=330u vin=9 fsw=400k
++ iout=18 vout=1.5 resrc=5m lx=.45u ron_t=8.5m dcr=2.3m ron_b=2m 
+E_LAPLACE1   VDDQGAIN 0 LAPLACE {V(VINAC)} {(-{EXP(-s*Td)})/(
++ {Resrc*Cc*s})}
+.PARAM  td={100n + 0.5*ton} 
++  ton={d/fsw}
++ d={(vout + (iout*(dcr+ron_b)))/(vin - (iout*(dcr+ron_t)))} 
+.ENDS TPS51219_AVG_DCAP

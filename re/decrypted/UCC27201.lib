@@ -1,0 +1,58 @@
+.SUBCKT UCC27201 VDD HB HO HS HI LI VSS LO
+X_S2    VDD VSS VDD UVLOL SWITCHS2 
+E_E3         N67749 HO VALUE { if (V(vinH) > 0.5, 5, -5) }
+C_CinH         VSS HI  2p  
+C_C2         VSS LO  350pF  
+R_R8         HO N67801  10  
+E_E_hyst_lo         NODE4 LI VALUE { if (V(Node3) > 0.5 , 0.1, 0) }
+C_CinL         VSS LI  4p  
+X_S1         HB HS HB UVLOH SWITCHS1 
+M_M2         VSS N17250 N15385 N15385 _PMOS            
+L_L3         N67801 HO  5n  
+R_R5         0 UVLOL  30k  
+R_R2         LO N14832  10  
+X_U1         N67080 vinL UTD PARAMS: K=1 TD=19n
+E_E1         N17250 LO VALUE { if ( V(vinL) > 0.5, 5, -5) }
+L_L2         LO N15385 5n  
+E_E_thresh_hi         NODE30 VSS VALUE { if (V(node40) > 1.7, 1, 0) }
+D_D1         VDD HB _DBOOT 
+E_E_logic_lo         N67080 VSS VALUE { if (V(Node3) > 0.5 & V(UvloL) >0.5, 1, 0) }
+L_L4         HO N67871  5n  
+M_M3         HB N67749 N67801 N67801 _NMOS           
+R_R6         0 UVLOH  30k  
+L_L1         N14832 LO  5n   
+M_M4         HS N67749 N67871 N67871 _PMOS           
+R_R9         N67871 HO  10  
+E_E_hyst_hi         NODE40 HI VALUE { if (V(node30) > 0.5 , 0.1, 0) }
+E_logic_hi1 L11 VSS VALUE { if (V(UVLOH,HS) > 0.5 & V(LS,HS) > 0.5, 1, 0) }
+X_U2         L11 vinH UTD PARAMS: K=1 TD=19n
+M_M1         VDD N17250 N14832 N14832 _NMOS           
+R_R3         N15385 LO  10  
+R_RinL         VSS LI  200k  
+E_E2         LS HS N37088 VSS 1
+C_C3         HS HO  350pF  
+E_E_thresh_lo         NODE3 VSS VALUE { if (V(Node4) > 1.7, 1, 0) }
+R_RinH         VSS HI  200k  
+E_E_logic_hi         N37088 VSS VALUE { if (V(node30) > 0.5 & V(UvloL) >0.5, 1,
++  0) }
+.ends
+*$
+.subckt SWITCHS2 1 2 3 4  
+S_S2         3 4 1 2 S2
+RS_S2         1 2 1G
+.MODEL         S2 VSWITCH Roff=1e6 Ron=1.0 VH=0.25 VT=6.85 TD=0
+.ends SWITCHS2
+*$
+.subckt SWITCHS1 1 2 3 4  
+S_S1         3 4 1 2 S1
+RS_S1         1 2 1G
+.ends SWITCHS1 
+*$
+.MODEL         S1 VSWITCH Roff=1e6 Ron=1.0 VH=0.2 VT=6.5 TD=0
+*$
+.SUBCKT UTD 1 2 PARAMS: K=1 TD=0.45U
+RIN 1 0 1E15
+E1 3 0 1 0 {K}
+T1 3 0 2 0 Z0=1 TD={TD}
+R1 2 0 1
+.ENDS

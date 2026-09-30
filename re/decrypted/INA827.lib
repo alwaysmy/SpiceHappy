@@ -1,0 +1,550 @@
+.SUBCKT INA827 IN+ IN- VDD GND OUT REF RG- RG+
+XOutput VM Neg_21 IGND Bias IAVDD OUT VDD Veps GND Vt0p Vt0 Plus VNEG Vnoise 
++ Output_0 
+XU1 VM Neg_23 IGND Bias IAVDD OUT2 VDD Vb GND Vt0pi Vt0i Veps VNEG Vnoise 
++ Input_0 
+XT5         VB1 25 25 JPF_0
+XT2         IN- 27 27 JPF_0
+XT3         VB2 27 27 JPF_0
+XBias IAVDD VDD VNEG GND Bias VM Vt0pi Vb Veps Vt0p Vt0 IGND Vnoise Vt0i Bias_0 
+XT1         Neg_23 VB2 RG- PNP_INN_0
++ PARAMS: AREA=4 
+Cc3         OUT2 Neg_23 6P  
+Cc4         OUT1 Neg 6P  
+XD14        GND VB2 D_D2_0
+XD13        VB2 VDD D_D2_0
+XD12        GND VB1 D_D2_0
+XD11        VB1 VDD D_D2_0
+XT6         IN+ 25 25 JPF_0
+Cemi2       VB2 GND 4.9P  
+XD10        VB2 RG- D_DBE_0
+RB2         Neg_23 GND 20K 
+XD9         VB1 RG+ D_DBE_0
+RB1         Neg GND 20K TC=-15.4731U
+XT4         Neg VB1 RG+ PNP_INP_0
++ PARAMS: AREA=4 
+Cemi1       VB1 GND 4.9P  
+XD8         GND RG+ D_D2_0
+XD7         RG+ VDD D_D2_0
+RG1         RG+ OUT1 8.0002K TC=-35U
+XD6         GND RG- D_D2_0
+XD3         RG- VDD D_D2_0
+RG2         RG- OUT2 8.0002K TC=-35U
+XInput1 VM Neg IGND Bias IAVDD OUT1 VDD Vb GND Vt0pi Vt0i Veps VNEG Vnoise 
++ Input_1 
+XD5         GND REF D_D2_0
+XD4         REF VDD D_D2_0
+XD2         GND OUT D_D2_0
+XD1         OUT VDD D_D2_0
+Cc2         Plus REF 318.3146609037F  
+Cc1         Neg_21 OUT 318.3146609037F  
+RG5         Plus OUT1 9.99985K TC=-34U
+RG4         Neg_21 OUT2 10.00015K TC=-34U
+RG6         REF Plus 50.00075K TC=-36U
+RG3         OUT Neg_21 49.99925K TC=-36U
+.ENDS
+
+.SUBCKT Output_0 VM Neg IGND Bias IAVDD OUT VDD Veps GND Vt0p Vt0 Plus VNEG 
++ Vnoise 
+VI8b        38 47 ; Current Arrow
+VI3b        38 48 ; Current Arrow
+Vo21        IAVDD 54 648.2062590927M
+Vo22        40 VNEG 648.2062590927M
+C330        33 VM 98.8452793058P  
+R830        34 33 161.0142074661 
+EVCVS1      34 VM 35 Neg  1
+R6          VBP_36 VBN_37 10G 
+Rgm2        38 IGND 178.8732394366K 
+Cgm2        38 IGND 100F  
+Gm2         IGND 38 VV_31 VM  24.1767690533U
+Gmf1        VV_31 VM 39 GND  -15.4731321941U
+R5          39 GND 25K TC=-2.67U,-1N
+Cm3         OUT 39 1.5P  
+XD1         40 VV_31 D_LIM5_0
+XVos        0 VOS VOST_0
+Eios        Plus 35 POLY(3) Veps GND Vnoise 0 0 VOS 0 800N 0 1 0 
+Rof2        Voc 44 6.4628155919K TC=-2.67U,-1N
+EVf2        44 GND VV_31 IGND  500M
+CF7         VBN_37 GND 1.0P  
+CF6         VDD VBP_36 1.0P  
+R4          VBP_36 45 400 
+R3          VBN_37 GND 10MEG 
+R2          VDD VBP_36 10MEG 
+R1          VV_31 46 9K 
+Cm1         OUT 46 2.7P  
+FGI8        VBN_37 GND VI8B -1
+FGI3        VDD VBP_36 VI3B 1
+XD7         49 47 D_DBE_1
+EVt01       49 IGND Vt0 GND  1
+EVt0_1      50 IGND Vt0 GND  -1
+XD8         48 50 D_DBE_1
+EVt0p2      VDD 52 VDD Vt0p  2
+EVt02       51 GND Vt0 GND  2
+XT4         VBN_37 52 VBP_36 PNP_1_0
++ PARAMS: AREA=0.25 
+Cf2         Voc VBN_37 15P  
+Cf1         VBP_36 Voc 15P  
+XT3         45 51 VBN_37 NPN_1_0
++ PARAMS: AREA=0.25 
+XT2         OUT VBN_37 53 NPN_OUT_0
++ PARAMS: AREA=10 
+XT1         OUT VBP_36 41 PNP_OUT_0
++ PARAMS: AREA=10 
+RE1         53 GND 10 
+XD5         VBP_36 VDD D_LIM1_0
+XD3         GND VBN_37 D_LIM1_0
+XD2         VV_31 54 D_LIM5_0
+C33         VV_31 VM  9.88452793058326F  
+Ro23        GND 35 100G 
+Ro22        Neg GND 100G 
+Ro21        35 Neg 1G 
+Co21        35 Neg 10F  
+RE2         VDD 41 10 
+Cf5         OUT VBN_37 800F  
+Cf4         VBP_36 OUT 800F  
+Co23        GND 35 10F  
+Co22        Neg GND 10F  
+R83         VV_31 VM 161.0142074661MEG 
+Gm1         VM VV_31 VM 33  77.3656609706U
+.ENDS
+
+.SUBCKT Input_0 VM Neg IGND Bias IAVDD OUT2 VDD Plus GND Vt0p Vt0 Veps VNEG 
++ Vnoise 
+VI8b        59 65 ; Current Arrow
+VI3b        59 66 ; Current Arrow
+Vo21        IAVDD 73 633.8289718289M
+Vo22        74 VNEG 633.8289718289M
+R6          VBP_57 VBN_58 1G 
+Rgm2        59 IGND 178.87324K 
+Cgm2        59 IGND 10F  
+Gm2         IGND 59 VV_55 VM  19.3414152427U
+EVoffs      Plus 60 POLY(2) Veps GND Vnoise 0 0 2.7U -522M 0 0 
+EVf2        61 GND VV_55 IGND  400M
+Cf7         VBN_58 GND 10F  
+Cf6         VDD VBP_57 10F  
+Rof2        62 61 51.7025247353K TC=-2.67U,-1N
+R4          VBP_57 63 1K 
+R3          VBN_58 GND 100MEG 
+R2          VDD VBP_57 100MEG 
+R1          VV_55 64 8K 
+Cm1         OUT2 64 5.2P  
+FGI8        VBN_58 GND VI8B -1
+FGI3        VDD VBP_57 VI3B 1
+XD7         67 65 D_DBE_2
++ PARAMS: AREA=0.125
+EVt01       67 IGND Vt0 GND  1
+EVt0_1      68 IGND Vt0 GND  -1
+XD8         66 68 D_DBE_3
++ PARAMS: AREA=0.125
+EVt0p2      VDD 70 VDD Vt0p  2
+EVt02       69 GND Vt0 GND  2
+XT4         VBN_58 70 VBP_57 PNP_1_0
++ PARAMS: AREA=0.125 
+Cf2         62 VBN_58 5P  
+Cf1         VBP_57 62 5P  
+XT3         63 69 VBN_58 NPN_1_0
++ PARAMS: AREA=0.125 
+XT2         OUT2 VBN_58 71 NPN_1_0
++ PARAMS: AREA=6 
+XT1         OUT2 VBP_57 72 PNP_1_0
++ PARAMS: AREA=6 
+RE1         71 GND 50 
+XD5         VBP_57 VDD D_LIM1_0
+XD3         GND VBN_58 D_LIM1_0
+XD2         VV_55 73 D_LIM1_0
+C33         VV_55 VM 2.5731056167P  
+XD1         74 VV_55 D_LIM1_0
+Ro23        GND 60 100G 
+Ro22        Neg GND 100G 
+Ro21        60 Neg 1G 
+Co21        60 Neg 100F  
+RE2         VDD 72 50 
+Cf5         OUT2 VBN_58 800F  
+Cf4         VBP_57 OUT2 800F  
+Co23        GND 60 100F  
+Co22        Neg GND 100F  
+R83         VV_55 VM 123.7064985288MEG 
+Gm1         VM VV_55 Neg 60  44.3610441345U
+.ENDS
+
+.SUBCKT Bias_0 IAVDD VDD VNEG GND Bias VM Vt0pi Vb Veps Vt0p Vt0 IGND Vnoise 
++ Vt0i 
+VPSref      77 GND 30
+VS4         0 78 567.7114646746M
+VS3         79 0 567.7114646746M
+IS1         80 75 14.9247252747U
+VS1         81 Vt0i 1.4
+VS2         82 Vt0 1.4
+VAVb_in     75 GND
+FAVb        IGND Bias VAVb_in     66.6666666667
+Rno1        0 Vno 195.4130452932K 
+Rno2        0 Vno 195.4130452932K 
+G8ps        GND Veps 77 VDD  1
+R6          Veps GND 1 
+XD4         Vnoise 78 D_DBE_1
+XDP2        79 Vnoise D_DBE_1
+R1          Bias IGND 1.0067K TC=3.75M,2U
+Rs4         80 75 364MEG 
+XD3         75 80 D_D4_0
+XDZb1       80 VDD D_ZB1_0
+EVNEG       VM VNEG VALUE = {2.68*V(Bias,IGND)}
+EVM         IAVDD VM VALUE = {3.13*V(Bias,IGND)}
+XT4         Vt0pi Vt0pi VDD PNP_1_0
++ PARAMS: AREA=0.125 
+XT3         Vt0i Vt0i GND NPN_1_0
++ PARAMS: AREA=0.125 
+R5          Vt0i GND 100MEG 
+R4          VDD Vt0pi 100MEG 
+XD1         81 Vt0pi D_LIM1_0
+GIb2        Vt0pi Vt0i Bias IGND  500N
+Rpsrr2      Vt0pi Vt0i 10G 
+Rvb         Vb GND 40K 
+GIVb        GND Vb Bias IGND 3.125U
+XT5         Vt0p Vt0p VDD PNP_1_0
++ PARAMS: AREA=0.25 
+XT2         Vt0 Vt0 GND NPN_1_0
++ PARAMS: AREA=0.25 
+R3          Vt0 GND 100MEG 
+R2          VDD Vt0p 100MEG 
+EAVDD       IAVDD IGND VALUE = {V(VDD,GND)}
+EGND        IGND 0 GND 0  1
+XD2         82 Vt0p D_LIM1_0
+GIb1        Vt0p Vt0 Bias IGND  1.5U
+Rpsrr1      Vt0p Vt0 10G 
+.ENDS
+
+.SUBCKT Input_1 VM Neg IGND Bias IAVDD OUT1 VDD Plus GND Vt0p Vt0 Veps VNEG 
++ Vnoise 
+VI8b        88 94 ; Current Arrow
+VI3b        88 95 ; Current Arrow
+Vo21        IAVDD 102 633.8289718289M
+Vo22        103 VNEG 633.8289718289M
+R6          VBP VBN 1G 
+Rgm2        88 IGND 178.87324K 
+Cgm2        88 IGND 10F  
+Gm2         IGND 88 VV VM  19.3414152427U
+EVoffs      Plus 89 POLY(2) Veps GND Vnoise 0 0 2.8U 522M 0 0 
+EVf2        90 GND VV IGND  400M
+Cf7         VBN GND 10F  
+Cf6         VDD VBP 10F  
+Rof2        91 90 51.7025247353K TC=-2.67U,-1N
+R4          VBP 92 1K 
+R3          VBN GND 100MEG 
+R2          VDD VBP 100MEG 
+R1          VV 93 8K 
+Cm1         OUT1 93 5.2P  
+FGI8        VBN GND VI8B -1
+FGI3        VDD VBP VI3B 1
+XD7         96 94 D_DBE_2
++ PARAMS: AREA=0.125
+EVt01       96 IGND Vt0 GND  1
+EVt0_1      97 IGND Vt0 GND  -1
+XD8         95 97 D_DBE_3
++ PARAMS: AREA=0.125
+EVt0p2      VDD 99 VDD Vt0p  2
+EVt02       98 GND Vt0 GND  2
+XT4         VBN 99 VBP PNP_1_0
++ PARAMS: AREA=0.125 
+Cf2         91 VBN 5P  
+Cf1         VBP 91 5P  
+XT3         92 98 VBN NPN_1_0
++ PARAMS: AREA=0.125 
+XT2         OUT1 VBN 100 NPN_1_0
++ PARAMS: AREA=6 
+XT1         OUT1 VBP 101 PNP_1_0
++ PARAMS: AREA=6 
+RE1         100 GND 50 
+XD5         VBP VDD D_LIM1_0
+XD3         GND VBN D_LIM1_0
+XD2         VV 102 D_LIM1_0
+C33         VV VM 2.5731056167P  
+XD1         103 VV D_LIM1_0
+Ro23        GND 89 100G 
+Ro22        Neg GND 100G 
+Ro21        89 Neg 1G 
+Co21        89 Neg 100F  
+RE2         VDD 101 50 
+Cf5         OUT1 VBN 800F  
+Cf4         VBP OUT1 800F  
+Co23        GND 89 100F  
+Co22        Neg GND 100F  
+R83         VV VM 123.7064985288MEG 
+Gm1         VM VV Neg 89  44.3610441345U
+.ENDS
+
+.SUBCKT JPF_0  1 2 3
+J1 1 2 3 JPF
+.ENDS
+*
+* CONNECTIONS:     C
+*                  |    B
+*                  |    |    E
+*                  |    |    |
+.SUBCKT PNP_INN_0  1    2    3
++ PARAMS: AREA = 1
+Q    1 2 3 Q_PNP_INN   {AREA}
+.ENDS
+
+.MODEL Q_PNP_INN PNP 
++ IS=1.27E-18
++ NF=1
++ NR=1
++ IKF=3.0
++ IKR=3.0
++ BF=176.8
++ ISE=270E-18
++ NE=2.5
++ BR=2.0
++ ISC=23F
++ NC=2
++ CJE=10F
++ CJC=20F
++ TF=6P
++ TR=600P
++ XTB=-2.55
++ EG=1.02
++ XTI=3
++ KF=5.1326E-18
+
+.SUBCKT D_D2_0       1    2
+D1 1 2  D2
+.ENDS
+*
+.SUBCKT D_DBE_0   1 2
+D1 1 2  DBE
+.ENDS
+*$
+*
+* CONNECTIONS:     C
+*                  |    B
+*                  |    |    E
+*                  |    |    |
+.SUBCKT PNP_INP_0  1    2    3
++ PARAMS: AREA = 1
+Q    1 2 3 Q_PNP_INP   {AREA}
+.ENDS
+
+.MODEL Q_PNP_INP PNP 
++ IS=1.26733629E-18
++ NF=1
++ NR=1
++ IKF=3.0
++ IKR=3.0
++ BF=180.7
++ ISE=270E-18
++ NE=2.5
++ BR=2.0
++ ISC=23F
++ NC=2
++ CJE=10F
++ CJC=20F
++ TF=6P
++ TR=600P
++ XTB=-2.55
++ EG=1.02
++ XTI=3
++ KF=5.1326E-18
+
+.SUBCKT D_DBE_1   1 2
++ PARAMS: AREA = 1
+D1 1 2  DBE  {AREA}
+.ENDS
+
+.SUBCKT D_D4_0       1    2
+D1 1 2  DD
+.MODEL DD D( IS=10F N=0.10 RS=1 XTI=0 EG=0.11)
+.ENDS D_D4_0 
+
+.SUBCKT D_ZB1_0        1    2
+D1 1 2  D_2_6V
+CD 1 2 10P
+.MODEL D_2_6V D( IS=100F N=1.0 BV=2.6 IBV=1.0U RS=0 XTI=0)
+.ENDS 
+
+*
+* CONNECTIONS:     C
+*                  |    B
+*                  |    |    E
+*                  |    |    |
+.SUBCKT PNP_1_0  1    2    3
++ PARAMS: AREA = 1
+Q    1 2 3 Q_PNP_1  {AREA}
+.ENDS
+
+.SUBCKT NPN_1_0  1 2 3
++ PARAMS: AREA = 1
+Q    1 2 3 Q_NPN_1  {AREA}
+.ENDS
+
+.SUBCKT D_LIM1_0   1 2
+D1 1 2  D_LIM1
+.ENDS
+*$
+
+.SUBCKT D_DBE_2   1 2
++ PARAMS: AREA = 1
+D1 1 2  DBE  {AREA}
+.ENDS
+
+.SUBCKT D_LIM5_0    1 2
+D1 1 2  D_LIM5
+.ENDS
+*$
+.SUBCKT VOST_0   1 2
+*OUTPUT OFFSET VOLTAGE, VOSO = ±200 ±700 UV
+*VS TEMPERATURE DVOSO/DT ±2.0 ±10.0 UV/°C
+.PARAM I0 = 1M
+.PARAM DVOS_DT = {-1.0U}
+.PARAM RG3 = 50K
+.PARAM RG4 = 50K
+.PARAM AOS = {(RG3 + RG4)/RG4}
+.PARAM VOFFS = {(200U - 27U)/AOS} ;VOSI = 40U, VOSO = 200U
+.PARAM R0 = {VOFFS/I0}
+.PARAM TC1= {DVOS_DT/R0/I0/AOS}
+
+R2 40 0 RMOD2 {R0}
+I2 0 40 {I0}
+E3 1 2 40 0 1
+.MODEL RMOD2 RES (TC1={TC1} TC2=0 TCE=0)
+.ENDS
+
+.SUBCKT D_DBE_3   1 2
+D1 1 2  DBE 0.25
+.ENDS
+*$
+.SUBCKT NPN_OUT_0  1 2 3
++ PARAMS: AREA = 1
+Q    1 2 3 Q_NPN_OUT  {AREA}
+.ENDS
+*
+* CONNECTIONS:     C
+*                  |    B
+*                  |    |    E
+*                  |    |    |
+.SUBCKT PNP_OUT_0  1    2    3
++ PARAMS: AREA = 1
+Q    1 2 3 Q_PNP_OUT  {AREA}
+.ENDS
+
+.MODEL D_Lim1 D( IS=10F N=1.0 RS=1000 XTI=0 AF=0 KF=0 EG=1.11)
+*$
+.MODEL D_Lim2 D( IS=10f N=0.5 RS=1 XTI=0 AF=0 KF=0 EG=0.555 )
+*$
+.MODEL D_Lim3 D( IS=1E-18 N=1.0 RS=1 XTI=0 AF=0 KF=0)
+*$
+.MODEL D_Lim4 D( IS=10F N=1.0 RS=1m XTI=0 AF=0 KF=0)
+*$
+.MODEL D_Lim5 D( IS=10F N=1.0 RS=10 XTI=0 AF=0 KF=0)
+*$
+.MODEL D1 D( IS=1p N=1.0 RS=0 XTI=3 AF=0 KF=0 )
+*$
+.MODEL D2 D( IS=1p N=1.0 XTI=0 RS=10)
+*$
+.MODEL Q_NPN_1 NPN 
++ IS=8.8E-18
++ NF=1
++ NR=1
++ VAF=532
++ VAR=100
++ IKF=2.0
++ IKR=2.0
++ BF=210
++ ISE=16E-18
++ NE=1.6438
++ BR=10
++ ISC=2.0f
++ NC=2
++ RE=31
++ RB=850
++ RC=67
++ CJE=12f
++ CJC=3f
++ CJS=7.0f
++ TF=10p
++ TR=600p
++ KF=3.7629e-18
+
+.MODEL Q_NPN_OUT NPN 
++ IS=8.8E-18
++ NF=1
++ NR=1
++ VAF=532
++ VAR=100
++ IKF=2.0
++ IKR=2.0
++ BF=210
++ ISE=16E-18
++ NE=1.6438
++ BR=10
++ ISC=2.0f
++ NC=2
++ RE=31
++ RB=850
++ RC=67
++ CJE=12f
++ CJC=3f
++ CJS=7.0f
++ TF=10p
++ TR=600p
++ KF=3.7629e-18
++ XTB=-2.55
+*
+.MODEL Q_PNP_1 PNP 
++ IS=1.25E-18
++ NF=1
++ NR=1
++ VAF=532
++ VAR=100
++ IKF=3.0
++ IKR=3.0
++ BF=210
++ ISE=270E-18
++ NE=2.5
++ BR=2
++ ISC=35.0f
++ NC=2
++ RE=61.0
++ RB=640
++ RC=220
++ CJE=12.0f
++ CJC=34f
++ CJS=7.0f
++ TF=6p
++ TR=600p
++ KF=3.7629e-18
+
+.MODEL Q_PNP_OUT PNP 
++ IS=1.25E-18
++ NF=1
++ NR=1
++ VAF=532
++ VAR=100
++ IKF=3.0
++ IKR=3.0
++ BF=210
++ ISE=270E-18
++ NE=2.5
++ BR=2
++ ISC=35.0f
++ NC=2
++ RE=61.0
++ RB=640
++ RC=220
++ CJE=12.0f
++ CJC=34f
++ CJS=7.0f
++ TF=6p
++ TR=600p
++ KF=3.7629e-18
++ XTB=-2.55
+
+.SUBCKT JPF 1 2 3
+J1 1 2 3 JPF
+.ENDS
+
+.model JPF PJF(Beta=315.0u Lambda=10m Vto=-2.0)
+
+.SUBCKT D_Dbe  1 2
++ PARAMS: AREA = 1
+D1 1 2  Dbe  {AREA}
+.ENDS

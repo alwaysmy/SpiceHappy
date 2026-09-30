@@ -1,0 +1,36 @@
+.SUBCKT TPS40055_AVG VIN KFF OUT COMP FB
+X2 VIN 0 OUT 6 0 PWM 
+V3 5 0 DC=0.7
+E11 6 0 VALUE = {IF(V(8)> 1 , 1 , IF(V(8)<0, 0, V(8)))}
+X1 KFF COMP 3 0 2 RT 40055MOD2 
+E1 COMP 0 Value = {V(5,FB)*1K}
+X3 3 8 UTD 
+R2 RT 0 165K
+.ENDS
+.SUBCKT UTD 1 2
+RIN 1 0 1E15
+E1 3 0 Value = {V(1)} 
+T1 3 0 2 0 Z0=1 TD=2.0000U
+R1 2 0 1
+.ENDS
+.SUBCKT PWM 1 2 3 4 5
+R1 1 2 1MEG
+E 6 2 Value= { V(1,2) * V(4,5) }
+G 1 2 Value= { V(6,3) * V(4,5) * 1K }
+R2 6 3 1M
+.ENDS 
+.SUBCKT 40055Mod2 KFF Comp Duty Gnd Freq RT
+Vkffm 3 gnd DC=3.18
+VKFF KFF 4
+DKFF 4 3 _DMOD 
+.MODEL _DMOD D IS=1.0e-9
+EBDuty 20 gnd Value={ V(CompL,gnd)*135p/(I(Vkffm)+1p) * 56.116G / ((2.5/I(VRTm)) + 17000) }
+* H1 13 0 Vkffm 1
+* Rtmp 13 0 1G
+Vofst comp 6 DC=1.5
+EBfreq freq gnd Value={ 56.116G / ((2.5/I(VRTm))+17000) }
+ELimit CompL 0 Value={ IF ( V(6) < 0 , 0 , IF ( V(6) > 2 , 2 , V(6) ) ) }
+ELimit2 Duty 0 Value={ IF ( V(20) < 0 , 0 , IF ( V(20) > 1 , 1 , V(20) ) ) }
+Vrt 11 gnd DC=2.5
+VRTm 11 Rt
+.ENDS

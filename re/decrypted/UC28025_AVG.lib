@@ -1,0 +1,187 @@
+.SUBCKT UC28025_AVG VCC Vref NI INV EAOUT RAMP ILIMREF SS 
++ RTN OUT Params: NP=1 DMAX=0.95 TS=200n L=5u 
++ NC=1 F=134k RB=100m Eff=1
+R8 8 RTN 224
+E3 8 RTN VALUE={ if (V(VCC) > 5, 5.1, 0) }
+R6 8 VREF 0.55
+D3 INV NI DN
+X7 NI INV RTN N1649011 EAOUT VREF 1823AMP
+D2 SS VREF DMOD
+Q2 RTN SS N1649011 QP
+I1 RTN SS DC=9u
+X17 VCC RTN C OUT Duty IMAX Imin FORWARD25 Params: NP={NP} 
++ DMAX={DMAX} TS={TS} L={L} NC={NC} F={F} RB={RB} Eff={Eff}
+ECMP2 NODE29 RTN VALUE { if (V(ILIM) < 1.4 & V(VREF) >4,  0, 5) }
+R11 NODE29 NODE92 1MEG
+Q3 SS NODE92 RTN QMOD
+G1 RTN ILIMREF Imax RTN 1
+Vcomp EAOUT A DC=1.25
+E1 CIN RTN AO Ramp 1
+EL1 AO RTN Value={ LIMIT(V(A),0.001,4.75) }
+EL2 C RTN Value={ LIMIT(V(CIN),0.001,0.618) }
+RILIM ILIM RTN 1MEG
+.MODEL DMOD D RS=.1 IS=4E-7 N=1.8
+.MODEL QMOD NPN  RE=.9 RC=.5 RB=10 BF=75
+.MODEL QP PNP
+.MODEL DN D AF=1 BV=40 CJO=1.50114e-10 EG=1.3 FC=0.5
++ IBV=0.001 IS=1.19279e-05 KF=0 M=0.590203 N=1.16517
++ RS=0.0625421 TT=2.6273e-08 VJ=1.5 XTI=3.22098
+.ENDS UC28025_AVG
+*$
+.SUBCKT FORWARD25 VINp Rtn Vc OUT Dr 2 3  Params: NP=1 DMAX=0.95 TS=200n L=5u NC=1 F=134k RB=100m Eff=1
+* 			 VINp RTN  VC OUT Duty Imax Imin
+*Used for voltage or current mode forward converters
+*{L} Output inductance in Henries
+*{NC} Current transformer turns ratio
+*{NP} Power transformer turns ratio
+*{F} Switching frequency in Hz
+*{DMAX} Duty Cycle
+*{RB} Current transformer burden resistor in ohms
+*{TS} Propagation delay time in the current loop
+*
+EBVeff VINp 1 Value={ (1-Eff)*( V(VINp) - V(Rtn) ) }
+*GB1 IS INPUT CURRENT
+GB1 1 Rtn Value={ V(OUT)*I(VM1)/(V(1)+.001) }
+*B2 IS PEAK INDUCTOR CURRENT
+EB2 2 Rtn Value={ IF ( V(Vc) > 0 , ((V(Vc) * NC / (NP * RB)) + (((V(1) * NP) - V(OUT)) * TS / L)) , 0 ) }
+*EB3 IS MINIMUM INDUCTOR CURRENT
+EB3 3 Rtn Value={ IF ( V(2) - ((V(OUT) * (1 - (V(OUT) / (1u+(V(1) * NP)) ))) / (L * F)) > 0 , 
++ V(2) - ((V(OUT) *(1 - (V(OUT) / (1u+(V(1) * NP)) ))) / (L * F)) , 0 ) }
+*GB4 IS OUTPUT CURRENT
+GB4 Rtn 8 Value={ (L * F * ((V(2)*V(2)) - (V(3)*V(3))) / 2) * ((1 / (V(OUT)+1U) ) + (1 / ((V(1) * NP + 1u) - V(OUT)))) }
+*B5 IS DUTY CYCLE
+EB5 Dr Rtn Value={ L * F * (V(2) - V(3)) / (((V(1) * NP) - V(OUT)) + .01) }
+DCLAMP 8 80 D
+.MODEL D D IS=1E-6 N=1 RS=.0001; (IS=1E-26 N=.16 RS=.0001)
+EBCLAMP 80 Rtn Value={ (V(1) * NP * DMAX) - 0.25 }
+VM1 8 OUT
+.ENDS
+*$
+.SUBCKT 1823AMP 12   30   14   20     2    7
+*              NI INV  GND  Enable OUT VCC
+Q3 14 13 3 QP
+R1 1 2 800
+R2 2 3 500
+EB2 4 13 Value = { IF ( V(7) > 4 , 1.5 , 0 ) }
+Q4 10 12 6 QN
+Q5 11 30 8 QN
+CIN 12 30 1P
+R3 6 9 4.5K
+R4 8 9 4.5K
+I1 9 14 66U
+V3 7 10 
+V4 7 11 
+GB1 13 14 Value = { I(V4)-I(V3) }
+C1 13 14 5P
+R5 13 14 325MEG
+C2 2 14 25P
+Q1 7 4 1 QN
+V1 20 13 0.7
+.MODEL QN NPN 
+.MODEL QP PNP
+.ENDS
+*$
+.MODEL D1N6642US D (IS=3.16U RS=206.8M N=3.83 BV=100 IBV=14M
++ CJO=5P VJ=0.75 M=0.333 TT=7.2N)
+*$
+.MODEL D1N5819 D
++ IS=1.332E-5 N=1.144 RS=0.081 BV=40 IBV=0.001 CJO=1.50114e-10
++ VJ=1.5 M=0.62 FC=0.5 TT=2.6273e-09
+*$
+.SUBCKT XFMRAUX 1    2    3     4     10    11  PARAMS: RATIO_POW=1 RATIO_AUX=1
+*Connections     +Pri -Pri +SecP -SecP +SecA -SecA
+*Parameters:
+* Ratio = Secondary/Primary turns ratio
+*
+*  1_______   _______3
+*    +     ) (          A VsPower
+*          ) (_______4   
+*    VPrim )  _______10
+*          ) (
+*    -     ) (          B VsAux
+*  2_______) (_______11
+*
+*  RATIO_POW = 1:A
+*  RATIO_AUX = 1:B
+*
+Rpri 1 2 1MEG
+E1 5 4 Value={RATIO_POW*V(1,2)}
+G1 1 2 Value={RATIO_POW*I(Vvs)}
+Ra 6 3 1U
+Vvs 5 6
+E2 20 11 Value={RATIO_AUX*V(2,1)}
+G2 2 1 Value={RATIO_AUX*I(Vaux)}
+Rb2 21 10 1U
+Vaux 20 21 
+.ENDS
+*$
+.SUBCKT IRFIZ44N   10 20 30
+*     TERMINALS:  D  G  S
+M1   1  2  3  3  DMOS L=1U W=1U
+RD  10  1  10.4m
+RS  40  3  1.60m
+RG  20  2  15.9
+CGS  2  3  1.15n
+EGD 12  0  2  1  1
+VFB 14  0  0
+FFB  2  1  VFB  1
+CGD 13 14  1.93n
+R1  13  0  1.00
+D1  12 13  DLIM
+DDG 15 14  DCGD
+R2  12 15  1.00
+D2  15  0  DLIM
+DSD  3 10  DSUB
+LS  30 40  7.50n
+.MODEL DMOS NMOS(LEVEL=3 VMAX=115k THETA=60.0m
++ ETA=2.00m VTO=3.00 KP=16.2
+.MODEL DCGD D (CJO=1.93n VJ=0.600 M=0.680
+.MODEL DSUB D (IS=91.3n N=1.50 RS=25.0m BV=55.0
++ CJO=1.12n VJ=0.800 M=0.420 TT=65.0n
+.MODEL DLIM D (IS=100U)
+.ENDS
+*$
+* TLC2272 OPERATIONAL AMPLIFIER "MACROMODEL" SUBCIRCUIT
+* CREATED USING PARTS RELEASE 4.03 ON 10/28/91 AT 16:25
+* REV (N/A)
+* SUPPLY VOLTAGE = 5V
+* CONNECTIONS:   NON-INVERTING INPUT
+*                | INVERTING INPUT
+*                | | POSITIVE POWER SUPPLY
+*                | | | NEGATIVE POWER SUPPLY
+*                | | | | OUTPUT
+*                | | | | |
+.SUBCKT TLC2272/5_1/TI 1 2 3 4 5
+*
+C1   11 12 14E-12
+C2    6  7 60.00E-12
+DC    5 53 DX
+DE   54  5 DX
+DLP  90 91 DX
+DLN  92 90 DX
+DP    4  3 DX
+EGND 99  0 POLY(2) (3,0) (4,0) 0 .5 .5
+FB 7 99 POLY(5) VB VC VE VLP VLN 0 984.9E3 -1E6 1E6 1E6 -1E6
+GA    6  0 11 12 377.0E-6
+GCM 0  6 10 99 134E-9
+ISS   3 10 DC 216.0E-6
+HLIM 90  0 VLIM 1K
+J1   11  2 10 JX
+J2   12  1 10 JX
+R2    6  9 100.0E3
+RD1 60 11 2.653E3
+RD2 60 12 2.653E3
+RO1   8  5 50
+RO2   7 99 50
+RP    3  4 4.310E3
+RSS  10 99 925.9E3
+VAD  60  4 -.5
+VB    9  0 DC 0
+VC 3 53 DC .78
+VE   54  4 DC .78
+VLIM  7  8 DC 0
+VLP  91  0 DC 1.9
+VLN 0 92 DC 9.4
+.MODEL DX D(IS=800.0E-18)
+.MODEL JX PJF(IS=1.500E-12 BETA=1.316E-3 VTO=-.270)
+.ENDS

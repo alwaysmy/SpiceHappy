@@ -1,0 +1,62 @@
+.SUBCKT INA103E         1   2   3   4   5   8   9  10
+*
+***** A1_103E SUB-CIRCUIT
+* CONNECTIONS:          NON-INVERTING INPUT
+*                       |   INVERTING INPUT
+*                       |   |   POSITIVE POWER SUPPLY
+*                       |   |   |   NEGATIVE POWER SUPPLY
+*                       |   |   |   |   OUTPUT
+*                       |   |   |   |   |
+X1                     15  17   3   4  11   A1_103E
+*
+***** A2_103E SUB-CIRCUIT
+* CONNECTIONS:          NON-INVERTING INPUT
+*                       |   INVERTING INPUT
+*                       |   |   POSITIVE POWER SUPPLY
+*                       |   |   |   NEGATIVE POWER SUPPLY
+*                       |   |   |   |   OUTPUT
+*                       |   |   |   |   |
+X2                     15  16   3   4  12   A2_103E
+*
+***** A3_103E SUB-CIRCUIT
+* CONNECTIONS:          NON-INVERTING INPUT
+*                       |   INVERTING INPUT
+*                       |   |   POSITIVE POWER SUPPLY
+*                       |   |   |   NEGATIVE POWER SUPPLY
+*                       |   |   |   |   OUTPUT
+*                       |   |   |   |   |
+X3                     14  13   3   4   5   A3_103E
+*
+R1    11  13   6.0000K
+R2    13   5   5.9994K
+C2    13   5   2.0000PF
+R3    12  14   6.0000K
+R4    14   8   6.0000K
+*
+R1FB   9  11   3.0000K
+CC1   17  11  35.0000PF
+R2FB  10  12   3.0000K
+CC2   16  12  35.0000PF
+*
+RCE   17   9   75MEG
+*
+I1     3  16  DC  1.300E-3
+I2     3  17  DC  1.300E-3
+I3    10   4  DC  1.300E-3
+I4     9   4  DC  1.300E-3
+*
+D1    17  15      DX
+D2    16  15      DX
+*
+Q1    16   1  10  QX
+Q2    17   2   9  QX
+*
+V1     3  15  DC  2.000
+*
+C1CM   1   0   2.5PF
+C2CM   2   0   2.5PF
+CDIF   1   2   2.0PF
+*
+.MODEL DX D(IS=1.0E-24)
+.MODEL QX NPN(IS=800.0E-18 BF=500)
+.ENDS

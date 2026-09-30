@@ -1,0 +1,213 @@
+.SUBCKT THS4500 PDbar Vin+ Vin- Vocm Vout+ Vout- Vs+ Vs-
+
+R_R7         N350252 N347297  900
+
+C_C8         VS- N402811  1p
+
+*C_C8         VS- N402811  .01p
+
+D_D27         VOUT+ N463482 Dbreak
+
+R_R22         N525185 VS+  908k
+
+E_E11         N583760 N357101 N303573 N354854 .5
+
+*E_E11         N583760 N357101 N303573 N354854 .25
+
+D_D35         N402811 N402451 Dbreak 1
+
+D_D36         N166465 VS- Dbreak 1
+
+D_D21         N537436 N423842 Dbreak .001
+
+R_R16         N354854 N303573  316k
+
+D_D25         N303573 N537473 Dbreak .001
+
+D_D13         N461258 N463401 Dbreak
+
+R_R5         N476582 N347052  9.45k
+
+G_G8         N402451 N407546 N347052 VS- .0133
+
+E_E13         N308222 VS- N402451 VS- 1
+
+C_C5         VS- VOCM  1p
+
+C_C3         VS- VIN+  1p
+
+D_D15         N407189 N402257 Dbreak 1
+
+D_D3         N307743 N468766 Dbreak 5
+
+E_E8         N356172 N423842 N317703 N194578 1000
+
+R_R12         VOCM N317703  1k
+
+R_R24         VS- N166465  100k
+
+C_C7         VS- VIN-  1p
+
+R_R8         N166465 N476582  4.25k
+
+R_R26         N603550 N166465  3.15e6
+
+C_C6         N354854 N303573  706f
+
+*C_C6          N354854 N303573  200f
+
+R_R4         N587024 N407189  212
+
+E_E12         N303573 VS- VS+ VS- .5
+
+R_R2         VS+ N166918  250k
+
+G_G3         VS+ VIN+ N603550 VS- 7.5e-6
+
+R_R27         N603620 N166465  3.15e6
+
+D_D32         N362132 N317703 Dbreak 1
+
+R_R20         N583760 N402811  212
+
+G_G4         N463401 N463347 N476582 VS- .1745
+
+E_E10         N362132 VS- N166465 VS- 2
+
+G_G7         VS+ VIN- N603620 VS- 7.5e-6
+
+C_C9         VS- N502903  4p
+
+D_D9         N317703 N362270 Dbreak 1
+
+D_D33         N362132 N354854 Dbreak 1
+
+R_R14         N303573 VIN+  1e7
+
+D_D14         N307831 N307861 Dbreak 5
+
+X_F1    N515576 VS- N303573 N354854 Diff2_F1
+
+E_E1         VS+ N307743 VS+ N407134 1
+
+E_E3         VS+ N362270 N166465 VS- 2
+
+G_G9         VS+ N166465 N525185 VS- 5.33e-8
+
+R_R3         N468766 N461258  4
+
+R_R28         N603620 N603550  1e9
+
+R_R25         VS- N347377  150e7
+
+D_D8         N354854 N362270 Dbreak 1
+
+D_D11         N361278 N347297 Dbreak .1
+
+R_R9         VOCM N303573  25k
+
+R_R13         N356203 N356172  884k
+
+R_R6         N307831 N461258  4
+
+D_D28         N407546 N402811 Dbreak 1
+
+R_R1         PDBAR VS+  62k
+
+E_E5         N307861 VS- N402257 VS- 1
+
+R_R18         N303573 VIN-  1e7
+
+D_D26         N463455 VOUT+ Dbreak
+
+D_D29         N551738 N339403 Dbreak 5
+
+D_D16         N347377 N361243 Dbreak .1
+
+D_D20         N357170 N350102 Dbreak .001
+
+D_D37         N525275 VS- Dbreak .01
+
+D_D2         N407134 N407189 Dbreak 1
+
+C_C1         VS- PDBAR  1p
+
+D_D12         N463347 N461258 Dbreak
+
+R_R19         N339403 N461313  4
+
+D_D1         N166918 N502903 Dbreak .001
+
+R_R11         N194578 VOUT-  10k
+
+E_E6         N350252 N515576 N350102 VS- 1
+
+X_F2    N515613 VS- N354854 N303573 Diff2_F2
+
+R_R10         VIN+ N350102  1k
+
+D_D5         N502903 N347052 Dbreak .001
+
+D_D34         N308192 N308222 Dbreak 5
+
+D_D31         N461313 N463482 Dbreak
+
+G_G5         N537473 N537436 N476582 VS- .0001333
+
+D_D23         N357170 N350341 Dbreak .001
+
+E_E2         VS+ N519838 N166465 VS- 4
+
+D_D17         N361278 N347377 Dbreak .1
+
+D_D22         N423842 N537473 Dbreak .001
+
+D_D4         N166918 PDBAR Dbreak 10
+
+D_D6         N350102 N519838 Dbreak
+
+C_C4         N303573 N356203  1p
+
+R_R21         N308192 N461313  4
+
+D_D19         VOUT- N463401 Dbreak
+
+R_R15         VOUT+ N194578  10k
+
+E_E14         VS+ N357101 VS+ N356203 1
+
+E_E15         VS- N357170 N166465 VS- .5
+
+E_E4         N587024 N357101 N354854 N303573 .5
+
+*E_E4         N587024 N357101 N354854 N303573 .25
+
+G_G2         N361243 N361278 N303573 VS- .000120
+
+R_R17         VIN- N350341  1k
+
+D_D30         N463455 N461313 Dbreak
+
+R_R23         N525185 N525275  22.5k
+
+E_E7         N347377 N515613 N350341 VS- 1
+
+C_C2         VS- N407189  1p
+
+*C_C2         VS- N407189  .01p
+
+G_G1         N402257 N407134 N347052 VS- .0133
+
+E_E9         VS+ N551738 VS+ N407546 1
+
+D_D7         N350341 N519838 Dbreak
+
+D_D24         N537436 N303573 Dbreak .001
+
+G_G6         N463482 N463455 N476582 VS- .1745
+
+D_D10         N347297 N361243 Dbreak .1
+
+D_D18         N463347 VOUT- Dbreak
+
+.ENDS

@@ -1,0 +1,309 @@
+.SUBCKT LME49713 inp inn vcc vee out
+E_Egnd3         FGND2       0         FGND1  0 1
+E_Egnd2         A2          0         VEE    0 1
+R_Rgnd3         0           FGND2     100e6   
+R_Rgnd1         FGND1       A1        1e6     
+C_Cgnd          0           FGND1     1m      
+E_Egnd1         A1          0         VCC    0         1
+R_Rgnd2         FGND1       A2        1e6     
+R_Rmon          FLOAT_GND   VIMON     1k      
+R_R1            FGND2       FLOAT_GND 1m      
+R_Rm1           N197735     VCC       1m      
+R_Rm2           VEE         N3270891  1m      
+X_F1            NL          N197703   VCC   5    LME49713_F1 
+X_F2            N197703     0         8     VEE  LME49713_F2 
+R_Rpd           VEE         N198099   1m  
+********************************
+R_u1_R1         u1_N3244190 INP       1    
+R_u1_R2         u1_N3270465 INN       1    
+X_u1_U11        u1_N3244190 0         FEMT 
+X_u1_U12        u1_N3270465 0         FEMT2
+X_u1_U10        u1_NJ       u1_NK     VNSE 
+X_u1_U3         N3270891    u1_1      5   pnp PARAMS: AREA=1
+X_u1_U4         N3          u1_9      INN npn PARAMS: AREA=1
+X_u1_U2         N4          u1_10     INN pnp PARAMS: AREA=1
+X_u1_U7         N197735     u1_1      8   npn PARAMS: AREA=1
+V_u1_V7         N197735     u1_19     1.6Vdc
+V_u1_V8         u1_18       N3270891  1.6Vdc
+X_u1_U8         u1_19       N3        dx 
+X_u1_U9         N4          u1_18     dx 
+V_u1_Vos        u1_1        u1_NK    -250uVdc
+G_u1_Gb1        N197735     INN       u1_1   FLOAT_GND 1e-7
+C_u1_Cinp1      INP         0         1.5p    
+C_u1_Cinn1      INN         N197735   0.75p   
+C_u1_Cinn2      N3270891    INN       0.75p   
+G_u1_G2         5           u1_9      5   u1_9   1e-3
+G_u1_G3         8           u1_10     8   u1_10  1e-3
+C_u1_C1         u1_9        N197735   0.03p   
+C_u1_C2         N3270891    u1_10     0.03p   
+R_u1_Up_Rpsr    u1_Up_N1    u1_Up_NM  1  
+L_u1_Up_Lpsr    u1_Up_NM    FLOAT_GND 2uH  
+G_u1_Up_Gpsrr   FLOAT_GND   u1_Up_N1  N197735 N3270891 10u
+X_u1_Up_Epsrr   u1_Up_N1    FLOAT_GND INP     u1_NJ    VCVS_LIMIT 
++       PARAMS: GAIN=-1     VPOS=20M  VNEG=-20M
+********************************
+X_u2_G1         VCC  N3     VCC       N5  VCCS_LIMIT PARAMS: GAIN=0.01 IPOS=2.7e-3
++  INEG=-2.7e-3
+X_u2_G2         N4   VEE    u2_N41848 VEE VCCS_LIMIT PARAMS: GAIN=0.01 IPOS=2.7e-3
++  INEG=-2.7e-3
+R_u2_Rmon       N5          u2_N41848 1       
+X_u2_R3         N3          VCC       RNOISELESS PARAMS: R=100
+X_u2_R4         VEE         N4        RNOISELESS PARAMS: R=100
+X_u2_RTZ        FLOAT_GND   N5        RNOISELESS PARAMS: R=4.7e6
+C_u2_Cc         FLOAT_GND   N5        1.39p   
+V_u2_V7         u2_13       u2_N72709 4.06Vdc
+V_u2_V8         u2_N73089   u2_14     4.06Vdc
+X_u2_U8         u2_13       VCC       dx
+X_u2_U9         VEE         u2_14     dx 
+R_u2_R5         0           u2_13     1G      
+R_u2_R6         0           u2_14     1G      
+X_u2_U10        u2_N72709   N5 VIMON  FLOAT_GND EBRK_POS PARAMS:  UL=0.087
++  SLOPE=1000
+X_u2_U11        u2_N73089   N5 VIMON  FLOAT_GND EBRK_NEG PARAMS:  LL=-0.087
++  SLOPE=1000
+********************************
+G_u3_G3         FLOAT_GND   u3_VV3    N5       FLOAT_GND 1e-5
+G_u3_G5         FLOAT_GND   u3_VV4    u3_VV3   FLOAT_GND 1e-3
+G_u3_G7         FLOAT_GND   N6        u3_VV4   FLOAT_GND 1e-3
+R_u3_R3         u3_VV3      FLOAT_GND 1e5     
+R_u3_R5         u3_VV4      FLOAT_GND 1e3     
+C_u3_Cp2        u3_VV3      FLOAT_GND 8f      
+R_u3_R7         N6          FLOAT_GND 1e3     
+C_u3_Cp3        FLOAT_GND   FLOAT_GND 0.9f    
+C_u3_Cc7        FLOAT_GND   FLOAT_GND 0.1f    
+********************************
+E_Ethd          N7          FLOAT_GND N6       FLOAT_GND 1
+********************************
+X_u4_Eamp1      N7          u4_N55782 u4_VZO_1 FLOAT_GND VCVS_LIMIT 
++     PARAMS:   GAIN=1e6    VPOS=6e4  VNEG=-6e4
+X_u4_Eamp2      FLOAT_GND   u4_N46740 u4_VZO_3 FLOAT_GND VCVS_LIMIT
++     PARAMS:   GAIN=1e6    VPOS=6e4  VNEG=-6e4
+X_u4_H1         u4_VZO_4    OUT VIMON FLOAT_GND  Zout_u4_H1 
+X_u4_Rg1        FLOAT_GND   u4_N55782 RNOISELESS PARAMS: R=1M
+X_u4_Rf1        u4_N55782   u4_VZO_1  RNOISELESS PARAMS: R=1M
+X_u4_Rg2        u4_VZO_2    u4_N46740 RNOISELESS PARAMS: R=1M
+X_u4_Rf2        u4_N46740   u4_VZO_3  RNOISELESS PARAMS: R=1M
+R_u4_Rm         u4_VZO_3    u4_VZO_4  10  
+E_u4_E1         u4_VZO_2    FLOAT_GND u4_VZO_1 u4_VZO_4 -1
+********************************
+X_U5            VCC VEE     N198099 VIMON FLOAT_GND NL INP INN HPA_PD_I PARAMS:
++  VTH=1.4 IMAX=8.5E-3 IMIN=3N IREF=485U IIBP=1.8U IIBN=1.7U
+X_U7            VCC         VEE VIMON FLOAT_GND dyn_iout 
+.ENDS LME49713 
+*$
+*
+*
+.subckt LME49713_F2 1 2 3 4  
+F_F2         3 4 VF_F2 1
+VF_F2         1 2 0V
+.ends LME49713_F2
+*$
+*
+.subckt Zout_u4_H1 1 2 3 4  
+H_u4_H1         3 4 VH_u4_H1 1
+VH_u4_H1         1 2 0V
+.ends Zout_u4_H1
+*$
+*
+.subckt LME49713_F1 1 2 3 4  
+F_F1         3 4 VF_F1 1
+VF_F1         1 2 0V
+.ends LME49713_F1
+*$
+*
+.subckt dx a c
+d1 a c dnom
+.model dnom d
++ is=1e-015
++ rs=1
+.ends dx
+*$
+*
+.subckt dyn_iout vcc vee vimon agnd 
+sw4 net11 agnd vimon net19 sm1 
+sw1 net11 agnd vimon net10 sm2 
+r61 vimon net11 10 
+r59 net19 agnd  10e3 
+r58 net10 agnd  10e3 
+g8  vcc   agnd net19 agnd 1e-3
+g7  vee   agnd net10 agnd 1e-3
+c15 net11 agnd 10e-12
+.model sm1 vswitch
++ ron=0.001
++ roff=1e+006
++ von=0.1
++ voff=-0.1
+.model sm2 vswitch
++ ron=0.001
++ roff=1e+006
++ von=-0.1
++ voff=0.1
+.ends dyn_iout
+*$
+*
+.SUBCKT FEMT 1 2 
+**************************
+* BEGIN SETUP OF NOISE GEN - FEMPTOAMPS/RT-HZ
+* INPUT THREE VARIABLES
+* NLFF - SET UP INSE 1/F
+* FLWF - FA/RHZ AT 1/F FREQ
+* NVRF - FA/RHZ FLATBAND
+**************************
+* START CALC VALS
+.PARAM NLFF=160e3 
+.PARAM FLWF=10 
+.PARAM NVRF=15.3e3
+.PARAM GLFF={PWR(FLWF,0.25)*NLFF/1164}
+.PARAM RNVF={1.184*PWR(NVRF,2)}
+.MODEL DVNF D KF={PWR(FLWF,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVNF
+D2 8 0 DVNF
+E1 3 6 7 8 {GLFF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNVF}
+R5 5 0 {RNVF}
+R6 3 4 1E9
+R7 4 0 1E9
+G1 1 2 3 4 1E-6
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS FEMT
+*$
+*
+.SUBCKT FEMT2 1 2 
+**************************
+* BEGIN SETUP OF NOISE GEN - FEMPTOAMPS/RT-HZ
+* INPUT THREE VARIABLES
+* NLFF - SET UP INSE 1/F
+* FLWF - FA/RHZ AT 1/F FREQ
+* NVRF - FA/RHZ FLATBAND
+**************************
+* START CALC VALS
+.PARAM NLFF=160e3 
+.PARAM FLWF=10 
+.PARAM NVRF=15.3e3
+.PARAM GLFF={PWR(FLWF,0.25)*NLFF/1164}
+.PARAM RNVF={1.184*PWR(NVRF,2)}
+.MODEL DVNF D KF={PWR(FLWF,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVNF
+D2 8 0 DVNF
+E1 3 6 7 8 {GLFF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNVF}
+R5 5 0 {RNVF}
+R6 3 4 1E9
+R7 4 0 1E9
+G1 1 2 3 4 1E-6
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS FEMT2
+*$
+*
+.SUBCKT VNSE 1 2 
+**************************
+* BEGIN SETUP OF NOISE GEN - NANOVOLT/RT-HZ
+* INPUT THREE VARIABLES
+* NLF - NV/RHZ AT (1/F) FREQ
+* FLW - FREQ FOR (1/F) VAL
+* NVR - NV/RHZ FLATBAND
+**************************
+* START CALC VALS
+.PARAM NLF=11.47
+.PARAM FLW=5.21 
+.PARAM NVR=1.51
+.PARAM GLF={PWR(FLW,0.25)*NLF/1164}
+.PARAM RNV={1.184*PWR(NVR,2)}
+.MODEL DVN D KF={PWR(FLW,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVN
+D2 8 0 DVN
+E1 3 6 7 8 {GLF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNV}
+R5 5 0 {RNV}
+R6 3 4 1E9
+R7 4 0 1E9
+E3 1 2 3 4 1
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS VNSE
+*$
+*
+.subckt npn nc nb ne params: area=1
+qx nc nb ne  npn1 {area}
+.model npn1 npn
++ is=1e-015
++ bf=1e+009
++ vaf=1600
+.ends
+*$
+*
+.subckt pnp nc nb ne params: area=1
+qx nc nb ne  pnp1 {area}
+.model pnp1 pnp
++ is=1e-015
++ bf=1e+009
++ vaf=1600
+.ends
+*$
+*
+.subckt VCVS_Limit VCP VCN VOUTP VOUTN PARAMS: Gain = -1
++ Vpos = 20m Vneg = -20m
+E1 VOUTP VOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Vpos,Vneg)}
+.ends VCVS_Limit
+*$
+*
+.subckt VCCS_Limit VCP VCN IOUTP IOUTN PARAMS: Gain = 1.7e-3
++ Ipos = 0.100 Ineg = -0.165
+G1 IOUTP IOUTN VALUE={LIMIT(Gain*V(VCP,VCN),Ipos,Ineg)}
+.ends VCCS_Limit
+*$
+
+.subckt rnoiseless a b PARAMS: R=1k
+*H_H1 c b VH_H1 {R}
+*VH_H1 a c 0
+ERES a 3 VALUE = { I(VSENSE) * R }
+Rdummy 30 3 1
+VSENSE 30 b DC 0V
+.ends
+*$
+*
+.SUBCKT HPA_PD_I VCC VEE PD Vimon AGND Nref Ninp Ninn PARAMS: Vth = 1.4 Imax = 9e-3  Imin = 3n 
++     Iref=485u  IIBP= 0.55u  IIBN= 0.56u
+GBIAS1    VCC  VEE    VALUE = {IF(V(PD)   <= (V(VEE)+Vth) ,(Imax-5*Iref),Imin)}
+GBIAS2    VCC  VEE    VALUE = {IF(V(PD)   <= (V(VEE)+Vth) ,Iref,0)}
+Vbuf      VDD  0      5
+Ginp      VDD  Ninp   VALUE = {IF(V(PD)   <= (V(VEE)+Vth),IIBP,0)}
+Ginn      VDD  Ninn   VALUE = {IF(V(PD)   <= (V(VEE)+Vth),IIBN,0)}
+Gref      VDD  Nref   VALUE = {IF(V(PD)   <= (V(VEE)+Vth),Iref,0)}
+.ENDS HPA_PD_I
+*$
+*
+.subckt Ebrk_pos OUT+ OUT- IN+ IN- PARAMS: UL=0.080 SLOPE=8.43
+E1 OUT+ OUT- VALUE={SLOPE*(MAX(V(IN+)-V(IN-),UL)-UL)}
+.ends Ebrk_pos
+*$
+*
+.subckt Ebrk_neg OUT+ OUT- IN+ IN- PARAMS: LL=-0.080 SLOPE=8.43
+E1 OUT+ OUT- VALUE={SLOPE*(MIN(V(IN+)-V(IN-),LL)-LL)}
+.ends Ebrk_neg

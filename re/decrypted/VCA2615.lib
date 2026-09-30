@@ -1,0 +1,527 @@
+.SUBCKT VCA2615 VCC VEE VCC_VCA Vinm G1 G2 VCAin_SEL Vcntl Vclamp VEE_VCA 
++ PD_LNA PD_VCA VCM FB3 FB2 FB1 VCA_OUTP VCA_OUTM FB4 VCA_inm H_L Vinp LNA_OUTM 
++ LNA_OUTP VCA_inp 
+V1          31 32 1M
+XU1         VCM Vinm PD_LNA G2_27 G1_28 29 30 VEE Vinp VCC LNP_0
+XU2         VEE VCM VCC LNA_OUTM 29 Buffer_0
+XU15        VEE VCM VCC LNA_OUTP 30 Buffer_0
+XU11        FB1 FB2 LNA_OUTP Vinp FB3 FB4 FB_R_network_0
+XU12        VEE VCC ILNA_VS_TEMP_0
+XU13        VEE_VCA VCC_VCA IVCA_VS_TEMP_0
+XU10        VCAin_SEL VCA_SEL BUFFER_CODE_0
++ PARAMS: VTHRESH=0.5
+XU6         G2 G2_27 BUFFER_CODE_0
++ PARAMS: VTHRESH=0.5
+XU7         VCA_inm 33 VCA_SEL 34 2TO1MUX_0
++ PARAMS: VTHRESH=0.5
+XU8 35 32 PD_VCA Vclamp Vcntl H_L VCM VCA_OUTP VCA_OUTM VEE_VCA VCC_VCA 
++ VGA_Stage_0 
+XU14        34 35 VNSE_0
++ PARAMS: NLF=6 FLW=1E6 NVR=4.5 
+XU3         VCA_inp 36 VCA_SEL 31 2TO1MUX_0
++ PARAMS: VTHRESH=0.5
+EVCVS2      33 0 29 0  1
+EVCVS1      36 0 30 0  1
+XU5         G1 G1_28 BUFFER_CODE_0
++ PARAMS: VTHRESH=0.5
+XU9         VCC VEE VCM GND_FLOAT_0
+.ENDS
+
+.SUBCKT LNP_0 VOCM Vinm PD_LNA G2 G1 OUTP OUTM VEE Vinp VCC
+XU_INOISE   37 38 FEMT_0
++ PARAMS: NLFF=1 FLWF=100 NVRF=2 
+XU12        Vinp Vinm 39 38 VOCM INPUT_0
++ PARAMS: RICM=1G RIDM=100K CICM=100F CIDM=45F 
+XU2         37 38 OUTP OUTM PD_LNA G1 G2 VOCM GBW_SLEW_SE_0
++ PARAMS: A00=-3 A01=6 A10=12 A11=16 GBW00=30MEG GBW01=80MEG GBW10=200MEG
++ GBW11=350MEG
+XU3         39 37 VNSE_0
++ PARAMS: NLF=1 FLW=10000 NVR=0.7 
+.ENDS
+
+
+.SUBCKT Buffer_0 VSS GNDF VDD Vout Vin
+XU1         56 55 GNDF ZOUT_0
++ PARAMS: RO=3 
+XU6         57 Vout Vimon_54 AMETER_0
++ PARAMS: GAIN=1
+XU5         VDD VSS Vin 56 Vimon_54 GNDF VCLAMP_W_SENSE_0
++ PARAMS: VMAXIO=3.3 VMINIO=3.3 SLOPE=0 
+XR3         55 57 RNOISE_LESS_WILIM_0
++ PARAMS: RX=0.1M IMAX=60M IMIN=-60M 
+.ENDS
+
+
+.SUBCKT FB_R_network_0 FB1 FB2 in out FB3 FB4
+XU4         FB3 66 INVERTER_0
+XU3         FB2 67 INVERTER_0
+XU2         FB4 68 INVERTER_0
+XU1         FB1 69 INVERTER_0
+SW4         out 70 66 0  S_VSWITCH_1
+XR105       in 70 RNOISE_FREE_0
+SW3         out 71 68 0  S_VSWITCH_2
+XR105_2     in 71 RNOISE_FREE_0
+SW2         out 72 69 0  S_VSWITCH_3
+XR105_3     in 72 RNOISE_FREE_0
+SW1         out 73 67 0  S_VSWITCH_4
+XR105_4     in 73 RNOISE_FREE_0
+.MODEL S_VSWITCH_1 VSWITCH (RON=0 ROFF=1G VON=1 VOFF=0)
+.MODEL S_VSWITCH_2 VSWITCH (RON=0 ROFF=1G VON=1 VOFF=0)
+.MODEL S_VSWITCH_3 VSWITCH (RON=0 ROFF=1G VON=1 VOFF=0)
+.MODEL S_VSWITCH_4 VSWITCH (RON=0 ROFF=1G VON=1 VOFF=0)
+.ENDS
+
+
+.SUBCKT VGA_Stage_0 Vinp Vinm PD Vclamp Vcntl H_L VOCM VOUTP VOUTM VEE VCC
+XU10        89 88 VOCM ZOUT_1
++ PARAMS: RO=3 
+XU9         91 90 VOCM ZOUT_1
++ PARAMS: RO=3 
+XU7         VCC VEE 92 89 Vimon2 VOCM Vclamp H_L VAR_CLAMP_0
+XU11        VCC VEE 93 91 Vimon1 VOCM Vclamp H_L VAR_CLAMP_0
+XU12        94 VOUTM Vimon2 AMETER_0
++ PARAMS: GAIN=1
+XR4         88 94 RNOISE_LESS_WILIM_0
++ PARAMS: RX=0.1M IMAX=60M IMIN=-60M
+XU8         95 VOUTP Vimon1 AMETER_0
++ PARAMS: GAIN=1
+XR3         90 95 RNOISE_LESS_WILIM_0
++ PARAMS: RX=0.1M IMAX=60M IMIN=-60M
+SW2         96 0 PD 0  S_VSWITCH_1
+R2          97 96 1 
+R1          98 99 1 
+SW1         99 0 PD 0  S_VSWITCH_2
+XU6         100 101 H_L 92 2TO1MUX_0
++ PARAMS: VTHRESH=0.5
+EVCVS4      101 VOCM 102 VOCM  500M
+EVCVS3      100 VOCM 102 VOCM  1
+XU5         Vinp Vinm Vcntl 97 VOCM VCVS_VARGAIN_0
+XU2         96 VOCM VOCM 103 VCCS_LIMIT_0
+XR105       102 VOCM RNOISE_FREE_0
+XR104       103 VOCM RNOISE_FREE_1
+GVCCS1      VOCM 102 103 VOCM  1U
+C1          103 VOCM 188F IC=1.0032648632 
+XU1         104 105 H_L 93 2TO1MUX_0
++ PARAMS: VTHRESH=0.5
+EVCVS2      105 VOCM 106 VOCM  500M
+EVCVS1      104 VOCM 106 VOCM  1
+XU3         Vinm Vinp Vcntl 98 VOCM VCVS_VARGAIN_0
+XU4         99 VOCM VOCM 107 VCCS_LIMIT_1
+XR105_2     106 VOCM RNOISE_FREE_0
+XR104_2     107 VOCM RNOISE_FREE_1
+GVCCS5      VOCM 106 107 VOCM  1U
+Ccc         107 VOCM 188F IC=1.0032648632 
+.MODEL S_VSWITCH_1 VSWITCH (RON=0 ROFF=1G VON=1 VOFF=0)
+.MODEL S_VSWITCH_2 VSWITCH (RON=0 ROFF=1G VON=1 VOFF=0)
+.ENDS
+
+
+
+*************************************************
+*********            *************
+*************************************************
+
+*************************************************
+*********   I VS TEMP     *************
+*************************************************
+
+  
+.SUBCKT ILNA_VS_TEMP_0  VCP VCN
+
+.PARAM SLOPE_IVST = -0.0078
+.PARAM IQQ = 47.366
+
+
+E1 1 2 VALUE={((SLOPE_IVST*TEMP) + IQQ)}
+R 2 0 1
+G1 VCP VCN 1 2 1E-3
+
+
+*IDC VDD V1 VALUE= {(-0.0078*TEMP+47.366)}
+
+********************************
+.ENDS ILNA_VS_TEMP_0 
+
+
+*************************************************
+*********   *************
+*************************************************
+
+*************************************************
+*********   I VS TEMP     *************
+*************************************************
+
+  
+.SUBCKT IVCA_VS_TEMP_0  VCP VCN
+
+.PARAM SLOPE_IVST = -0.00235
+.PARAM IQQ = 19.06
+
+
+E1 1 2 VALUE={((SLOPE_IVST*TEMP) + IQQ)}
+R 2 0 1
+G1 VCP VCN 1 2 1E-3
+
+
+*IDC VDD V1 VALUE= {(-0.0078*TEMP+47.366)}
+
+********************************
+.ENDS IVCA_VS_TEMP_0 
+
+
+.SUBCKT BUFFER_CODE_0      A  OUT1    PARAMS:  VTHRESH=0.5 
+E1   OUT1 0 VALUE = {IF  ( V(A) > {VTHRESH} ,5,0)  }
+.ENDS BUFFER_CODE_0   
+
+
+.SUBCKT 2TO1MUX_0  V1 V2  A  OUT    PARAMS:  VTHRESH=0.5 
+E_MUX    OUT 0 VALUE = {IF (  V(A) > {VTHRESH} ,V(V1),V(V2) ) }
+.ENDS 2TO1MUX_0 
+
+
+
+
+* BEGIN PROG NSE NANO VOLT/RT-HZ
+.SUBCKT VNSE_0  1 2 PARAMS: NLF = 10 FLW = 4  NVR = 4.6
+* BEGIN SETUP OF NOISE GEN - NANOVOLT/RT-HZ
+* INPUT THREE VARIABLES
+* SET UP VNSE 1/F
+********************
+* NV/RHZ AT 1/F FREQ
+* NLF
+********************
+* FREQ FOR 1/F VAL
+* FLW
+********************
+* SET UP VNSE FB
+* NV/RHZ FLATBAND
+* NVR
+********************
+* END USER INPUT
+* START CALC VALS
+.PARAM GLF={PWR(FLW,0.25)*NLF/1164}
+.PARAM RNV={1.184*PWR(NVR,2)}
+.MODEL DVN D KF={PWR(FLW,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVN
+D2 8 0 DVN
+E1 3 6 7 8 {GLF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNV}
+R5 5 0 {RNV}
+R6 3 4 1E9
+R7 4 0 1E9
+E3 1 2 3 4 1
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS
+* END PROG NSE NANOV/RT-HZ
+
+
+**************************************
+**                                  **
+**                                  ** 
+**                                  **          
+**                                  **
+**************************************
+
+.SUBCKT GND_FLOAT_0  VDD VSS GNDF 
+EPOS  1 0 VDD 0 1
+VPOS  1 2 DC = 0
+ERPS  2 VCM VALUE = {I(VPOS)*1E6}
+ENEG  3 0 VSS 0 1
+VNEG  3 4 DC = 0
+ERNG  4 VCM VALUE = {I(VNEG)*1E6}
+CFLT  VCM 0 1
+EOUT  GNDF 0 VCM 0 1
+ROUT  GNDF 0 100E6
+.ENDS
+
+
+* BEGIN PROG NSE FEMTO AMP/RT-HZ 
+.SUBCKT FEMT_0  1 2 PARAMS: NLFF = 0.1 FLWF = 0.001 NVRF = 0.1
+* BEGIN SETUP OF NOISE GEN - FEMPTOAMPS/RT-HZ
+* INPUT THREE VARIABLES
+* SET UP INSE 1/F
+********************
+* FA/RHZ AT 1/F FREQ
+* NLFF
+********************
+* FREQ FOR 1/F VAL
+* FLWF
+********************
+* SET UP INSE FB
+* FA/RHZ FLATBAND
+* NVRF
+********************
+* END USER INPUT
+* START CALC VALS
+.PARAM GLFF={PWR(FLWF,0.25)*NLFF/1164}
+.PARAM RNVF={1.184*PWR(NVRF,2)}
+.MODEL DVNF D KF={PWR(FLWF,0.5)/1E11} IS=1.0E-16
+* END CALC VALS
+I1 0 7 10E-3
+I2 0 8 10E-3
+D1 7 0 DVNF
+D2 8 0 DVNF
+E1 3 6 7 8 {GLFF}
+R1 3 0 1E9
+R2 3 0 1E9
+R3 3 6 1E9
+E2 6 4 5 0 10
+R4 5 0 {RNVF}
+R5 5 0 {RNVF}
+R6 3 4 1E9
+R7 4 0 1E9
+G1 1 2 3 4 1E-6
+C1 1 0 1E-15
+C2 2 0 1E-15
+C3 1 2 1E-15
+.ENDS
+* END PROG NSE FEMTO AMP/RT-HZ
+
+
+**************************************
+**                                  **
+**                                  ** 
+**                                  **          
+**                                  **
+**************************************
+
+
+.SUBCKT INPUT_0    VIP  VIN  VOP  VON  GNDF 
++ PARAMS: RICM = 1G RIDM = 10K CICM = 100F  CIDM = 100F
+V1          VIP VOP 0
+V2          VIN VON 0
+C1          VOP GNDF {CICM} 
+C2          VON GNDF {CICM}
+C3          VOP VON {CIDM}
+G1          VOP GNDF VALUE =  {V(VOP,GNDF)/RICM}
+G2          VON GNDF VALUE = {V(VON,GNDF)/RICM} 
+G3          VOP VON VALUE = {V(VOP,VON)/RIDM} 
+.ENDS
+
+
+
+.SUBCKT GBW_SLEW_SE_0    VIP  VIM  VOP VOM PD G1 G2  GNDF 
++ PARAMS: A00 = 100 A01 = 100 A10 = 100 A11 = 100
++ GBW00 = 1MEG GBW01 = 1MEG GBW10 = 1MEG GBW11 = 1MEG
+.PARAM PI = 3.141592
+.PARAM CC = 1N
+.PARAM FP00 = {GBW00/PWR(10,A00/20)}
+.PARAM RC00 = {1/(2*PI*CC*FP00)}
+.PARAM GC00 = {PWR(10,A00/20)/RC00}
+.PARAM FP01 = {GBW01/PWR(10,A01/20)}
+.PARAM RC01 = {1/(2*PI*CC*FP01)}
+.PARAM GC01 = {PWR(10,A01/20)/RC01}
+.PARAM FP10 = {GBW10/PWR(10,A10/20)}
+.PARAM RC10 = {1/(2*PI*CC*FP10)}
+.PARAM GC10 = {PWR(10,A10/20)/RC10}
+.PARAM FP11 = {GBW11/PWR(10,A11/20)}
+.PARAM RC11 = {1/(2*PI*CC*FP11)}
+.PARAM GC11 = {PWR(10,A11/20)/RC11}
+G1          VOPX GNDF  VALUE = {IF(V(G1) < 0.5 & V(G2) < 0.5,GC00*V(VIP,VIM),0) 
+                               + + IF(V(G1) < 0.5 & V(G2) > 0.5,GC01*V(VIP,VIM),0) 
+                               + + IF(V(G1) > 0.5 & V(G2) < 0.5,GC10*V(VIP,VIM),0) 
+                               + + IF(V(G1) > 0.5 & V(G2) > 0.5,GC11*V(VIP,VIM),0)+ 1N}
+                               
+C1          VOPX GNDF {CC} 
+GR1         VOPX GNDF VALUE =  {IF(V(G1) < 0.5 & V(G2) < 0.5,V(VOPX,GNDF)/RC00,0) 
+                          + + IF(V(G1) < 0.5 & V(G2) > 0.5,V(VOPX,GNDF)/RC01,0) 
+                          + + IF(V(G1) > 0.5 & V(G2) < 0.5,V(VOPX,GNDF)/RC10,0) 
+                          + + IF(V(G1) > 0.5 & V(G2) > 0.5,V(VOPX,GNDF)/RC11,0) + V(VOPX,GNDF)/1G}
+
+G2         GNDF VONX  VALUE = {IF(V(G1) < 0.5 & V(G2) < 0.5,GC00*V(VIP,VIM),0) 
+                               + + IF(V(G1) < 0.5 & V(G2) > 0.5,GC01*V(VIP,VIM),0) 
+                               + + IF(V(G1) > 0.5 & V(G2) < 0.5,GC10*V(VIP,VIM),0) 
+                               + + IF(V(G1) > 0.5 & V(G2) > 0.5,GC11*V(VIP,VIM),0)+ 1N}
+                               
+C2          VONX GNDF {CC} 
+GR2         VONX GNDF VALUE =  {IF(V(G1) < 0.5 & V(G2) < 0.5,V(VONX,GNDF)/RC00,0) 
+                          + + IF(V(G1) < 0.5 & V(G2) > 0.5,V(VONX,GNDF)/RC01,0) 
+                          + + IF(V(G1) > 0.5 & V(G2) < 0.5,V(VONX,GNDF)/RC10,0) 
+                          + + IF(V(G1) > 0.5 & V(G2) > 0.5,V(VONX,GNDF)/RC11,0) + V(VONX,GNDF)/1G}
+
+EPDP  VOP GNDF VALUE={IF(V(PD)< 0.5,V(VOPX,GNDF),0)} 
+EPDN  VOM GNDF VALUE={IF(V(PD)< 0.5,V(VONX,GNDF),0)}
+                    
+.ENDS
+
+
+.SUBCKT  ZOUT_0   VI  VO  GNDF
++ PARAMS: RO = 19
+G1    GNDF  VO  VI  GNDF  {1/RO}
+G2    VO  GNDF  VALUE = {V(VO,GNDF)/RO}
+.ENDS
+
+
+**************************************
+**                                  **
+**                                  **
+**                                  **
+**                                  **
+**************************************
+
+.SUBCKT AMETER_0   VI  VO VIMON
++ PARAMS: GAIN = 1
+VSENSE VI VO DC = 0
+EMETER VIMON 0 VALUE = {I(VSENSE)*GAIN}
+.ENDS
+
+
+**************************************
+**                                  **
+**                                  **
+**                                  **
+**                                  **
+**************************************
+
+.SUBCKT VCLAMP_W_SENSE_0   VDD  VSS  VI  VO VIMON  GNDF
++ PARAMS: VMAXIO = 0.1 VMINIO = 0.1 SLOPE = 20
+EPCLIP  VDD_CLP 0 VALUE = {V(VDD,GNDF) - SLOPE*V(VIMON) - VMAXIO}
+ENCLIP  VSS_CLP 0 VALUE = {V(VSS,GNDF) - SLOPE*V(VIMON) + VMINIO}
+*EPCLIP  VDD_CLP 0 VALUE = {V(VDD,GNDF) -  VMAXIO}
+*ENCLIP  VSS_CLP 0 VALUE = {V(VSS,GNDF)  + VMINIO}
+ECLAMP  VO GNDF VALUE = {LIMIT(V(VI,GNDF), V(VDD_CLP), V(VSS_CLP))}
+.ENDS
+
+
+.SUBCKT RNOISE_LESS_WILIM_0   P  N  PARAMS: RX = 1K  IMAX = 1M  IMIN = -1M
+GRES  P N VALUE = {LIMIT(V(P,N)/RX, IMAX, IMIN)}
+.ENDS
+
+
+.SUBCKT INVERTER_0  VIN VOUT 
+
+E_OUT  VOUT 0 VALUE = {IF ( V(VIN) < 200M, 5 ,0)} 
+ 
+.ENDS  
+
+
+* NOISELESS RESISTOR
+.SUBCKT RNOISE_FREE_0  1 2
+*ROHMS = VALUE IN OHMS OF NOISELESS RESISTOR
+.PARAM ROHMS=1E6
+ERES 1 3 VALUE = { I(VSENSE) * ROHMS }
+RDUMMY 30 3 1
+VSENSE 30 2 DC 0V
+.ENDS RNOISE_FREE_0 
+
+
+
+
+.SUBCKT  ZOUT_1   VI  VO  GNDF
++ PARAMS: RO = 3
++ FZ1 = 20MEG
++ FP1 = 200MEG
+.PARAM DPI = 6.283185307
+G1    GNDF  1  VI  GNDF  1
+G2    1  GNDF  VALUE = {V(1,GNDF)*1N}
+G3    GNDF  2  1  GNDF  1
+G4    1  GNDF  2  GNDF  1
+
+G5    GNDF  3  2  GNDF  1M
+G6    3  GNDF  VALUE = {V(3,GNDF)*1M}
+C1    3  GNDF  {1/(1K*DPI*FZ1)}
+G7    GNDF  4  3  GNDF  1
+G8    4  GNDF  VALUE = {V(4,GNDF)*1N}
+
+G9    GNDF  5  4  GNDF  1M
+G10    5  6  VALUE = {V(5,6)*1M}
+L1    6  GNDF  {1K/(DPI*FP1)}
+G11    2  GNDF  5  GNDF  1
+
+G12    GNDF  7  4  GNDF  1
+G13    4  GNDF  7  GNDF  1
+G14    7  GNDF  VALUE = {V(7,GNDF)/RO}
+
+G15    GNDF  VO  1  GNDF  1
+G16    VO  GNDF  VALUE = {V(VO,GNDF)*1N}
+
+G17    GNDF  8  VO  GNDF  1M
+G18    8  GNDF  VALUE = {V(8,GNDF)*1M}
+C2    8  GNDF  {1/(1K*DPI*FZ1)}
+G19    GNDF  9  8  GNDF  1
+G20    9  GNDF  VALUE = {V(9,GNDF)*1N}
+
+G21    GNDF  10  9  GNDF  1M
+G22    10  11  VALUE = {V(10,11)*1M}
+L2    11  GNDF  {1K/(DPI*FP1)}
+G23    VO  GNDF  10  GNDF  1
+
+G24    GNDF  12  9  GNDF  1
+G25    9  GNDF  12  GNDF  1
+G26    12  GNDF  VALUE = {V(12,GNDF)/RO}
+.ENDS
+
+
+
+.SUBCKT VAR_CLAMP_0   VDD  VSS  VI  VO VIMON  GNDF VCLAMP VH_L
+
+.PARAM  SLOPE = 0
+
+*EPCLIP_P  VDD_CLPP 0 VALUE ={V(VDD,GNDF) - SLOPE*V(VIMON)-V(VCLAMP)}
+*ENCLIP_M  VSS_CLPP 0 VALUE ={V(VSS,GNDF)- SLOPE*V(VIMON)+V(VCLAMP)}
+
+
+EPCLIP_P  VDD_CLPP 0 VALUE ={V(GNDF)+V(VCLAMP)}
+ENCLIP_M  VSS_CLPP 0 VALUE ={V(GNDF)-V(VCLAMP)}
+
+*EPCLIP_P  VDD_CLPP 0 VALUE ={V(VCLAMP)}
+*ENCLIP_M  VSS_CLPP 0 VALUE ={V(VSS}
+
+*EPCLIP_H  VDD_CLP 0 VALUE ={IF (V(VH_L) > 2.5 ,V(VDD_CLPP), (2*V(VDD_CLPP)))}
+*ENCLIP_L  VSS_CLP 0 VALUE ={IF (V(VH_L) > 2.5 ,V(VSS_CLPP), (2*V(VSS_CLPP)))}
+
+EPCLIP_H  VDD_CLP 0 VALUE ={IF (V(VH_L) < 2.5 ,V(GNDF)+(V(VCLAMP)*0.5), V(GNDF)+(V(VCLAMP)*0.25))}
+ENCLIP_L  VSS_CLP 0 VALUE ={IF (V(VH_L) < 2.5 ,V(GNDF)-(V(VCLAMP)*0.5), V(GNDF)-(V(VCLAMP)*0.25))}
+
+ECLAMP  VO 0 VALUE = {LIMIT(V(VI,0), V(VDD_CLP)+0.025,V(VSS_CLP)-0.025)} 
+
+.ENDS   
+
+
+*VOLTAGE CONTROLLED SOURCE WITH LIMITS
+.SUBCKT VCVS_VARGAIN_0  VC+ VC-  VCNTL VOUT+ VOUT-
+*              
+.PARAM GAIN = 100
+.PARAM VPOS = 6000
+.PARAM VNEG = -6000
+E1 VOUT+ VOUT- VALUE={LIMIT(10^(1.13*V(VCNTL)-1.126)*V(VC+,VC-),VPOS,VNEG)}
+.ENDS VCVS_VARGAIN_0 
+
+
+*VOLTAGE CONTROLLED SOURCE WITH LIMITS
+.SUBCKT VCCS_LIMIT_0  VC+ VC- IOUT+ IOUT-
+*              
+.PARAM GAIN =0.1M
+.PARAM IPOS = 140
+.PARAM INEG = -140
+G1 IOUT+ IOUT- VALUE={LIMIT(GAIN*V(VC+,VC-),IPOS,INEG)}
+.ENDS VCCS_LIMIT_0 
+
+
+* NOISELESS RESISTOR
+.SUBCKT RNOISE_FREE_1  1 2
+*ROHMS = VALUE IN OHMS OF NOISELESS RESISTOR
+.PARAM ROHMS=1E4
+ERES 1 3 VALUE = { I(VSENSE) * ROHMS }
+RDUMMY 30 3 1
+VSENSE 30 2 DC 0V
+.ENDS RNOISE_FREE_1 
+
+
+*VOLTAGE CONTROLLED SOURCE WITH LIMITS
+.SUBCKT VCCS_LIMIT_1  VC+ VC- IOUT+ IOUT-
+*              
+.PARAM GAIN = 0.1M
+.PARAM IPOS = 140
+.PARAM INEG = -140
+G1 IOUT+ IOUT- VALUE={LIMIT(GAIN*V(VC+,VC-),IPOS,INEG)}
+.ENDS VCCS_LIMIT_1 

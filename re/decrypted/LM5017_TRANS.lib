@@ -1,0 +1,143 @@
+.SUBCKT LM5017_TRANS RTN VIN UVLO RON FB VCC BST SW
+C_C4         RTN CON  10p  TC=0,0 
+D_D10         N60431 VCC Dbreak 
+D_D7         RTN SW Dbreak
+C_C1         RTN N60431  1n  TC=0,0 
+E_E10         RESET RTN VALUE {
++  IF(V(CON,RTN)>VREF,5,IF(V(ILIM,RTN)>2.5,5,IF(V(FB,RTN)>1.62,5,0))) }
+R_R19         Q_ND Q  1k TC=0,0 
+C_C10         N60351 N60355  10p IC=5 TC=0,0 
+C_C12         COFF RTN  1p IC=5 TC=0,0 
+E_E11         SET3 RTN VALUE { IF(V(TOFF,RTN)<=2.5,0,IF(V(FBCOMP,RTN)<=2.5,0,5)) }
+R_R7         RTN N60419  100k TC=0,0 
+
+D_D9         VCC BST Dbreak 
+
+G_ABMI1         RTN COFF VALUE { IF(V(EN,RTN)<5,0,5u)    }
+E_E7         QB_ND RTN VALUE { IF(V(SET,RTN)<2.5, IF(V(Q_ND,RTN)<2.5,5,0),0) }
+R_R5         RTN N60545  100k TC=0,0 
+R_R12         QB QB_ND  1k TC=0,0 
+D_D8         CON VREF Dbreak 
+
+
+R_R21         RTN N61327  100k TC=0,0 
+E_E2         N60541 N60545 TABLE { V(N60427, N60431) } 
++ ( (0.25,1) (0.30,0.9) )
+E_E6         FBCOMP RTN VALUE { IF(V(EN,RTN)<5,0, IF(V(FB,RTN)<V(VREF,RTN),5,0)) }
+
+E_E13         N61327 RTN VALUE { V(QD,RTN) }
+
+E_E9         SET RTN VALUE { IF(V(RESET,RTN)>=2.5,0,IF(V(SET3,RTN)>2.5,5,0)) }
+R_R4         RTN VCC  1k TC=0,0 
+
+E_E1         N60423 RTN TABLE { V(N60419, RTN) } 
++ ( (1.4,0.7) (8.9,8.2) )
+L_L2         N90163 N60631  10n
+R_R20         N60351 N60659  2k TC=0,0 
+
+D_D5         COFF N60801 Dbreak 
+C_C6         QB RTN  50p IC=5 TC=0,0 
+R_R10         RTN VREF  10k TC=0,0 
+R_R13         VREF N60801  1k TC=0,0 
+E_E3         VREF RTN VALUE { IF(V(VCC,RTN) <5, 0, VREF) }
+E_E12         TOFF RTN VALUE { IF(V(COFF_ILIM,RTN)<VREF,0,IF(V(COFF,RTN)<VREF,0,5)) }
+R_R3         N60427 N60431  10 TC=0,0 
+
+R_R16         RTN N60351  100k TC=0,0 
+R_R17         RTN N60355  100k TC=0,0 
+
+E_E8         Q_ND RTN VALUE { IF(V(RESET,RTN)<=2.5, IF(V(QB_ND,RTN)<2.5,5,0),0) }
+R_R6         RTN N60541  100k TC=0,0 
+
+E_E4         N60659 N60355 VALUE { IF(V(QD, RTN)>2.5,5,0) }
+C_C5         Q RTN  50p IC=0 TC=0,0 
+
+R_R18         COFF N61655  5k TC=0,0 
+G_ABMI3         RTN UVLO VALUE { IF(V(EN,RTN)<5,0,IF(V(UVLO,RTN)<1.25,0,
++  IF(V(UVLO,RTN)>5,0, 20u)))    }
+E_E15         QBD RTN VALUE { IF(V(QB_ND,RTN)<2.5,0, IF(V(QB,RTN)<2.5,0,5)) }
+E_E16         QD RTN VALUE { IF(V(Q_ND,RTN)<2.5,0, IF(V(Q,RTN)<2.5,0,5)) }
+R_R30         RTN QBD  100k TC=0,0 
+R_R31         RTN QD  100k TC=0,0 
+C_C13         N69717 N69783  10p IC=5 TC=0,0 
+R_R33         RTN N69783  100k TC=0,0 
+
+R_R32         RTN N69717  100k TC=0,0 
+R_R34         N69717 N69793  2k TC=0,0 
+E_E17         N69793 N69783 VALUE { IF(V(QBD, RTN)>2.5,5,0) }
+D_D11         SW N60631 Dbreak 
+E_E18         EN RTN VALUE { IF(V(UVLO,RTN)<1.25,0, IF(V(VCC,RTN)<5,0,5)) }
+R_R35         RTN EN  10k TC=0,0 
+
+R_R24         VREF N85756  1k TC=0,0 
+C_C9         N85814 RTN  1p IC=5 TC=0,0 
+G_ABMI2         RTN COFF_ILIM VALUE { IF(V(EN,RTN)<5,0,
++  VREF*10u*(V(FB,RTN)+0.2)/(0.07*V(VIN,RTN)))    }
+C_C8         COFF_ILIM RTN  10p IC=5 TC=0,0 
+D_D6         COFF_ILIM N85756 Dbreak 
+R_R25         N85814 N90208  100k TC=0,0 
+R_R22         RTN ILIM  100k TC=0,0 
+E_E5         ILIM RTN VALUE { IF(V(N85814, RTN)>1,5,0) }
+V_VF1         RON N88897 0Vdc
+G_ABMI4         RTN CON VALUE { 0.125*I(V_VF1)    }
+V_VH1         VIN N90163 0Vdc
+E_E19         N90208 RTN VALUE { I(V_VH1) }
+.PARAM  vref=1.25
+
+X_S2    UVLO RTN N88897 RTN SCHEMATIC1_S2 
+X_S9    N69717 N69783 SW RTN SCHEMATIC1_S9 
+X_S6    QB RTN CON RTN SCHEMATIC1_S6 
+X_S3    UVLO RTN VIN N60419 SCHEMATIC1_S3 
+X_S1    N60541 N60545 N60427 N60423 SCHEMATIC1_S1 
+X_S8    ILIM RTN COFF_ILIM RTN SCHEMATIC1_S8 
+X_S7    N61327 RTN N61655 RTN SCHEMATIC1_S7 
+X_S5    N60351 N60355 N60631 SW SCHEMATIC1_S5 
+.ENDS LM5017_TRANS
+
+.subckt SCHEMATIC1_S2 1 2 3 4  
+S_S2         3 4 1 2 _S2
+RS_S2         1 2 1G
+.MODEL         _S2 VSWITCH Roff=140k Ron=6k Voff=0.45V Von=0.7V
+.ends SCHEMATIC1_S2
+
+.subckt SCHEMATIC1_S9 1 2 3 4  
+S_S9         3 4 1 2 _S9
+RS_S9         1 2 1G
+.MODEL         _S9 VSWITCH Roff=1e6 Ron=0.6 Voff=3V Von=3.5V
+.ends SCHEMATIC1_S9
+
+.subckt SCHEMATIC1_S6 1 2 3 4  
+S_S6         3 4 1 2 _S6
+RS_S6         1 2 1G
+.MODEL         _S6 VSWITCH Roff=1e6 Ron=1.0 Voff=1.5V Von=3.5V
+.ends SCHEMATIC1_S6
+
+.subckt SCHEMATIC1_S3 1 2 3 4  
+S_S3         3 4 1 2 _S3
+RS_S3         1 2 1G
+.MODEL         _S3 VSWITCH Roff=1e6 Ron=1.0 Voff=0.45V Von=0.7V
+.ends SCHEMATIC1_S3
+
+.subckt SCHEMATIC1_S1 1 2 3 4  
+S_S1         3 4 1 2 _S1
+RS_S1         1 2 1G
+.MODEL         _S1 VSWITCH Roff=10k Ron=1 Voff=0.9V Von=1.0V
+.ends SCHEMATIC1_S1
+
+.subckt SCHEMATIC1_S8 1 2 3 4  
+S_S8         3 4 1 2 _S8
+RS_S8         1 2 1G
+.MODEL         _S8 VSWITCH Roff=1e9 Ron=100 VH=1 VT=2.5 TD=0
+.ends SCHEMATIC1_S8
+
+.subckt SCHEMATIC1_S7 1 2 3 4  
+S_S7         3 4 1 2 _S7
+RS_S7         1 2 1G
+.MODEL         _S7 VSWITCH Roff=1e7 Ron=1e3 VH=2V VT=2.5V TD=0
+.ends SCHEMATIC1_S7
+
+.subckt SCHEMATIC1_S5 1 2 3 4  
+S_S5         3 4 1 2 _S5
+RS_S5         1 2 1G
+.MODEL         _S5 VSWITCH Roff=1e6 Ron=1.0 Voff=3V Von=3.5V
+.ends SCHEMATIC1_S5

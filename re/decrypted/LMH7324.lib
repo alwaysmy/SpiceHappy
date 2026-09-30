@@ -1,0 +1,332 @@
+.SUBCKT LMH7324 VEE VEE IN- IN+ QBOUT QOUT VCCI VCCO
+V1          0 N10 22.5M
+V6          VEE 34 2M
+V4          VCCI 35 2.5
+IS5         VCCO GRND 11M
+IS3         VCCI GRND 5.4M
+V2          VDD_5V 0 5
+VG2         ST 0 DC 0 AC 1 0
++ PULSE ( 0 5 0 0 0 10P 1e20 )
+XU9         30 29 29 ST VDD_5V 31 0 DELAY_CELL_0
+XU4         29 DELAY_LINE_0
+XU7         IN+ IN- 32 DELAY_VS_OD_0
+XU1         N12 33 IDEAL_INVERTER_0
+XU_CMRR     IN- N2 GRND CMRR_0
++ PARAMS: CMRR=80 FCMRR=20K 
+R11         GRND N4 1G 
+C2          GRND GRND 40P IC=0 
+GVCCS1      GRND N4 N1 N3  350N
+EVCVS2      GF GRND VCCI VEE  500M
+XUIbias     VCCI N1 IBIAS_0
+XUIbiasWoffset N3 VEE IBIAS_1
+XU_PSRR     VCCI VEE N2 N3 GRND PSRR_0
++ PARAMS: PSRR=75 FPSRR=200 
+XU23        34 N4 IDEAL_D_0
+EVCVS7      36 0 N15 0  1
+C1          0 N15 100P 
+R4          N14 N15 1 
+XU19        36 N16 0 OUT_CURRENT_CLAMP_PD_0
++ PARAMS: RON=0.1 ROFF=100MEG VON=0.5 IMAX=30M IMIN=-30M 
+EVCVS1      38 0 37 0  1
+C4          0 37 100P 
+R9          39 37 1 
+XU_CLAWB    VCCO VEE 40 39 VimonQB 0 VCLAMP_W_SENSE_0
++ PARAMS: VMAXIO=1.1 VMINIO=1.5 SLOPE=0
+XU11        38 41 0 OUT_CURRENT_CLAMP_PD_0
++ PARAMS: RON=0.1 ROFF=100MEG VON=0.5 IMAX=30M IMIN=-30M 
+XU17        31 Vin_Delay DELAY_LINE_1
+XU13        N6 J1 J1 ST VDD_5V 30 0 DELAY_CELL_0
+ECS2        40 0 VALUE = {V(VCCO,0)*V(33,0)}
+ECS1        42 0 VALUE = {V(VCCO,0)*V(N12,0)}
+XU5         41 QBOUT VimonQB AMETER_0
++ PARAMS: GAIN=1
+XU20        N16 QOUT Vimon AMETER_0
++ PARAMS: GAIN=1
+XU_CLAWT    VCCO VEE 42 N14 Vimon 0 VCLAMP_W_SENSE_0
++ PARAMS: VMAXIO=1.1 VMINIO=1.5 SLOPE=0
+XU18        32 J1 DIVIDE_BY_N_0
++ PARAMS: N=2 
+EVCVS6      GRND 0 VEE 0  1
+XU3         N4 0 N5 0 VCVS_LIMIT_0
+XU6         N5 J1 J1 ST VDD_5V N6 0 DELAY_CELL_0
+XU2         N1 IN+ VCVS_LIMIT_1
+XU8         Vin_Delay N12 N10 HYSTERESIS_0
++ PARAMS: VDD=1 VEE=0 VTHRESH=0.5
+XU26        N4 35 IDEAL_D_0
+C3          IN+ IN- 4.3P IC=0 
+.ENDS
+
+
+.SUBCKT  DELAY_CELL_0   IN  VLH  VHL  START_UP  VDD5  OUT  GND
+
+XU5         VDD5 RX START_UP R GND OR_2_0
+XU3         VDD5 9 VHL RX GND UNID_DELAY_0
+XU4         VDD5 S OUT 9 GND AND_2_1INV_0
+XU1         VDD5 R S OUT QB GND NOR_SR_LATCH_0
+XU2         VDD5 IN VLH S GND UNID_DELAY_0
+
+.ENDS
+
+.SUBCKT OR_2_0  VDD A B Y VSS 
+
+EA  VA  0  VALUE = {IF(V(A)>=V(VCM),1,0)}
+EB  VB  0  VALUE = {IF(V(B)>=V(VCM),1,0)}
+ECM  VCM  0  VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+EY  YX  0  VALUE = {IF(V(VA)|V(VB)>0.5,V(VDD),V(VSS))}
+RY  YX  YY  1
+CY  YY  0   50E-15 IC = 0
+EO  Y  0  YY  0  1
+
+.ENDS OR_2_0 
+
+.SUBCKT UNID_DELAY_0   VDD VIN TD VOUT VSS
+
+EVCM  VCM  0  VALUE = {(V(VDD)+V(VSS))*0.5} 
+E1  V1  0  VALUE = {IF(V(VIN) >= V(VCM),5,0)}
+
+ECH  VREF  0  VALUE = {5*(1 - EXP(-V(TD)*1G))}
+
+RCH  V1  VX  1
+CCH  VX  0   1E-9 IC = 0
+DCH  VX  V1  IDEAL_DIODE
+
+XCOMP  VDD  VX  VREF  VOUT  VSS  COMP_SE
+
+.MODEL IDEAL_DIODE D ( N = 0.001 RS = 0.001)
+
+.ENDS UNID_DELAY_0 
+
+.SUBCKT COMP_SE VDD VP VN VO VSS
+
+EVCM   VCM 0  VALUE = {0.5*(V(VDD) + V(VSS))}
+ECOMP  VO  0  VALUE = { IF(V(VP) == V(VN), V(VCM), IF(V(VP) >= V(VN),V(VDD),V(VSS))) }
+
+.ENDS COMP_SE
+
+.SUBCKT AND_2_1INV_0  VDD A B Y VSS 
+
+ECM  VCM  0  VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+EA  VA  0  VALUE = {IF(V(A)>=V(VCM),0,1)}
+EB  VB  0  VALUE = {IF(V(B)>=V(VCM),1,0)}
+
+EY  YX  0  VALUE = {IF(V(VA)&V(VB)>0.5,V(VDD),V(VSS))}
+RY  YX  YY  1
+CY  YY  0   50E-15 IC = 0
+EO  Y  0  YY  0  1
+
+.ENDS AND_2_1INV_0 
+
+.SUBCKT NOR_SR_LATCH_0  VDD R S Q QB VSS 
+
+XNOR3  VDD  R QB   Y3  VSS  NOR_2
+XNOR4  VDD  S Q    Y4  VSS  NOR_2
+
+R1  Y3  Q  1
+C1  Q   0  100E-15 IC = 0
+R2  Y4  QB 1
+C2  QB  0  100E-15 IC = 0
+
+.ENDS NOR_SR_LATCH_0 
+
+.SUBCKT NOR_2  VDD A B Y VSS 
+
+EA  VA  0  VALUE = {IF(V(A)>V(VCM),1,0)}
+EB  VB  0  VALUE = {IF(V(B)>V(VCM),1,0)}
+ECM  VCM  0  VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+EY  Y  0  VALUE = {IF(V(VA)|V(VB)>0.5,V(VSS),V(VDD))}
+
+.ENDS
+
+
+
+
+.SUBCKT DELAY_LINE_0   VOUT 
+
+E2 VOUT 0 VALUE= {IF ( TEMP >= -40 & TEMP <= 0 ,(-0.5*TEMP+20)*1E-12 ,
++IF (TEMP <= 25 & TEMP > 0, 20*1E-12 ,
++IF (TEMP <= 75 & TEMP > 25, (0.92*TEMP+2.1)*1E-12 ,
++IF (TEMP > 75 & TEMP <= 125, (1.5*TEMP-52.5)*1E-12, 1N ) ) ))}
+
+.ENDS DELAY_LINE_0 
+
+
+
+***************************************************************
+*************       DELAY VS OD  FOR LMH7324 ONLY  ************
+***************************************************************
+.SUBCKT DELAY_VS_OD_0  VIP VIM  VOUT 
+EVOD  ODV 0  VALUE={ABS(V(VIP)-V(VIM))}
+EVOUTP  VOUT 0 VALUE = {IF (V(ODV) < 100E-3 ,(-250E-12*V(ODV)+50E-12),(17.86E-12*V(ODV)+23.2E-12))}
+*EVOUT  VOUT 0 VALUE= {V(VOUTP)-(20E-12)}
+
+.ENDS DELAY_VS_OD_0 
+
+*.PARAM  PDT = {IF (V(ODV) < 100E-3 ,(-250E-12*V(ODV)+50E-12),(17.86E-12*V(ODV)+23.2E-12))}
+*EDELAY VOUT 0 VALUE={ V(VOD)*{PDT}/V(VOD)}
+
+
+.SUBCKT IDEAL_INVERTER_0  IN OUT  PARAMS: VDD=1 VEE=0   VTHRESH=0.5 
+E1 OUT  0 VALUE {IF(V(IN) < {VTHRESH},VDD,VEE)}
+
+.ENDS  IDEAL_INVERTER_0  
+
+
+**************************************
+**                                  **
+**                                  **
+**                                  **
+**                                  **
+**************************************
+
+.SUBCKT CMRR_0   VI  VO  GNDF PARAMS: CMRR = 130 FCMRR = 1.6K
+.PARAM PI = 3.141592
+.PARAM RCMRR = 1
+.PARAM GCMRR = {PWR(10,-CMRR/20)/RCMRR}
+.PARAM LCMRR = {RCMRR/(2*PI*FCMRR)}
+G1  GNDF 1 VI GNDF {GCMRR}
+R1  1 2 {RCMRR}
+L1  2 GNDF {LCMRR} IC = 0
+E1  VI VO 1 GNDF 1
+.ENDS
+
+
+*CURRENT SOURCE  ARASH
+.SUBCKT IBIAS_0  IOUT+ IOUT-
+*              
+
+G1 IOUT+ IOUT- VALUE={((-5.6E-9*TEMP)-1.8E-6)}
+
+
+.ENDS IBIAS_0 
+
+
+*IOFFSET IS ADDED TO IBIAS VS TEMPCURVE  ARASH
+.SUBCKT IBIAS_1  IOUT+ IOUT-
+            
+
+G1 IOUT+ IOUT- VALUE={((-5.6E-9*TEMP)-1.8E-6)+((TEMP-27)*0.1E-9+30E-9)}
+
+
+.ENDS IBIAS_1 
+
+
+**************************************
+**                                  **
+**                                  **
+**                                  **
+**                                  **
+**************************************
+
+.SUBCKT PSRR_0   VDD  VSS  VI  VO  GNDF PARAMS: PSRR = 130 FPSRR = 1.6
+.PARAM PI = 3.141592
+.PARAM RPSRR = 1
+.PARAM GPSRR = {PWR(10,-PSRR/20)/RPSRR}
+.PARAM LPSRR = {RPSRR/(2*PI*FPSRR)}
+G1  GNDF 1 VDD VSS {GPSRR}
+R1  1 2 {RPSRR}
+L1  2 GNDF {LPSRR} IC = 0
+E1  VO VI 1 GNDF 1
+C2  VDD VSS 10P IC = 0
+.ENDS
+
+
+*TG IDEAL DIODE
+.SUBCKT IDEAL_D_0  A C
+D1 A C DNOM
+.MODEL DNOM D (IS=1N N=0.004 XT1=0 T_ABS=25)
+.ENDS IDEAL_D_0 
+
+
+**************************************
+**                                  **
+**                                  ** 
+**                                  **          
+**                                  **
+**************************************
+
+.SUBCKT OUT_CURRENT_CLAMP_PD_0   IN  OUT  PD  
++PARAMS: RON = 1 ROFF = 1G   VON = 0.5 IMAX = 10M  IMIN = -10M
+GRES  IN OUT VALUE = {LIMIT(IF(V(PD) < VON,1,0)*V(IN,OUT)/RON 
++ + IF(V(PD) < VON,0,1)*V(IN,OUT)/ROFF,IMAX,IMIN)}
+.ENDS
+
+
+**************************************
+**                                  **
+**                                  **
+**                                  **
+**                                  **
+**************************************
+
+.SUBCKT VCLAMP_W_SENSE_0   VDD  VSS  VI  VO VIMON  GNDF
++ PARAMS: VMAXIO = 0.1 VMINIO = 0.1 SLOPE = 20
+EPCLIP  VDD_CLP 0 VALUE = {V(VDD,GNDF) - SLOPE*V(VIMON) - VMAXIO}
+ENCLIP  VSS_CLP 0 VALUE = {V(VDD,GNDF) - SLOPE*V(VIMON) - VMINIO}
+*EPCLIP  VDD_CLP 0 VALUE = {V(VDD,GNDF) -  VMAXIO}
+*ENCLIP  VSS_CLP 0 VALUE = {V(VSS,GNDF)  + VMINIO}
+ECLAMP  VO GNDF VALUE = {LIMIT(V(VI,GNDF), V(VDD_CLP), V(VSS_CLP))}
+.ENDS
+
+
+
+*********************************************
+.SUBCKT DELAY_LINE_1  VI VO 
+E1 VIX 0 VI 0 1 
+T1 VIX 0 VOX 0 Z0 = 75 TD = 598PS
+RL VOX 0 75
+E2 VO 0 VOX 0 1
+
+.ENDS DELAY_LINE_1 
+
+
+**************************************
+**                                  **
+**                                  **
+**                                  **
+**                                  **
+**************************************
+
+.SUBCKT AMETER_0   VI  VO VIMON
++ PARAMS: GAIN = 1
+VSENSE VI VO DC = 0
+EMETER VIMON 0 VALUE = {I(VSENSE)*GAIN}
+.ENDS
+
+
+
+
+
+
+
+.SUBCKT DIVIDE_BY_N_0  VIN VOUT PARAMS: N = 4
+
+E1 VOUT 0 VALUE ={V(VIN)/N} 
+
+.ENDS 
+
+
+*VOLTAGE CONTROLLED SOURCE WITH LIMITS
+.SUBCKT VCVS_LIMIT_0  VC+ VC- VOUT+ VOUT-
+*              
+.PARAM GAIN = 6
+.PARAM VPOS = 5
+.PARAM VNEG = 0
+E1 VOUT+ VOUT- VALUE={LIMIT(GAIN*V(VC+,VC-),VPOS,VNEG)}
+.ENDS VCVS_LIMIT_0 
+
+
+*VOLTAGE CONTROLLED SOURCE WITH LIMITS
+.SUBCKT VCVS_LIMIT_1  VOUT+ VOUT-
+*              
+.PARAM GAIN = 1
+.PARAM VPOS = 9.5M
+.PARAM VNEG = -9.5M
+E1 VOUT+ VOUT- VALUE={LIMIT(((7U*(TEMP-27))-2.0M),VPOS,VNEG)}
+.ENDS VCVS_LIMIT_1 
+
+
+.SUBCKT HYSTERESIS_0  IN OUT HYST PARAMS: VDD=1 VEE=0   VTHRESH=0.5 
+E1 OUT  0 VALUE {IF(V(IN) + V(OUT)* V(HYST)> {VTHRESH},VDD,VEE)}
+.ENDS  HYSTERESIS_0 

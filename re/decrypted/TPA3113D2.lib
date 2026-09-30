@@ -1,0 +1,508 @@
+.SUBCKT TPA3113D2 PVCC PLIMIT LINP LINN RINP RINN GAIN0 GAIN1 SD PBTL GND OUTPL OUTNL OUTPR OUTNR
+
+V3          23 0 6
+V2          26 0 1
+V1          29 0 26
+XU5 GAIN0 RINN RINP GND 8 GAIN1 9 15 OUTNR SD PLIMIT 17 OUTPR TPA3110D2_HALF_0 
+XU1         GAIN0 3 4 GND 8 GAIN1 9 19 OUTNL SD PLIMIT 21 OUTPL TPA3110D2_HALF_0
+R4          15 GND 300M 
+R3          11 17 300M 
+R2          19 GND 300M 
+R1          11 21 300M 
+XU6         11 23 9 SCLAMP_0
+SW4         3 RINN 6 0  S_VSWITCH_1
+SW2         LINN 3 7 0  S_VSWITCH_1
+SW1         LINP 4 7 0  S_VSWITCH_1
+SW3         RINP 4 6 0  S_VSWITCH_1
+XU4         26 6 7 0 NOT_0
+XU3         PBTL 6 TOLOGIC_0
+XU2         PVCC 29 11 SCLAMP_0
+XU7         9 0 8 TRI_GEN_0
+
+.MODEL S_VSWITCH_1 VSWITCH (RON=1U ROFF=1MEG VON=500M VOFF=499M)
+
+.ENDS TPA3113D2
+
+.SUBCKT TPA3110D2_HALF_0 GAIN0 INN INP AGND VREF GAIN1 AVCC PGND OUTN SD PLIMIT 
++ PVCC OUTP 
+XU3         PVCC PLIMIT 34 PLIMIT_0
+C10         37 38 5P IC=0 
+C9          39 40 5P IC=0 
+C8          38 41 25P IC=0 
+C5          40 42 25P IC=0 
+XU11        AVCC 40 38 41 42 AGND STD_OPA_0
+R2          37 38 110K 
+R1          39 40 110K 
+XU10        AVCC 34 43 44 46 45 OUTP OUTN SD AVCC PGND HBRIDGE_0
+XU9         G0 G1 INN 47 PRHEO_0
+XU6         G0 G1 INP 48 PRHEO_0
+XU12        AVCC 49 50 AGND 43 44 46 45 HDRIVER_0
+R4          48 OUTN 600K 
+R3          47 OUTP 600K 
+C7          47 39 8.84P IC=0 
+C6          48 37 8.84P IC=0 
+XU1         AVCC 48 47 39 37 AGND STD_OPA_0
+XU8         AVCC 41 42 VREF 49 50 AGND BD_COMP_0
+XU5         GAIN1 G1 TOLOGIC_0
+XU2         GAIN0 G0 TOLOGIC_0
+.ENDS
+
+
+*********************************************
+*       SUPPLY CLAMP 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT SCLAMP_0   VIN VLIM VOUT 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+ES1  VIN  VOUT  VALUE = { IF(V(VIN,0)>V(VLIM,0),V(VIN) - V(VLIM),0) }
+
+.ENDS SCLAMP_0 
+
+
+*********************************************
+*     IDEAL NOT GATE MODEL 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT NOT_0  VDD VI VO VSS 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// DECISION ELEMENT
+*//
+
+ESLICE VO 0  VALUE = {IF(V(VI)>V(VCM),V(VSS),V(VDD))}
+ECM  VCM  0  VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+.ENDS NOT_0 
+
+
+*********************************************
+*     IDEAL COMPARATOR MODEL 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT TOLOGIC_0  VI VO 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// DECISION ELEMENT
+*//
+ESLICE VO 0 VALUE = {IF(V(VI)>2,1,0)}
+
+.ENDS TOLOGIC_0 
+
+
+*********************************************
+*    TRIANGULAR WAVE GENERATOR 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT TRI_GEN_0  VDD VSS VOTR PARAMS: DIV = 6
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// FREQUENCY DEPENDENT VCVS
+*//
+
+VTR 1 0 PULSE (-1 1 0 1.6129US 1.6129US 0 3.2258US)
+*RTR 1 2 1E-3
+
+EADJUST VOTR VCM VALUE = {V(1,0)*V(VDD,0)/DIV}
+EVCM VCM 0 VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+.ENDS TRI_GEN_0 
+
+
+
+
+*********************************************
+*        PLIMIT FEATURE 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT PLIMIT_0  PVCC VPLIMIT VSUPP
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// PLIMIT
+*// 
+
+ELIMIT  PVCC  VSUPP  VALUE = { IF(V(PVCC)>4*V(VPLIMIT),V(PVCC) - 4*V(VPLIMIT),0) }
+
+*/////////////////////////
+
+.ENDS PLIMIT_0 
+
+
+*********************************************
+*     IDEAL FD SINGLE POLE AMPLIFIER 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT STD_OPA_0  VDD VIP VIN VOP VON VSS
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// INPUT STAGE
+*//
+
+EIP  FP1  VCM  VIP  VIN  200E3
+EIN  VCM  FP2  VIP  VIN  200E3
+
+RP1  FP1  VIBP  5.0E+6
+CP1  VIBP 0  3.18E-10 IC = 0
+
+RP2  FP2  VIBN  5.0E+6
+CP2  VIBN 0 3.18E-10 IC = 0
+
+EVCM VCM 0 VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+*///////////////////////////////
+*//
+*// OUTPUT BUFFER
+*//
+
+EBP  VOP  0  VIBP  0  1
+
+EBN  VON  0  VIBN  0  1
+
+*///////////////////////////////
+*//
+*// VOLTAGE CLAMP
+*//
+
+VPMAX  VDD  VDDX  0.1
+VNMIN  VSSX  VSS  0.1 
+
+*POSITIVE OUTPUT
+D1  VIBP  VOE1  DIODO
+E1  VOE1  0  VDDX  VIBP  100E3
+D2  VOE2  VIBP  DIODO
+E2  VOE2  0  VSSX  VIBP  100E3
+
+*NEGATIVE OUTPUT
+D3  VIBN  VOE3  DIODO
+E3  VOE3  0  VDDX  VIBN  100E3
+D4  VOE4  VIBN  DIODO
+E4  VOE4  0  VSSX  VIBN  100E3
+
+.MODEL SMOD VSWITCH(RON = 1U ROFF = 1E9 VON = 100M VOFF = 101M)
+.MODEL DIODO D(N = 0.001)
+
+.ENDS STD_OPA_0 
+
+*///////////////////////////////
+*//
+*// FEEDBACK NETWORK 
+*// 
+
+*ESCALEF VS1 0 G1 0 2            
+*            2                      G1 G0    G1 G0     G1 G0   G1 G0                                  
+*                                    0  1     0  0      1  1    1  0
+*EDECODEF VCF  0 TABLE {V(VS1,G0)} = (-1,4)   (0,2)     (1,16)  (2,8)
+*EDECODEI VCI  0 TABLE {V(VS1,G0)} = (-1,17.3) (0,28.1) (1,5.2) (2,9.8)
+
+*///////////////////////////////
+*//
+*// VOLTAGE CONTROLLED RESISTOR 
+*// 
+
+*EFP VON 1 VALUE = {I(VSP)*500*V(VCF,0)*V(VCI,0)}
+*VSP 1 VEP DC 0V
+*EIP VEP 2 VALUE = {I(VSEIP)*500*V(VCI,0)}
+*VSEIP 2 VIPX DC 0V
+*RSIP VIPX VIP 1E-6
+
+*EFN VOP 3 VALUE = {I(VSN)*500*V(VCF,0)*V(VCI,0)}
+*VSN 3 VEN DC 0V
+*EIN VEN 4 VALUE = {I(VSEIN)*500*V(VCI,0)}
+*VSEIN 4 VINX DC 0V
+*RSIN VINX VIN 1E-6
+
+*/////////////////////////
+
+
+*********************************************
+*           H BRIDGE 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT HBRIDGE_0  AVDD PVDD VHA VLA VHB VLB VOA VOB SDB SSS VSS 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+ESD  VSDBX  0  VALUE = {IF(V(SDB)>1.3,1,0)}
+ESS  VSSSX  0  VALUE = {IF(V(SSS)>1.3,1,0)}
+
+EBETA  VBETA  0  POLY(1) (AVDD,0) 0 100
+
+*///////////////////////////////
+*//
+*// HALF BRIDGE A
+*//
+
+*                            VDS       VG      VBETA     SHUTDOWN   SPECIAL
+GAH  PVDD  VOA  VALUE = { V(PVDD,VOA)*V(VHA,0)*V(VBETA,0)*V(VSDBX,0)*V(VSSSX,0) }
+RAH  PVDD  VOA  2E3
+DAH  VOA  PVDD  IDEAL_DIODE
+
+GAL  VOA  VSS  VALUE = { V(VOA,VSS)*(V(VLA,0)*V(VSSSX,0) + V(AVDD,0)*(1 - V(VSSSX,0)))*V(VBETA,0)*V(VSDBX,0) }
+RAL  VOA  VSS  2E3
+DAL  VSS  VOA  IDEAL_DIODE
+
+*///////////////////////////////
+*//
+*// HALF BRIDGE B
+*//
+
+GBH  PVDD  VOB  VALUE = { V(PVDD,VOB)*V(VHB,0)*V(VBETA,0)*V(VSDBX,0)*V(VSSSX,0) }
+RBH  PVDD  VOB  2E3
+DBH  VOB  PVDD  IDEAL_DIODE
+
+GBL  VOB  VSS  VALUE = { V(VOB,VSS)*(V(VLB,0)*V(VSSSX,0) + V(AVDD,0)*(1 - V(VSSSX,0)))*V(VBETA,0)*V(VSDBX,0) }
+RBL  VOB  VSS  2E3
+DBL  VSS  VOB  IDEAL_DIODE
+
+.MODEL IDEAL_DIODE D ( N = 0.001 )
+
+.ENDS HBRIDGE_0 
+
+
+*********************************************
+*      PROGRAMMABLE RHEOSTAT 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT PRHEO_0  G0 G1 VP VN  PARAMS: R1 = 9K R2 = 6K R3 = 15K R4 = 30K 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+ES1  VS1  0  VALUE  =  { IF(V(G0)&V(G1)>0.5,1,0) }
+ES2  VS2  0  VALUE  =  { IF(~V(G0)&V(G1)>0.5,1,0) }
+ES3  VS3  0  VALUE  =  { IF(V(G0)&~V(G1)>0.5,1,0) }
+ES4  VS4  0  VALUE  =  { IF(~V(G0)&~V(G1)>0.5,1,0) }
+
+*///////////////////////////////
+*//
+*// VOLTAGE CONTROLLED RESISTOR 
+*// 
+
+ERES  VP  2   VALUE  =  { I(VSEI)*(R1 + V(VS2)*R2 + V(VS3)*(R3+R2) + V(VS4)*(R4+R3+R2)) }
+VSEI  2   VN  DC 0V
+
+*/////////////////////////
+
+.ENDS PRHEO_0 
+
+
+*********************************************
+*        H BRIDGE DRIVER 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT HDRIVER_0  VDD VIA VIB VSS VHA VLA VHB VLB
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// NON OVERLAPPING CLOCK GEN
+*//
+
+*///////////////////////////////
+*//
+*// HALF BRIDGE A
+*//
+
+X0  VIA  VXA  DELAY_LINE
+X1  VDD  VIA  VXA  VHA  VSS AND
+
+X2  VDD  VIA  VNA  VSS  NOT
+X3  VNA  VYA  DELAY_LINE
+X4  VDD  VNA  VYA  VLA  VSS AND 
+
+*///////////////////////////////
+*//
+*// HALF BRIDGE B
+*//
+
+X5  VIB  VXB  DELAY_LINE
+X6  VDD  VIB  VXB  VHB  VSS AND
+
+X7  VDD  VIB  VNB  VSS  NOT
+X8  VNB  VYB  DELAY_LINE
+X9  VDD  VNB  VYB  VLB  VSS AND 
+
+.ENDS HDRIVER_0 
+
+*********************************************
+*     IDEAL NOT GATE MODEL 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT NOT VDD VI VO VSS 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// DECISION ELEMENT
+*//
+
+ESLICE VO 0  VALUE = {IF(V(VI)>V(VCM),V(VSS),V(VDD))}
+ECM  VCM  0  VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+.ENDS NOT
+
+.SUBCKT DELAY_LINE VI VO 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// DELAY CELL BUFFERED
+*//
+
+E1 VIX 0 VI 0 1 
+T1 VIX 0 VOX 0 Z0 = 75 TD = 25NS
+RL VOX 0 75
+E2 VO 0 VOX 0 1
+
+.ENDS DELAY_LINE
+
+*********************************************
+*           AND GATE 
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT AND VDD A B Y VSS 
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+*///////////////////////////////
+*//
+*// AND GATE
+*//
+
+EA  VA  0  VALUE = {IF(V(A)>V(VCM),1,0)}
+EB  VB  0  VALUE = {IF(V(B)>V(VCM),1,0)}
+ECM  VCM  0  VALUE = {(V(VDD,0)+V(VSS,0))*0.5}
+
+EY  Y  0  VALUE = {IF(V(VA)&V(VB)>0.5,V(VDD),V(VSS))}
+
+.ENDS AND
+
+
+*********************************************
+*     BD MODULATION COMPARATORS  
+*  DATE :: AUGUST 19, 2009
+*     AUTHOR :: MARCOS L. LOPEZ-RIVERA
+*    M-LOPEZ18@TI.COM
+*********************************************
+*       TEXAS INSTRUMENTS INC.
+*********************************************
+.SUBCKT BD_COMP_0  VDD VIP VIN REF VOP VON VSS
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+XCP  VDD  VIP  REF  VOP  VSS  COMP
+XCN  VDD  VIN  REF  VON  VSS  COMP
+
+.ENDS BD_COMP_0 
+
+.SUBCKT COMP VDD VP VN VO VSS
+
+*///////////////////////////////
+*//
+*// BEGINS MODEL
+*//
+
+ECOMP  VO  0  VALUE = { IF(V(VP) > V(VN), V(VDD), V(VSS)) }
+
+.ENDS COMP

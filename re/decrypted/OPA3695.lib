@@ -1,0 +1,3 @@
+.SUBCKT OPA3695 + -  V+ V- Out DisA 
+X1 + - DisA Out V+ V- OPA695_model
+.ENDS
