@@ -691,3 +691,16 @@ loop 每块:
 - 0x159af0 生成器 = 调 vt+0(确保缓冲) + vt+8(0x15cc28→0x559750链)
 - **下会话起点**: 拆 0x15cc28→0x559750→0x159cc8 的具体 keystream 写缓冲点
   (密钥流字节的物理来源), 然后 v6 模型 + 96B crib 对拍 → 闭环
+
+### 会话终局(第二十五轮): keystream 追踪与剩余工作精确化
+- 0x15cc28(vt+8) → 0x559750(链) + vt+0x20=0x1599c0
+- 0x1599c0 = **流处理入口**(类引用 [0x421b4c]=TStream): 建 TMemoryStream →
+  流读(0x159a76 call vt[0]=Read) → 经 [cipher vt+0xc]=0x15cc50 主分派回注
+  —— 生成器与主分派递归耦合, 纯静态需完整对象图(建议下会话先画图再拆)
+- 0x159cc8 = 缓冲初始化(0x4e4c 建流对象+0x404e6c 写)
+- crib 结构验证 ✓(77 星号+CR CR LF+版权前缀, 跨库一致)
+- keystream(=ct^crib 96B) 在既有 12 份快照未命中 —— 文件级 keystream 只在
+  重汇编瞬间存在; 下会话需 touch+重汇编+0.3s 快照捕 keystream 缓冲
+  (reas_catch.py 已具备, 加 keystream 搜索即可)
+- **纯静态闭环最终两步**: ①重汇编瞬间捕 keystream 缓冲(工具就绪)
+  ②缓冲与 P 状态的映射关系(一次运行即定) → v6 → crib 对拍 → CLI
