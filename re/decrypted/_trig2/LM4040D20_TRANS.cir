@@ -1,0 +1,4 @@
+* trig LM4040D20_TRANS (10 pins)
+X1 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 LM4040D20_TRANS
+.include D:\WorkDesigns\3_WorkTools\SpiceHappy-tina-re\re\decrypted\_trig2\LM4040D20_TRANS.lib
+.end

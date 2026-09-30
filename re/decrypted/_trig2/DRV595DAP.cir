@@ -1,0 +1,4 @@
+* trig DRV595DAP (26 pins)
+X1 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 n20 n21 n22 n23 n24 n25 n26 DRV595DAP
+.include D:\WorkDesigns\3_WorkTools\SpiceHappy-tina-re\re\decrypted\_trig2\DRV595DAP.lib
+.end

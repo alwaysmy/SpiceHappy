@@ -588,3 +588,26 @@ Stalker 对非密码区函数安全（0x171084 不可 hook 但 0x1597f8 区未�
 - 失败 106 个独立模型（failed_models.txt，多为同库变体/无正文需求的 TSC）
 - 至此【解密能力 + CLI】目标主体达成：tina_export.py 可用、307 库已解密导出
 - 剩余优化：失败模型 --cir 重试 / 半截块多轮拼接 / 纯静态算法升级
+
+## 第二十二轮（收口）：质量验证 + 缺口重试判定
+
+### 质量验证（subagent 并行 ngspice 解析，307 库）
+- **299 OK / 7 WARN / 1 ERROR**（97.4% 干净解析）——报告 re/quality_report.txt
+- WARN：3 subckt 重定义、3 单位不匹配、1 悬空节点（均为模型本身特性）
+- OPA2835：模型体 >16KB 超单缓冲，多次重导出截断（7~14 SUBCKT 不闭合），
+  需多块拼接功能（已知问题，307 库中唯一）
+- .spiceinit ngbehavior=ps 方言确认生效
+
+### 缺口重试判定（--cir 路线证伪复核）
+- retry_missing.py（.tld 明文引脚行 → 精确触发网表）0/15 成功
+- 复核旧研究：网表编译路线本就证伪（.include 加密 .LIB 报"无效器件:<ENCRYPTED"）
+- 147 缺口的正确路线 = 生成使用目标模型的 .TSC（GUI 自动化放置器件）或宏向导
+  Frida 进程内驱动（BATTLELOG 第 20 轮入口）——后续工作
+
+### 会话最终交付
+| 交付物 | 位置 |
+|---|---|
+| 307 个明文 SPICE 库（97% 可用） | re/decrypted/ (5.5MB) |
+| 解密 CLI（单库/全量/cir 模式） | re/tina_export.py |
+| 质量报告 + 可复跑校验脚本 | re/quality_report.txt, re/.libtest/run_check.mjs |
+| 缺口清单 + 精确引脚触发生成器 | re/retry_missing.py（--list 出 147 缺口+引脚数）|

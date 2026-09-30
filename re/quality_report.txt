@@ -1,0 +1,29 @@
+OK: 299
+WARN: 7
+ERROR: 1
+
+--- ERROR 明细(前30个) ---
+OPA2835.lib: Error: Mismatch of .subckt ... .ends statements!
+
+--- WARN 明细(前20个) ---
+BQ25504_TRANS.lib: Warning: redefinition of .subckt bq25504_trans, ignored
+DAC8820.lib: WARNING select_delay units do not match min {dlh} max {dhl} tmodel t_dltch using delay {dlh}
+INA117E.lib: Warning: redefinition of .subckt ina2128e, ignored
+TPS40057_TRANS.lib: Warning : IC on non-existent node - q, ignored
+TPS40140.lib: WARNING select_delay units do not match min {tplh} max {tphl} tmodel t_dff using delay {tplh}
+TPS54623_TRANS.lib: Warning: redefinition of .subckt tps54623_trans, ignored
+TPS61031_TRANS.lib: WARNING select_delay units do not match min {dlh} max {dhl} tmodel t_dff using delay {dlh}
+
+--- SUBCKT/.ENDS 不闭合文件 ---
+OPA2835.lib: .SUBCKT=14 .ENDS=13
+共 1 个文件计数不匹配
+
+--- 附录: 文件损坏细节 ---
+OPA2835.lib: 文件末尾（第 270 行）.SUBCKT VNSE 在子电路体中间被截断，无闭合 .ENDS；
+  含 1240 个 NUL 字节（307 个文件中唯一含二进制残渣的文件）。ngspice 报
+  "Mismatch of .subckt ... .ends statements!" 并以 fatal error 退出。
+  其余 306 个文件均无 NUL 字节、SUBCKT/ENDS 计数闭合。
+
+检验方法: ngspice-46 (ngspice_con.exe -b), .spiceinit 设 set ngbehavior=ps，
+  网表仅 include 不放器件，逐文件解析；8 进程并行，单文件超时 10s。
+  良性错误 "incomplete or empty netlist"（网表无器件所致）不计入 ERROR。
