@@ -172,3 +172,17 @@ esp+0x2000 会越过栈顶未提交页（access violation 0x3220000），须自�
      文件头 8 字节（0x171084 存过 [ebx+0x40]/[ebx+0x44] 到全局 0xa64318），
      静态分析该 8B 如何变成 16B key 即可零动态依赖。
 - 环境已全部恢复（DAC882X.lib 原样）。
+
+## 密钥扫描进展（同夜续）
+- **离线密钥扫描器完成**（key_scan4.cjs）：全对齐 × 16B 窗口 × 轮数{32,64,16} ×
+  严格验证（连续 3 块 ≥23/24 可打印），单次 130MB 扫描约 7 分钟。
+- **修了两个扫描器 bug**：JS 运算符优先级（`v1-L^R` 误算）——已分步重写；
+  实现自检（加解密往返 OK）。
+- **排除**：v1 dump 全区、ext_dump(退化加载) 全区——密钥不在这两份转储里。
+- **结论与下一动作**：退化加载中解密器未运行，密钥未生成。下一步唯一动作：
+  **flip_test 成功流程（editor:True 每次必成）内联外部转储**——flip_test 已知 pid，
+  在 editor 出现后直接 ctypes OpenProcess(pid)+ReadProcessMemory 全 rw- 转储
+  （ext_dump.py 已验证可行，130MB/秒级），落盘后跑 key_scan4。注意 ext_dump 的
+  Popen spawn 也会退化——必须用 frida spawn（flip_test 的方式），只是读内存走外部。
+- 工具就绪：ext_dump.py（外部转储器，需把 spawn 换回 frida/由 flip_test 提供进程）、
+  key_scan4.cjs（扫描+严格验证）。

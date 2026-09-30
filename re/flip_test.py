@@ -130,6 +130,22 @@ try:
         open(os.path.join(HERE, 'key_found.txt'), 'w').write(tb[0]['key'] + ' rounds=' + str(tb[0]['rounds']))
 except Exception as e:
     print('[teab-err]', e, flush=True)
+# 全量 rw- 转储（编辑器成功出现后执行）
+try:
+    ranges = script.exports_sync.dumpRanges()
+    print(f'[dump] {len(ranges)} regions', flush=True)
+    blob = bytearray()
+    CH = 1 << 20
+    for r in ranges:
+        size = r['size']
+        for off in range(0, size, CH):
+            n = min(CH, size - off)
+            hx = script.exports_sync.chunk(r['base'], off, n)
+            blob.extend(bytes.fromhex(hx) if hx else b'' * n)
+    open(os.path.join(HERE, 'rw_dump2.bin'), 'wb').write(bytes(blob))
+    print(f'[dump] 已存 {len(blob):,} B', flush=True)
+except Exception as e:
+    print('[dump-err]', e, flush=True)
 out = os.path.join(HERE, 'pt_base.bin' if mode == 'base' else f'pt_flip_{flip_off:x}.bin')
 if best is not None:
     open(out, 'wb').write(best)
