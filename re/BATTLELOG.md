@@ -373,3 +373,15 @@ TINA 检测到 SPICELIB 与其编译好的库数据库不一致（本夜实验�
 用 Python 重实现 → Blowfish(变体Init + 40B 串) 解 DAC882X.lib → 明文 → CLI。
 注意标准 Blowfish 的 S-box 混合（XOR key 流）部分可能也定制——以 DAC882X 已知
 明文（SUBCKT DAC8820+引脚行）为对照逐块校准。
+
+### 第九轮补充：轮函数定性
+0x166f86 循环体 = **自定义轮函数**（非标准 Blowfish F）：
+- 8 路输入 AND/XOR 选择树（choice/majority 类）
+- ROTL7（shr7|shl25）与 ROTL21（shr11|shl21）
+- **字节索引 S 盒查表后做加法**（add esi,[edi+ecx*4]，非 Blowfish 的 4S-XOR）
+- add 混合（esi += [esp+0x20] 等）
+特征近 RC5/RC6 家族 + 定制。32 次循环（mov [esp+0x1c], 0x20）。
+**终局任务明确**：完整逆向 0x166e00..0x167100（~768B，一个函数），
+Python 重实现（P[0..7]=π 常数 + P[i]+=delta 变体 schedule + 自定义轮函数），
+用 DAC882X 已知明文逐块校准 → 纯静态 CLI。
+素材全集齐：算法入口/40B 密钥串/'Blowfish' 选择/P 常数/schedule+轮函数地址。
