@@ -1,0 +1,720 @@
+* TPS62230
+*****************************************************************************
+* (C) Copyright 2011 Texas Instruments Incorporated. All rights reserved.                                            
+*****************************************************************************
+** This model is designed as an aid for customers of Texas Instruments.
+** TI and its licensors and suppliers make no warrenties, either expressed
+** or implied, with respect to this model, including the warranties of 
+** merchantability or fitness for a particular purpose.  The model is
+** provided solely on an "as is" basis.  The entire risk as to its quality
+** and performance is with the customer
+*****************************************************************************
+*
+* This model is subject to change without notice. Texas Instruments
+* Incorporated is not responsible for updating this model.
+*
+*****************************************************************************
+*
+** Released by: Analog eLab Design Center, Texas Instruments Inc.
+* Part: TPS62230
+* Date: 11FEB2011
+* Model Type: TRANSIENT
+* Simulator: TINA
+* Simulator Version: 7.0.100.252 SF
+* EVM Order Number:  TPS62230EVM-574
+* EVM Users Guide:  SLVU426–November 2010
+* Datasheet: SLVS941E –APRIL 2009–REVISED DECEMBER 2010
+*
+* Model Version: Final 1.00
+*
+*****************************************************************************
+*
+* Updates:
+*
+* Final 1.00
+* Release to Web.
+*
+*****************************************************************************
+.SUBCKT TPS62230_TRANS VIN EN MODE GND FB SW
+R_R1         N03055 HS_RST  800  
+X_U18         LS_SET LS_RST N70988 LS_ON_PRE SRLATCHRHP_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+X_U12         N03055 HS_RST D_D1my
+X_U22         MIN_TOFF_N PWM N15895 AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U14         HS_ON HS_ON_N INV_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=500E-3
+R_R4         0 EN  7.2MEG  
+R_R6         0 GND  1k  
+R_U1_R15         U1_N81506 U1_N124955  1  
+C_U1_C6         0 U1_N25391  1n  
+X_U1_S2    HS_ON 0 U1_N03823 U1_N01928 ErrorAmp_U1_S2 
+X_U1_S3    SDWN_N 0 U1_INNER_FB U1_INNER_REF ErrorAmp_U1_S3 
+C_U1_C2         U1_FB FB  4p  
+E_U1_ABM1         U1_N02528 0 VALUE { IF(V(SDWN_N) < 0.5,0,0.7)    }
+R_U1_R1         U1_N00223 U1_N00042  1.6MEG  
+E_U1_ABM4         U1_N31733 0 VALUE { LIMIT(((V(U1_N02664) -V(U1_FB))*5.3u),  
++ 500n,-500n)   }
+R_U1_R9         U1_N02664 U1_N02528  1  
+X_U1_U5         SDWN_N U1_N17984 INV_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+V_U1_V1         U1_N04899 0 10m
+X_U1_U3         U1_FB U1_N16375 U1_N17124 COMP_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5
+X_U1_U2         U1_INNER_REF U1_INNER_FB PWMIN COMP_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+R_U1_R2         U1_N00042 SW  333k  
+V_U1_V3         U1_N47147 0 2.0
+R_U1_R10         0 U1_N03823  100MEG  
+R_U1_R11         U1_INNER_REF 0  2.4G  
+E_U1_GAIN1         U1_INNER_FB 0 VALUE {1 * V(U1_N00223)}
+X_U1_U7         U1_VCLAMP U1_N25391 U1_SOFTSTART U1_N35185 MUX2_BASIC_GEN
++  PARAMS: VDD=1 VSS=0 VTHRESH=0.5
+C_U1_C3         U1_N01928 U1_INNER_REF  5p  
+R_U1_R4         U1_FB FB  540k  
+X_U1_U8         PAUSE P100 U1_FBREF_SHORT OR2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+G_U1_ABMII2         U1_N04899 U1_N03823 VALUE { (V(U1_VEQN)*1n) + 1.5u    }
+R_U1_R3         0 U1_N00042  666k  
+V_U1_V2         U1_N16375 0 665m
+G_U1_ABMII1         0 U1_INNER_REF VALUE { V(U1_VCLAMP_OUT)    }
+R_U1_R6         U1_INNER_REF U1_N02046  1MEG  
+X_U1_U4         U1_N17124 U1_N17984 N38564 U1_SOFTSTART SRLATCHRHP_BASIC_GEN
++  PARAMS: VDD=1 VSS=0 VTHRESH=0.5
+R_U1_R5         0 U1_FB  210k  
+E_U1_ABM5         U1_N81506 0 VALUE { (1.2389e-5*pwr(V(U1_N83902),3))+  
++ (-0.00099405*pwr(V(U1_N83902),2))+  
++ (1.3946*V(U1_N83902))+  
++ -10.643 }
+E_U1_ABM3         U1_N27209 0 VALUE { IF(V(U1_VCLAMP) > 125n, 125n,  
++ IF (V(U1_VCLAMP) <-125n,  
++ -125n,V(U1_VCLAMP)))  }
+R_U1_R7         0 U1_N01928  6.67k  
+X_U1_U1         U1_N03823 U1_N04899 D_D1my
+E_U1_ABM6         U1_N98387 0 VALUE { {V(U1_N124955)*((1-(V(VIN)-3.6)/6))  
++ }   }
+C_U1_C1         FB U1_N00223  10p  
+R_U1_R13         U1_VCLAMP U1_N31733  1  
+C_U1_C4         0 U1_N02664  1n  
+R_U1_R14         U1_N35185 U1_VCLAMP_OUT  1  
+E_U1_GAIN2         U1_N83902 0 VALUE {1E3 * V(IAVG)}
+C_U1_C10         0 U1_VEQN  1n  
+C_U1_C9         0 U1_N124955  1n  
+R_U1_R12         U1_N27209 U1_N25391  1  
+C_U1_C8         0 U1_VCLAMP_OUT  1n  
+X_U1_U6         U1_INNER_REF U1_N47147 D_D1my
+R_U1_R16         U1_N98387 U1_VEQN  1  
+C_U1_C7         0 U1_VCLAMP  1n  
+X_U1_S1    U1_FBREF_SHORT 0 U1_INNER_FB U1_N02046 ErrorAmp_U1_S1 
+X_U25         CLIMIT_LS SDWN N50514 OR2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U21         CAPRIO SDWN N15895 LS_RST OR3_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U6_U14         U6_N15145 DRVH_PRE CAPRIO U6_N20123 SRLATCHRHP_BASIC_GEN
++  PARAMS: VDD=1 VSS=0 VTHRESH=0.5
+X_U6_U12         SW U6_N13806 U6_N14289 COMP_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5
+X_U6_U13         DRVL_PRE U6_N14289 U6_N15145 AND2_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=500E-3
+X_U6_U17         U6_N16592 U6_N17195 D_D1my
+E_U6_ABM1         U6_N13835 0 VALUE { IF(V(MODE_LOGIC) > 0.5, 208.5m,-1.5m)   
++  }
+R_U6_R4         0 U6_N20123  10k  
+X_U6_U18         DRVH_PRE DRVL_PRE U6_N17195 NOR2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U6_U15         U6_N16390 U6_N16592 PAUSE AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+R_U6_R3         U6_N17195 U6_N16592  360  
+R_U6_R1         U6_N13835 U6_N13806  1  
+C_U6_C4         0 U6_N16592  100p  
+X_U6_U16         MODE_LOGIC U6_N16390 INV_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+C_U6_C3         0 U6_N13806  1n  
+C_C3         0 IAVG  1n  
+X_U16         N48885 N11237 SDWN_N LS_SET AND3_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U6         SDWN_N SDWN INV_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=500E-3
+C_C1         0 HS_RST  10p  
+X_U3         MIN_TON MIN_TON_N INV_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=500E-3
+X_U17         CAPRIO N11237 INV_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=500E-3
+X_U15         HS_ON_N N70988 LS_ON AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U7         LS_ON_PRE SDWN_N PWM HS_SET AND3_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U24         PWMIN N51036 PWM AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U23         CLIMIT_HS N50514 N66056 N51036 SRLATCHRHP_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+X_U13         HS_ON_N N02382 N48885 AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+E_ABM2         N90281 0 VALUE { {{IF(V(DRVH_PRE) >
++  0.5,V(ISENSE_HS),V(ISENSE_LS))  
++ }  
++ }  }
+X_U20         LS_ON LS_ON_N INV_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=500E-3
+X_U3_U10         U3_N10820 U3_N11301 D_D1my
+I_U3_I1         U3_N11301 U3_N10820 DC 8u  
+X_U3_U11         DRVL_PRE U3_N12733 INV_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U3_U9         U3_N13984 U3_N10820 MIN_TOFF COMP_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5
+V_U3_V4         U3_N13984 0 667m
+C_U3_C2         0 U3_N10820  480f  
+X_U3_S1    U3_N12733 0 U3_N10820 0 Mintoff_U3_S1 
+V_U3_V5         U3_N11301 0 1.2
+X_U9         PWM N02382 INV_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=500E-3
+E_GAIN1         N73876 0 VALUE {1 * V(HS_ON)}
+R_R3         N73876 N73924  144k  
+X_U2_U9         U2_N14352 U2_N10820 MIN_TON COMP_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5
+R_U2_R3         SW U2_N14527  750k  
+X_U2_S1    U2_N12733 0 U2_N10820 0 Minton_U2_S1 
+R_U2_R1         U2_N10820 VIN  210k  
+C_U2_C2         0 U2_N10820  4p  
+X_U2_U11         DRVH_PRE U2_N12733 INV_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+R_U2_R4         U2_N14527 0  250k  
+C_U2_C3         0 U2_N14352  5p  
+R_U2_R2         U2_N14527 U2_N14352  1.3MEG  
+X_U8         HS_SET HS_RST HS_ON N39158 SRLATCHRHP_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+E_U4_ABM1         U4_N15535 0 VALUE { IF(V(EN) > 0.8,1,0)    }
+R_U4_R1         U4_N15535 EN_LOGIC  1  
+C_U4_C1         0 EN_LOGIC  1n  
+E_U4_ABM2         U4_N15867 0 VALUE { IF(V(MODE) > 0.8,1,0)    }
+R_U4_R2         U4_N15867 MODE_LOGIC  1  
+C_U4_C2         0 MODE_LOGIC  1n  
+C_C2         0 N73924  100p  
+R_R7         IAVG N90281  10k  
+R_R5         0 MODE  7.2MEG  
+X_U10         N02382 MIN_TON_N N02441 AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U4         MIN_TOFF MIN_TOFF_N INV_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U19         N73924 N73876 D_D1my
+X_U26         N73924 P100 BUF_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=0.5
+X_U11         CLIMIT_HS N02441 SDWN N03055 OR3_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+R_R2         0 N39158  10k  
+X_U7_H1    VIN U7_N00276 ISENSE_HS 0 Driver_U7_H1 
+X_U7_H2    U7_N00730 0 0 ISENSE_LS Driver_U7_H2 
+X_U7_U3         LS_ON U7_N00587 DRVL_PRE AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U7_U1         HS_ON U7_N00082 BUF_DELAY_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5 DELAY=2n
+X_U7_U8         0 U7_N23865 DRVL_PRE U7_NMOS_CTRL MUX2_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+R_U7_R2         0 ISENSE_LS  1k  
+X_U7_U2         HS_ON U7_N00082 DRVH_PRE AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+X_U7_U4         LS_ON U7_N00587 BUF_DELAY_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5 DELAY=2n
+R_U7_R5         U7_N23507 U7_N23865  1  
+V_U7_V2         SW U7_N12326 545m
+V_U7_V1         U7_N11135 SW 545m
+R_U7_R1         0 ISENSE_HS  1k  
+C_U7_C3         0 U7_N23865  1n  
+X_U7_S2    U7_NMOS_CTRL 0 SW U7_N00730 Driver_U7_S2 
+X_U7_U6         U7_N12326 U7_N00276 d_d1special 
+E_U7_ABM3         U7_N23507 0 VALUE { 1m*((-219.375/(V(VIN) + 0.5))+858.75)   
++  }
+R_U7_R4         U7_N20687 U7_N20595  1  
+C_U7_C2         0 U7_N20595  1n  
+X_U7_S1    U7_PMOS_CTRL 0 U7_N00276 SW Driver_U7_S1 
+X_U7_U5         U7_N00730 U7_N11135 d_d1special 
+E_U7_ABM2         U7_N20687 0 VALUE { 1m*((-302.17/(V(VIN) + 0.88))+912.92)   
++  }
+X_U7_U7         0 U7_N20595 DRVH_PRE U7_PMOS_CTRL MUX2_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+R_U5_R2         U5_N06376 U5_N06443  1  
+X_U5_U8         U5_N03815 EN_LOGIC D_D1my
+V_U5_V3         U5_N12138 0  
++PULSE 0 1 1u 10n 10n 1000 2000
+C_U5_C2         0 U5_N06443  1n  
+E_U5_ABM2         U5_N079791 0 VALUE { (V(U5_N06443) + 1.9)    }
+X_U5_U4         U5_N03655 DRVH_PRE CLIMIT_HS AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+E_U5_ABM1         U5_N06376 0 VALUE { (V(U5_OUT) * -100m)    }
+X_U5_U5         VIN U5_N03743 U5_OUT COMP_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=0.5
+X_U5_U1         U5_N11335 ISENSE_LS U5_N03489 COMP_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+X_U5_U2         DRVL_PRE U5_N03489 CLIMIT_LS AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+V_U5_V1         U5_N11335 0 840m
+X_U5_U7         EN_LOGIC U5_N03815 U5_N03773 AND2_BASIC_GEN PARAMS: VDD=1 VSS=0
++  VTHRESH=500E-3
+R_U5_R3         U5_N079791 U5_N03743  1  
+R_U5_R1         EN_LOGIC U5_N03815  56k  
+X_U5_U9         U5_OUT U5_N03773 U5_N12138 SDWN_N AND3_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=500E-3
+C_U5_C1         0 U5_N03815  1n  
+C_U5_C3         0 U5_N03743  1n  
+X_U5_U3         ISENSE_HS U5_N03621 U5_N03655 COMP_BASIC_GEN PARAMS: VDD=1
++  VSS=0 VTHRESH=0.5
+V_U5_V2         U5_N03621 0 850m
+.ENDS TPS62230_TRANS
+*$
+.subckt ErrorAmp_U1_S2 1 2 3 4  
+S_U1_S2         3 4 1 2 _U1_S2
+RS_U1_S2         1 2 1G
+.MODEL         _U1_S2 VSWITCH Roff=100e6 Ron=1m Voff=0.4V Von=0.8V
+.ends ErrorAmp_U1_S2
+*$
+.subckt ErrorAmp_U1_S3 1 2 3 4  
+S_U1_S3         3 4 1 2 _U1_S3
+RS_U1_S3         1 2 1G
+.MODEL         _U1_S3 VSWITCH Roff=1 Ron=10G Voff=0.2V Von=0.9V
+.ends ErrorAmp_U1_S3
+*$
+.subckt ErrorAmp_U1_S1 1 2 3 4  
+S_U1_S1         3 4 1 2 _U1_S1
+RS_U1_S1         1 2 1G
+.MODEL         _U1_S1 VSWITCH Roff=1000e6 Ron=1m Voff=0.4V Von=0.8V
+.ends ErrorAmp_U1_S1
+*$
+.subckt Mintoff_U3_S1 1 2 3 4  
+S_U3_S1         3 4 1 2 _U3_S1
+RS_U3_S1         1 2 1G
+.MODEL         _U3_S1 VSWITCH Roff=10e6 Ron=1.0 Voff=0.2 Von=0.8
+.ends Mintoff_U3_S1
+*$
+.subckt Minton_U2_S1 1 2 3 4  
+S_U2_S1         3 4 1 2 _U2_S1
+RS_U2_S1         1 2 1G
+.MODEL         _U2_S1 VSWITCH Roff=100e6 Ron=1 Voff=0.2 Von=0.8
+.ends Minton_U2_S1
+*$
+.subckt Driver_U7_H1 1 2 3 4  
+H_U7_H1         3 4 VH_U7_H1 1
+VH_U7_H1         1 2 0V
+.ends Driver_U7_H1
+*$
+.subckt Driver_U7_H2 1 2 3 4  
+H_U7_H2         3 4 VH_U7_H2 1
+VH_U7_H2         1 2 0V
+.ends Driver_U7_H2
+*$
+.subckt Driver_U7_S2 1 2 3 4  
+S_U7_S2         3 4 1 2 _U7_S2
+RS_U7_S2         1 2 1G
+.MODEL         _U7_S2 VSWITCH Roff=10e6 Ron=100m Voff=0 Von=1
+.ends Driver_U7_S2
+*$
+.subckt Driver_U7_S1 1 2 3 4  
+S_U7_S1         3 4 1 2 _U7_S1
+RS_U7_S1         1 2 1G
+.MODEL         _U7_S1 VSWITCH Roff=10e6 Ron=100m Voff=0 Von=1
+.ends Driver_U7_S1
+*$
+.SUBCKT AND2_BASIC_GEN A B Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  &  
++ V(B) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS AND2_BASIC_GEN
+*$
+.SUBCKT AND3_BASIC_GEN A B C Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  &  
++ V(B) > {VTHRESH} &
++ V(C) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS AND3_BASIC_GEN
+*$
+.SUBCKT AND4_BASIC_GEN A B C D Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  &  
++ V(B) > {VTHRESH} &
++ V(C) > {VTHRESH} &
++ V(D) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS AND4_BASIC_GEN
+*$
+.SUBCKT NAND2_BASIC_GEN A B Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  &  
++ V(B) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NAND2_BASIC_GEN
+*$
+.SUBCKT NAND3_BASIC_GEN A B C Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  &  
++ V(B) > {VTHRESH} &
++ V(C) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NAND3_BASIC_GEN
+*$
+.SUBCKT NAND4_BASIC_GEN A B C D Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  &  
++ V(B) > {VTHRESH} &
++ V(C) > {VTHRESH} &
++ V(D) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NAND4_BASIC_GEN
+*$
+.SUBCKT OR2_BASIC_GEN A B Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS OR2_BASIC_GEN
+*$
+.SUBCKT OR3_BASIC_GEN A B C Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH} |
++ V(C) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS OR3_BASIC_GEN
+*$
+.SUBCKT OR4_BASIC_GEN A B C D Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH} |
++ V(C) > {VTHRESH} |
++ V(D) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS OR4_BASIC_GEN
+*$
+.SUBCKT NOR2_BASIC_GEN A B Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NOR2_BASIC_GEN
+*$
+.SUBCKT NOR3_BASIC_GEN A B C Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH} |
++ V(C) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NOR3_BASIC_GEN
+*$
+.SUBCKT NOR4_BASIC_GEN A B C D Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH} |
++ V(C) > {VTHRESH} |
++ V(D) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NOR4_BASIC_GEN
+*$
+.SUBCKT NOR5_BASIC_GEN A B C D E Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH} |
++ V(C) > {VTHRESH} |
++ V(D) > {VTHRESH} |
++ V(E) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NOR5_BASIC_GEN
+*$
+.SUBCKT NOR6_BASIC_GEN A B C D E F Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE YINT 0 VALUE {{IF(V(A) > {VTHRESH}  |  
++ V(B) > {VTHRESH} |
++ V(C) > {VTHRESH} |
++ V(D) > {VTHRESH} |
++ V(E) > {VTHRESH} |
++ V(F) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS NOR6_BASIC_GEN
+*$
+.SUBCKT INV_BASIC_GEN A  Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH} , 
++ {VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS INV_BASIC_GEN
+*$
+.SUBCKT XOR2_BASIC_GEN A B Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE  YINT 0 VALUE {{IF(V(A) > {VTHRESH}  ^  
++ V(B) > {VTHRESH},{VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS XOR2_BASIC_GEN
+*$
+.SUBCKT XNOR2_BASIC_GEN A B Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE  YINT 0 VALUE {{IF(V(A) > {VTHRESH}  ^  
++ V(B) > {VTHRESH},{VSS},{VDD})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS XNOR2_BASIC_GEN
+*$
+.SUBCKT MUX2_BASIC_GEN A B S Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE  YINT 0 VALUE {{IF(V(S) > {VTHRESH},  
++ V(B),V(A))}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS MUX2_BASIC_GEN
+*$
+.SUBCKT INV_DELAY_BASIC_GEN A  Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 DELAY = 10n 
+E_ABMGATE1    YINT1 0 VALUE {{IF(V(A) > {VTHRESH} , 
++ {VDD},{VSS})}}
+RINT YINT1 YINT2 1
+CINT YINT2 0 {DELAY*1.3}
+E_ABMGATE2    YINT3 0 VALUE {{IF(V(YINT2) > {VTHRESH} , 
++ {VSS},{VDD})}}
+RINT2 YINT3 Y 1
+CINT2 Y 0 1n
+.ENDS INV_DELAY_BASIC_GEN
+*$
+.SUBCKT BUF_DELAY_BASIC_GEN A  Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 DELAY = 10n 
+E_ABMGATE1    YINT1 0 VALUE {{IF(V(A) > {VTHRESH} , 
++ {VDD},{VSS})}}
+RINT YINT1 YINT2 1
+CINT YINT2 0 {DELAY*1.3}
+E_ABMGATE2    YINT3 0 VALUE {{IF(V(YINT2) > {VTHRESH} , 
++ {VDD},{VSS})}}
+RINT2 YINT3 Y 1
+CINT2 Y 0 1n
+.ENDS BUF_DELAY_BASIC_GEN
+*$
+.SUBCKT BUF_BASIC_GEN A  Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+E_ABMGATE    YINT 0 VALUE {{IF(V(A) > {VTHRESH} , 
++ {VDD},{VSS})}}
+RINT YINT Y 1
+CINT Y 0 1n
+.ENDS BUF_BASIC_GEN
+*$
+**Set has higher priority in this latch
+.SUBCKT SRLATCHSHP_BASIC_GEN S R Q QB PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+GQ 0 Qint VALUE = {IF(V(S) > {VTHRESH},5,IF(V(R)>{VTHRESH},-5, 0))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH}
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr QB 1 
+Cdummy1 Q 0 1n 
+Cdummy2 QB 0 1n 
+.IC V(Qint) {VSS}
+.ENDS SRLATCHSHP_BASIC_GEN
+*$
+**Reset has higher priority in this latch
+.SUBCKT SRLATCHRHP_BASIC_GEN S R Q QB PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+GQ 0 Qint VALUE = {IF(V(R) > {VTHRESH},-5,IF(V(S)>{VTHRESH},5, 0))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH}
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr QB 1 
+Cdummy1 Q 0 1n 
+Cdummy2 QB 0 1n
+.IC V(Qint) {VSS}
+.ENDS SRLATCHRHP_BASIC_GEN
+*$
+**Reset has higher priority in this latch and active low set and reset - basically NAND based SR latch
+.SUBCKT SBRBLATCHRHP_BASIC_GEN SB RB Q QB PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+GQ 0 Qint VALUE = {IF(V(RB) < {VTHRESH},-5,IF(V(SB) < {VTHRESH},5, 0))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH}
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr QB 1 
+.IC V(Qint) {VSS}
+.ENDS SBRBLATCHRHP_BASIC_GEN
+*$
+**Reset has higher priority in this latch and active low set and reset - basically NAND based SR latch
+.SUBCKT SBRBLATCHSHP_BASIC_GEN SB RB Q QB PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+GQ 0 Qint VALUE = {IF(V(SB) < {VTHRESH},5,IF(V(RB) < {VTHRESH},-5, 0))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH}
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr QB 1 
+.IC V(Qint) {VSS}
+.ENDS SBRBLATCHSHP_BASIC_GEN
+*$
+.SUBCKT DFFSBRB_SHPBASIC_GEN Q QB CLK D RB SB PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+***Set has higher priority in this
+** Changed the delay from 7n/10n to 15n/20n to help larger time step simulations
+**Faster flip-flops require a a smaller time step to simulate
+X1 CLK CLKdel INV_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 15n
+X2 CLK CLKdel CLKint AND2_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH}
+GQ 0 Qint VALUE = {IF(V(SB) < {VTHRESH},5,IF(V(RB)<{VTHRESH},-5, IF(V(CLKint)> {VTHRESH}, 
++ IF(V(D)> {VTHRESH},5,-5),0)))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 20n
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr Qb 1 
+Cdummy1 Q 0 1nF 
+Cdummy2 QB 0 1nF 
+.IC V(Qint) {VSS}
+.ENDS DFFSBRB_SHPBASIC_GEN
+*$
+.SUBCKT DFFSR_SHPBASIC_GEN Q QB CLK D R S PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+***Set has higher priority in this
+** Changed the delay from 7n/10n to 15n/20n to help larger time step simulations
+**Faster flip-flops require a a smaller time step to simulate
+X1 CLK CLKdel INV_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 15n
+X2 CLK CLKdel CLKint AND2_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} 
+GQ 0 Qint VALUE = {IF(V(S) > {VTHRESH},5,IF(V(R) > {VTHRESH},-5, IF(V(CLKint)> {VTHRESH}, 
++ IF(V(D)> {VTHRESH},5,-5),0)))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_DELAY_BASIC_GEN PARAMS: VDD=1 VSS=0 VTHRESH=0.5 DELAY = 20n
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr Qb 1 
+Cdummy1 Q 0 1nF 
+Cdummy2 QB 0 1nF 
+.IC V(Qint) {VSS}
+.ENDS DFFSR_SHPBASIC_GEN
+*$
+.SUBCKT DFFSBRB_RHPBASIC_GEN Q QB CLK D RB SB PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+***Set has higher priority in this
+** Changed the delay from 7n/10n to 15n/20n to help larger time step simulations
+**Faster flip-flops require a a smaller time step to simulate
+X1 CLK CLKdel INV_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 15n
+X2 CLK CLKdel CLKint AND2_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} 
+GQ 0 Qint VALUE = {IF(V(RB) < {VTHRESH},-5,IF(V(SB)< {VTHRESH},5, IF(V(CLKint)> {VTHRESH}, 
++ IF(V(D)> {VTHRESH},5,-5),0)))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 5
+D_D11 0 Qint D_D1 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 20n
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr Qb 1 
+Cdummy1 Q 0 1nF 
+Cdummy2 QB 0 1nF 
+.IC V(Qint) {VSS}
+.ENDS DFFSBRB_RHPBASIC_GEN
+*$
+.SUBCKT DFFSR_RHPBASIC_GEN Q QB CLK D R S PARAMS: VDD=1 VSS=0 VTHRESH=0.5 
+***Set has higher priority in this
+** Changed the delay from 7n/10n to 15n/20n to help larger time step simulations
+**Faster flip-flops require a a smaller time step to simulate
+X1 CLK CLKdel INV_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 15n
+X2 CLK CLKdel CLKint AND2_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH}  
+GQ 0 Qint VALUE = {IF(V(R) > {VTHRESH},-5,IF(V(S) > {VTHRESH},5, IF(V(CLKint)> {VTHRESH}, 
++ IF(V(D)> {VTHRESH},5,-5),0)))}
+CQint Qint 0 1n
+RQint Qint 0 1000MEG
+D_D10 Qint MY5 D_D1
+V1 MY5 0 {VDD}
+D_D11 MYVSS Qint D_D1
+V2 MYVSS 0 {VSS} 
+EQ Qqq 0 Qint 0 1
+X3 Qqq Qqqd1 BUF_DELAY_BASIC_GEN PARAMS: VDD={VDD} VSS={VSS} VTHRESH={VTHRESH} DELAY = 20n
+RQq Qqqd1 Q 1
+EQb Qbr 0 VALUE = {IF( V(Q) > {VTHRESH}, {VSS},{VDD})}
+RQb Qbr Qb 1 
+Cdummy1 Q 0 1nF 
+Cdummy2 QB 0 1nF 
+.IC V(Qint) {VSS}
+.ENDS DFFSR_RHPBASIC_GEN
+*$
+.SUBCKT COMP_BASIC_GEN INP INM Y PARAMS: VDD=1 VSS=0 VTHRESH=0.5	
+E_ABM Yint 0 VALUE {IF (V(INP) > 
++ V(INM), {VDD},{VSS})}
+R1 Yint Y 1
+C1 Y 0 1n
+.ENDS COMP_BASIC_GEN
+*$
+.SUBCKT COMPHYS_BASIC_GEN INP INM HYS OUT PARAMS: VDD=1 VSS=0 VTHRESH=0.5	
+EIN INP1 INM1 INP INM 1 
+EHYS INP1 INP2 VALUE { IF( V(1) > {VTHRESH},-V(HYS),0) }
+EOUT OUT 0 VALUE { IF( V(INP2)>V(INM1), {VDD} ,{VSS}) }
+R1 OUT 1 1
+C1 1 0 5n
+RINP1 INP1 0 1K
+.ENDS COMPHYS_BASIC_GEN
+*$
+.SUBCKT COMPHYS2_BASIC_GEN INP INM HYS OUT PARAMS: VDD=1 VSS=0 VTHRESH=0.5	
++ T=10
+EIN INP1 INM1 INP INM 1 
+EHYS INM2 INM1 VALUE { IF( V(1) > {VTHRESH},-V(HYS)/2,V(HYS)/2) }
+EOUT OUT 0 VALUE { IF( V(INP1)>V(INM2), {VDD} ,{VSS}) }
+R1 OUT 1 1
+C1 1 0 {T*1e-9}
+RINP1 INP1 0 10K
+RINM2 INM2 0 10K
+.ENDS COMPHYS2_BASIC_GEN
+*$
+.MODEL D_D1 D( IS=1e-15 TT=10p Rs=0.05 N=.1  )
+*$
+.SUBCKT D_D1special 1 2
+D1 1 2 DD1spec
+.MODEL DD1spec D( IS=1e-15 TT=10p Rs=0.23 N=.1  )
+.ENDS D_D1special
+*$
+*$
+.SUBCKT D_D1my 1 2
+D1 1 2 DD1
+.MODEL DD1 D( IS=1e-15 TT=10p Rs=0.05 N=.1  )
+.ENDS D_D1my
+*$
+®D´8ZDºDÀDÆDÌDÒDØ=ÜDŞ6È=XDä8lDêDğC¬@DöAğDüBÈEEEE?ÚEAŞE E&AÀE,E26şE8E>EDEJEP6şEVE\ED9VEb6tEhEn80DêEtC¬EzE€E†?ÚEŒE’E˜EE¤EJEª7RE°E¶E¼EÂEÈEÎEÔEÚEàEæEìEòEøEşE¼@4Eª7REøFE¼@4EìEÎF
+FEà<şF7FF"F(=¬F.F4F:8`F@=¬EB¶FFFLFR=¬FXF4F:F^Fd?ÚC”AŞFjBAÀFpFvF|CpF‚AğFˆFAŞF”FšAğ:vF 6tF¦F¬9,BF²DF¸F‚F¾FÄFÊ7|@ FĞ8öFÖFÜFâFèFĞCî@ÄFî6tFôFúG @ÄG6tFôB&G BG6t@‚G9@46°6şF¦G9,GEìG$G*G0G6=¬G<B¶G*GBGH=dGNEGTGZG`GfGl8ö:p@ˆ9A*GrA6GxG~80=úE>7¸;ŠG„8ZGŠG;–G–Gœ>0G¢G¨6G®Af9ÚG´EtGº9DGÀ6†GÆGÌ7Ê;rC6t:"GÒ7"GØGŞGäGê9à;$@Gğ9¤GŠGö;–7ôGüHGŠHHB>H6¶HH C:"H&H,H2H880H>F
+6Ú:"D*6ş=âHD8HJHP80HVH\9HbHhHn?,HtHzEH€AÀB>H†6¶B>HŒ6¶H’H˜H:"H¤HªH°8DT;rH¶H¼7F7L7R8®8´7¦DfHÂHÈHÎHÔHÚ=ĞHàHæHìEHòHøHşF(II
+III6†I"I(I.I4I:I@IFILIRIXG<7”I^Id9,9ÈIj9¤9ÈIp9¤>~C">ŠIvI|I‚IˆII”IšI I¦I¬I²I¸I¾IÄIÊIĞIÖIÜIâIèIîIôIúJ JJJJJJ$J*AÌJ0929>6b9†9Œ9’:¬:¸6Ú3h9¼J69n9t6¶9ª9˜7Ê9z9€7d9ª9˜7Ê7â7è7ÊJ<9æJBJH::
+6ª6°6¶8 88JNJT6¶>äJZ8J`6ø6ÈJf8B86ª7.Jl8r8x9¤9nJTJl9ª9˜9¤JrJxJ~J„JŠJ3ìJ–JœJ¢J¨I¦J®J´I¸JºJÀIÊD¢JT6¶JÆJZ86¼IÄ6ÈJ–JÌI”J`9h6È9Â9˜8l92986bJÒ9ŒAØ92986bJØ9ŒA69V9\6JŞ9˜7Ê9V9\6Jä9˜7Ê:¬9°6Ú3ì9¼;6:¬:¸6ÚJê9¼;69n9t6¶JŞ9˜7Ê9n9t6¶Jä9˜7Ê>´:|6JğJö80>´:|6JüJö809z9€7dJŞ9˜7Ê9z9€7dJä9˜7ÊKKKKK/xK :|K&??8K,@6K2K8K>KDK=î7F7KJ9 9&KP929>6bJÒ9ŒA69nKV6¶JŞ8f7ÊK\7ˆ7jKb=è9KhBPA6KnKtK>KnKzK>8<K€7ÊK†BPHKŒBP>l@K’9¤GÆEŒ7ÊBJBP7ÊBJK˜7ÊKBP=îKBP=îKK¤=îKBP=îKªK°K¶GÆBÈ9¤KK¼KÂKBP=îKÈBPKÎKÔKÚEòBJBP9¤7¬K€8KàK€8œ="Kæ80KìKòKøKìKò80KşLL
+LLL?ÈL"L(L.L48ŠL:L@LFL:L@LFLLLRLXL^?şLdKnLjEDBJBP8BJBP7ÊLpLv6¶L|L‚Lˆ=XL?òL”LšF(L L¦F(AœL¬L²L¸L¬?ÔL¸E€L(L¾LÄ80LÊLĞL
+BJLÖ8BJBP8L^BP8ŠLÜLâLèLî=ÖJœLôLúM =M=ÊMMMMFLM$BJM*7ÊM0M67¸KŒBP>lM<MBMHMNMT8öMZM`MHMfBPMlBJBPMrKKtMxM~BPM„MŠBPM„MM–Mœ=úM¢8L M¨M®M´BP?ò>ğMº6¶BJMÀ8BJBP7ÊBJMÆ7ÊMÌMÒMØMŞMäMêK†BPMğMöMüNENNNNMœ=úN 8N&N,N26øN8N>N&NDNJNPNVN\NbNh8ŠNnNtNzN€N†NŒN’N˜NN¤NªN°;Ì>êN¶9ÂC
+(˜N¼NÂNÈNÎNÔNÚNÎNÔ86=X7ÖNàNæNìA¢8`8fNò@LNøAØNşOO
+NşOOOOO"O(O.O4O:O@OFOLOROXO^OdOj77
+7OpOvO|8®8´O‚9 9&OˆBÎO;$7¬7²7¸7Ğ7Ö7Ü7î7ô7ú8N8T8Z8`8f8l8~8„8Š8¢8¨80O”Oš808®8´7¦8º8À8Æ9 9&9,O O¦?òO¬O²O¸O¾OÄOÊOĞOÖOÜOâOèOîOôOú808~8„8ŠP P7¸PPP7¬7²P7Ğ7Ö8œ7î7ôP$8 888<8B9¤8$8H?Ô8N8TP*8`8f?ò8~8„8Š8¢8¨?Ô8®8´IRLÜLâLè8Ø8ŞIR8ü999 9&P07š7 IR88–8œENL²7â7èP6KBPP<KBPP<7â7è7Ê8$8*?Ô8®7ÄIRLÜLâLè8Ì8Ò9¤PBPHL²PNPT6ì6h6n6t6¼7^7d6V6\6bPZ6˜P`PfPlPr6à6æ6ì8$8*86PxP~P„PŠPP–6h7@6t8¢8¨806h7ˆ7j999PœP¢P¨77
+7P®8H?P77
+76h746ş6h7@CP´PºPÀPÆPÌPÒPØPŞ;$PäPêPğ  §ª  ²È ÊÎ ÑÓ  Öà #æù .Z] BÑİ F	â	é S
+¨
+ª [X[ ^®¶ b  4 $ =   D ]  b  4 ‰ ‰ T  ‘ U   ¡ W ¦ ¦ Y ¬ ° Z ¹ º _ Æ Õ a à å q ç ì w ö ÿ }* ‡8: °Dƒ ³‹’ ó£¦ ûº½ ÿÒ×âé	ş781:=F)KN3Q`7c~G‡c‘ªk¯È…?ŸCDÒFFÔK[Õddæi£ç¨©"¬­$³&	Â	Âƒ	Ç	È„	Ë	Ğ†
+
+¦Œ2–‘Å¸¸ÓºÀÔÇÇÛÊÊÜ  T j      "œ  >2  "®   >&>,>2>8>>>D>J>2>P7$>V>\>b>h>n>t>b>z>€>†>Œ>’*‚$ú>˜>b  ©ª  ³³ ºº   ÚÚ  ææ èè íí ğñ öö ûû   	    ## %( 44 77 dd   Ø Ş      =Ö b=Ö=Ü=â=è=î=ô=ú> >=Ö>>>>>$>*>0>6><>B>>H>N>T> >Z>`>f>l>r>x2~>~>„>Š>>–>œ>¢>l>¨>®>´>º>À>Æ>Ì>Ò>Ø>Ş>ä>´>ê>ê>ê>ê>ê>ê>x>ğ>x>x>ö>ü>ö???????????? ?&?,>ü>Ì?2?8?>?D?J?P?V?\?b?h?n>Š?t?z>ä?€?†  	   $ =   D ]  i n 4 p w : y  B   ¡ K ° ° M ¹ ¹ N Õ Õ O ê ê Pdd Q³µ R·· U»» V½¾ WÀÀ YÆÆ ZÊÊ [ÌÌ \×Ø ]ëì _îî a  œ ¦   "   >,  Æ  Æ  >2  >, <>">(>.>4>:>@>F>L>R>X>^>d>j>p>v>|>‚>ˆ>>”>š> >¦>¬>²>¸>¾>Ä>Ê>Ğ>Ö>Ü>â>è>î>ô>ú? ??????$?*?0?6?<?B?H?N?T?Z?`?T?f>Ö?l?r?x  áå    
+ $ =   D ]  y y 4 Ï Ï 5 ã ã 6 å å 7 è è 8àà 9åå :ôô ; ô
+   *   >®  >´ >º  >À  >Æ >Ì >Ò2>º>À>º>À>º>Æ>º>À>º>Ì>º>À>º>Ò>º>Ø>Ş>ä>ê>ğ>º>ö>ü>À??>º???>º>À? >Æ>º?&>º>À>º>À>º>Ì>º>À?,?2>º>À>º>À>º>À?8?>?8?>?D?>?J?>?P?>?V?\?b?>?J?>?h?n?t?z?J?>?€?†?Œ?’?˜?>>ê?>?b?>?b?>??¤?ª?>>Ş?°?8?>?b?>??¶?b?>?8?>?8?>?¼?Â?¼?Â?È?Î?Ô?Ú?à?æ?ì?ò?à?æ?ø?ş?ø?ş?ø?ş?ø?ş?ø?ş?ø?ş@@
+@@@@@@@@@?\@"@(@.@4@:@@@F@L@@@@@@@@@@?ø?ş?ø?ş?ø?ş?ø?ş@R@X@^@d@j@p@v@|@@@‚@ˆ?¼?Â?¼?Â?ì?ò@@”@š@ @@
+@¦>À?¼?Â@¬?Ú?¼?Â@¬?Ú@¬?Ú@²@¸@¾@Ä@Ê@Ğ@Ö@Ü?ì?ò?ì?ò?ì?ò?à?æ?à?æ?à?æ@â@è@î@ô@ú@èA AAAAA?DA$A*A0@@A6A<@@
+ABAH@@ANAT?bAZA`AfAl>À?DArAxAT?DAZANAT?DAZ?JA~Ax>À?8?>>º>À?8?>AN>À?J?>>º>À>º>Ì?P?>AN>Ì?P?>A„@ˆAŠ@è>êAA@èA–AœA¢A¨A®A´?˜>ğA®Aº?8@ˆAÀ>Ø>ê>ğAÆ>öAÌAÒAÆ?&AØ>äAAŞAØAäAØAêAğ@ÄAöAê?˜AfAü>ØAØ>ğAÆA´AØ@ôAüAœAØAäAöB?˜AäBAºABAØ?&BB?˜@ôAÆ>Ì?8@ôAÆ>Ì?8@ˆB B?bAAÆAŞ>êAA A´>êAB&??P@ˆB,B2?b@ô? ?>ê>ğAÆ>öA„B8B>A´?˜@ôBD@¸A`@èBJAf$°@èBPAfBV@èBV@ÄB\AÒBbABhBnAØ>À?˜@ôABt>ü@ˆBVBzAØA´B€>ğAØAº?DB†BŒ>Ì?P>ğB’>Ø@î>ğAØAº?>äB˜ABAB¤AêBªB°B¶A´>ê@ˆB A´?8@ôAÆ>ö?JB†>ºAº?bAB¼@ BÂAºA®B?bBBÈ@èBÎBÔBÚA´BàBÔBæ>öBìBòBøAºANAŞBşArC?C
+AC>ÌCB8B>>ÀC@ôAN>À?b@ôA®>ÀC"@ôAN>ÀAl@ôAN>ÀC(@ôB¶>ÀC.@ôA®>ÀAl@ôC4>À?b@ôAÆ>À?b@ôAö>ÀC:@ôA>ÀA„@ôAN>À?b@ôC@>À>ü@ôC@>À>ü@ôC@>À>ü@ôC@>À>ü@ôC@>À>ü@ôC@>À>ü@ôC@>ÀCF@ôC@>À>ü@ôCLAÒAAÒAğAÒA¢AÒBCR>ê@ôAÀCX>ê@ôAÀCX>ê@ôAÀCX>ê@ôAÀCX>ê@ôAÀCXC^@ôAÀCX>ê@ôAÀCX>ê@ôAÀCX>ê@ôAÀCX>ê@ôAÀCX>ê@ôBCX>ê@ôCdCXAØ@ôAüCXAØ@ôAüCXAØ@ôAüCXAØ@ôAüCXAØ@ôAüCXAØ@ôAüCXAØ@ôCj>À?b@ôA®Cp?b@ôA®Cp?b@ôCvC|C‚@4Cˆ>Ø?PB?Ô?Ú@@>ºCp?8@ôANCp?8@ô>ºCp?8@ô>ºCp?8@ôANCp?D@ôANCp?J@ô>ºCp?J@ô>ºCp?J@ô>ºCp?J@ô>ºCp?J@ôANCp?P@ôANCp?P@ô>ºCp?P@ô>ºCp?P@ôANCp?P@ôANCpCAfANCp?b@ôANCp?J@ô>ºCp?J@ôANCpC”@ô>ºCp?J@ô>ºCp?J@ô>Ş@4?h@4Cš@4C @4ANCpC”@ô>ºCp?J@ô>ºCp?J@ô>üAœ?€@4CFAœC¦C¬>ü@ô?€C¬>ü@ô?€C¬C²C¸?ŒC¸C²C¸?ŒC¸?C¸?ŒC¸AN?&?˜@ô>º?&?˜@ô>º?&?˜@ô>º?&?˜@ôC¾?&>ê@ôC¾?&C^@ôC¾?&>ê@ôC¾?&>ê@ôANCp?b@ôANCp?b@ôAN>Ø?C¬>º>Ø?C¬AN>Ø?C¬>º>Ø?C¬ANCÄ?ª@ô>ºCÄ?ª@ôANCÄCÊ@ôANCÄCÊ@ôANCÄ?ª@ôAN@ô>ŞC¬>º@ô>ŞC¬>º@ô>ŞC¬>º@ô>ŞC¬>º>Ø?8@ô>º>Ø?8@ô>º>Ø?8@ôAN>Ø?8@ôAN>ØCĞ@ôANAœ?b@ô>ºAœ?b@ôBàCÖ??&?,CÖ??&ANCp?b@ôANCp?b@ôANCp?8@ôANCp?8@ô>ºCp?8@ô>ºCp?8@ô?J@ô>ŞC¬?>Ø?8@ô?8@ôCÜA¨CâB8Cè>ÒCîAŞCô>ğ@‚ACú@ôD AºDB2%|B8D>ÀDB2DBD>ğC
+>ğDBDAD>ğD$>öCè>ÀD*@ D0@èD6@ÄD<>ÀDB@ˆDHDN$€B†DT?DBòDBDZB2D`>öCˆArDfArDADB†DlDrDxAD~AD„@ˆDŠ@¸DBD–DœD¢BD¨?&D®>öD´DºDÀBtDB8DÆA$$ò@ˆ$øADÌDÒDØDŞ$ŒA@@DäDêDğDöDüE?,EE>öEEE E&E,E2E8E>?¼?Â?ø?ş@¾@ÄEDEJ?ì?ò@@?à?æ?ø?ş@@EP@d@v@|EVE\EbEhEnEt?ø?şEzE€E†EŒE’?ò@@?ì?ò@@E˜EE¤Eª@.@4E°DêDğDöDüEEnEt?ø?şE¶E¼@@?à?æ@F@L?¼?Â?ø?ş?¼?Â?ø?ş@¬?Ú@@@¬?Ú@@EÂEÈEÎ@@EÔEÚEàEæ?ì?ò@@?ì?ò@@EìEòEøEşEìEòFF
+?à?æ?ø?ş?à?æ?ø?şFFFF"?à?æF(@LF.F4F:F@FFEFLAFRFX?¼?Â?ø?ş?ì?ò@@A6A<@@
+?PB?PB?PB?PB?PB?PB?PB?PB?PB?P>Ì?PB?PB?PB?PBF^A¨?PB?PB?PB?PFd?PB?PB?PB?PBFA¨A¢@èBÈA¨Ağ@èF^FjF@è?PBFpFvFpFvF|@ ?PB?PB?PB?PBBÚ>ÆAØA´?PB>Ş@¸AAÒF^@ÄF^DNF^@èF‚FˆA¢A¨?PB?PB?PBAğFF”A¨FFš?PDNA¢BzA¢A¨?P@ôC"B?PB?P@ôBÚ>Ø?PB?P@ô?PB?PB?PBt?P@ô?PA?P@ô?PA?P@ˆ?Dº?P@ô?P>ğAØB?PBAÌF ?˜>ğF¦B†AlB?PA?PB†F¬F²F¸F¾FÄF²B>??PFÊF|?BÂ>ÒAØ?C"??PAä?PAFĞFÖFÜFâFèFîFô>ÌFúG GGGGGA´CjA´G$G*G$G*G0?Â?È?ÎG6G<GBGHGNGTGZG`Gf@
+GlGr@@GxG~G„GŠGG–GœG¢@@BªB°G¨G®G´AœGºGÀGÆGÌ@@GÒGØGŞGäGêGğGöGüHEJHC|HHHFÖ@@H H&G„GŠH,H2H8H>HDHJHPHVH\Hb@@BªB°HhHnHtHzH€H†HŒH’GÆGÌH˜HH˜HH¤HªH°H¶G´AœH¼HÂHÈHÎEEH¼HÂG„GŠH˜HE¤EªHÔH>HÚHàHæHìHÚHàHÚHàHòHøHÔH>FÜFâHşIHòHøHæHìI
+IHÚHàHÔH>IIHòHøI"EÚI(I.HÚHàHæHìHòHøI4I:I@IFILIR  úü  	ê	ì 
+«
+«   ( $ =   D ]  b  4 ‰ ‰ T  ‘ U   ¡ W ¦ ¦ Y ¬ ° Z ¹ º _ Æ Õ a à å q ç ì w ö ÿ }* ‡8: °Dƒ ³‹’ ó£¦ ûº ÿW78Y1È[?óCF&K[*dd;i£<¨©w¬­y³{	Â	ÂØ	Ç	ÈÙ	Ë	ĞÛ
+
+¦á2ë‘¸¸(ºÀ)ÇÇ0ÊÊ1      ú   ‡      Ò   i   ï            "   x   Ç   ‰      Ü   Z    ò   ÷   ‰    ÿ   Û   ò       D   P   ß   m   ^   í   •    –   ÿº   şè   Î   S    á   È   W   å   –   º    è   Œ      ©   ÿ¹   şİ   ş       /   ½   8   .   B   ˜   ç   <   Ë   Y   	   &   J   Ù   g   \   ë   ]   ì   ó   €         ­   N   ¤   æ   u      Š      Á   n   Ë      Ÿ   ¼   Ö   ®   f   ²   
