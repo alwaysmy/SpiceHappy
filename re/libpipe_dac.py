@@ -127,13 +127,25 @@ session = device.attach(pid)
 captures = []
 
 
+gh_keys = []
 def on_message(m, d):
     if m.get('type') == 'send':
         p = m['payload']
         t = p.get('type')
-        if t == 'capture' and d is not None:
+        if t == 'hwbp-key':
+            print(f"[HWBP-KEY] key={p['key']} rounds={p['rounds']} blk={p['blk']}", flush=True)
+            gh_keys.append(p)
+            open(os.path.join(HERE, 'TEA_KEY.txt'), 'w').write(f"{p['key']} rounds={p['rounds']}")
+        elif t in ('hwbp-err',):
+            print('[hwbp-err]', p['msg'], flush=True)
+        elif t == 'capture' and d is not None:
             captures.append(d)
             print(f"[capture] {len(d)} B pat={p.get('pat')}", flush=True)
+        elif t == 'tea-key':
+            print(f"[TEA-KEY] key={p['key']} rounds={p['rounds']} blk={p['blk']}", flush=True)
+            open(os.path.join(HERE, 'TEA_KEY.txt'), 'w').write(f"{p['key']} rounds={p['rounds']}")
+        elif t == 'tea-err':
+            print('[tea-err]', p['msg'], flush=True)
         elif t in ('info', 'import-path', 'import-error'):
             print(f"[{t}]", p.get('msg', p.get('api', '')), flush=True)
     elif m.get('type') == 'error':
@@ -143,6 +155,9 @@ def on_message(m, d):
 script = session.create_script(HOOK)
 script.on('message', on_message)
 script.load()
+gh = session.create_script(open(os.path.join(HERE, 'hwbp.js'), encoding='utf-8').read())
+gh.on('message', lambda m, d: print('[gh]', m.get('payload', {}).get('msg', m), flush=True) if m.get('type') == 'send' else None)
+gh.load()
 device.resume(pid)
 
 # 等编辑器（自动点警告/错误框）
@@ -203,9 +218,36 @@ if editor:
     print('[i] netlist editor:', bool(netlist), flush=True)
     if netlist:
         time.sleep(2)
+        try:
+            ar = gh.exports_sync.arm()
+            print(f"[hwbp] armed {ar}", flush=True)
+        except Exception as e:
+            print('[hwbp-arm-err]', e, flush=True)
         user32.PostMessageW(netlist, 0x111, 0x187, 0)
-        print('[i] Compile 已发', flush=True)
-        time.sleep(15)
+        print('[i] Compile 已发, 等待硬件断点', flush=True)
+        import json as J
+        found_keys = {}
+        t_end = time.time() + 12
+        n = 0
+        while time.time() < t_end:
+            try:
+                hits = gh.exports_sync.hunt()
+                n += 1
+                for h in hits:
+                    kk = h.get('key', '')
+                    if kk and kk not in found_keys:
+                        found_keys[kk] = h
+                        print('[GOLDEN] ' + J.dumps(h), flush=True)
+            except Exception as e:
+                print('[hunt-err]', e, flush=True)
+                break
+            time.sleep(0.4)
+        print(f'[i] hunt {n} 轮, 密钥 {len(found_keys)} 个', flush=True)
+        if found_keys:
+            with open(os.path.join(HERE, 'golden_keys.txt'), 'w') as f:
+                for kk, h in found_keys.items():
+                    f.write(str(h['key']) + ' rounds=' + str(h['rounds']) + ' obj=' + str(h['obj']) + chr(10))
+        time.sleep(5)
 
 # 外部转储
 PROCESS_VM_READ = 0x0010
