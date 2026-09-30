@@ -569,3 +569,13 @@ Stalker 对非密码区函数安全（0x171084 不可 hook 但 0x1597f8 区未�
 **解密 CLI v1 = 批量导出器**：遍历 349 个有示例 TSC 的库（model_map.json）
 + 39 个 .cir 触发 → spawn → 捕获 → 提取正文 → 重建 .lib 落盘。
 之后用充足 (C,P) 对再攻算法升级纯静态。
+
+## 第二十轮：解密 CLI v1 落地（tina_export.py）
+
+**单库验证成功**：`tina_export.py DAC8820` → decrypted/DAC8820.lib
+（8,796B 完整正文：主模型+DAC1 内部+逻辑门+COMPINVD 多子电路、PARAMS、.MODEL 全齐）
+- 关键修正：捕获 pattern = 'SUBCKT <基础名>'（剥 _TRANS/_AVG 后缀）+
+  排除 OBSS（.TSC 文件缓冲误捕 827KB 的坑）
+- 机制：RtlFreeHeap（ntdll 层，不触发 ASProtect）在解密缓冲释放瞬间整块截获
+- 全量批跑中（439 模型，~40s/个）；失败家族（TPS2041B 等）待 --cir 模式重试
+- 已成功样本：DAC8820/BQ25504_TRANS/BUF634/DAC8411/DRV134/LF156...

@@ -1,0 +1,40 @@
+.SUBCKT DRV134  1  2  3  4  5  6  7  8
+XA1      21  22  6   5   23  OP1
+DC7B     5   7    SIMPLED 1
+DC7A     7   6    SIMPLED 1
+DC8A     8   6    SIMPLED 1
+DC8B     5   8    SIMPLED 1
+R1A      4   24   30K
+R2A      24  28   32.5K
+CN       24  28   4PF
+XAA      31  24  6   5   28  OP1
+R3B      4   25   30K
+R4B      25  2    33K
+R3A      23  26   30K
+R4A      26  7    33.01K
+R1B      23  27   30K
+RNULL    32  21   15K
+CP       27  29   4PF
+R2B      27  29   32.509K
+XAB      30  27  6   5   29  OP1
+ROA      28  1    50.02
+ROB      29  8    50.0
+RCA      2   3    10K
+RCB      3   7    10K
+IQ       6   5    DC 4.2M
+RQ       6   5    80K
+VOSAB    30  25   DC 500U
+VOSAA    31  26   DC 500U
+VOSA1    3   32   DC 500U
+R1       4   22   30K
+DC1B     5   1    SIMPLED 1
+DC1A     1   6    SIMPLED 1
+DC2A     2   6    SIMPLED 1
+DC2B     5   2    SIMPLED 1
+R2       22  23   30K
+DC3A     3   6    SIMPLED 1
+DC3B     5   3    SIMPLED 1
+DC4A     4   6    SIMPLED 1
+DC4B     5   4    SIMPLED 1
+.MODEL SIMPLED D RS=1
+.ENDS
