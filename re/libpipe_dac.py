@@ -155,9 +155,17 @@ def on_message(m, d):
 script = session.create_script(HOOK)
 script.on('message', on_message)
 script.load()
-gh = session.create_script(open(os.path.join(HERE, 'hwbp.js'), encoding='utf-8').read())
-gh.on('message', lambda m, d: print('[gh]', m.get('payload', {}).get('msg', m), flush=True) if m.get('type') == 'send' else None)
-gh.load()
+ch = session.create_script(open(os.path.join(HERE, 'chain_hooks.js'), encoding='utf-8').read())
+def ch_msg(m, d):
+    if m.get('type') == 'send':
+        p = m['payload']
+        t = p.get('type')
+        if t == 'hit':
+            print(f"[CHAIN] {p['rec']}", flush=True)
+        elif t in ('armed', 'arm-fail'):
+            print(f"[{t}]", p.get('fn'), p.get('msg', ''), flush=True)
+ch.on('message', ch_msg)
+ch.load()
 device.resume(pid)
 
 # 等编辑器（自动点警告/错误框）
@@ -218,11 +226,6 @@ if editor:
     print('[i] netlist editor:', bool(netlist), flush=True)
     if netlist:
         time.sleep(2)
-        try:
-            ar = gh.exports_sync.arm()
-            print(f"[hwbp] armed {ar}", flush=True)
-        except Exception as e:
-            print('[hwbp-arm-err]', e, flush=True)
         user32.PostMessageW(netlist, 0x111, 0x187, 0)
         print('[i] Compile 已发, 等待硬件断点', flush=True)
         import json as J
@@ -296,3 +299,10 @@ for i, c in enumerate(captures):
     open(os.path.join(HERE, 'libpipe_caps', f'{MODEL}_cap{i:02d}_{len(c)}.bin'), 'wb').write(c)
 hit = [c for c in captures if MODEL.encode() in c]
 print(f'[i] 捕获 {len(captures)} 份, 含 {MODEL} 的 {len(hit)} 份', flush=True)
+import json
+try:
+    allhits = ch.exports_sync.hits()
+    print(f'[i] chain hits: {len(allhits)}', flush=True)
+    open(os.path.join(HERE, 'chain_hits.json'), 'w').write(json.dumps(allhits))
+except Exception as e:
+    print('[chain-export-err]', e, flush=True)
