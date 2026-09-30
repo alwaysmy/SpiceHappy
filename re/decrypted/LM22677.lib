@@ -1,0 +1,70 @@
+.SUBCKT LM22677-ADJ_AVG VIN FB SW Gnd PARAMS: L=4.7e-6 FSW=575.061k
+RFBTOP FB FB_r 1u
+RFBBOT FB_r GND 10MEG
+Gm1 Gnd gm1out FB_r Ref 0.65m
+Gm2 Gnd gm2out Ref gm1out 0.65m
+Rps Vsw SW 0.05333333333333334
+E_Baverage IL Gnd value = {{L}*{FSW}*(V(Ip)**2-V(Iv)**2)/2*(1/V(Vsw)+1/V(Von))}
+E_Bramp Vc Vr value = {V(VIN)*V(Kff)*V(D)}
+Cc3 gm1out 27 9.194p
+Rc4 27 buff1in 108.2k
+Rc5 buff1in Ref 938k
+Rc3 buff1out gm1out 3.417k
+Cc2 gm1out gm2out 6.922p
+Rc2 gm2out buff2in 3.4MEG
+E_Bpeakx Ipx Gnd value = {V(Vr)/0.001}
+Cc1 buff2in Gnd 29p
+E_Bvalley Iv Gnd value = {IF(V(Ivx)>0 , V(Ivx) , 0)}
+E_Bduty D Gnd value = {IF(v(Dx) < 0 , 0 , v(Dx))}
+E_Bdutyx Dx Gnd value = {IF(( {L}*{FSW}*(V(Ip)-V(Iv))/V(Von)) 
++ > 0.8274815893523425 , 0.8274815893523425 , ( {L}*{FSW}*(V(Ip)-V(Iv))/V(Von)))}
+E_Bpeak Ip Gnd value = {IF(V(Ipx) > 0 , V(Ipx) , 0)}
+E_Bvalleyx Ivx Gnd value = {(V(Ip)-V(Vsw)*(1-V(Vsw)/V(Vin_r))/( {L}*{FSW} ))}
+Rin VIN Vin_r 20m
+Rc1 gm2out buff2out 3.417k
+Xbuff2 buff2in buff2out GAIN
+Vbg Ref Gnd DC=1.285
+Xsysdelay gm2out Vc UTD
+Xbuff1 buff1in buff1out GAIN
+G_Bin Vin_r Gnd value = {V(Vsw)*I(VIL1)/(V(Vin_r))}
+VIL1 Vswx Vsw DC=0
+D1x Vswx Vin_r mur105rl
+.MODEL mur105rl d AF=1 BV=50 CJO=5.37397e-11 EG=0.849639  FC=0.5 IBV=0.000002 IS=9.82502e-09 
++KF=0 M=0.515449  N=1.57715 RS=0.0304421 TT=1.63843e-08 VJ=1.24876 XTI=0.5
+G_Bout Gnd Vswx value = {V(IL)}
+E_Bon Von Gnd value = {V(Vin_r,Vsw)}
+E_Bkff Kff Gnd value = {0.1}
+.ENDS LM22677-ADJ_AVG
+*$
+.SUBCKT GAIN 1 2
+E1 2 0 1 0 1
+.ENDS
+*$
+.SUBCKT UTD 1 2
+RIN 1 0 1E15
+E1 3 0 1 0 1
+T1 3 0 2 0 Z0=1 TD=0.1u
+R1 2 0 1
+.ENDS
+*$
+.SUBCKT Cout 2 4
+R1 2 3 0.023
+C1 3 1 6.232E-5 IC=5.0
+R3 5 4 150
+R2 2 4 1.6046213093709884E7
+R4 3 26 2.875E9
+R6 3 7 2875.0
+C5 7 1 2.4928000000000003E-5 IC=5.0
+R7 3 10 2875.0
+C6 10 1 2.4928000000000003E-5 IC=5.0
+R8 3 13 2875.0
+C7 13 1 2.4928000000000003E-5 IC=5.0
+C2 26 1 2.4928000000000003E-5 IC=5.0
+R9 3 28 2.8749999999999996E7
+C3 28 1 2.4928000000000003E-5 IC=5.0
+R10 3 29 287500.0
+C4 29 1 2.4928000000000003E-5 IC=5.0
+L8 1 5 0.2e-9
+R24 1 5 0.069
+L12 5 4 10e-12
+.ENDS

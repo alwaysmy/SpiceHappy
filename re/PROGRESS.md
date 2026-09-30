@@ -101,3 +101,16 @@
 ## 五、终点路径
 密钥提取（一个函数）→ ECB 全局密钥直接套 TEA 变体 → **纯静态解密 CLI**
 → 388 库全量验证 → Phase 1/3（SPICE 引擎剥离）。
+
+## 解密 CLI v1（第二十轮，已可用）
+
+**`re/tina_export.py`** —— 目标达成的主要交付物：
+```
+python tina_export.py DAC8820           # 单库导出
+python tina_export.py --cir TL431_AVG   # .cir 触发(无示例 TSC)
+python tina_export.py --all             # 全量 439 模型
+```
+- 机制：RtlFreeHeap 截获（ntdll 层，不触发 ASProtect 守卫）+ 仿真 nudge
+  （0xAB+确定，强制正文解密）+ 半截块提取（8KB 分块释放容错）
+- 单库验证：DAC8820 → 8796B 完整正文（多子电路/PARAMS/.MODEL 全齐）
+- 全量批跑进行中（~40s/模型）

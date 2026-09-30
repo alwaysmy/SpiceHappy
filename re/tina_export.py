@@ -124,8 +124,10 @@ def wait_window(cls, pid, timeout):
 def extract_lib_text(buf: bytes, model: str) -> bytes | None:
     """从捕获缓冲提取完整库正文: 从 SUBCKT/记录头到 .ENDS 结束。"""
     text = buf.decode('latin1')
-    # 记录头形态: 'DAC:MODEL}' 或直接 SUBCKT
+    base = re.sub(r'_(TRANS|AVG|SS|DC|AC|TRAN|NOISE)$', '', model)
     idx = text.find(f'SUBCKT {base}')
+    if idx < 0:
+        idx = text.find(f'SUBCKT {model}')
     if idx < 0:
         return None
     # 向前找本行行首(或记录头)
@@ -185,21 +187,49 @@ def export_model(model: str, tsc=None, cir=None, timeout=90) -> tuple[bool, str]
             time.sleep(2)
             user32.PostMessageW(net, 0x111, 0x187, 0)
             print('    [Compile] 已发', flush=True)
-    # 等捕获
+    # 等捕获; 若 8s 无捕获则发瞬态仿真强制解密正文(0xAB + 确定按钮)
     deadline = time.time() + 25
+    nudged = False
     while time.time() < deadline:
         if any(base.encode() in c for c in captures):
             break
+        if not nudged and time.time() > deadline - 17:
+            nudged = True
+            try:
+                user32 = ctypes.windll.user32
+                BM_CLICK = 0xF5
+                user32.PostMessageW(editor, 0x111, 0xAB, 0)
+                time.sleep(2)
+                # 找 TTranAnalDlg 的确定按钮
+                dlg = wait_window('TTranAnalDlg', pid, 6)
+                if dlg:
+                    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+                    ok = []
+                    def bcb(h, lp):
+                        c2 = ctypes.create_unicode_buffer(64)
+                        user32.GetClassNameW(h, c2, 64)
+                        t2 = ctypes.create_unicode_buffer(64)
+                        user32.GetWindowTextW(h, t2, 64)
+                        if c2.value == 'TBitBtn' and '确定' in t2.value:
+                            ok.append(h)
+                            return False
+                        return True
+                    user32.EnumChildWindows(dlg, WNDENUMPROC(bcb), 0)
+                    if ok:
+                        user32.PostMessageW(ok[0], BM_CLICK, 0, 0)
+                        print('    [仿真] 已启动', flush=True)
+            except Exception as e:
+                print('    [nudge-err]', e, flush=True)
         time.sleep(2)
     subprocess.run(['taskkill', '/F', '/IM', 'tina.exe'], capture_output=True)
     try: session.detach()
     except Exception: pass
 
     best = None
-    for c in captures:
+    for c in sorted(captures, key=lambda x: (b'.ENDS' in x.upper(), len(x)), reverse=True):
         if base.encode() in c:
-            if best is None or len(c) > len(best):
-                best = c
+            best = c
+            break
     if not best:
         return False, f'无捕获({len(captures)} 缓冲)'
     lib = extract_lib_text(best, model)

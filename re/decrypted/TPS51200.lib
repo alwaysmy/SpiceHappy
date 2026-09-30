@@ -1,0 +1,308 @@
+.SUBCKT TPS51200 EN GND PGND PGOOD REFIN REFOUT VIN VLDOIN VO VOSNS  
+
+X_U3_U3          LAGIN U3_VCLAMPU DC_1mV_1A_1V_1nA
+
+X_U3_U4          U3_STAGE2 U3_VCLAMPU DC_1mV_1A_1V_1nA
+
+X_U3_U6          U3_VCLAMPL U3_STAGE2 DC_1mV_1A_1V_1nA
+
+X_U3_U5          U3_VCLAMPL LAGIN DC_1mV_1A_1V_1nA
+
+E_U3_LIMIT2         U3_VCLAMPL 0 VALUE {LIMIT(V(U3_N57833),-5,0)}
+
+E_U3_LIMIT1         U3_VCLAMPU 0 VALUE {LIMIT(V(U3_N61541),0,5)}
+
+R_U3_R7         U3_N62456 U3_N61541  1  
+
+R_U3_R6         U3_N57708 U3_N57833  1  
+
+C_U3_C7         0 U3_N57833  10n  
+
+C_U3_C8         0 U3_N61541  10n  
+
+E_U3_E4         U3_N57708 0 ICL1 U3_N12620 -100
+
+E_U3_E3         U3_N62456 0 ICL2 U3_N10087 100
+
+X_U3_H2    Sbp PGND U3_N12620 0 VTTAMP_U3_H2 
+
+X_U3_H1    VLDOIN VLDOINpp U3_N10087 0 VTTAMP_U3_H1 
+
+GF 0 LAGIN REFOUT VOSNS 1
+
+R_U3_R2 LAGIN 0 1
+
+C_U3_C2 LAGIN 0 50n
+
+*** Bandwidth limiter **************************
+
+*XL LAGIN LAGOUT LAG_PS PARAMS: gain=1 freq=3e10
+
+*************************************************
+
+GF1 0 LAGOUT LAGIN 0 1
+
+R_U3_R3 LAGOUT 0 1
+
+C_U3_C3 LAGOUT 0 60n
+
+R_U3_R5         ENVTT U3_N79611  1  
+
+C_U3_C6         0 U3_N79611  100n
+
+E_U3_ABM1    LOUT 0 VALUE { V(U3_N79611)*V(LAGOUT)    }
+
+***Main Transconductor *************************
+
+G2 DGPt DGP VALUE={LIMIT(V(LOUT,0)*2,500mA,-500mA)}
+
+***PMOS VIN Conversion stage *******************
+
+RVIN VIN VINp RDSMOD 0.1
+
+XIi DGP DGP VINp PMOSIDEAL_PS PARAMS: k=1 vth=1.5
+
+XIj DG DGP VINp PMOSIDEAL_PS PARAMS: k=10 vth=1.5
+
+RDUM1 DGP 0 10MEG
+
+RDUM2 DGPt 0 10MEG
+
+DDUM1 DGP VIN DIDEAL
+
+DDUM2 DGPt VIN DIDEAL
+
+XIk DGPt DGPt VINp PMOSIDEAL_PS PARAMS: k=1 vth=1.5
+
+XIl DGt DGPt VINp PMOSIDEAL_PS PARAMS: k=10 vth=1.5
+
+** Deadband bleed resistors ********************
+
+Rblt DGt VO 25
+
+Rblb DG 0 25
+
+**** Main NMOS Mirror **************************
+
+XIc DGt DGt VO NMOSIDEAL_PS PARAMS: k=0.75 vth=0.7
+
+XId VLDOINp DGt VO NMOSIDEAL_PS PARAMS: k=7.5 vth=0.7
+
+RT VLDOINpp VLDOINp RDSMOD 0.2 
+
+RB VO VOpp RDSMOD 0.1
+
+RSb Sb Sbp RDSMOD 0.001
+
+XIa DG DG Sb NMOSIDEAL_PS PARAMS: k=0.75 vth=1.0
+
+XIb VOpp DG Sb NMOSIDEAL_PS PARAMS: k=7.5 vth=1.0
+
+X_U2_S1    DISREFOUT 0 REFOUT 0 VTTREF_U2_S1 
+
+G_U2_G1         U2_VTTREF1 REFOUT TABLE { V(U2_VTTREF1, REFOUT) } 
+
++ ( (-10,-12m)(-1m,-10m)(0,0)(1m,10m)(10,12m) )
+
+E_U2_ABM1         U2_N51420 0 VALUE { if(V(ENREFOUT)>0.5,V(REFIN),0)    }
+
+R_U2_R4         U2_N51202 U2_N51420  1  
+
+C_U2_C5         0 U2_N51202  100p  
+
+X_U2_F1    U2_N51202 U2_VTTREF1 VLDOIN 0 VTTREF_U2_F1 
+
+X_U1_U16          U1_N56938 VOSNS U1_N57012 U1_N57654 COMP_HYS
+
+E_U1_ABM3         ICL2 0 VALUE { if(V(U1_N57220)<0.5,1.7,3.4)    }
+
+X_U1_U17          VOSNS U1_N56942 U1_N57012 U1_N57660 COMP_HYS
+
+E_U1_ABM2         ICL1 0 VALUE { if(V(U1_N57220)<0.5,2,4)    }
+
+X_U1_U4          U1_VINOK U1_N56946 U1_N56902 ENVTT AND3
+
+X_U1_U21          DISREFOUT U1_N56930 DISVTT AND
+
+X_U1_U12          U1_N56946 U1_N56930 INVERTER
+
+X_U1_U22          U1_VTTDLY U1_N57220 U1_N57216 AND
+
+X_U1_U18          REFOUT U1_N57012 ANALOG_BUFFER PARAMS:  GAIN=0.05 
+
+X_U1_U10          U1_N57654 U1_N57660 U1_N57220 AND
+
+X_U1_U13          U1_VINOK U1_N56902 ENREFOUT AND
+
+X_U1_U1          VIN U1_VINOK COMP_HYS2 PARAMS:  TH=2.275 HYS=0.05   
+
+X_U1_S1    U1_N57100 0 PGOOD 0 HK_U1_S1 
+
+X_U1_U11          U1_N56902 DISREFOUT INVERTER
+
+X_U1_U19         ENVTT U1_VTTDLY delay PARAMS:  T=2e6  
+
+X_U1_U14          REFOUT U1_N56938 ANALOG_BUFFER PARAMS:  GAIN=1.2 
+
+X_U1_U2          EN U1_N56946 COMP_HYS2 PARAMS:  TH=1 HYS=1.4   
+
+X_U1_U20          U1_N57216 U1_N57100 INVERTER
+
+X_U1_U15          REFOUT U1_N56942 ANALOG_BUFFER PARAMS:  GAIN=0.8 
+
+X_U1_U3          REFIN U1_N56902 COMP_HYS2 PARAMS:  TH=0.38 HYS=0.02   
+
+**** TC for NMOS Mirror limit Resistors ********
+
+.MODEL RDSMOD RES(R=1 TC1=0.008 TNOM=25)
+
+.model DIDEAL D(IS=1e-12 RS=0.005)
+
+.ENDS
+
+*$
+
+.subckt VTTAMP_U3_H1 1 2 3 4  
+H_U3_H1         3 4 VH_U3_H1 1
+VH_U3_H1         1 2 0V
+.ends VTTAMP_U3_H1
+
+*$
+
+.subckt VTTAMP_U3_S1 1 2 3 4  
+S_U3_S1         3 4 1 2 _U3_S1
+RS_U3_S1         1 2 1G
+.MODEL         _U3_S1 VSWITCH Roff=1e6 Ron=18 Voff=0.25V Von=0.75V
+.ends VTTAMP_U3_S1
+*$
+
+
+.subckt VTTAMP_U3_H2 1 2 3 4  
+H_U3_H2         3 4 VH_U3_H2 1
+VH_U3_H2         1 2 0V
+.ends VTTAMP_U3_H2
+*$
+
+
+.subckt HK_U1_S1 1 2 3 4  
+S_U1_S1         3 4 1 2 _U1_S1
+RS_U1_S1         1 2 1G
+.MODEL         _U1_S1 VSWITCH Roff=1e6 Ron=100 Voff=0.25V Von=0.75V
+.ends HK_U1_S1
+*$
+
+
+.subckt VTTREF_U2_S1 1 2 3 4  
+S_U2_S1         3 4 1 2 _U2_S1
+RS_U2_S1         1 2 1G
+.MODEL         _U2_S1 VSWITCH Roff=1e6 Ron=10K Voff=0.25V Von=0.75V
+.ends VTTREF_U2_S1
+*$
+
+
+.subckt VTTREF_U2_F1 1 2 3 4  
+F_U2_F1         3 4 VF_U2_F1 1
+VF_U2_F1         1 2 0V
+.ends VTTREF_U2_F1
+*$
+
+
+.SUBCKT NMOSIDEAL_PS  D G S PARAMS: k=1 vth=0.5
+RDDUM D 0 1e11
+RSDUM S 0 1e11
+RGDUM G 0 1e11
+CG G D 0.01pF
+CD D S 0.01pF
+EON Yp 0 VALUE={IF(V(G,S) > {vth}, 1, 0)}
+GOUT D S VALUE={IF(V(D,S) > (V(G,S)-{vth}), V(Yp)*({k}/2)*(V(G,S)-{vth})**2, V(Yp)*({k})*(V(G,S)-{vth}-(V(D,S)/2))*V(D,S))}
+.ENDS
+*$
+
+
+.SUBCKT PMOSIDEAL_PS D G S PARAMS: k=1 vth=0 
+RDDUM D 0 1e11
+RSDUM S 0 1e11
+RGDUM G 0 1e11
+CG G D 0.01pF
+CD D S 0.01pF
+EON Yp 0 VALUE={IF(V(S,G) > {vth}, -1, 0)}
+GOUT D S VALUE={IF(V(S,D) > (V(S,G)-{vth}), V(Yp)*({k}/2)*(V(S,G)-{vth})**2, V(Yp)*({k})*(V(S,G)-{vth}-(V(S,D)/2))*V(S,D))}
+.ENDS PMOSIDEAL_PS
+*$
+
+
+.subckt DC_1mV_1A_1V_1nA A C
+G1 A C TABLE { V(A, C) } ( (-1,-1n)(0,0)(1m,1) (2m,10) (3m,1000) )
+.ends DC_1mV_1A_1V_1nA 
+*$
+
+
+.SUBCKT ANALOG_BUFFER IN OUT  
++ PARAMs:  GAIN=1
+EOUT OUT 0 VALUE { GAIN * V(IN)}
+.ends ANALOG_BUFFER
+*$
+
+
+.SUBCKT AND A B OUT  
+EOUT OUT 0 VALUE { IF( V(A)>0.5 & V(B)>0.5,1,0) }
+.ends AND
+*$
+
+
+.SUBCKT AND3 A B C OUT  
+EOUT OUT 0 VALUE { IF( V(A)>0.5 & V(B)>0.5 & V(C)>0.5,1,0) }
+.ends AND3
+*$
+
+
+.SUBCKT INVERTER IN OUT  
+EOUT OUT 0 VALUE { IF( V(IN)<0.5,1,0) }
+.ends INVERTER
+*$
+
+
+.SUBCKT COMP_HYS INP INM HYS OUT 
+EIN INP1 INM1 INP INM 1 
+EHYS INP1 INP2 VALUE { IF( V(1)>0.5,-V(HYS)/2,V(HYS)/2) }
+EOUT OUT 0 VALUE { IF( V(INP2)>V(INM1),1,0) }
+R1 OUT 1 1
+C1 1 0 5n
+RINP1 INP1 0 1K
+.ends COMP_HYS
+*$
+
+
+.SUBCKT COMP_HYS2 INP OUT 
++ PARAMs:  TH=1 HYS=0.1
+EIN INP1 0 INP 0 1 
+EHYS INP1 INP2 VALUE { IF( V(1)>0.5,-(HYS)/2,HYS/2) }
+EOUT OUT 0 VALUE { IF( V(INP2)>TH,1,0) }
+R1 OUT 1 1
+C1 1 0 5n
+RINP1 INP1 0 1K
+.ends COMP_HYS2
+*$
+
+
+.SUBCKT DELAY IN OUT
++ PARAMs:  T=100
+S_S1         MEAS 0 RESET2 0 S1
+E_ABM1         CH 0 VALUE { if( V(IN)>0.5,1,0)    }
+E_ABM3         OUT 0 VALUE { if( V(MEAS)>0.5 & V(CH)>0.5,1,0)    }
+R_R1         MEAS CH  {T} 
+C_C1         0 MEAS  1.4427n  
+E_ABM2         RESET 0 VALUE { if(V(CH)<0.5,1,0)    }
+R_R2         RESET2 RESET  0.1  
+C_C2         0 RESET2  1.4427n  
+.MODEL         S1 VSWITCH Roff=1e9 Ron=1.0 Voff=0.25V Von=0.75V
+.ENDS DELAY
+*$
+
+
+.SUBCKT LAG_PS A Y PARAMS: gain=1 freq=10e6
+RA A 0 1e11
+EG FIRST 0 VALUE={gain*V(A)}
+EPOLE Y 0 LAPLACE {V(FIRST)}={(1/(1+s/(2*3.1415*{freq})))}
+RY Y 0 1e11
+.ENDS LAG_PS

@@ -1,0 +1,388 @@
+.SUBCKT LM5116_TRANS VIN UVLO RT_SYNC EN RAMP AGND SS FB COMP VOUT SW HO HB VCCX VCC LO PGND CSG CS DEMB EP
+
+VRRTT RT RT_SYNC 
+RVCCX VCCX AGND 1Meg 
+EB10 GEN GND Value {if(V(STANDBY) < 2.5 , 5 , 0)}
+
+XA13 CLK_Din 3 INVERTERA13
+XA13_Din_CLK CLK CLK_Din A2D
+EB3 SS08 GND Value { if(V(SS)<V(Vref),V(ss),V(Vref)) }
+*V7 CSG 0
+IMY SS_ref SS 10u
+DMY SS SS_ref _D_SOFT 
+.MODEL _D_SOFT D IS=1f N=0.1
+VRefMY SS_ref GND 3
+
+V10 27 13
+
+X21 Vramp_911 79 PWM COMPARX21
+V911 Vramp_911 Vramp 0
+
+R28 LO1 LO 2
+EB8 9 GND Value {V(HO,SW)}
+X5 SW 52 ZC COMPARX21
+XA8 LOD 55_Din ZC_Din ZCLO_Dout NAND3A8
+XA8_Din_55 55 55_Din A2D
+XA8_Din_ZC ZC ZC_Din A2D
+X_A8_Dout_ZCLO ZCLO_Dout ZCLO D2Ag
+EBDembThresh 75 0 Value { if(V(SS) < 0.8 , 15 , 2.75)}
+XVCO1  RT CLK CLK_GEN
+S5 SS 0 46 GND _S5_mod
+.MODEL _S5_mod VSWITCH VT=2.5 RON=.1 ROFF=1MEG
+EB13 30 GND Value {V(ramp)}
+
+
+*@original:01Aug2012/16:54 VIlim 32 GND DC=1.2
+VIlim 32 GND 1.6
+XIlimComp VRamp 32 Ilim ComparatorIlimComp 
+R27 61 75 10 
+S3 4 GUVLO HB SW _S3_mod
+.MODEL _S3_mod VSWITCH VT=4.5 VH=0.25 ROFF=100MEG
+V5 4 GND DC=5
+R15 GUVLO GND 1Meg
+XA10 28_Din 46_Dout INVERTERA13
+XA10_Din_28 28 28_Din A2D
+X_A10_Dout_46 46_Dout 46 D2Ag
+C4 VRamp 30 100p
+R7 ZCLOQ GND 100k
+EBStandby STANDBY GND Value {if(V(UVLO) < 1.25 , 5 , if(V(VCC) < 4.5 , 5 , 0))}
+EB2 HO1 SW VALUE={ if ((V(GEN) > 1) & (V(H) > 2.5) , V(HB,SW) , 0)}
+*@original:02Aug2012/16:53 GB4 VCC UVLO VALUE={if(V(UVLO)>1.25,20e-6,0)}
+GB4 VCC UVLO VALUE={if(V(UVLO)>1.215,5e-6,0)}
+
+*@my modified :07Aug2012/10:32
+
+*REXP UVLO_1 Vref55 1
+S21 UVLO GND ENLOGIC_1 GND _S12_mod
+.MODEL _S12_mod VSWITCH Von=1 Voff=0.2 RoFF=1e8 RoN=80
+*Rnode Node1 Gnd 80
+
+V2          1_comp 0 3.3
+V1          3_comp 0 2.8
+XU1         EN 1_comp 3_comp ENLOGIC COMPWHYS_0
++ PARAMS: VDD=5 VSS=0 VTHRESH=2.5
+ENLOGIC_INV ENLOGIC_1 GND Value{if(V(ENLOGIC)>2.5,0,2.5)}
+
+EB6 LO PGND VALUE={if((V(GEN)>1) & (V(L) > 2.5) & (V(ZCLOQ) < 2.5) ,V(VCC),0)}
+C21 61 0 100p
+Q1 47 47 17 QPL
+.MODEL QPL PNP AF=1 BF=100 BR=1 CJE=0 CJC=0 CJS=0 EG=1.11 FC=0.5 IS=1E-9 MJC=0.33 MJE=0.33
++ ISC=0 ISE=0 ITF=0 KF=0 MJS=0 PTF=0 RB=0 RBM=0 RC=0 RE=0 TF=0 XTB=0 XTF=0 
++ NC=2 NE=1.5 NF=1 NR=1 TNOM=27 VJC=0.75 VJE=0.75 VJS=0.75 XCJC=1 XTI=3 NK=0.5 
+Q2 VCC 47 17 _Q3_mod
+.MODEL _Q3_mod PNP AF=1 BF=100 BR=1 CJE=0 CJC=0 CJS=0 EG=1.11 FC=0.5 IS=1E-9 MJC=0.33 MJE=0.33
++ ISC=0 ISE=0 ITF=0 KF=0 MJS=0 PTF=0 RB=0 RBM=0 RC=0 RE=0 TF=0 XTB=0 XTF=0 
++ NC=2 NE=1.5 NF=1 NR=1 TNOM=27 VJC=0.75 VJE=0.75 VJS=0.75 XCJC=1 XTI=3 NK=0.5 
+I4 47 GND DC=26m
+EBramp 28 GND VALUE={ if(V(GEN) > 2.5 , 3 , 0)}
+XA1  Rzzz QB  Q NOR2A
+X3 61 DEMB 55 COMPARX5
+EB1 62 GND Value {if(V(SS) > 3 , 5 , 0)}
+STrack track VRamp CLK GND _TRACK
+.MODEL _TRACK VSWITCH VT=2.5 RON=100m
+S2 RAMP GND HOENB GND _S1_mod
+.MODEL _S1_mod VSWITCH VON=2.5 Voff=0.5 RON=0.1m Roff=1e9
+
+*@my modified:01Aug2012/16:45
+GRAMP GND RAMP VALUE {5e-6*(V(VIN)-V(VOUT))+ 25e-6}
+
+*@my modified:01Aug2012/16:47
+
+GTrack GND track1 CSG CS {10*1e-3}
+R14 track1 GND 1k
+*EVTRACK1 CS CSG track1 GND 10
+EVtrack track GND VALUE { V(track1)+ 0.5 }
+R222 track GND 1
+*@my modified:01Aug2012/16:47
+
+XA14 3 Q  HEN AND2A
+EBVcc 17 GND Value { if (V(UVLO) < .4 , 0 , if(V(VIN) < 7.4 , V(VIN) , 7.4))}
+*evvccs 171_my 0 17 0 1
+R25 HO1 HO 2
+XA3 57_Dout LOGIC0A3
+X_A3_Dout_57 57_Dout 57 D2Ag
+C6 HO SW 1p
+XA16 PWM_Din Ilim_Din Rzzz OR2A
+XA16_Din_PWM PWM PWM_Din A2D
+XA16_Din_Ilim Ilim Ilim_Din A2D
+V3 GND 0
+XA2 Q CLK_Din  QB NOR2A
+
+D1 COMP 78 _D2_mod
+D2 78 79 _D2_mod
+.MODEL _D2_mod D N=0.75
+
+*@original:01Aug2012/16:45 V6 Vref GND DC=.8
+V6 Vref GND 1.215
+
+X2 65 57 LEN ZCLO ZCLOQ ZQL DFLOPB
+
+XA4 65_Dout LOGIC1A4
+X_A4_Dout_65 65_Dout 65 D2Ag
+XA5 62_Din SSLatch  69 NOR2A
+XA5_Din_62 62 62_Din A2D
+XA7 69 STANDBY_Din SSLatch NOR2A
+XA7_Din_STANDBY STANDBY STANDBY_Din A2D
+C2 LRC GND 10p
+R26 LRC LO1 10k
+R8 79 GND 1k
+C7 LO PGND 1p
+D4 LRC LO1 _D4_mod
+.MODEL _D4_mod D RS=10
+XA9 LRC_Din LOD BUFFERA9
+XA9_Din_LRC LRC LRC_Din A2D
+Rdemb DEMB 0 50k
+XA17 9_Din HOENB_Dout INVERTERA13
+XA17_Din_9 9 9_Din A2D
+X_A17_Dout_HOENB HOENB_Dout HOENB D2Ag
+VDembTrip 0 52 DC=.005
+
+
+**** @ 13th AUG 2012
+G2 0 27 SS08 FB 10m
+R17 13 0 1MEG
+C17 13 0 .53n IC=2
+
+D3 13 VHMY _D3_mod
+*.MODEL _D3_mod D IS=1e-21 N=2.7
+.MODEL _D3_mod D IS=1e-21 N=0.01
+VVMRY1 VHMY 0 4
+D5 VLMY 13 _D5_mod
+*.MODEL _D5_mod D IS=1.0e-16 VJ=.31
+.MODEL _D5_mod D IS=1.0e-16 n=0.001
+VVMRY VLMY 0 0.1
+E1 COMP 0 13 0 1
+*** @13th AUG 2012
+
+R19 0 0 10
+X7 LOF HOR DELAY PARAMS: TD=62n 
+X8 LEN LEM DELAY  PARAMS: TD=150n 
+X10 HOF LOR DELAY PARAMS: TD=55n 
+XA18  HOR_Din HEN  H_Dout AND2A
+XA18_Din_HOR HOR HOR_Din A2D
+X_A18_Dout_H H_Dout H D2Ag
+XA19 LEM_Din LEN_Din 73 AND2A
+XA19_Din_LEM LEM LEM_Din A2D
+XA20 LEN_Din LOR_Din 82 AND2A
+XA20_Din_LEN LEN LEN_Din A2D
+XA20_Din_LOR LOR LOR_Din A2D
+XA21 HEN LEN_Dout INVERTERA13
+X_A21_Dout_LEN LEN_Dout LEN D2Ag
+XA22 73 82 L_Dout OR2A
+X_A22_Dout_L L_Dout L D2Ag
+EB7 HOF GND Value {if(V(SW) < 0.5*V(VCC) , 5 , 0)}
+EB9 LOF GND Value {if(V(LO) < 0.25*V(VCC) , 5 , 0)}
+R12 L GND 100k
+R23 H GND 100k
+.ENDS LM5116_TRANS
+*********************************************************************************************************
+*$
+.SUBCKT COMPARX21 NINV INV OUT
+EB1 4 0 Value = {if(V(NINV,INV) > 0 , 5 , 0)}
+RO 4 OUT 1m
+CO OUT 0 1PF
+.ENDS
+*$
+
+.SUBCKT ComparatorIlimComp NINV INV OUT 
+EB2 HYS NINV Value {if( V(OUT) > 2.5, 0 , 0)}
+EB1 4 0 Value { if(V(HYS,INV) > 0 , 5 , 0)}
+RO 4 OUT 1m
+CO OUT 0 1PF
+.ENDS
+
+*$
+.SUBCKT COMPARX5 NINV INV OUT
+EB1 4 0 Value {if(V(NINV,INV) > 0 , 5 , 0)}
+RO 4 OUT 1
+CO OUT 0 1p
+.ENDS
+*$
+.SUBCKT DELAY 1 3 PARAMS: TD=62n
+RIN 1 2 1E4
+C1 2 0 {TD/(2.3*1E4)}
+E1 3 0 2 0 1
+.ENDS
+*$
+.SUBCKT D2Ag in out
+XA1 in 1 D2A
+R1 1 out 15
+.ENDS
+*$
+.SUBCKT INVERTERA13 1 2 
+EB1 3 0 VALUE {IF( V(1) > 1.5, 0.3, 3.5)}
+R1 3 2 100
+C1 2 0 10P IC=3.5000
+.ENDS
+*$
+.SUBCKT A2D 1 2 
+EBADC 2 0 Value { if(V(1,0) < 0.6 , 0.3 , if( V(1,0) >= 3 , 3.5 , 1.5)) }
+.ENDS
+*$
+.SUBCKT NAND3A8 1 2 3 4 
+EB1 5 0  VALUE {IF(V(1) > 1.5 & V(2) > 1.5 & V(3) > 1.5, 0.3, 3.5)}
+R1 5 4 100
+C1 4 0 10P IC=3.5
+.ENDS
+*$
+.SUBCKT D2A 1 2 
+EBDAC 2 0 Value { if(V(1, 0) < 0.5 , 0.2 , if(V(1, 0) > 3.0 , 3.5 , 1.8)) }
+.ENDS
+*$
+.SUBCKT AND2A 1 2 4
+EB1 5 0  VALUE {IF(V(1) > 1.5 & V(2) > 1.5, 3.5, 0.3)}
+R1 5 4 100
+C1 4 0 10P IC=0.0
+.ENDS
+*$
+.SUBCKT OR2A 1 2 4
+EB1 5 0  VALUE {IF(V(1) > 1.5 | V(2) > 1.5, 3.5, 0.3)}
+R1 5 4 100
+C1 4 0 10P IC=0.0
+.ENDS
+*$
+.SUBCKT NOR2A 1 2 4
+EB1 5 0  VALUE {IF(V(1) > 1.5 | V(2) > 1.5, 0.3, 3.5)}
+R1 5 4 100
+C1 4 0 10P IC=0.0
+.ENDS
+*$
+.SUBCKT LOGIC0A3 1 
+VPULLUP 1 0 0.3
+.ENDS
+*$
+.SUBCKT LOGIC1A4 1 
+VPULLUP 1 0 3.5
+.ENDS
+*$
+.SUBCKT BUFFERA9 1 2 
+EADC 3 0 1 0 1.0
+R1 3 2 100
+C1 2 0 10P 
+.ENDS
+*$
+.SUBCKT Si7850DPM1 D G S
+V1 D 4
+V2 G 1
+V3 S 2
+M1 3 1 2 2 NMOS W=1611091u L=0.40u
+M2 2 1 2 4 PMOS W=1611091u L=0.62u
+R1 4 3 66E-4 TC=11.5E-3,5.5E-6
+CGS 1 2 520E-12
+DBD 2 4 DBD
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** **
+.MODEL NMOS NMOS (LEVEL = 3 TOX = 7E-8
++ RS = 88E-4 RD = 0 NSUB = 1.44E17
++ KP = 2.1E-5 UO = 650
++ VMAX = 0 XJ = 5E-7 KAPPA = 7E-1
++ ETA = 1E-4 TPG = 1
++ IS = 0 LD = 0
++ CGSO = 0 CGDO = 0 CGBO = 0
++ NFS = 0.8E12 DELTA = 0.1)
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *
+.MODEL PMOS PMOS (LEVEL = 3 TOX = 7E-8
++NSUB = 2E16 TPG = -1)
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *
+.MODEL DBD D (CJO=500E-12 VJ=0.38 M=0.4
++RS=0.1 FC=0.5 IS=1E-12 TT=4.8E-8 N=1 BV=60.5)
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *
+*.MODEL Rx R (TC1=11.5E-3 TC2=5.5E-6)
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** *
+.ENDS
+*$
+.SUBCKT D8_EXT A C
+D5 A C _D8E_mod
+.MODEL _D8E_mod D AF=1 CJO=2.667776e-11 EG=1.11 
++FC=0.5 IBV=10e-6 IS 2.843488e-9 KF=0 M=388.7e-3 N=1.091 
++RS=4.21e-1 TNOM=25 TT=0 VJ=632.1e-3 XTI=3 IBVL=0  
++ISR=0 NBV=1 NBVL=1 NR=2 TBV1=0 TBV2=0 TRS1=0 TRS2=0
+*+CV=100 IKF=inf
+.ENDS
+*$
+.SUBCKT DFLOPB 1 2 3 4 5 6
+*CLRN D CLK PREN Q QN
+X1 4 12 11 13 NAND3_0 
+X2 13 1 3 11 NAND3_1 
+X3 11 3 12 10 NAND3_0 
+X4 10 1 2 12 NAND3_1 
+X5 4 11 6 5 NAND3_0 
+X6 5 1 10 6 NAND3_1
+.ENDS
+*$
+.SUBCKT NAND3_0 1 2 3 4
+EB2 6 0 4 0 100
+EB1 5 0  VALUE {IF(V(1) > 1.5 & V(2) > 1.5 & V(3) > 1.5, 0.3, 3.5)}
+R1 5 4 200
+C1 4 0 20P IC=0
+.ENDS
+*$
+.SUBCKT NAND3_1 1 2 3 4
+EB2 6 0 4 0 100
+EB1 5 0  VALUE {IF(V(1) > 1.5 & V(2) > 1.5 & V(3) > 1.5, 0.3, 3.5)}
+R1 5 4 200
+C1 4 0 20P IC=3.5
+.ENDS
+
+
+
+*********************************************************************************************************
+*$
+.SUBCKT CLK_GEN RT CLK
+IS1         0 RT 1U
+*XU6         4 3 RT VCR_0
+RRDD         4 3 100m
+XU5         4 3 D_D1_0
+C2          3 0 1U 
+XU2         5 4 INV_0
+R5          6 0 1G 
+XU4         6 5 RT VCR_1
+XU3         5 3 CLK AND_0
+XU1         7 6 5 COMPARATOR_0
+C1          6 0 1U 
+R2          0 7 1K 
+R1          7 5 1K 
+.ENDS
+*$
+.SUBCKT VCR_0  1 2 RT
+*G1 1 2 VALUE {(V(1,2)*3.604)*2/(250*V(RT)+237E-3)}
+*G1 1 2 VALUE {(V(1,2)*10-3*2.4398/(0.1*(V(RT)+1584.5*1e-6)))}
+.ENDS
+*$
+.SUBCKT D_D1_0  1 2
+D1 1 2 DD1
+.MODEL DD1 D
++ IS=1E-011
++ TT=1E-09
++ RS=0
++ N=1.1
+.ENDS D_D1_0 
+*$
+.SUBCKT INV_0  IN OUT
+E1 OUT 0 VALUE {IF(V(IN)>0 , -12 , 12)}
+.ENDS
+*$
+.SUBCKT VCR_1  1 2 RT
+*G1 1 2 VALUE {((V(1,2)*2*5.712*1E-3)/(V(RT)+948*1E-6))}
+G1 1 2 VALUE {((V(1,2)*7.734*1e-3)/(V(RT)+1584.50*1e-6))}
+.ENDS
+*$
+.SUBCKT AND_0  1 2 OUT
+E1 OUT 0 VALUE {IF(V(1)>0 & V(2)>0, 5 ,0)}
+.ENDS   
+*$
+.SUBCKT COMPARATOR_0  P N Y
+E1 Y 0 VALUE {IF(V(P,N)>0,12,-12)}
+.ENDS
+*$
+
+**************************************************************************
+
+*HYS COMP
+.SUBCKT COMPWHYS_0  INP INM HYS OUT PARAMS: VDD=10 VSS=0 VTHRESH=1.9
+EIN INP1 INM1 INP INM 1 
+EHYS INP1 INP2 VALUE { IF( V(1) > {VTHRESH},-V(HYS),0) }
+EOUT OUT 0 VALUE { IF( V(INP2)>V(INM1), {VDD} ,{VSS}) }
+R1 OUT 1 1
+C1 1 0 1p
+RINP1 INP1 0 1K
+.ENDS COMPWHYS_0 
