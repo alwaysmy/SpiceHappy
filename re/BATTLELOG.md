@@ -348,3 +348,28 @@ TINA 检测到 SPICELIB 与其编译好的库数据库不一致（本夜实验�
   2. **SetKey(0x16adfc) 调用点回溯**：搜代码中引用 0x56adfc（虚表槽或直接 call），
      调用者准备 edx(字符串) 处的常量加载 → 直接看到密钥串
   3. 8B 种子(全局 0xa64318)运行时值的来源回溯（哪个 init 写 [容器+0x40]）
+
+## 第九轮（09-30 晚）：算法终定 = Blowfish（标准 P + 变体 schedule）
+
+### 决定性发现链
+1. **SetKey 调用点回溯成功**（0x58f8a0，网表编译路径 0x58f851 同函数）：
+   - `mov edx, 0x98fabc` → 'Blowfish' → SetAlgorithm（**算法终定**）
+   - `mov edx, 0x98fad0` → **密钥串(40B)** `x7/j?$+4(:<@v7!1R^9~k%g86=l\0"<*>1#^T&{]` → SetKey
+2. 之前逆的"TEA 变体"(0x16cf5c/cfb4, delta 0x9E3779B9) 是容器里**另一种算法**，
+   .lib 管线用的是 Blowfish——一切参数重新吻合：块 8B（Blowfish 64bit）/
+   轮 16（Blowfish 标准）/ 密钥可变长（40B ✓）
+3. **InitKey 定位 @ 0x16708a**（P-array 立即数初始化——之前 dump 搜常数表失败
+   是因为 P 以 mov imm 指令存在，不是数据表）：
+   P[0..7] = 0x243f6a88/0x85a308d3/0x13198a2e/0x03707344/0xa4093822/0x299f31d0/
+   0x082efa98/0xec4e6c89 = **标准 π 常数**
+4. **变体 schedule @ 0x166f86..0x167083**：`P[i] += stack_val_i`（8 个 dword 分别
+   **加**到 P[0..7]——非标准 XOR 混合！）；循环体 0x166f86（dec/jne）。
+   0x171084 的"8B 种子"即此处的调整值来源之一。
+5. 直接 Blowfish(40B 串, ECB/CBC) 验证失败（29-35/64 可打印）→ 密钥串需经
+   变体 schedule（混合后再标准 Blowfish key schedule）。
+
+### 下一步（终局，一步之遥）
+完整逆向 0x166f86..0x167083 的 schedule（入参=密钥串/种子，出参=P[0..7] 调整量），
+用 Python 重实现 → Blowfish(变体Init + 40B 串) 解 DAC882X.lib → 明文 → CLI。
+注意标准 Blowfish 的 S-box 混合（XOR key 流）部分可能也定制——以 DAC882X 已知
+明文（SUBCKT DAC8820+引脚行）为对照逐块校准。
