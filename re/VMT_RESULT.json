@@ -1,0 +1,1 @@
+{"vmt": "0x569e88", "self": "0x56b844", "slots": ["0x56b844", "0x56b924", "0x56b95c", "0x5597f8", "0x5599c0", "0x559b58", "0x559af0", "0x56ab5c"], "className": "?", "intf": "0x56b924", "intfCount": 3666564691, "intfVt0": "0x1de8c68b", "methods0": [], "err": "Error: access violation accessing 0x1de8c68b"}
