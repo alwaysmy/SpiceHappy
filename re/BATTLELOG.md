@@ -807,3 +807,53 @@ loop 每块:
   bt [链尾+0x10] 能力位 — 未设则返回 = base
 - keystream 最终形态仍未定(需要完整重实现 InitKey 3 产物 + 生成器)
 - **上下文耗尽。纯静态解密 0 文件。下一会话从 InitKey 完整重实现入手**
+
+## 第三十二轮: 模型终局破译 + G 预言机 (本会话)
+
+### ★ 最终模型(实证闭环, 六次 flip + oracle 自证)
+```
+pt_b = ct_b ^ ct_{b-1} ^ G(ct_b)    IV = 0, 8B 块对齐
+```
+- flip@{0,7,8,9,100,5000}: 变化区 = 本块8B全变 + 下一块同位置1字节(差值精确=掩码) → 逐块局部, ct_{b-1} 裸异或
+- G: 64→64bit, 块内雪崩, **位置无关**(同x重复1453块→pt恒定), **跨文件通用**(DAC/TPS 同 G),
+  确定性, 与文件属性无关(2014备份密文与今日100%同)
+- 工具: flip_ks.py(判别), oracle_tail.py/oracle_tps.py(**G预言机**: 尾部53块换x→pt尾=G(x)直读, ~90s/点)
+- oracle 点: G(0⁸)=7455d14e72cf5821  G(ff⁸)=3979fa134745dbe6  G(0102030405060708)=37848bb38b650bb4
+  (DAC/TPS 皆验证; static_g.py ORACLE 表含 5 点 + extract_pairs() 从 ks_ground 提 1452 对)
+
+### ★ 库真身 = DEC (Delphi Encryption Compendium 3.x)
+类普查(0x158000-0x172000): TProtection/TStringFormat_HEX,HEXL,MIME64,UU,XX/
+THash_{MD4,MD5,RipeMD128/160/256/320,SHA,SHA1,Haval256..128,Snefru,Tiger,Sapphire320..128,Square,XOR16/32,CRC32,CRC16}/
+TCipher_{Gost,Blowfish,IDEA,SAFER*,TEA,TEAN,SCOP,Q128,3Way,Twofish,Shark,Square}
+- TCipher_Blowfish = **标准实现**(0x16bd38 GetContext 8/56/0x1048; 0x16be80 E / 0x16bef0 D 教科书式)
+- 表区: 0x61293c = Blowfish P[8..17]+S盒(Haval 的 CST 常量流就是它!) IDX=0x612b3c 字节表
+- 'Blowfish'(VA 0x98fabc) + 40B密钥串(VA 0x98fad0) = DEC 选择串(可能属 .TSC 或 InitKey 子系统)
+
+### Haval 压缩调度器全部精确转录(v3=0x1666d0/v4=0x166960/v5=0x166c9c)
+- 各版本槽位接线不同! v3/v4/v5 树已逐行转录到 static_g.py(此前 static_dec6 的 v5 树对 v5 正确)
+- 0x16708c=Reset(P←π直读mov imm!)  0x16755c=Update(128B缓冲,边界压缩)
+- 0x16710c=Finalize(HAVAL填充: buf[pos]=1,零到118,trailer@118=((dig&3)<<6)|(ver<<3)|1,
+  位长@120..127(经x87 fild/fistp!), 压缩, 清缓冲; 16B摘要走对角线折叠 0x5671fe)
+- 0x166650=版本选择(摘要≤20B→v3); 0x15b320=getter(返回静态keystream暂存区 0x55b326!)
+
+### 关键否定(全部用 oracle/地面真值实证)
+- 时间戳假设死(2014密文=今日密文100%)  - ECB死(TPS两库共享8B块仅1/4517)
+- 单哈希摘要族死: {v3,v4,v5_4p}×{P0=π,π^blob,π+blob,blob,π-blob}×{raw,bit1,pad,md80}×{8种提取} 全灭
+- 标准Blowfish×DEC InitKey派生(md4/md5/sha1/raw40及其^x形态)死
+- 双哈希(密钥串吸收)死  - 种子全局(0xa64318)只在入口区读写、解密后清零——不进链
+- "产物② 0x55b326 32B" = 静态 keystream 暂存区(0x15b320 返回其指针), 非神秘密钥
+
+### 剩余路线(下会话, 按性价比排序)
+1. **Z3/SAT 解 P0**: 若 G=extract(compress(P0,pad(x))) 则 P0=256bit 未知, oracle 5点=320bit 约束(超定)。
+   static_g.py 的树是纯位运算+加法+循环移位, Z3 bitvec 可直接编码。若模型族对, 直接解出 P0 → CLI。
+2. **优雅退出捕获**: WM_CLOSE 让容器析构 → RtlFreeHeap 截获 THash 层对象(+0x98 P态/+0x18 缓冲/+0xb8版本)
+   + TCipher 实例(+0x38→0x1048B blob)。cap_blob.py 已有骨架(强杀改成优雅关+处理保存对话框)。
+3. G=生成器分层(hash→流→hash 递归): 需完整建模 0x1599c0 调度(双流比较/TMemoryStream 0x40/0xffff)
+   + 0x15cc8 缓冲初始化写入的内容 + mode5 循环([vt+0x2c]finalize/[vt+0x24]reset/[vt+0x28]update 在
+   Haval 层的映射)。disasm_core*.txt 已存。
+4. Blowfish 密钥=DEC 哈希派生补全: RipeMD128/160, Haval128(v3/v4/v5+fold), Snefru128, Sapphire128 → 实现+测试。
+5. oracle 造更多差分点(如 x=π前8B, x=G(0) 等)供上述路线对拍。
+6. **T表密钥加工链**: 0x16f9d0-0x16fc5b 循环体(未拆完)+两个S盒函数:
+   out[k] = T[a>>(8k)&0xff] ^ T[b>>(8k)&0xff]<<8 ^ T[c>>(8k)&0xff]<<16 ^ T[d>>(8k)&0xff]<<24 ^ src[k]
+   (k=0.., 输入 eax/ebx/esi/edx; T=0xa26564 256B 已提取; 这是 40B 密码串→密码器 Init 的加工, 未接入模型)
+   SAT 路线实测: v3/raw/P01 单组合 120s 超时, 全量求逆不现实(除非加约束缩小)。

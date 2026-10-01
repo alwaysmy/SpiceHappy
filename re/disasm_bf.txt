@@ -1,0 +1,105 @@
+===== BF槽0x16bd38 =====
+0056bd38  55               push ebp
+0056bd39  8bec             mov ebp, esp
+0056bd3b  c70208000000     mov dword ptr [edx], 8
+0056bd41  c70138000000     mov dword ptr [ecx], 0x38
+0056bd47  8b4508           mov eax, dword ptr [ebp + 8]
+0056bd4a  c70048100000     mov dword ptr [eax], 0x1048
+0056bd50  5d               pop ebp
+0056bd51  c20400           ret 4
+
+===== BF槽0x16bd54 =====
+0056bd54  b85abd5600       mov eax, 0x56bd5a
+0056bd59  c3               ret 
+0056bd5a  1971ca           sbb dword ptr [ecx - 0x36], esi
+0056bd5d  cd2b             int 0x2b
+0056bd5f  9c               pushfd 
+0056bd60  8529             test dword ptr [ecx], ebp
+0056bd62  da8147b7ebce     fiadd dword ptr [ecx - 0x311448b9]
+0056bd68  16               push ss
+
+===== BF槽0x16be80 =====
+0056be80  57               push edi
+0056be81  56               push esi
+0056be82  53               push ebx
+0056be83  55               push ebp
+0056be84  52               push edx
+0056be85  8b7038           mov esi, dword ptr [eax + 0x38]
+0056be88  8b1a             mov ebx, dword ptr [edx]
+0056be8a  8b6a04           mov ebp, dword ptr [edx + 4]
+0056be8d  0fcb             bswap ebx
+0056be8f  0fcd             bswap ebp
+0056be91  31ff             xor edi, edi
+0056be93  339e00100000     xor ebx, dword ptr [esi + 0x1000]
+0056be99  89d8             mov eax, ebx
+0056be9b  c1eb10           shr ebx, 0x10
+0056be9e  0fb6cf           movzx ecx, bh
+0056bea1  8b148e           mov edx, dword ptr [esi + ecx*4]
+0056bea4  0fb6cb           movzx ecx, bl
+0056bea7  03948e00040000   add edx, dword ptr [esi + ecx*4 + 0x400]
+0056beae  0fb6cc           movzx ecx, ah
+0056beb1  33948e00080000   xor edx, dword ptr [esi + ecx*4 + 0x800]
+0056beb8  0fb6c8           movzx ecx, al
+0056bebb  03948e000c0000   add edx, dword ptr [esi + ecx*4 + 0xc00]
+0056bec2  33acbe04100000   xor ebp, dword ptr [esi + edi*4 + 0x1004]
+0056bec9  47               inc edi
+0056beca  31ea             xor edx, ebp
+0056becc  f7c710000000     test edi, 0x10
+0056bed2  89c5             mov ebp, eax
+0056bed4  89d3             mov ebx, edx
+0056bed6  74c1             je 0x56be99
+0056bed8  58               pop eax
+0056bed9  33ae44100000     xor ebp, dword ptr [esi + 0x1044]
+0056bedf  0fcb             bswap ebx
+0056bee1  0fcd             bswap ebp
+0056bee3  8928             mov dword ptr [eax], ebp
+0056bee5  895804           mov dword ptr [eax + 4], ebx
+0056bee8  5d               pop ebp
+0056bee9  5b               pop ebx
+0056beea  5e               pop esi
+0056beeb  5f               pop edi
+0056beec  c3               ret 
+0056beed  8d4000           lea eax, [eax]
+
+===== BF槽0x16bef0 =====
+0056bef0  57               push edi
+0056bef1  56               push esi
+0056bef2  53               push ebx
+0056bef3  55               push ebp
+0056bef4  52               push edx
+0056bef5  8b7038           mov esi, dword ptr [eax + 0x38]
+0056bef8  8b1a             mov ebx, dword ptr [edx]
+0056befa  8b6a04           mov ebp, dword ptr [edx + 4]
+0056befd  0fcb             bswap ebx
+0056beff  0fcd             bswap ebp
+0056bf01  339e44100000     xor ebx, dword ptr [esi + 0x1044]
+0056bf07  bf10000000       mov edi, 0x10
+0056bf0c  89d8             mov eax, ebx
+0056bf0e  c1eb10           shr ebx, 0x10
+0056bf11  0fb6cf           movzx ecx, bh
+0056bf14  8b148e           mov edx, dword ptr [esi + ecx*4]
+0056bf17  0fb6cb           movzx ecx, bl
+0056bf1a  03948e00040000   add edx, dword ptr [esi + ecx*4 + 0x400]
+0056bf21  0fb6cc           movzx ecx, ah
+0056bf24  33948e00080000   xor edx, dword ptr [esi + ecx*4 + 0x800]
+0056bf2b  0fb6c8           movzx ecx, al
+0056bf2e  03948e000c0000   add edx, dword ptr [esi + ecx*4 + 0xc00]
+0056bf35  33acbe00100000   xor ebp, dword ptr [esi + edi*4 + 0x1000]
+0056bf3c  31ea             xor edx, ebp
+0056bf3e  4f               dec edi
+0056bf3f  89c5             mov ebp, eax
+0056bf41  89d3             mov ebx, edx
+0056bf43  75c7             jne 0x56bf0c
+0056bf45  58               pop eax
+0056bf46  33ae00100000     xor ebp, dword ptr [esi + 0x1000]
+0056bf4c  0fcb             bswap ebx
+0056bf4e  0fcd             bswap ebp
+0056bf50  8928             mov dword ptr [eax], ebp
+0056bf52  895804           mov dword ptr [eax + 4], ebx
+0056bf55  5d               pop ebp
+0056bf56  5b               pop ebx
+0056bf57  5e               pop esi
+0056bf58  5f               pop edi
+0056bf59  c3               ret 
+0056bf5a  8bc0             mov eax, eax
+

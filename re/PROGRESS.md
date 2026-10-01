@@ -2,7 +2,7 @@
 
 > 目标：纯静态解密 TINA-TI 加密库（388 个 SPICELIB\*.lib）→ 自己的 CLI；
 > 后续 SPICE 引擎剥离。详尽过程见 BATTLELOG.md（七轮作战记录，16+ 提交）。
-> 最后更新：2026-09-30（第二十一轮，全量批跑完成）
+> 最后更新：2026-10-01（第三十二轮，解密模型终局破译，见 BATTLELOG 末段）
 
 ## 一、已确立的成果（全部实验实证）
 
@@ -126,3 +126,11 @@ python tina_export.py --all             # 全量 439 模型
 
 剩余工作优先级：①145 未覆盖库(--cir+触发电路) ②算法闭环升级纯静态
 ③Phase1 镜像 → SPICE 引擎剥离。全部线索在 BATTLELOG(21 轮,69+ 提交)。
+
+
+## 六、第三十二轮速览（详见 BATTLELOG 第三十二轮）
+
+- **模型已破**: `pt_b = ct_b ^ ct_{b-1} ^ G(ct_b)`（IV=0，8B 块；flip×6+oracle 自证）
+- **G 预言机可用**: oracle_tail.py ~90s 出一个 G(x)；G 跨文件通用、确定性
+- **库真身 = DEC (Delphi Encryption Compendium 3.x)**；Haval v3/v4/v5 调度器全部精确转录（static_g.py）
+- 未闭环: G 构造（单哈希族/标准Blowfish/双哈希已全灭；剩 6 条路线在 BATTLELOG）
