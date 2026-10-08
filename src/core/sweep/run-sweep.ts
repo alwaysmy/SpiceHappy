@@ -152,6 +152,7 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
     acc.forEach((values, i) => combos.push({ index: i + 1, values }));
   }
   if (combos.length === 0) throw new Error('sweep: no parameter combinations (need sweeps or mc)');
+  if (combos.length > 10_000) throw new Error(`sweep: ${combos.length} combinations exceed cap 10000 (reduce points or dimensions)`);
 
   const { mkdtemp, writeFile } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

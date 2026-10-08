@@ -39,7 +39,10 @@ export interface ParameterSet {
   values: Record<string, number>;
 }
 
-/** 生成扫描点（lin/log/list）。 */
+/** 单次扫描维度允许的最大点数（防误输入造成组合爆炸）。 */
+export const MAX_SWEEP_POINTS = 100_000;
+
+/** 生成扫描点（lin/log/list）。点数必须是有限正整数（审计 §6：points=2.5 曾静默外推越界）。 */
 export function expandSweep(spec: SweepSpec): number[] {
   switch (spec.kind) {
     case 'list':
@@ -48,6 +51,9 @@ export function expandSweep(spec: SweepSpec): number[] {
       const n = spec.points ?? 11;
       const start = spec.start ?? 0;
       const stop = spec.stop ?? 1;
+      if (!Number.isFinite(start) || !Number.isFinite(stop)) throw new Error(`lin sweep needs finite start/stop, got ${start}..${stop}`);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`lin sweep points must be a positive integer, got ${spec.points}`);
+      if (n > MAX_SWEEP_POINTS) throw new Error(`lin sweep points ${n} exceed cap ${MAX_SWEEP_POINTS}`);
       if (n === 1) return [start];
       const out: number[] = [];
       for (let i = 0; i < n; i++) out.push(start + ((stop - start) * i) / (n - 1));
@@ -57,6 +63,8 @@ export function expandSweep(spec: SweepSpec): number[] {
       const dec = spec.points ?? 10;
       const start = spec.start ?? 1;
       const stop = spec.stop ?? 1e6;
+      if (!Number.isFinite(start) || !Number.isFinite(stop)) throw new Error(`log sweep needs finite start/stop, got ${start}..${stop}`);
+      if (!Number.isInteger(dec) || dec < 1) throw new Error(`log sweep points/decade must be a positive integer, got ${spec.points}`);
       if (start <= 0 || stop <= 0) throw new Error('log sweep requires positive start/stop');
       const totalDecades = Math.log10(stop) - Math.log10(start);
       const steps = Math.max(1, Math.round(totalDecades * dec));
@@ -94,6 +102,11 @@ export class Lcg {
 
 /** 生成蒙特卡洛样本集。 */
 export function expandMonteCarlo(spec: McSpec): ParameterSet[] {
+  // 审计 §6: runs 必须是有限正整数——runs=2.5 曾静默截断成 2 次
+  if (!Number.isInteger(spec.runs) || spec.runs < 1) {
+    throw new Error(`mc runs must be a positive integer, got ${spec.runs}`);
+  }
+  if (spec.runs > 100_000) throw new Error(`mc runs ${spec.runs} exceed cap 100000`);
   const rng = new Lcg(spec.seed ?? 1);
   const out: ParameterSet[] = [];
   for (let run = 1; run <= spec.runs; run++) {

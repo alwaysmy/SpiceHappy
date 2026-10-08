@@ -85,7 +85,9 @@ export function extractMetrics(raw: RawFile): SolverMetrics {
   for (const plot of raw.plots) {
     const kind = classifyPlot(plot.plotname);
     const variables: Record<string, VarMetrics> = {};
-    for (let v = 1; v < plot.series.length; v++) {
+    // OP 图没有坐标轴变量——第 0 个序列就是数据（审计 §6：V(in) 曾被跳过）
+    const firstVar = kind === 'op' ? 0 : 1;
+    for (let v = firstVar; v < plot.series.length; v++) {
       const rawName = plot.variables[v]?.name;
       if (!rawName) continue;
       if (kind === 'noise') {
