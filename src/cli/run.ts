@@ -1,14 +1,14 @@
 import { readFile } from 'node:fs/promises';
-import { isSolverEnabled, loadConfig } from '../config.js';
+import { loadConfig } from '../config.js';
 import { measureAc, measureTran } from '../core/measure/measure.js';
 import { parseRaw } from '../core/raw/parse.js';
 import type { RawFile } from '../core/raw/types.js';
 import { runNetlist } from '../core/sim/run.js';
 import { cleanupWorkDir } from '../core/sim/workdir.js';
+import { parseSolverList, parseTimeoutMs } from '../core/validate/request.js';
 import { runResultToSummary } from '../core/validate/run-compare.js';
 import { SOLVERS } from '../solvers/registry.js';
 import type { SolverId } from '../solvers/types.js';
-import { SOLVER_IDS } from '../solvers/types.js';
 
 export interface RunCliOptions {
   solver: string;
@@ -64,22 +64,9 @@ function measuresFor(plot: RawFile['plots'][number]): Record<string, unknown> | 
 
 export async function runCommand(netlist: string, opts: RunCliOptions): Promise<SolverRunReport[]> {
   const config = await loadConfig(opts.config);
-  const requested = opts.solver.split(',').map((s) => s.trim().toLowerCase());
-  const solverIds: SolverId[] = [];
-  for (const r of requested) {
-    if (r === 'all') {
-      // `all` = every enabled solver; the user decides per backend in spicehappy.json.
-      solverIds.push(...SOLVER_IDS.filter((id) => isSolverEnabled(id, config)));
-    } else if ((SOLVER_IDS as readonly string[]).includes(r)) {
-      const id = r as SolverId;
-      if (!isSolverEnabled(id, config)) {
-        throw new Error(`solver '${id}' is disabled in spicehappy.json (solvers.${id}.enabled) — enable it there or remove it from the request`);
-      }
-      solverIds.push(id);
-    } else {
-      throw new Error(`Unknown solver '${r}'. Valid: ${SOLVER_IDS.join(', ')}, all`);
-    }
-  }
+  // solver 列表/超时校验的唯一来源（审计 §8）：与 compare 及未来 HTTP/MCP 同一函数。
+  const solverIds = parseSolverList(opts.solver, config, { context: 'run' });
+  const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });
 
   const reports: SolverRunReport[] = [];
   for (const id of solverIds) {
@@ -98,7 +85,7 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
       continue;
     }
     const result = await runNetlist(id, info.exePath, netlist, {
-      ...(opts.timeout ? { timeoutMs: Number(opts.timeout) } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(opts.keep ? { keepWorkDir: true } : {}),
     });
     try {

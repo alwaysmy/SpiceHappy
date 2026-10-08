@@ -76,7 +76,7 @@ server/   HTTP 薄壳：同上
 ## 3. 测试要求
 
 ```bash
-npm test                 # 全量（57 项，应全绿）
+npm test                 # 全量（178 项，应全绿；回归只增不减）
 npx vitest run tests/sweep.test.ts    # 单文件
 ```
 
