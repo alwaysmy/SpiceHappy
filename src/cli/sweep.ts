@@ -64,7 +64,8 @@ export function parseMcSpec(text: string, runs: number, seed: number, distributi
 }
 
 function printReport(res: Awaited<ReturnType<typeof runSweep>>): void {
-  console.log(`sweep: ${res.solver}  mode=${res.mode}  runs=${res.runs}`);
+  const a = res.accounting;
+  console.log(`sweep: ${res.solver}  mode=${res.mode}  requested=${a.requested} completed=${a.completed} failed=${a.failed} no-measures=${a.noMeasures}`);
   if (res.warnings.length) {
     console.log(`warnings (${res.warnings.length}):`);
     for (const w of res.warnings.slice(0, 5)) console.log(`  ! ${w}`);
@@ -78,6 +79,7 @@ function printReport(res: Awaited<ReturnType<typeof runSweep>>): void {
     console.log(`  3σ=[${fmt(s.mean3Sigma[0])}, ${fmt(s.mean3Sigma[1])}]${s.outliers.length ? `  outliers@steps ${s.outliers.join(',')}` : ''}`);
   }
   if (res.runs === 0) console.log('(no samples parsed — check that the netlist has .meas statements)');
+  else if (a.completed < a.requested) console.log(`(incomplete: ${a.requested - a.completed}/${a.requested} samples missing — see records/warnings)`);
   console.log('-'.repeat(72));
   if (res.report.samples.length) {
     const names = Object.keys(res.report.stats);
@@ -90,7 +92,7 @@ function printReport(res: Awaited<ReturnType<typeof runSweep>>): void {
   }
 }
 
-export async function sweepCommand(netlist: string, opts: SweepCliOptions): Promise<void> {
+export async function sweepCommand(netlist: string, opts: SweepCliOptions): Promise<Awaited<ReturnType<typeof runSweep>>> {
   const config = await loadConfig(opts.config);
   const solverId = (opts.solver ?? 'ltspice').toLowerCase();
   if (!(SOLVER_IDS as readonly string[]).includes(solverId)) {
@@ -125,4 +127,10 @@ export async function sweepCommand(netlist: string, opts: SweepCliOptions): Prom
 
   if (opts.json) console.log(JSON.stringify(res, null, 2));
   else printReport(res);
+  // 完整性退出码（审计 §2.3）：任一样本失败或缺测量 → 非成功。
+  // 统计只来自幸存样本时（completed < requested），MC 成品率/分布结论不可信。
+  if (res.accounting.failed > 0 || res.accounting.noMeasures > 0 || res.accounting.completed === 0) {
+    process.exitCode = 1;
+  }
+  return res;
 }

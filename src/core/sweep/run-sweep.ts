@@ -26,10 +26,37 @@ export interface SweepRunOptions {
   config?: SpiceHappyConfig;
 }
 
+export type SweepRunStatus = 'ok' | 'failed' | 'no-measures';
+
+/** 外部展开的逐组合记录：参数值 + 状态 + 失败原因（审计 §2.3：失败样本不得无声消失）。 */
+export interface SweepRunRecord {
+  index: number;
+  values: Record<string, number>;
+  status: SweepRunStatus;
+  /** 成功样本对应的 step 号（= index） */
+  step?: number;
+  error?: string;
+}
+
+export interface SweepAccounting {
+  /** 请求的总组合数 */
+  requested: number;
+  /** 产出有效测量的组合数 */
+  completed: number;
+  /** 进程失败（非零退出/超时/无 log）的组合数 */
+  failed: number;
+  /** 进程成功但未解析到任何测量的组合数 */
+  noMeasures: number;
+}
+
 export interface SweepRunResult {
   mode: 'native-step' | 'external';
   solver: SolverId;
+  /** = accounting.completed（历史字段，保留兼容） */
   runs: number;
+  accounting: SweepAccounting;
+  /** 外部展开模式的逐组合记录（native-step 为空数组） */
+  records: SweepRunRecord[];
   report: SweepReport;
   rawPaths: string[];
   warnings: string[];
@@ -109,13 +136,17 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
     }
     const logText = await readFile(result.logPath, 'utf8');
     const report = parseSweepLog(logText);
+    const requested = (opts.sweeps ?? []).reduce((acc, s) => acc * expandSweep(s).length, 1);
+    const completed = report.samples.length;
     return {
       mode: 'native-step',
       solver: opts.solver,
-      runs: report.samples.length,
+      runs: completed,
+      accounting: { requested, completed, failed: 0, noMeasures: Math.max(0, requested - completed) },
+      records: [],
       report,
       rawPaths: result.rawPath ? [result.rawPath] : [],
-      warnings: [],
+      warnings: completed === 0 ? ['native .step run produced no measurement samples — check .meas statements in the netlist'] : [],
     };
   }
 
@@ -152,6 +183,7 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
   const warnings: string[] = [];
   const perRun: Record<string, number[]> = {};
   const samples: Array<{ step: number; measures: Record<string, number> }> = [];
+  const records: SweepRunRecord[] = [];
   const rawPaths: string[] = [];
 
   for (const combo of combos) {
@@ -167,23 +199,37 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
       ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
     });
     if (!r.ok || !r.logPath) {
-      warnings.push(`run ${combo.index} failed (exit=${r.exitCode}${r.timedOut ? ', timed out' : ''})`);
+      const error = `exit=${r.exitCode}${r.timedOut ? ', timed out' : ''}`;
+      warnings.push(`run ${combo.index} failed (${error})`);
+      records.push({ index: combo.index, values: combo.values, status: 'failed', ...(error ? { error } : {}) });
       continue;
     }
     if (r.rawPath) rawPaths.push(r.rawPath);
     const logText = await readFile(r.logPath, 'utf8');
     const rep = parseSweepLog(logText);
     const first = rep.samples[0];
-    if (first) {
-      samples.push({ step: combo.index, measures: first.measures });
-      for (const [k, v] of Object.entries(first.measures)) {
-        (perRun[k] ??= []).push(v);
-      }
+    if (!first) {
+      // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。
+      const error = 'solver exited 0 but no measurements parsed from log';
+      warnings.push(`run ${combo.index}: ${error}`);
+      records.push({ index: combo.index, values: combo.values, status: 'no-measures', error });
+      continue;
+    }
+    samples.push({ step: combo.index, measures: first.measures });
+    records.push({ index: combo.index, values: combo.values, status: 'ok', step: combo.index });
+    for (const [k, v] of Object.entries(first.measures)) {
+      (perRun[k] ??= []).push(v);
     }
   }
 
   const stats: SweepReport['stats'] = {};
   for (const [name, vals] of Object.entries(perRun)) stats[name] = statsOf(name, vals);
 
-  return { mode: 'external', solver: opts.solver, runs: samples.length, report: { samples, stats }, rawPaths, warnings };
+  const accounting: SweepAccounting = {
+    requested: combos.length,
+    completed: samples.length,
+    failed: records.filter((r) => r.status === 'failed').length,
+    noMeasures: records.filter((r) => r.status === 'no-measures').length,
+  };
+  return { mode: 'external', solver: opts.solver, runs: samples.length, accounting, records, report: { samples, stats }, rawPaths, warnings };
 }

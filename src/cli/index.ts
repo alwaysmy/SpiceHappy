@@ -144,7 +144,9 @@ program
   .option('-k, --keep', 'keep working directories', false)
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((netlist: string, opts: Parameters<typeof sweepCommand>[1]) => sweepCommand(netlist, opts));
+  .action(async (netlist: string, opts: Parameters<typeof sweepCommand>[1]) => {
+    await sweepCommand(netlist, opts);
+  });
 
 program
   .command('decrypt <file>')
