@@ -1,0 +1,269 @@
+* DAC8820 (PSpice format)
+*****************************************************************************
+* (C) Copyright 2014 Texas Instruments Incorporated. All rights reserved.     
+*****************************************************************************
+** This model is designed as an aid for customers of Texas Instruments.      
+** TI and its licensors and suppliers make no warranties, either expressed   
+** or implied, with respect to this model, including the warranties of       
+** merchantability or fitness for a particular purpose. The model is        
+** provided solely on an "as is" basis. The entire risk as to its quality   
+** and performance is with the customer                                    
+*****************************************************************************	
+* Released by: Analog eLab Design Center, Texas Instruments Inc.
+* Part: DAC8820  
+* 16-Bit, Parallel Input, Multiplying Digital-to-Analog Converter
+* Date: 2014-08-05
+* Model Type: TINA, PSpice
+* Simulator: TINA-TI, PSpice
+* Simulator Version: TINA 9.3.50.40 SF-TI, PSpice 16.3.0
+* Datasheet: SBAS358D–AUGUST 2005–REVISED FEBRUARY 2008
+*
+*****************************************************************************
+* version 1.1:
+*
+*****************************************************************************	
+*$
+
+.SUBCKT DAC8820  IOUT R1 RCOM VREF ROFS RFB D15 D14 D13 D12 D11 D10 D9 D8 D7 D6 D5 D4 
++ D3 D2 D1 D0 WR LDAC RS RSTSEL VDD DGND AGND
++ PARAMS: GAIN_ERR=600U GAIN_TC=-5U ZERO_ERR=400U ZERO_TC=7U LEAK_RES=1G
+
+XDAC1 IOUT R1 RCOM VREF ROFS RFB D15 D14 D13 D12 D11 D10 D9 D8 D7 D6 D5 D4 D3 D2 D1 D0 WR LDAC DGND RS RSTP RSTC VDD DGND AGND  DAC1
++ PARAMS: GAIN_ERR={GAIN_ERR/10} GAIN_TC={GAIN_TC/10} ZERO_ERR={ZERO_ERR/10-12K/LEAK_RES} ZERO_TC={ZERO_TC/10-69.5555/LEAK_RES} LEAK_RES={LEAK_RES} R_BASE=6K
+
+U1 OR(2) VDD DGND RS RSTSEL RSTC U_GATE IO_HCT
+U2 OR(2) VDD DGND RS RSTSELN RSTP U_GATE IO_HCT
+U3 INV VDD DGND RSTSEL RSTSELN U_GATE IO_HCT
+
+VS1         64 DGND 1
+R_PS        64 DGND R_RES_6 35.18MEG
+GVCCS2      VDD DGND VALUE = {V(VDD,DGND)*57.2N+V(VDD,DGND)*V(VDD,DGND)*88.56N-I(VS1)*V(VDD,DGND)*(0.85-0.07*V(VDD,DGND))}
+
+.MODEL U_GATE UGATE( TPLHTY=0 TPHLTY=0 )
+.MODEL R_RES_6 RES ( TCE=-3.7)
+
+.ENDS
+
+.SUBCKT DAC1 IOUT R1 RCOM VREF ROFS RFB D15 D14 D13 D12 D11 D10 D9 D8 D7 D6 D5 D4 
++ D3 D2 D1 D0 WR LDAC AXN RST RSTP RSTC VDD DGND AGND 
++ PARAMS: GAIN_ERR=60U GAIN_TC=-500N ZERO_ERR=40U ZERO_TC=700N LEAK_RES=1G R_BASE=5K
+
+.PARAM CR = {25N/R_BASE}
+.PARAM CR2 = {CR*0.5}
+.PARAM RR = {R_BASE*4}
+.PARAM RR2 = {R_BASE*8}
+
+C1          IOUT RFB {100N/R_BASE}
+
+CFT1        VREF IFT1 {500P/R_BASE}
+RFT1        IFT1 IFT2 10K
+RFT2        VREF IFT2 1MEG
+VCCVS1_IN   IFT2 AGND
+HCCVS1      IFT3 AGND VCCVS1_IN   1MEG
+RFT3        IFT3 IFT4 170K
+LFT3        IFT4 IFT5 3.1M
+CFT3        IFT5 IOUT 100F
+
+ROUT        IOUTL IOUTR 60
+ROUT2       IOUTR IOUT 60
+COUT2       IOUTR AGND 15P
+LOUT        IOUTL IOUT 4U
+COUT        IOUTL AGND 16P
+XU28        LLD0 6 8 DGND VDD AGND IOUTL DAC_SW_0
+XU27        LLD1 10 8 DGND VDD AGND IOUTL DAC_SW_0
+XU26        LLD2 12 8 DGND VDD AGND IOUTL DAC_SW_0
+XU25        LLD3 14 8 DGND VDD AGND IOUTL DAC_SW_0
+XU24        LLD4 16 8 DGND VDD AGND IOUTL DAC_SW_0
+XU23        LLD5 18 8 DGND VDD AGND IOUTL DAC_SW_0
+XU22        LLD6 20 8 DGND VDD AGND IOUTL DAC_SW_0
+XU21        LLD7 22 8 DGND VDD AGND IOUTL DAC_SW_0
+XU20        LLD8 24 8 DGND VDD AGND IOUTL DAC_SW_0
+XU19        LLD9 26 8 DGND VDD AGND IOUTL DAC_SW_0
+XU18        LLD10 28 8 DGND VDD AGND IOUTL DAC_SW_0
+XU17        LLD11 30 8 DGND VDD AGND IOUTL DAC_SW_0
+XU16        LLD12 32 8 DGND VDD AGND IOUTL DAC_SW_0
+XU15        33 34 8 DGND VDD AGND IOUTL DAC_SW_0
+XU14        35 36 8 DGND VDD AGND IOUTL DAC_SW_0
+XU13        37 38 8 DGND VDD AGND IOUTL DAC_SW_0
+XU12        LLD15 40 8 DGND VDD AGND IOUTL DAC_SW_0
+XU11        41 42 8 DGND VDD AGND IOUTL DAC_SW_0
+XU10        43 44 8 DGND VDD AGND IOUTL DAC_SW_0
+R39         DGND 8 1G 
+R38         VDD 8 1G 
+XU9         45 46 8 DGND VDD AGND IOUTL DAC_SW_0
+R_LEAK      VREF IOUTL R_RES_5 {LEAK_RES}
+R_1         R1 RCOM R_RES_1 {R_BASE}
+R_2         RCOM VREF R_RES_2 {R_BASE*(2*(1+GAIN_ERR)*5K/(10K+15K*GAIN_ERR+5K*GAIN_ERR^2-5K*ZERO_ERR-5K*GAIN_ERR*ZERO_ERR))}
+R_FB        IOUT RFB R_RES_3 {R_BASE*(2+3*GAIN_ERR+GAIN_ERR^2-ZERO_ERR-GAIN_ERR*ZERO_ERR)}
+R_OFS       ROFS IOUT R_RES_4 {R_BASE*((2+3*GAIN_ERR+GAIN_ERR^2-ZERO_ERR-GAIN_ERR*ZERO_ERR)/(1+GAIN_ERR-ZERO_ERR))}
+R33         51 52 {RR} 
+R32         6 52 {RR2}
+R31         53 51 {RR}
+R30         10 51 {RR2}
+R29         54 53 {RR}
+R28         12 53 {RR2}
+R27         55 54 {RR}
+R26         14 54 {RR2}
+R25         56 55 {RR}
+R24         16 55 {RR2}
+R23         57 56 {RR}
+R22         18 56 {RR2}
+R21         58 57 {RR}
+R20         20 57 {RR2}
+R19         59 58 {RR}
+R18         22 58 {RR2}
+R17         60 59 {RR}
+R16         24 59 {RR2}
+R15         61 60 {RR}
+R14         26 60 {RR2}
+R13         62 61 {RR}
+R12         28 61 {RR2}
+R11         63 62 {RR}
+R10         30 62 {RR2}
+R9          VREF 63 {RR}
+R8          32 63 {RR2}
+R7          34 VREF {RR2}
+R6          36 VREF {RR2}
+R5          38 VREF {RR2}
+R4          40 VREF {RR2}
+R3          42 VREF {RR2}
+R2          44 VREF {RR2}
+R1          46 VREF {RR2}
+
+C_R33         51 52 {CR}
+C_R32         6 52 {CR2}
+C_R31         53 51 {CR}
+C_R30         10 51 {CR2}
+C_R29         54 53 {CR}
+C_R28         12 53 {CR2}
+C_R27         55 54 {CR}
+C_R26         14 54 {CR2}
+C_R25         56 55 {CR}
+C_R24         16 55 {CR2}
+C_R23         57 56 {CR}
+C_R22         18 56 {CR2}
+C_R21         58 57 {CR}
+C_R20         20 57 {CR2}
+C_R19         59 58 {CR}
+C_R18         22 58 {CR2}
+C_R17         60 59 {CR}
+C_R16         24 59 {CR2}
+C_R15         61 60 {CR}
+C_R14         26 60 {CR2}
+C_R13         62 61 {CR}
+C_R12         28 61 {CR2}
+C_R11         63 62 {CR}
+C_R10         30 62 {CR2}
+C_R9          VREF 63 {CR}
+C_R8          32 63 {CR2}
+C_R7          34 VREF {CR2}
+C_R6          36 VREF {CR2}
+C_R5          38 VREF {CR2}
+C_R4          40 VREF {CR2}
+C_R3          42 VREF {CR2}
+C_R2          44 VREF {CR2}
+C_R1          46 VREF {CR2}
+
+U8          AND(3) VDD DGND  LLD15 LLD14 LLD13 45  U_GATE IO_HCT
+U7          AND(2) VDD DGND  LLD15 LLD14 43  U_GATE IO_HCT
+U6          AND(2) VDD DGND  LLD15 66 41  U_GATE IO_HCT
+U5          OR(2) VDD DGND  LLD14 LLD13 66  U_GATE IO_HCT
+U4          OR(2) VDD DGND  LLD15 67 37  U_GATE IO_HCT
+U3          AND(2) VDD DGND  LLD14 LLD13 67  U_GATE IO_HCT
+U2          OR(2) VDD DGND  LLD15 LLD14 35  U_GATE IO_HCT
+U1          OR(3) VDD DGND  LLD15 LLD14 LLD13 33  U_GATE IO_HCT
+
+XL0 VDD RST WRM D0 LD0 LDB0 VDD DGND DLTCH_P
+XL1 VDD RST WRM D1 LD1 LDB1 VDD DGND DLTCH_P
+XL2 VDD RST WRM D2 LD2 LDB2 VDD DGND DLTCH_P
+XL3 VDD RST WRM D3 LD3 LDB3 VDD DGND DLTCH_P
+XL4 VDD RST WRM D4 LD4 LDB4 VDD DGND DLTCH_P
+XL5 VDD RST WRM D5 LD5 LDB5 VDD DGND DLTCH_P
+XL6 VDD RST WRM D6 LD6 LDB6 VDD DGND DLTCH_P
+XL7 VDD RST WRM D7 LD7 LDB7 VDD DGND DLTCH_P
+XL8 VDD RST WRM D8 LD8 LDB8 VDD DGND DLTCH_P
+XL9 VDD RST WRM D9 LD9 LDB9 VDD DGND DLTCH_P
+XL10 VDD RST WRM D10 LD10 LDB10 VDD DGND DLTCH_P
+XL11 VDD RST WRM D11 LD11 LDB11 VDD DGND DLTCH_P
+XL12 VDD RST WRM D12 LD12 LDB12 VDD DGND DLTCH_P
+XL13 VDD RST WRM D13 LD13 LDB13 VDD DGND DLTCH_P
+XL14 VDD RST WRM D14 LD14 LDB14 VDD DGND DLTCH_P
+XL15 RSTP RSTC WRM D15 LD15 LDB15 VDD DGND DLTCH_P
+
+XLL0 VDD RST LDAC LD0 LLD0 LLDB0 VDD DGND DLTCH_P
+XLL1 VDD RST LDAC LD1 LLD1 LLDB1 VDD DGND DLTCH_P
+XLL2 VDD RST LDAC LD2 LLD2 LLDB2 VDD DGND DLTCH_P
+XLL3 VDD RST LDAC LD3 LLD3 LLDB3 VDD DGND DLTCH_P
+XLL4 VDD RST LDAC LD4 LLD4 LLDB4 VDD DGND DLTCH_P
+XLL5 VDD RST LDAC LD5 LLD5 LLDB5 VDD DGND DLTCH_P
+XLL6 VDD RST LDAC LD6 LLD6 LLDB6 VDD DGND DLTCH_P
+XLL7 VDD RST LDAC LD7 LLD7 LLDB7 VDD DGND DLTCH_P
+XLL8 VDD RST LDAC LD8 LLD8 LLDB8 VDD DGND DLTCH_P
+XLL9 VDD RST LDAC LD9 LLD9 LLDB9 VDD DGND DLTCH_P
+XLL10 VDD RST LDAC LD10 LLD10 LLDB10 VDD DGND DLTCH_P
+XLL11 VDD RST LDAC LD11 LLD11 LLDB11 VDD DGND DLTCH_P
+XLL12 VDD RST LDAC LD12 LLD12 LLDB12 VDD DGND DLTCH_P
+XLL13 VDD RST LDAC LD13 LLD13 LLDB13 VDD DGND DLTCH_P
+XLL14 VDD RST LDAC LD14 LLD14 LLDB14 VDD DGND DLTCH_P
+XLL15 RSTP RSTC LDAC LD15 LLD15 LLDB15 VDD DGND DLTCH_P
+
+U9 NOR(3) VDD DGND WR AXN AXD WRM U_GATE IO_HCT
+U10 INV VDD DGND AXN AXNN U_GATE IO_HCT
+XAXD AXNN AXD VDD DGND INV
+
+.MODEL U_GATE UGATE( TPLHTY=0 TPHLTY=0 )
+.MODEL R_RES_1 RES ( T_MEASURED=25 TC1=0 )
+.MODEL R_RES_2 RES ( T_MEASURED=25 TC1={-0.5*GAIN_TC+0.5*ZERO_TC} )
+.MODEL R_RES_3 RES ( T_MEASURED=25 TC1={1.5*GAIN_TC-0.5*ZERO_TC} )
+.MODEL R_RES_4 RES ( T_MEASURED=25 TC1={0.5*GAIN_TC+0.5*ZERO_TC} )
+.MODEL R_RES_5 RES ( TCE=-0.695555 )
+
+.ENDS
+
+.SUBCKT DAC_SW_0  E Y VMID DGND VDD GND IOUT
+XSW1 E Y VMID DGND VDD GND IOUT DAC_SW0
+.ENDS
+
+.SUBCKT DAC_SW0 E Y VMID VSS VDD GND IOUT
+CDG         E IOUT 13F
+XU2         E 8 VDD VSS INV
++ PARAMS: DLH=2N DHL=4.33N 
+SW2         Y GND 8 VMID  S_VSWITCH_1
+SW1         Y IOUT 8 VMID  S_VSWITCH_2
+.MODEL S_VSWITCH_1 VSWITCH (RON=1M ROFF=100T VON=100M VOFF=-100M)
+.MODEL S_VSWITCH_2 VSWITCH (RON=1M ROFF=100T VON=-100M VOFF=100M)
+.ENDS
+
+.SUBCKT DLTCH_P PREB CLRB GATE D Q QB DPWR DGND 
++ PARAMS:    DLH = 0 DHL = 0
+
+U1 DLTCH(1) DPWR DGND PREB CLRB GATE
++ D Q QB
++ T_DLTCH IO_HC
+.MODEL T_DLTCH UGFF( TPPCQLHTY = {DLH} TPGQLHTY = {DLH}
++                   TPPCQHLTY = {DHL} TPGQHLTY = {DHL} )
+.ENDS
+
+.SUBCKT INV  IN OUT DPWR DGND  
++ PARAMS:    DLH = 0 DHL = 0
+*
+XU1     IN DGND OUT DPWR DGND   COMPINVD 
++ PARAMS: RIN=1E12 ROUT=10 DELAYLH={DLH} DELAYHL={DHL} 
+.ENDS
+
+.SUBCKT COMPINVD IN1+ IN1- OUT PWR GND
++ PARAMS: RIN=1E12 ROUT=10 DELAYLH=10N DELAYHL=10N 
+*
+.PARAM RDEL = {IF ( (ROUT < 1), 1, ROUT ) } 
+.PARAM COUT={(DELAYLH + DELAYHL)/2/(0.693*RDEL)}
+.PARAM RDELHL = {DELAYHL/(0.693*COUT)}
+.PARAM RDELLH = {DELAYLH/(0.693*COUT)}
+
+RINP1 IN1+ GND {RIN}
+RINM1 IN1- GND {RIN}
+EOUT OUT GND VALUE= { IF ( (V(IN1+,IN1-) > 0.5*V(PWR,GND)), 
++ RDELHL*I(EOUT), V(PWR,GND) + RDELLH*I(EOUT) ) }
+COUT OUT GND {COUT}
+.ENDS COMPINVD
+
+ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Òl¡¼ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Òx¤±ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Òl¡¼ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Ò´Çÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚÉØÚŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µŸ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ€€ ÉØÚÉØÚÉØÚÉØÚ  ÿ  ÿ  ÿÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Òl¡¼ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Òx´Òÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚ€€ ÉØÚÉØÚÉØÚ  ÿÿÿÿÿÿÿÿÿÿ  ÿÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Òl¡¼ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿx´Òx´Òx´Ò´Çÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚ€€ €€ €€ €€ €€ ÉØÚ  ÿÿÿÿÿÿÿÿÿÿ  ÿÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ~·Óy´Òw²Ðr¥¿ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿ~·Ów³Ñw²Ð“¸Ëÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ €  €  €  € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚ€€ ÉØÚÉØÚÉØÚ  ÿÿÿÿÿÿÿÿÿÿ  ÿÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ‰½×|¶Ów±Î}­Åÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿ‰½×w³Ñw±ÎŸÀÒÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ €  € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚ€€ ÉØÚÉØÚÉØÚÉØÚ  ÿ  ÿ  ÿÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ©ÓèŠ¾ÙŠ¹Ð«ÉÚÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿ©Óè‚¸ÒŠ¹ÐÈÛæÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ €  € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿšÉà—½Ðÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿŽ¾Ö—½Ðÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ €  € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ € ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ     ø¦ «Çd À >ðÂMÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¦¶½¦¶½ÉØÚÉØÚŸ®µ¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬¡Â¬Ÿ®µÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚÉØÚ¦¶½¦¶½WaaWaaWaaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ
