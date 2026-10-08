@@ -10,6 +10,9 @@ export type PlotKind = 'ac' | 'tran' | 'op' | 'noise' | 'other';
 
 export function classifyPlot(plotname: string): PlotKind {
   const n = plotname.toLowerCase();
+  // ngspice 噪声分析附带 "Integrated Noise"（累计噪声）——语义与谱密度不同，
+  // 归入 other 以免挤占 noise 类导致 1v1 配对失败（审计 §2.2 修复的配套分类）。
+  if (n.includes('noise') && n.includes('integrated')) return 'other';
   if (n.includes('noise')) return 'noise';
   if (n.includes('ac')) return 'ac';
   if (n.includes('transient')) return 'tran';

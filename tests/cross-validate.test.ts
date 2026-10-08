@@ -37,10 +37,11 @@ describe('cross-solver metric extraction', () => {
     for (const m of meanChecks) expect(m.verdict).toBe('pass');
   });
 
-  it('AC vs transient comparison warns instead of passing silently', () => {
+  it('AC vs transient comparison is explicitly not_comparable (never pass)', () => {
     const cmp = compareSolverMetrics('ltspice', 'ngspice', metricsOf(path.join(SMOKE, 'ltspice', 'rc_ac.raw')), metricsOf(path.join(SMOKE, 'ngspice', 'rc_tran.raw')));
-    // 两个图种类不同，无共同指标 → warn（不能是 pass）
-    expect(cmp.verdict).toBe('warn');
+    // 图种类不同，无共同指标 → not_comparable（审计 §2.2：空比较不得 pass；
+    // 2026-10 由 warn 升级为 not_comparable，语义更明确）
+    expect(cmp.verdict).toBe('not_comparable');
   });
 
   it('tight tolerances turn small differences into failures', () => {
