@@ -140,3 +140,34 @@ out_step  (n=10)
 2. **`WHEN` 型结果的值是横轴位置**（如频率），不是阈值 —— 解析时要取 `AT <x>` 后的数
 3. **`FIND` 型结果的值是表达式值**，格式带括号与单位后缀
 4. LTspice 的 `.step + .meas` 输出**表格**格式；单次运行的 `.meas` 是**逐行**格式；解析器需同时支持两者（已实现）
+
+### ngspice 调用形态实验矩阵（审计 §3.3，2026-10-08 实测，ngspice 46 / Win）
+
+结论先行：**`-b -o log -r raw net` 组合下 ngspice 无法执行 `.meas`**——log 明示
+`No .measure possible in batch mode (-b) with -r rawfile set!`，raw 完整但测量全丢
+（修复前 `sweep -s ngspice` 因此 7/7 组合 no-measures）。
+修复：runner 检测到网表含 `.meas`（且无用户 `.control`）时，改写为 `.control` 控制流
+（`src/core/sim/ngspice-control.ts`）并用 `-b -o log net` 运行；日志解析按引擎分派
+（`parseNgspiceMeasLog` 认 `name = value` 方言，不再把所有引擎日志当 LTspice 格式）。
+
+各形态实测（RC 1k/1u AC 网表，两例 `.meas`）：
+
+| # | 形态 | raw | `.meas` 结果 | 退出码 | 判定 |
+|---|---|---|---|---|---|
+| E1 | `-b -o log -r raw net`（修复前） | 完整（121 点） | **无**，log 有上述拒测声明 | 0 | 波形可用，测量静默丢失 |
+| E2 | `-b -o log net`（无 `.print`） | 无 | 报错 "no .plot/.print ... no simulations run" | 1 | 不可用 |
+| E3 | 同 E2 但网表加 `.print` | 无 | 进 log；但 netlist `.meas` 不认 `mag(v(out))`（"no such vector"），且 meas 失败仍退 0 | 0 | 表达式方言不兼容且无 raw |
+| E4 | `.control` + `meas ... when mag(v(out))=…` + `write` | 有 | meas 同样不认函数表达式（控制流亦然） | 0 | 需先 `let` 成向量 |
+| E5 | 同 E6 再加 `-r` 参数 | write 产出 | 正常 | 0 | **有 `.control` 时 `-r` 被忽略** |
+| E6 | `.control`：分析 → `write raw` → `let`+`meas` | 完整 | `f3db = 1.58808e+02` 等进 log（`name = value` 方言） | 0 | **采用** |
+| E7 | E6 变体：无穿越 / AT 越界 | 完整 | ` meas ac <name> ... failed!` + `Error: measure <name> ...`，失败名不出值行 | 0 | 失败名可从 log 剔除 |
+| E8 | 双分析（ac+tran） | 双 plot（`set appendwrite` 拼接） | 后续分析会顶掉当前 plot → **meas 必须紧跟所属分析** | 0 | 决定控制流编排顺序 |
+| E10 | netlist `.meas` 与 `.control` 并存 | write 产出 | **两者都执行**：netlist `.meas` 仍跑且产出假 `name = 0` 值行 | 0 | 改写时必须移除正文 `.meas` |
+
+其它实测细节（修复实现的依据）：
+
+- `write f all` 会把 meas 结果标量也当列写进 raw（维度错位风险）→ **write 放在 meas 之前**
+- ngspice 的 meas 命令只接受向量名；`mag(v(out))` 这类表达式先 `let __shmN = mag(v(out))` 再引用，语义全部由 ngspice meas 引擎执行（工具层只搬语法，不重实现测量）
+- `PARAM "expr"` 翻译为 `let name = (expr)` + `print name`（print 输出同为 `name = value`，可解析）
+- 失败剔除：缺向量时 when 型会打假 0 值行，`failed!`/`Error: measure` 行里的名字必须剔除
+- 跨求解器一致性（LTspice vs ngspice 同网表扫 R，2026-10-08）：f3db 两引擎 3~4 位有效数字一致（158.800 vs 158.808 Hz），差异来自 AC 网格分辨率

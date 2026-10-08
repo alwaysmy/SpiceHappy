@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { SolverId } from '../../solvers/types.js';
+import { buildNgspiceControlNetlist } from './ngspice-control.js';
 
 export interface RunOptions {
   /** Directory to run in; defaults to a fresh temp dir (cleaned unless keepWorkDir). */
@@ -131,6 +132,7 @@ export async function runNetlist(
   let args: string[];
   let rawPath: string | null;
   let logPath: string | null;
+  let actualNetlist = destNetlist;
 
   switch (solverId) {
     case 'ltspice': {
@@ -141,9 +143,26 @@ export async function runNetlist(
       break;
     }
     case 'ngspice': {
-      rawPath = replaceExt(destNetlist, '.raw');
-      logPath = replaceExt(destNetlist, '.log');
-      args = ['-b', '-o', path.basename(logPath), '-r', path.basename(rawPath), ...(opts.extraArgs ?? []), path.basename(destNetlist)];
+      // 审计 §3.3：`-b -o log -r raw` 组合下 ngspice 无法执行 .meas（ngspice 46
+      // 实测：log 明示 "No .measure possible in batch mode (-b) with -r rawfile set!"，
+      // raw 本身完整但测量全部丢失）。含 .meas 的网表改写为 .control 控制流
+      // （分析 → write raw → meas）后用 `-b -o log` 运行：一次运行同时产出波形
+      // 与测量。无 .meas / 用户自带 .control 的网表保持原直写形态。
+      const srcText = await readFile(destNetlist, 'utf8');
+      const stem = path.basename(destNetlist, path.extname(destNetlist));
+      const measName = `${stem}__ngmeas${path.extname(destNetlist)}`;
+      const transformed = buildNgspiceControlNetlist(srcText, `${stem}__ngmeas.raw`);
+      if (transformed !== null) {
+        actualNetlist = path.join(workDir, measName);
+        await writeFile(actualNetlist, transformed, 'utf8');
+        rawPath = replaceExt(actualNetlist, '.raw');
+        logPath = replaceExt(actualNetlist, '.log');
+        args = ['-b', '-o', path.basename(logPath), ...(opts.extraArgs ?? []), measName];
+      } else {
+        rawPath = replaceExt(destNetlist, '.raw');
+        logPath = replaceExt(destNetlist, '.log');
+        args = ['-b', '-o', path.basename(logPath), '-r', path.basename(rawPath), ...(opts.extraArgs ?? []), path.basename(destNetlist)];
+      }
       break;
     }
     case 'qspice': {
@@ -171,7 +190,7 @@ export async function runNetlist(
     timedOut: proc.timedOut,
     durationMs,
     workDir,
-    netlistPath: destNetlist,
+    netlistPath: actualNetlist,
     rawPath: rawPath && (await exists(rawPath)) ? rawPath : null,
     logPath: logPath && (await exists(logPath)) ? logPath : null,
     stdout: proc.stdout,

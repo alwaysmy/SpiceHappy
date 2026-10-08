@@ -5,7 +5,7 @@ import { runNetlist } from '../sim/run.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import type { SolverId } from '../../solvers/types.js';
 import { expandSweep, instantiateNetlist, ltspiceMcLines, ltspiceStepLines, type McSpec, type SweepSpec } from './sweep.js';
-import { parseSweepLog, statsOf, type SweepReport } from './stats.js';
+import { parseNgspiceMeasLog, parseSweepLog, statsOf, type SweepReport } from './stats.js';
 
 /**
  * 扫描编排：
@@ -184,7 +184,9 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
     }
     if (r.rawPath) rawPaths.push(r.rawPath);
     const logText = await readFile(r.logPath, 'utf8');
-    const rep = parseSweepLog(logText);
+    // 审计 §3.3：日志格式按引擎分派——ngspice 是 `name = value` 方言，
+    // 不得套用 LTspice 的 `Measurement:` 表 / `name: ...` 行格式
+    const rep = opts.solver === 'ngspice' ? parseNgspiceMeasLog(logText) : parseSweepLog(logText);
     const first = rep.samples[0];
     if (!first) {
       // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。

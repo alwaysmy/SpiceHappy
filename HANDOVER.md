@@ -40,7 +40,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
-| **外部审计修复（2026-10-03 报告）** | 🔶 **主体完成** | 假成功语义/网表破坏/噪声语义/runner 边界/解析测量 8 项已修（`fix/audit-regressions` 分支 a051176..ae37c6a，57→105 测试）。**剩余**：① §5.3 超时进程树治理（Windows Job Object 专项）② §3.3 ngspice `.meas` 调用形态与方言日志解析 ③ HTTP schema 校验层 ④ LTspice 探测 `powershell`→`pwsh` |
+| **外部审计修复（2026-10-03 报告）** | 🔶 **主体完成** | 假成功语义/网表破坏/噪声语义/runner 边界/解析测量 8 项已修（`fix/audit-regressions` 分支 a051176..ae37c6a，57→105 测试）；§3.3 ngspice `.meas` 已修（`.control` 控制流改写 + 方言日志解析，105→119 测试，实验矩阵见 `docs/measurement-playbook.md`）。**剩余**：① §5.3 超时进程树治理（Windows Job Object 专项）② HTTP schema 校验层 ③ LTspice 探测 `powershell`→`pwsh` |
 | **M4 MCP server** | ⏳ 接续审计修复之后 | 7 工具面设计已定稿（`docs/mcp-design.md`）；审计结论：先修完上表剩余项再接薄层 |
 | **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
