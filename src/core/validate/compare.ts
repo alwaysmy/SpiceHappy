@@ -23,6 +23,12 @@ export interface Tolerances {
   valueRelPct: number;
   /** 幅值量绝对下限（用于接近零的比较） */
   valueAbs: number;
+  /**
+   * 噪声谱密度/积分 RMS 专用相对容差（%）。
+   * 噪声量级横跨 nV/√Hz ~ mV/√Hz，共用 valueAbs 绝对下限会把 50× 的
+   * 差异掩成 pass（审计 §4.1），因此噪声只做纯相对比较。
+   */
+  noiseRelPct: number;
 }
 
 export const DEFAULT_TOLERANCES: Tolerances = {
@@ -31,6 +37,7 @@ export const DEFAULT_TOLERANCES: Tolerances = {
   freqRelPct: 5,
   valueRelPct: 1,
   valueAbs: 1e-6,
+  noiseRelPct: 5,
 };
 
 export type MetricVerdict = 'pass' | 'warn' | 'fail' | 'skip' | 'not_comparable';
@@ -43,6 +50,8 @@ export interface MetricComparison {
   other: number | null;
   /** 差的规范化形式：dB/相位为绝对差；频率/幅值为相对差（%） */
   diff: number | null;
+  /** 绝对差 |other - ref|（与 diff 并列报告，避免只看单一口径） */
+  absDiff: number | null;
   /** 人类可读的容差描述 */
   tolerance: string;
   verdict: MetricVerdict;
@@ -64,12 +73,18 @@ function relPct(a: number, b: number): number {
   return denom === 0 ? 0 : (Math.abs(a - b) / denom) * 100;
 }
 
+/** 带宽端点等价判定：容 1e-6 相对浮点尾差（同一积分决策视为同一带宽）。 */
+function bandsClose(a: number, b: number): boolean {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+  return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+}
+
 function judgeDb(plot: string, variable: string, metric: string, ref: number, other: number, tol: Tolerances): MetricComparison {
   const diff = other - ref;
   const ok = Math.abs(diff) <= tol.gainDbAbs;
   return {
     plot, variable, metric,
-    ref, other, diff,
+    ref, other, diff, absDiff: Math.abs(diff),
     tolerance: `±${tol.gainDbAbs} dB`,
     verdict: ok ? 'pass' : 'fail',
   };
@@ -80,7 +95,7 @@ function judgePhase(plot: string, variable: string, metric: string, ref: number,
   const ok = Math.abs(diff) <= tol.phaseAbsDeg;
   return {
     plot, variable, metric,
-    ref, other, diff,
+    ref, other, diff, absDiff: Math.abs(diff),
     tolerance: `±${tol.phaseAbsDeg}°`,
     verdict: ok ? 'pass' : 'fail',
   };
@@ -88,21 +103,21 @@ function judgePhase(plot: string, variable: string, metric: string, ref: number,
 
 /** 单个指标级 not_comparable 条目（可见化，不允许静默丢弃） */
 function notComparable(plot: string, variable: string, metric: string, note: string, ref: number | null = null, other: number | null = null): MetricComparison {
-  return { plot, variable, metric, ref, other, diff: null, tolerance: '-', verdict: 'not_comparable', note };
+  return { plot, variable, metric, ref, other, diff: null, absDiff: null, tolerance: '-', verdict: 'not_comparable', note };
 }
 
 function judgeFreq(plot: string, variable: string, metric: string, ref: number | null, other: number | null, tol: Tolerances): MetricComparison {
   if (ref === null && other === null) {
-    return { plot, variable, metric, ref, other, diff: null, tolerance: `±${tol.freqRelPct}%`, verdict: 'skip', note: 'both null' };
+    return { plot, variable, metric, ref, other, diff: null, absDiff: null, tolerance: `±${tol.freqRelPct}%`, verdict: 'skip', note: 'both null' };
   }
   if (ref === null || other === null) {
-    return { plot, variable, metric, ref, other, diff: null, tolerance: `±${tol.freqRelPct}%`, verdict: 'warn', note: 'present in one solver only' };
+    return { plot, variable, metric, ref, other, diff: null, absDiff: null, tolerance: `±${tol.freqRelPct}%`, verdict: 'warn', note: 'present in one solver only' };
   }
   if (!Number.isFinite(ref) || !Number.isFinite(other)) {
     return notComparable(plot, variable, metric, 'non-finite value', ref, other);
   }
   const diff = relPct(ref, other);
-  return { plot, variable, metric, ref, other, diff, tolerance: `±${tol.freqRelPct}%`, verdict: diff <= tol.freqRelPct ? 'pass' : 'fail' };
+  return { plot, variable, metric, ref, other, diff, absDiff: Math.abs(other - ref), tolerance: `±${tol.freqRelPct}%`, verdict: diff <= tol.freqRelPct ? 'pass' : 'fail' };
 }
 
 function judgeValue(plot: string, variable: string, metric: string, ref: number, other: number, tol: Tolerances): MetricComparison {
@@ -111,7 +126,7 @@ function judgeValue(plot: string, variable: string, metric: string, ref: number,
   const diff = Math.max(Math.abs(ref), Math.abs(other)) > tol.valueAbs ? relPct(ref, other) : absDiff;
   return {
     plot, variable, metric,
-    ref, other, diff,
+    ref, other, diff, absDiff,
     tolerance: `±${tol.valueRelPct}% or ±${tol.valueAbs}`,
     verdict: absDiff <= limit ? 'pass' : 'fail',
   };
@@ -124,7 +139,7 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
     // 否则"共同变量的指标全是 NaN"会退化为空比较（审计 §2.2）。
     const dcPair = [ref.dcGainDb, other.dcGainDb] as const;
     if (dcPair[0] === null && dcPair[1] === null) {
-      out.push({ plot, variable, metric: 'dcGainDb', ref: null, other: null, diff: null, tolerance: `±${tol.gainDbAbs} dB`, verdict: 'skip', note: 'both null' });
+      out.push({ plot, variable, metric: 'dcGainDb', ref: null, other: null, diff: null, absDiff: null, tolerance: `±${tol.gainDbAbs} dB`, verdict: 'skip', note: 'both null' });
     } else if (dcPair[0] === null || dcPair[1] === null || !Number.isFinite(dcPair[0]!) || !Number.isFinite(dcPair[1]!)) {
       out.push(notComparable(plot, variable, 'dcGainDb', 'missing or non-finite', dcPair[0], dcPair[1]));
     } else {
@@ -144,18 +159,49 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
     return out;
   }
   if (ref.kind === 'noise' && other.kind === 'noise') {
-    // 噪声谱：密度用相对容差，积分 RMS 用相对容差
-    for (const key of ['densityAt1k', 'densityAt10', 'integratedRms'] as const) {
+    // 噪声比较契约（审计 §4.1/§4.2）：
+    //  - 谱密度/积分 RMS 只做纯相对比较（noiseRelPct），不共用 valueAbs 绝对下限——
+    //    噪声量级横跨多个数量级，绝对下限会把 50× 差异掩成 pass
+    //  - 积分 RMS 要求两边实际积分带宽一致，否则不可比
+    for (const key of ['densityAt1k', 'densityAt10'] as const) {
       const a = ref[key];
       const b = other[key];
-      if (Number.isFinite(a) && Number.isFinite(b)) out.push(judgeValue(plot, variable, key, a, b, tol));
-      else out.push(notComparable(plot, variable, key, 'non-finite value', a, b));
+      if (!Number.isFinite(a) || !Number.isFinite(b)) {
+        out.push(notComparable(plot, variable, key, 'non-finite value', a, b));
+        continue;
+      }
+      const rel = relPct(a, b);
+      out.push({
+        plot, variable, metric: key, ref: a, other: b,
+        diff: rel, absDiff: Math.abs(b - a),
+        tolerance: `±${tol.noiseRelPct}% (relative)`,
+        verdict: rel <= tol.noiseRelPct ? 'pass' : 'fail',
+      });
+    }
+    const a = ref.integratedRms;
+    const b = other.integratedRms;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) {
+      out.push(notComparable(plot, variable, 'integratedRms', 'non-finite value', a, b));
+    } else if (!bandsClose(ref.integratedLo, other.integratedLo) || !bandsClose(ref.integratedHi, other.integratedHi)) {
+      out.push(notComparable(
+        plot, variable, 'integratedRms',
+        `integration bands differ: ref=[${ref.integratedLo},${ref.integratedHi}] other=[${other.integratedLo},${other.integratedHi}]`,
+        a, b,
+      ));
+    } else {
+      const rel = relPct(a, b);
+      out.push({
+        plot, variable, metric: 'integratedRms', ref: a, other: b,
+        diff: rel, absDiff: Math.abs(b - a),
+        tolerance: `±${tol.noiseRelPct}% (relative, band [${ref.integratedLo},${ref.integratedHi}]Hz)`,
+        verdict: rel <= tol.noiseRelPct ? 'pass' : 'fail',
+      });
     }
     return out;
   }
   if (ref.kind === 'tran' || ref.kind === 'op') {
     if (other.kind !== 'tran' && other.kind !== 'op') {
-      out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
+      out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, absDiff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
       return out;
     }
     for (const key of ['final', 'mean', 'rms', 'max', 'min'] as const) {
@@ -169,7 +215,7 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
     }
     return out;
   }
-  out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
+  out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, absDiff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
   return out;
 }
 
