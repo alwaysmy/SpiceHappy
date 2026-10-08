@@ -1,16 +1,18 @@
-import { spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { SolverId } from '../../solvers/types.js';
 import { buildNgspiceControlNetlist } from './ngspice-control.js';
+import { spawnBounded, type SpawnOutcome } from './spawn-tree.js';
 
 export interface RunOptions {
   /** Directory to run in; defaults to a fresh temp dir (cleaned unless keepWorkDir). */
   workDir?: string;
   /** Kill the solver after this long; default 120 s. */
   timeoutMs?: number;
+  /** 中止信号：触发即与超时同路径杀进程树并标记 aborted（审计 §5.3）。 */
+  signal?: AbortSignal;
   keepWorkDir?: boolean;
   extraArgs?: string[];
 }
@@ -20,6 +22,8 @@ export interface RunResult {
   ok: boolean;
   exitCode: number | null;
   timedOut: boolean;
+  /** AbortSignal 在本次运行中触发（启动前或运行中）；触发即非成功。 */
+  aborted?: boolean;
   durationMs: number;
   /** Directory containing the netlist and all solver outputs. */
   workDir: string;
@@ -37,27 +41,9 @@ async function spawnWithTimeout(
   args: string[],
   cwd: string,
   timeoutMs: number,
-): Promise<{ code: number | null; timedOut: boolean; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(exe, args, { cwd, windowsHide: true });
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    child.stdout.on('data', (d) => (stdout += d.toString()));
-    child.stderr.on('data', (d) => (stderr += d.toString()));
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ code: null, timedOut, stdout, stderr: `${stderr}\n${err.message}`.trim() });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, timedOut, stdout, stderr });
-    });
-  });
+  signal?: AbortSignal,
+): Promise<SpawnOutcome> {
+  return spawnBounded(exe, args, cwd, timeoutMs, signal);
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -180,21 +166,22 @@ export async function runNetlist(
   }
 
   const started = Date.now();
-  const proc = await spawnWithTimeout(exePath, args, workDir, timeoutMs);
+  const proc = await spawnWithTimeout(exePath, args, workDir, timeoutMs, opts.signal);
   const durationMs = Date.now() - started;
 
   return {
     solverId,
-    ok: proc.code === 0 && !proc.timedOut,
+    ok: proc.code === 0 && !proc.timedOut && !proc.aborted,
     exitCode: proc.code,
     timedOut: proc.timedOut,
+    aborted: proc.aborted,
     durationMs,
     workDir,
     netlistPath: actualNetlist,
     rawPath: rawPath && (await exists(rawPath)) ? rawPath : null,
     logPath: logPath && (await exists(logPath)) ? logPath : null,
     stdout: proc.stdout,
-    stderr: proc.stderr,
+    stderr: proc.aborted ? `${proc.stderr}\n[spicehappy] run aborted via AbortSignal`.trim() : proc.stderr,
     deps,
   };
 }
