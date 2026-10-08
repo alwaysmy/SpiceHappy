@@ -58,7 +58,7 @@ async function collectWarnings(logPath: string | null): Promise<string[]> {
 }
 
 function worstVerdict(vs: MetricVerdict[]): MetricVerdict {
-  const rank: Record<MetricVerdict, number> = { fail: 3, warn: 2, pass: 1, skip: 0 };
+  const rank: Record<MetricVerdict, number> = { fail: 5, not_comparable: 4, warn: 3, pass: 2, skip: 1 };
   let out: MetricVerdict = 'skip';
   for (const v of vs) if (rank[v] > rank[out]) out = v;
   return out;

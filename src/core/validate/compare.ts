@@ -33,7 +33,7 @@ export const DEFAULT_TOLERANCES: Tolerances = {
   valueAbs: 1e-6,
 };
 
-export type MetricVerdict = 'pass' | 'warn' | 'fail' | 'skip';
+export type MetricVerdict = 'pass' | 'warn' | 'fail' | 'skip' | 'not_comparable';
 
 export interface MetricComparison {
   plot: string;
@@ -86,12 +86,20 @@ function judgePhase(plot: string, variable: string, metric: string, ref: number,
   };
 }
 
+/** 单个指标级 not_comparable 条目（可见化，不允许静默丢弃） */
+function notComparable(plot: string, variable: string, metric: string, note: string, ref: number | null = null, other: number | null = null): MetricComparison {
+  return { plot, variable, metric, ref, other, diff: null, tolerance: '-', verdict: 'not_comparable', note };
+}
+
 function judgeFreq(plot: string, variable: string, metric: string, ref: number | null, other: number | null, tol: Tolerances): MetricComparison {
   if (ref === null && other === null) {
     return { plot, variable, metric, ref, other, diff: null, tolerance: `±${tol.freqRelPct}%`, verdict: 'skip', note: 'both null' };
   }
   if (ref === null || other === null) {
     return { plot, variable, metric, ref, other, diff: null, tolerance: `±${tol.freqRelPct}%`, verdict: 'warn', note: 'present in one solver only' };
+  }
+  if (!Number.isFinite(ref) || !Number.isFinite(other)) {
+    return notComparable(plot, variable, metric, 'non-finite value', ref, other);
   }
   const diff = relPct(ref, other);
   return { plot, variable, metric, ref, other, diff, tolerance: `±${tol.freqRelPct}%`, verdict: diff <= tol.freqRelPct ? 'pass' : 'fail' };
@@ -112,14 +120,26 @@ function judgeValue(plot: string, variable: string, metric: string, ref: number,
 function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, other: VarMetrics, tol: Tolerances): MetricComparison[] {
   const out: MetricComparison[] = [];
   if (ref.kind === 'ac' && other.kind === 'ac') {
-    if (ref.dcGainDb !== null && other.dcGainDb !== null && Number.isFinite(ref.dcGainDb) && Number.isFinite(other.dcGainDb)) {
-      out.push(judgeDb(plot, variable, 'dcGainDb', ref.dcGainDb, other.dcGainDb, tol));
+    // 指标缺失/非有限值必须可见（skip/not_comparable 条目），不得静默丢弃——
+    // 否则"共同变量的指标全是 NaN"会退化为空比较（审计 §2.2）。
+    const dcPair = [ref.dcGainDb, other.dcGainDb] as const;
+    if (dcPair[0] === null && dcPair[1] === null) {
+      out.push({ plot, variable, metric: 'dcGainDb', ref: null, other: null, diff: null, tolerance: `±${tol.gainDbAbs} dB`, verdict: 'skip', note: 'both null' });
+    } else if (dcPair[0] === null || dcPair[1] === null || !Number.isFinite(dcPair[0]!) || !Number.isFinite(dcPair[1]!)) {
+      out.push(notComparable(plot, variable, 'dcGainDb', 'missing or non-finite', dcPair[0], dcPair[1]));
+    } else {
+      out.push(judgeDb(plot, variable, 'dcGainDb', dcPair[0], dcPair[1], tol));
     }
     if (Number.isFinite(ref.peakGainDb) && Number.isFinite(other.peakGainDb)) out.push(judgeDb(plot, variable, 'peakGainDb', ref.peakGainDb, other.peakGainDb, tol));
+    else out.push(notComparable(plot, variable, 'peakGainDb', 'non-finite value', ref.peakGainDb, other.peakGainDb));
     out.push(judgeFreq(plot, variable, 'bw3dB', ref.bw3dB, other.bw3dB, tol));
     out.push(judgeFreq(plot, variable, 'unityGainFreq', ref.unityGainFreq, other.unityGainFreq, tol));
-    if (ref.phaseAtBw !== null && other.phaseAtBw !== null) {
-      out.push(judgePhase(plot, variable, 'phaseAtBw', ref.phaseAtBw, other.phaseAtBw, tol));
+    const phPair = [ref.phaseAtBw, other.phaseAtBw] as const;
+    if (phPair[0] !== null && phPair[1] !== null) {
+      if (Number.isFinite(phPair[0]) && Number.isFinite(phPair[1])) out.push(judgePhase(plot, variable, 'phaseAtBw', phPair[0], phPair[1], tol));
+      else out.push(notComparable(plot, variable, 'phaseAtBw', 'non-finite value', phPair[0], phPair[1]));
+    } else if (!(phPair[0] === null && phPair[1] === null)) {
+      out.push(notComparable(plot, variable, 'phaseAtBw', 'present in one solver only', phPair[0], phPair[1]));
     }
     return out;
   }
@@ -129,6 +149,7 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
       const a = ref[key];
       const b = other[key];
       if (Number.isFinite(a) && Number.isFinite(b)) out.push(judgeValue(plot, variable, key, a, b, tol));
+      else out.push(notComparable(plot, variable, key, 'non-finite value', a, b));
     }
     return out;
   }
@@ -141,6 +162,7 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
       const a = ref[key];
       const b = other[key];
       if (Number.isFinite(a) && Number.isFinite(b)) out.push(judgeValue(plot, variable, key, a, b, tol));
+      else out.push(notComparable(plot, variable, key, 'non-finite value', a, b));
     }
     if (ref.riseTime1090 !== null && other.riseTime1090 !== null) {
       out.push(judgeFreq(plot, variable, 'riseTime1090', ref.riseTime1090, other.riseTime1090, { ...tol, freqRelPct: 10 }));
@@ -152,11 +174,22 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
 }
 
 function worst(a: MetricVerdict, b: MetricVerdict): MetricVerdict {
-  const rank: Record<MetricVerdict, number> = { fail: 3, warn: 2, pass: 1, skip: 0 };
+  const rank: Record<MetricVerdict, number> = { fail: 5, not_comparable: 4, warn: 3, pass: 2, skip: 1 };
   return rank[a] >= rank[b] ? a : b;
 }
 
-/** 比对一个求解器与参考求解器的全部规范化指标。 */
+const INITIAL_VERDICT: MetricVerdict = 'skip';
+
+/**
+ * 比对一个求解器与参考求解器的全部规范化指标。
+ *
+ * 裁决契约（审计 §2.2 回归）：
+ *  - pass 必须由至少一项有效（有限值、同语义）的通过比较支撑；空比较不得 pass。
+ *  - 无共同分析种类 / 无共同变量 / 全部指标非有限 → not_comparable。
+ *  - 同 kind 多 plot（step/参数扫描产物）当前不支持按步号绑定 → 显式 not_comparable，
+ *    不允许静默各取第一个 plot。
+ *  - 单侧缺失变量（onlyInRef/onlyInOther）→ 至少 warn，保证可见。
+ */
 export function compareSolverMetrics(
   referenceSolver: string,
   otherSolver: string,
@@ -167,16 +200,26 @@ export function compareSolverMetrics(
   const metrics: MetricComparison[] = [];
   const onlyInRef: string[] = [];
   const onlyInOther: string[] = [];
-  let verdict: MetricVerdict = 'pass';
+  let verdict: MetricVerdict = INITIAL_VERDICT;
 
-  // 按 plot kind 配对（各取第一个同类 plot）
+  void referenceSolver;
   const refKinds = new Set(ref.plots.map((p) => p.kind));
   const otherKinds = new Set(other.plots.map((p) => p.kind));
   const sharedKinds = [...refKinds].filter((k) => k !== 'other' && otherKinds.has(k));
 
   for (const kind of sharedKinds) {
-    const rp = ref.plots.find((p) => p.kind === kind);
-    const op = other.plots.find((p) => p.kind === kind);
+    const refPlots = ref.plots.filter((p) => p.kind === kind);
+    const otherPlots = other.plots.filter((p) => p.kind === kind);
+    if (refPlots.length > 1 || otherPlots.length > 1) {
+      metrics.push(notComparable(
+        kind, '*', '(plot binding)',
+        `multiple ${kind} plots (ref=${refPlots.length}, other=${otherPlots.length}); step/param binding not supported yet — refusing silent first-plot pick`,
+      ));
+      verdict = worst(verdict, 'not_comparable');
+      continue;
+    }
+    const rp = refPlots[0];
+    const op = otherPlots[0];
     if (!rp || !op) continue;
     const refVars = new Set(Object.keys(rp.variables));
     const otherVars = new Set(Object.keys(op.variables));
@@ -194,12 +237,12 @@ export function compareSolverMetrics(
     }
   }
 
-  void referenceSolver;
-  void otherSolver;
-  // 没有任何共同可比指标（例如一边 AC 一边 tran）时给 warn，避免"空比对=pass"的假阳性
-  if (metrics.length === 0 && sharedKinds.length === 0) {
-    // 两边图种类不同（如 AC vs tran），无法比对——warn 而非静默 pass
-    verdict = 'warn';
+  const validComparisons = metrics.filter((m) => m.verdict === 'pass' || m.verdict === 'fail').length;
+  if (validComparisons === 0) {
+    // 没有任何有效比较：种类不同 / 变量不相交 / 全部非有限值 → 明确不可比较，绝不 pass。
+    // （单侧多出的变量（如 LTspice 默认保存的 i(c1)/i(r1)）属于方言差异：
+    //   通过 onlyInRef/onlyInOther 保持可见，但不把有效的共同信号比较压成失败。）
+    verdict = worst(verdict, 'not_comparable');
   }
   return { solver: otherSolver, verdict, metrics, onlyInRef, onlyInOther };
 }

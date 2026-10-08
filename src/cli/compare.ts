@@ -39,6 +39,7 @@ function printReport(r: CrossValidationReport): void {
     console.log(`vs ${c.solver}: ${c.verdict.toUpperCase()}`);
     const fails = c.metrics.filter((m) => m.verdict === 'fail');
     const warns = c.metrics.filter((m) => m.verdict === 'warn');
+    const ncs = c.metrics.filter((m) => m.verdict === 'not_comparable');
     const passes = c.metrics.filter((m) => m.verdict === 'pass').length;
     for (const m of fails) {
       console.log(`  FAIL ${m.plot}/${m.variable}:${m.metric}  ref=${fmt(m.ref)} other=${fmt(m.other)} diff=${fmt(m.diff)} (tol ${m.tolerance})`);
@@ -46,7 +47,10 @@ function printReport(r: CrossValidationReport): void {
     for (const m of warns) {
       console.log(`  warn ${m.plot}/${m.variable}:${m.metric}  ref=${fmt(m.ref)} other=${fmt(m.other)} ${m.note ?? ''}`);
     }
-    console.log(`  (${passes} metrics passed, ${fails.length} failed, ${warns.length} warned)`);
+    for (const m of ncs) {
+      console.log(`  NC  ${m.plot}/${m.variable}:${m.metric}  ${m.note ?? ''}`);
+    }
+    console.log(`  (${passes} metrics passed, ${fails.length} failed, ${warns.length} warned, ${ncs.length} not comparable)`);
     if (c.onlyInRef.length) console.log(`  only in ref: ${c.onlyInRef.slice(0, 8).join(', ')}${c.onlyInRef.length > 8 ? ' …' : ''}`);
     if (c.onlyInOther.length) console.log(`  only in other: ${c.onlyInOther.slice(0, 8).join(', ')}${c.onlyInOther.length > 8 ? ' …' : ''}`);
   }
@@ -88,7 +92,7 @@ export async function compareCommand(netlist: string, opts: CompareCliOptions): 
   });
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else printReport(report);
-  if (report.verdict === 'fail') process.exitCode = 1;
+  if (report.verdict === 'fail' || report.verdict === 'not_comparable') process.exitCode = 1;
 }
 
 /** spicehappy compare-raw --ltspice a.raw --ngspice b.raw —— 离线比对已有 raw。 */
@@ -112,5 +116,5 @@ export async function compareRawCommand(opts: CompareCliOptions & { ltspice?: st
   });
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else printReport(report);
-  if (report.verdict === 'fail') process.exitCode = 1;
+  if (report.verdict === 'fail' || report.verdict === 'not_comparable') process.exitCode = 1;
 }
