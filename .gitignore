@@ -69,3 +69,7 @@ re/procmon.zip
 re/pm.pml
 re/*.log
 re/.venv/
+
+# 巨型过程快照(已证伪路线, 结论见 BATTLELOG; 仅保留本地)
+re/ks_hunt/
+re/reas/
