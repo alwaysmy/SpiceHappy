@@ -40,7 +40,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
-| **外部审计修复（2026-10-03 报告）** | ✅ **全部完成** | 假成功语义/网表破坏/噪声语义/runner 边界/解析测量 8 项已修（`fix/audit-regressions` 分支 a051176..ae37c6a，57→105 测试）；§3.3 ngspice `.meas` 已修（`.control` 控制流改写 + 方言日志解析，105→119 测试，实验矩阵见 `docs/measurement-playbook.md`）；§5.3 进程树治理已修（阶段7，Job Object + AbortSignal，119→127 测试）；§5.5 生命周期已修（keepWorkDir 消费 + cleanupWorkDir 所有权模型、run manifest、native sweep 输入目录隔离，127→148 测试，语义见 `docs/architecture.md` §5.5）；§7/§8 收尾已修（LTspice 探测 `powershell`→`pwsh` + 10s 超时；共享校验层 `core/validate/request.ts`，CLI run/compare/sweep 接入，148→178 测试，语义见 `docs/architecture.md` §5.6）。HTTP/MCP 接共享校验层属 M4 薄壳工作 |
+| **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① HTTP server 壳内校验接共享层（随 M4）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
 | **M4 MCP server** | ⏳ 接续审计修复之后 | 7 工具面设计已定稿（`docs/mcp-design.md`）；审计结论：先修完上表剩余项再接薄层 |
 | **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
