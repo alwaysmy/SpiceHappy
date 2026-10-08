@@ -22,6 +22,8 @@ spice-crypt-ltspice-1.0/
 !examples/smoke/**/*.raw
 !examples/smoke/**/*.qraw
 !examples/smoke/**/*.log
+# 测试 golden（小体积、可再生成，来源见 tests/fixtures/noise/README.md）
+!tests/fixtures/**/*.raw
 
 # decrypted vendor content stays local, never committed
 *.decrypted.lib
