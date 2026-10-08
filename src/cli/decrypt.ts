@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, mkdir } from 'node:fs/promises';
+import { copyFile, readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { loadConfig, resolveDecryptedDir, resolveFridaPython, resolveSpiceCryptDir, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
@@ -104,8 +104,14 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
   };
 
   if (format === 'plain') {
-    report.ok = true;
-    report.log = 'already plaintext — nothing to decrypt';
+    // 审计 §6: ok:true 必须意味着产物存在——明文按约定复制到 output，不虚构路径
+    try {
+      await copyFile(path.resolve(file), outPath);
+      report.ok = existsSync(outPath);
+      report.log = report.ok ? 'already plaintext — copied to output as-is' : 'copy failed';
+    } catch (err) {
+      report.log = `plain copy failed: ${(err as Error).message}`;
+    }
   } else if (format === 'tina') {
     // TINA 加密库：tina-decrypt 按"型号 → 触发电路"工作。
     // 型号推导策略：用完整文件名（大小写不敏感），因为 TINA 库名通常就是型号
