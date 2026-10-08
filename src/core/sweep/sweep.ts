@@ -128,20 +128,46 @@ export function combineParameterSets(dimensions: Array<{ params: string[]; value
 }
 
 /**
- * 生成外部展开的独立网表：把 {param} 替换为具体数值。
+ * 生成外部展开的独立网表：把 {param} 替换为具体数值，并**覆盖**目标参数的
+ * .param 定义（不删除——表达式引用如 {R*2} 依赖定义存在，审计 §3.2）。
  * 用于 ngspice/QSPICE（无 .step）以及需要完全隔离的场景。
+ *
+ * 赋值分词契约（审计 §3.1）：一个赋值的起点必须是"空白后跟 标识符="，
+ * 绝不在标识符内部切分（旧实现用前瞻正则把 Rval 拆成 R v a l）。
  */
 export function instantiateNetlist(netlistText: string, values: Record<string, number>): string {
   let out = netlistText;
   for (const [name, value] of Object.entries(values)) {
-    // 替换 {ParamName} —— 兼容花括号内外空格
-    const re = new RegExp(`\\{\\s*${escapeRe(name)}\\s*\\}`, 'g');
+    // 替换 {ParamName} —— 兼容花括号内外空格与大小写差异（SPICE 名字不区分大小写）
+    const re = new RegExp(`\\{\\s*${escapeRe(name)}\\s*\\}`, 'gi');
     out = out.replace(re, formatValue(value));
-    // 同时替换 .param ParamName=... 的定义（若存在），保证一致性
-    const paramRe = new RegExp(`\\.param\\s+${escapeRe(name)}\\s*=\\s*\\S+`, 'gi');
-    out = out.replace(paramRe, `.param ${name}=${formatValue(value)}`);
   }
+  out = overrideParamDefinitions(out, values);
   return out;
+}
+
+/** 覆盖 .param 行中目标参数的赋值（其余赋值/行原样保留）。 */
+function overrideParamDefinitions(text: string, values: Record<string, number>): string {
+  const targets = new Map<string, number>();
+  for (const [name, value] of Object.entries(values)) targets.set(name.toLowerCase(), value);
+  if (targets.size === 0) return text;
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const m = /^(\s*\.param\s+)(.+)$/i.exec(line);
+      if (!m) return line;
+      // 赋值边界 = 空白 + 标识符= ；标识符内部（如 Rval 的 v/a/l）绝不成为边界
+      const pieces = m[2]!.split(/\s+(?=[A-Za-z_]\w*\s*=)/);
+      const rewritten = pieces.map((piece) => {
+        const am = /^\s*([A-Za-z_]\w*)\s*=\s*\S+/.exec(piece);
+        if (!am) return piece;
+        const target = targets.get(am[1]!.toLowerCase());
+        if (target === undefined) return piece;
+        return piece.replace(/(\s*[A-Za-z_]\w*\s*=\s*)\S+/, `$1${formatValue(target)}`);
+      });
+      return m[1]! + rewritten.join(' ');
+    })
+    .join('\n');
 }
 
 function escapeRe(s: string): string {
