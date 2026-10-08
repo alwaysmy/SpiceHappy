@@ -51,7 +51,9 @@ function runResult(ok: boolean, exitCode: number, raw: string | null, log: strin
   };
 }
 
-const MEAS_LOG = 'f3db: mag(v(out))=0.7079 AT 159.155\n';
+// ngspice 方言的成功测量行（审计 §3.3 修复后 ngspice 日志不再按 LTspice 格式解析；
+// 控制流 meas 的实测输出形态，见 tests/ngspice-meas.test.ts）
+const MEAS_LOG = 'f3db                =  1.59155e+02\n';
 
 let tmp: string;
 let netlist: string;
