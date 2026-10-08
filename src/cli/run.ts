@@ -4,6 +4,7 @@ import { measureAc, measureTran } from '../core/measure/measure.js';
 import { parseRaw } from '../core/raw/parse.js';
 import type { RawFile } from '../core/raw/types.js';
 import { runNetlist } from '../core/sim/run.js';
+import { cleanupWorkDir } from '../core/sim/workdir.js';
 import { runResultToSummary } from '../core/validate/run-compare.js';
 import { SOLVERS } from '../solvers/registry.js';
 import type { SolverId } from '../solvers/types.js';
@@ -100,39 +101,45 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
       ...(opts.timeout ? { timeoutMs: Number(opts.timeout) } : {}),
       ...(opts.keep ? { keepWorkDir: true } : {}),
     });
-    // 语义唯一来源：与 runOne/crossValidate 同一套 ok 判定（审计 §2.1 回归）。
-    const summary = await runResultToSummary(id, result);
-    const report: SolverRunReport = {
-      solver: id,
-      ok: summary.ok,
-      durationMs: summary.durationMs,
-      rawPath: summary.rawPath,
-      logPath: summary.logPath,
-      workDir: result.workDir,
-      ...(summary.error !== undefined ? { error: summary.error } : {}),
-    };
-    if (summary.ok && summary.rawPath) {
-      try {
-        const raw = await parseRawForSolver(id, summary.rawPath);
-        report.raw = {
-          dialect: raw.dialect,
-          rawType: raw.rawType,
-          plots: raw.plots.map((p) => {
-            const m = measuresFor(p);
-            return {
-              plotname: p.plotname,
-              nPoints: p.nPoints,
-              variables: p.variables.map((v) => v.name),
-              ...(m ? { measures: m } : {}),
-            };
-          }),
-        };
-      } catch (err) {
-        report.ok = false;
-        report.error = `raw parse failed: ${(err as Error).message}`;
+    try {
+      // 语义唯一来源：与 runOne/crossValidate 同一套 ok 判定（审计 §2.1 回归）。
+      const summary = await runResultToSummary(id, result);
+      const report: SolverRunReport = {
+        solver: id,
+        ok: summary.ok,
+        durationMs: summary.durationMs,
+        rawPath: summary.rawPath,
+        logPath: summary.logPath,
+        workDir: result.workDir,
+        ...(summary.error !== undefined ? { error: summary.error } : {}),
+      };
+      if (summary.ok && summary.rawPath) {
+        try {
+          const raw = await parseRawForSolver(id, summary.rawPath);
+          report.raw = {
+            dialect: raw.dialect,
+            rawType: raw.rawType,
+            plots: raw.plots.map((p) => {
+              const m = measuresFor(p);
+              return {
+                plotname: p.plotname,
+                nPoints: p.nPoints,
+                variables: p.variables.map((v) => v.name),
+                ...(m ? { measures: m } : {}),
+              };
+            }),
+          };
+        } catch (err) {
+          report.ok = false;
+          report.error = `raw parse failed: ${(err as Error).message}`;
+        }
       }
+      reports.push(report);
+    } finally {
+      // 报告产出（raw 已解析进 report）→ 清理默认临时目录（审计 §5.5）。
+      // --keep 的目录未登记，cleanupWorkDir 为 no-op；报告里的路径成为溯源记录。
+      await cleanupWorkDir(result);
     }
-    reports.push(report);
   }
 
   if (opts.json) {

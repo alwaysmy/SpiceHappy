@@ -1,10 +1,13 @@
 import { copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { access } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { SolverId } from '../../solvers/types.js';
 import { buildNgspiceControlNetlist } from './ngspice-control.js';
 import { spawnBounded, type SpawnOutcome } from './spawn-tree.js';
+import { buildManifest, describeArtifact, RUN_MANIFEST_FILE, writeRunManifest } from './manifest.js';
+import { markTempWorkDirOwned } from './workdir.js';
 
 export interface RunOptions {
   /** Directory to run in; defaults to a fresh temp dir (cleaned unless keepWorkDir). */
@@ -13,8 +16,15 @@ export interface RunOptions {
   timeoutMs?: number;
   /** 中止信号：触发即与超时同路径杀进程树并标记 aborted（审计 §5.3）。 */
   signal?: AbortSignal;
+  /** true = 保留 workDir（含默认临时目录）：不登记清理，cleanupWorkDir 对其 no-op。 */
   keepWorkDir?: boolean;
   extraArgs?: string[];
+  /**
+   * 相对 .include/.lib 依赖的解析根，默认网表所在目录。注入网表不在原输入目录时
+   * （如 sweep 的 *__sweep.cir / 外部展开的实例化网表）传原网表目录，依赖仍按
+   * 原目录解析并随行复制进 workDir，保持相对路径（审计 §5.5 隔离的配套）。
+   */
+  includeRoot?: string;
 }
 
 export interface RunResult {
@@ -52,14 +62,18 @@ const DEFAULT_TIMEOUT_MS = 120_000;
  * 收集网表引用的相对 .include/.lib 依赖（BFS，含一层嵌套），随网表复制进 workDir，
  * 保持相对路径不变——求解器以 workDir 为 cwd，没有随行的依赖会直接丢失（审计 §5.1）。
  * 绝对路径或解析不到的引用原样保留（交由求解器报错，不静默改写）。
+ * rootDir：首层（网表本体）相对引用的解析根，默认网表所在目录；注入网表不在原
+ * 输入目录时由调用方传入原目录（审计 §5.5）。嵌套 include 仍相对引用者所在目录。
  */
-async function collectIncludeDeps(netlistPath: string, maxFiles = 32): Promise<string[]> {
-  const srcDir = path.dirname(path.resolve(netlistPath));
+async function collectIncludeDeps(netlistPath: string, rootDir?: string, maxFiles = 32): Promise<string[]> {
+  const first = path.resolve(netlistPath);
+  const queue: Array<{ file: string; dir: string }> = [
+    { file: first, dir: rootDir !== undefined ? path.resolve(rootDir) : path.dirname(first) },
+  ];
   const deps: string[] = [];
-  const seen = new Set<string>([path.resolve(netlistPath).toLowerCase()]);
-  const queue = [path.resolve(netlistPath)];
+  const seen = new Set<string>([first.toLowerCase()]);
   while (queue.length > 0 && deps.length < maxFiles) {
-    const file = queue.shift()!;
+    const { file, dir } = queue.shift()!;
     let text: string;
     try {
       text = await readFile(file, 'utf8');
@@ -71,16 +85,15 @@ async function collectIncludeDeps(netlistPath: string, maxFiles = 32): Promise<s
       if (!m) continue;
       const ref = m[1]!.trim().replace(/^["']|["']$/g, '');
       if (!ref || path.isAbsolute(ref)) continue;
-      const depPath = path.resolve(path.dirname(file), ref);
+      const depPath = path.resolve(dir, ref);
       const key = depPath.toLowerCase();
       if (seen.has(key)) continue;
       if (!(await exists(depPath))) continue;
       seen.add(key);
       deps.push(depPath);
-      queue.push(depPath); // 支持嵌套 include
+      queue.push({ file: depPath, dir: path.dirname(depPath) }); // 支持嵌套 include
     }
   }
-  void srcDir;
   return deps;
 }
 
@@ -96,18 +109,27 @@ export async function runNetlist(
 ): Promise<RunResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const workDir = opts.workDir ?? (await mkdtemp(path.join(os.tmpdir(), `spicehappy-${solverId}-`)));
+  // 生命周期（审计 §5.5）：只有工具自建的默认临时目录登记清理；调用方指定的
+  // workDir 一律不登记（调用方拥有），keepWorkDir 的默认目录也不登记（保留）。
+  if (opts.workDir === undefined && opts.keepWorkDir !== true) {
+    markTempWorkDirOwned(workDir);
+  }
   await mkdir(workDir, { recursive: true });
   const destNetlist = path.join(workDir, path.basename(netlistPath));
   if (path.resolve(destNetlist) !== path.resolve(netlistPath)) {
     await copyFile(netlistPath, destNetlist);
   }
 
-  // 依赖随行（审计 §5.1）：相对 .include/.lib 复制进 workDir，保持相对路径
+  // 依赖随行（审计 §5.1）：相对 .include/.lib 复制进 workDir，保持相对路径。
+  // 解析根 includeRoot 默认网表所在目录；注入网表（sweep）传原输入目录。
+  // 网表已在本目录且解析根未外置时无需复制（避免自复制）。
   const deps: string[] = [];
   const srcRoot = path.dirname(path.resolve(netlistPath));
-  if (path.resolve(destNetlist) !== path.resolve(netlistPath)) {
-    for (const dep of await collectIncludeDeps(netlistPath)) {
-      const rel = path.relative(srcRoot, dep);
+  const includeRoot = opts.includeRoot !== undefined ? path.resolve(opts.includeRoot) : srcRoot;
+  const selfInPlace = path.resolve(destNetlist) === path.resolve(netlistPath);
+  if (!selfInPlace || includeRoot !== srcRoot) {
+    for (const dep of await collectIncludeDeps(netlistPath, includeRoot)) {
+      const rel = path.relative(includeRoot, dep);
       const dest = path.join(workDir, rel);
       await mkdir(path.dirname(dest), { recursive: true });
       await copyFile(dep, dest);
@@ -160,8 +182,9 @@ export async function runNetlist(
   }
 
   // 产物归属本次调用（审计 §5.2）：复用 workDir 时先清掉上一次的同名 raw/log，
-  // 否则求解器失败也会把旧文件当成"本次结果"读出来。
-  for (const stale of [rawPath, logPath]) {
+  // 否则求解器失败也会把旧文件当成"本次结果"读出来。stale manifest 同理
+  // （不清会被 readRunManifest 当成本次运行的记录）。
+  for (const stale of [rawPath, logPath, path.join(workDir, RUN_MANIFEST_FILE)]) {
     if (stale && (await exists(stale))) await unlink(stale).catch(() => rm(stale, { force: true }));
   }
 
@@ -169,19 +192,52 @@ export async function runNetlist(
   const proc = await spawnWithTimeout(exePath, args, workDir, timeoutMs, opts.signal);
   const durationMs = Date.now() - started;
 
+  const rawExists = rawPath !== null && (await exists(rawPath));
+  const logExists = logPath !== null && (await exists(logPath));
+  const ok = proc.code === 0 && !proc.timedOut && !proc.aborted;
+
+  // run manifest（审计 §5.5）：成功/失败/超时/中止都记录。best-effort——写失败
+  // 不改变本次 run 的成败语义，但要在 stderr 里可见（不静默吞）。
+  let stderr = proc.stderr;
+  if (proc.aborted) stderr = `${stderr}\n[spicehappy] run aborted via AbortSignal`.trim();
+  try {
+    const netlistBytes = await readFile(actualNetlist);
+    const manifest = buildManifest({
+      solverId,
+      solverExe: exePath,
+      netlist: {
+        name: path.basename(actualNetlist),
+        sha256: createHash('sha256').update(netlistBytes).digest('hex'),
+      },
+      ok,
+      exitCode: proc.code,
+      timedOut: proc.timedOut,
+      ...(proc.aborted ? { aborted: true } : {}),
+      durationMs,
+      raw: rawExists && rawPath !== null ? await describeArtifact(rawPath) : null,
+      log: logExists && logPath !== null ? await describeArtifact(logPath) : null,
+      deps: await Promise.all(
+        deps.map((d) => describeArtifact(d, path.relative(workDir, d))),
+      ).then((xs) => xs.filter((x): x is NonNullable<typeof x> => x !== null)),
+    });
+    await writeRunManifest(workDir, manifest);
+  } catch (err) {
+    stderr = `${stderr}\n[spicehappy] manifest write failed: ${(err as Error).message}`.trim();
+  }
+
   return {
     solverId,
-    ok: proc.code === 0 && !proc.timedOut && !proc.aborted,
+    ok,
     exitCode: proc.code,
     timedOut: proc.timedOut,
     aborted: proc.aborted,
     durationMs,
     workDir,
     netlistPath: actualNetlist,
-    rawPath: rawPath && (await exists(rawPath)) ? rawPath : null,
-    logPath: logPath && (await exists(logPath)) ? logPath : null,
+    rawPath: rawExists && rawPath !== null ? rawPath : null,
+    logPath: logExists && logPath !== null ? logPath : null,
     stdout: proc.stdout,
-    stderr: proc.aborted ? `${proc.stderr}\n[spicehappy] run aborted via AbortSignal`.trim() : proc.stderr,
+    stderr,
     deps,
   };
 }

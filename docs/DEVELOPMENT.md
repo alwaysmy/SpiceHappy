@@ -174,6 +174,9 @@ git status                        # 确认没有误提交大文件/密钥
 ### 求解器调用
 
 - 统一走 `core/sim/run.ts` 的 `runNetlist()`（超时、临时目录、产物定位都封装好了）
+- workDir 生命周期：默认临时目录由消费方在产物消费完后 `cleanupWorkDir(result)` 清理
+  （CLI/编排层已接线；直接调用 `runNetlist()` 的库代码要自己清理）——语义见
+  `docs/architecture.md` §5.5
 - 求解器能力差异用 `solvers/types.ts` 的 `SolverCapabilities` 声明
 - 新增求解器：实现 `Solver` 接口 + 在 `registry.ts` 注册 + `config.ts` 加已知路径
 

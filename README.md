@@ -73,6 +73,8 @@ npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
 npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
 npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /run /compare /compare-raw）
+# 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
+# （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 
 # TINA-TI 挖矿与解密
 npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpice 明文

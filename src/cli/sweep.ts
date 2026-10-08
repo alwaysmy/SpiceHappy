@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isSolverEnabled, loadConfig } from '../config.js';
+import { cleanupWorkDir } from '../core/sim/workdir.js';
 import { runSweep } from '../core/sweep/run-sweep.js';
 import { parseSpiceValue, type McSpec, type SweepSpec } from '../core/sweep/sweep.js';
 import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
@@ -125,12 +126,18 @@ export async function sweepCommand(netlist: string, opts: SweepCliOptions): Prom
     config,
   });
 
-  if (opts.json) console.log(JSON.stringify(res, null, 2));
-  else printReport(res);
-  // 完整性退出码（审计 §2.3）：任一样本失败或缺测量 → 非成功。
-  // 统计只来自幸存样本时（completed < requested），MC 成品率/分布结论不可信。
-  if (res.accounting.failed > 0 || res.accounting.noMeasures > 0 || res.accounting.completed === 0) {
-    process.exitCode = 1;
+  try {
+    if (opts.json) console.log(JSON.stringify(res, null, 2));
+    else printReport(res);
+    // 完整性退出码（审计 §2.3）：任一样本失败或缺测量 → 非成功。
+    // 统计只来自幸存样本时（completed < requested），MC 成品率/分布结论不可信。
+    if (res.accounting.failed > 0 || res.accounting.noMeasures > 0 || res.accounting.completed === 0) {
+      process.exitCode = 1;
+    }
+  } finally {
+    // 报告产出后清理扫描临时根（审计 §5.5）；--keep 的根未登记，此处为 no-op，
+    // rawPaths 保留可用。
+    await cleanupWorkDir({ workDir: res.workRoot });
   }
   return res;
 }
