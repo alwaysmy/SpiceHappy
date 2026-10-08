@@ -107,15 +107,15 @@ export function extractMetrics(raw: RawFile): SolverMetrics {
 function noiseMetricsOf(plot: RawPlot, varIndex: number): NoiseVarMetrics {
   const axis = plot.series[0];
   const s = plot.series[varIndex];
-  if (!axis || !s || axis.kind !== 'real' || s.kind !== 'real') {
-    return { kind: 'noise', densityAt1k: NaN, densityAt10: NaN, integratedRms: NaN, integratedLo: 0.1, integratedHi: 10 };
+  if (!axis || !s || axis.kind !== 'real' || s.kind !== 'real' || plot.nPoints < 2) {
+    return { kind: 'noise', densityAt1k: NaN, densityAt10: NaN, integratedRms: NaN, integratedLo: NaN, integratedHi: NaN };
   }
   const f = axis.data;
   const isInputReferred = (plot.variables[varIndex]?.name ?? '').toLowerCase().includes('inoise');
   // 输入归算噪声过极点后随频率上升，全带积分发散 → 固定 0.1..10Hz（DC 应用惯例）；
-  // 输出噪声全带积分（自然滚降）。
-  const lo = isInputReferred ? 0.1 : (f[0] ?? 0.1);
-  const hi = isInputReferred ? 10 : (f[plot.nPoints - 1] ?? 1e6);
+  // 输出噪声全带积分（自然滚降）。实际积分范围受数据覆盖约束，如实用报。
+  const wantLo = isInputReferred ? 0.1 : (f[0] ?? 0.1);
+  const wantHi = isInputReferred ? 10 : (f[plot.nPoints - 1] ?? 1e6);
 
   const spot = (target: number): number => {
     for (let i = 1; i < plot.nPoints; i++) {
@@ -128,18 +128,39 @@ function noiseMetricsOf(plot: RawPlot, varIndex: number): NoiseVarMetrics {
     }
     return NaN;
   };
+
+  // 梯形积分按 [lo, hi] 逐段裁剪：跨界段插值截断，带宽外一分不多（审计 §4.2：
+  // 旧实现只查端点，左端点恰为 hi 的下一段被整段积入，0.1-10Hz 积出了 sqrt(99.9)）。
+  const actualLo = Math.max(wantLo, f[0]!);
+  const actualHi = Math.min(wantHi, f[plot.nPoints - 1]!);
+  const psdAt = (freq: number): number => {
+    // 在平方域对 f 线性插值（与段内梯形一致）
+    for (let i = 1; i < plot.nPoints; i++) {
+      if (f[i - 1]! <= freq && freq <= f[i]!) {
+        const t = (freq - f[i - 1]!) / (f[i]! - f[i - 1]!);
+        const a = s.data[i - 1]!;
+        const b = s.data[i]!;
+        return a * a + t * (b * b - a * a);
+      }
+    }
+    return freq < f[0]! ? s.data[0]! ** 2 : s.data[plot.nPoints - 1]! ** 2;
+  };
   let acc = 0;
   for (let i = 1; i < plot.nPoints; i++) {
-    if (f[i]! < lo || f[i - 1]! > hi) continue;
-    acc += 0.5 * (s.data[i - 1]! ** 2 + s.data[i]! ** 2) * (f[i]! - f[i - 1]!);
+    const segLo = Math.max(f[i - 1]!, actualLo);
+    const segHi = Math.min(f[i]!, actualHi);
+    if (segHi <= segLo) continue;
+    const p0 = psdAt(segLo);
+    const p1 = psdAt(segHi);
+    acc += 0.5 * (p0 + p1) * (segHi - segLo);
   }
   return {
     kind: 'noise',
     densityAt1k: spot(1000),
     densityAt10: spot(10),
     integratedRms: Math.sqrt(acc),
-    integratedLo: lo,
-    integratedHi: hi,
+    integratedLo: actualLo,
+    integratedHi: actualHi,
   };
 }
 

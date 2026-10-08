@@ -80,12 +80,14 @@ describe('noise metric extraction (cross-solver naming)', () => {
     }
   });
 
-  it('input-referred noise integrates over the declared 0.1-10Hz band, not full band', () => {
+  it('input-referred noise reports the ACTUAL integrated band (data starts at 1Hz)', () => {
     const ng = metricsOf(path.join(tmp, 'ngspice_rc_noise.raw')).plots.find((p) => p.kind === 'noise')!;
     const inoise = ng.variables['inoise'];
     if (inoise?.kind === 'noise') {
-      expect(inoise.integratedLo).toBe(0.1);
-      expect(inoise.integratedHi).toBe(10);
+      // 声明带宽 0.1-10Hz，但 fixture 数据只覆盖 1Hz 起——审计 §4.2：实际积分
+      // 范围必须如实上报，不得声称覆盖不存在的区间（2026-10 起不再返回声明值 0.1）。
+      expect(inoise.integratedLo).toBeCloseTo(1, 9);
+      expect(inoise.integratedHi).toBeCloseTo(10, 9);
     }
   });
 });
