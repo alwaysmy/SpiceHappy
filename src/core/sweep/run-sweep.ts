@@ -67,33 +67,15 @@ function stripBom(text: string): string {
 }
 
 /**
- * 移除与目标参数冲突的指令（外部展开时必需）：
- *  - 所有 .step 行（我们的展开取代它）
- *  - .param 中定义同名参数的项（我们会注入自己的值）
- * 保留其它 .param（网表自己的默认值）。
+ * 外部展开前的清理：只剥离网表里已有的 .step（我们的展开取代它）。
+ * .param 定义**保留**——instantiateNetlist 会正确覆盖目标参数的赋值，
+ * 且表达式引用（如 {R*2}）依赖定义存在（审计 §3.2：旧实现删定义导致表达式悬空）。
  */
-function stripConflictingDirectives(text: string, targetParams: Set<string>): string {
-  if (targetParams.size === 0) return text;
-  const lines = text.split(/\r?\n/);
-  const out: string[] = [];
-  for (const line of lines) {
-    // 去掉所有 .step（我们的展开取代它）
-    if (/^\s*\.step\b/i.test(line)) continue;
-    const m = /^(\s*\.param\s+)(.+)$/i.exec(line);
-    if (!m) {
-      out.push(line);
-      continue;
-    }
-    // 逐个赋值过滤：去掉定义了目标参数的那些，保留其余
-    const assignments = m[2]!.split(/(?=[A-Za-z_]\w*\s*=)/).filter((a) => a.trim() !== '');
-    const kept = assignments.filter((assign) => {
-      const name = /^\s*([A-Za-z_]\w*)\s*=/.exec(assign)?.[1];
-      return !name || !targetParams.has(name);
-    });
-    const tail = kept.join(' ').trim();
-    if (tail) out.push(m[1]! + tail);
-  }
-  return out.join('\n');
+function stripStepDirectives(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*\.step\b/i.test(line))
+    .join('\n');
 }
 
 function injectLines(netlistText: string, lines: string[]): string {
@@ -151,13 +133,8 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
   }
 
   // B) 外部展开
-  // 外部展开前清理：剥离网表里已有的 .step（否则与我们的展开冲突）
-  // 与目标参数重名的 .param 定义（instantiateNetlist 会覆盖它们，这里先去掉防止重复）
-  const targetParams = new Set<string>([
-    ...(opts.sweeps?.map((s) => s.param) ?? []),
-    ...(opts.mc?.params.map((p) => p.param) ?? []),
-  ]);
-  const cleanedText = stripConflictingDirectives(netlistText, targetParams);
+  // 只剥离 .step（我们的展开取代它）；.param 定义保留并由 instantiateNetlist 覆盖
+  const cleanedText = stripStepDirectives(netlistText);
 
   const combos: Array<{ index: number; values: Record<string, number> }> = [];
   if (opts.mc) {
