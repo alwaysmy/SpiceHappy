@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
 import { access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +27,8 @@ export interface RunResult {
   logPath: string | null;
   stdout: string;
   stderr: string;
+  /** 随行复制到 workDir 的 .include/.lib 依赖（相对原网表目录解析）。 */
+  deps: string[];
 }
 
 async function spawnWithTimeout(
@@ -60,6 +62,42 @@ async function spawnWithTimeout(
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**
+ * 收集网表引用的相对 .include/.lib 依赖（BFS，含一层嵌套），随网表复制进 workDir，
+ * 保持相对路径不变——求解器以 workDir 为 cwd，没有随行的依赖会直接丢失（审计 §5.1）。
+ * 绝对路径或解析不到的引用原样保留（交由求解器报错，不静默改写）。
+ */
+async function collectIncludeDeps(netlistPath: string, maxFiles = 32): Promise<string[]> {
+  const srcDir = path.dirname(path.resolve(netlistPath));
+  const deps: string[] = [];
+  const seen = new Set<string>([path.resolve(netlistPath).toLowerCase()]);
+  const queue = [path.resolve(netlistPath)];
+  while (queue.length > 0 && deps.length < maxFiles) {
+    const file = queue.shift()!;
+    let text: string;
+    try {
+      text = await readFile(file, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*\.(?:include|lib)\s+(.+)$/i.exec(line);
+      if (!m) continue;
+      const ref = m[1]!.trim().replace(/^["']|["']$/g, '');
+      if (!ref || path.isAbsolute(ref)) continue;
+      const depPath = path.resolve(path.dirname(file), ref);
+      const key = depPath.toLowerCase();
+      if (seen.has(key)) continue;
+      if (!(await exists(depPath))) continue;
+      seen.add(key);
+      deps.push(depPath);
+      queue.push(depPath); // 支持嵌套 include
+    }
+  }
+  void srcDir;
+  return deps;
+}
+
+/**
  * Run a netlist on a solver in an isolated working directory and locate the
  * produced raw/log artifacts.
  */
@@ -75,6 +113,19 @@ export async function runNetlist(
   const destNetlist = path.join(workDir, path.basename(netlistPath));
   if (path.resolve(destNetlist) !== path.resolve(netlistPath)) {
     await copyFile(netlistPath, destNetlist);
+  }
+
+  // 依赖随行（审计 §5.1）：相对 .include/.lib 复制进 workDir，保持相对路径
+  const deps: string[] = [];
+  const srcRoot = path.dirname(path.resolve(netlistPath));
+  if (path.resolve(destNetlist) !== path.resolve(netlistPath)) {
+    for (const dep of await collectIncludeDeps(netlistPath)) {
+      const rel = path.relative(srcRoot, dep);
+      const dest = path.join(workDir, rel);
+      await mkdir(path.dirname(dest), { recursive: true });
+      await copyFile(dep, dest);
+      deps.push(dest);
+    }
   }
 
   let args: string[];
@@ -103,6 +154,12 @@ export async function runNetlist(
     }
   }
 
+  // 产物归属本次调用（审计 §5.2）：复用 workDir 时先清掉上一次的同名 raw/log，
+  // 否则求解器失败也会把旧文件当成"本次结果"读出来。
+  for (const stale of [rawPath, logPath]) {
+    if (stale && (await exists(stale))) await unlink(stale).catch(() => rm(stale, { force: true }));
+  }
+
   const started = Date.now();
   const proc = await spawnWithTimeout(exePath, args, workDir, timeoutMs);
   const durationMs = Date.now() - started;
@@ -119,6 +176,7 @@ export async function runNetlist(
     logPath: logPath && (await exists(logPath)) ? logPath : null,
     stdout: proc.stdout,
     stderr: proc.stderr,
+    deps,
   };
 }
 
