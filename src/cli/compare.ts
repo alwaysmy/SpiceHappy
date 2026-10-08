@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { isSolverEnabled, loadConfig } from '../config.js';
+import { loadConfig } from '../config.js';
 import { crossValidateByRun, compareRawPaths, type CrossValidationReport } from '../core/validate/run-compare.js';
-import type { Tolerances } from '../core/validate/compare.js';
-import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
+import { parseSolverId, parseSolverList, parseTimeoutMs, parseTolerances } from '../core/validate/request.js';
+import type { SolverId } from '../solvers/types.js';
 
 export interface CompareCliOptions {
   solver?: string;
@@ -12,15 +12,6 @@ export interface CompareCliOptions {
   timeout?: string;
   keep?: boolean;
   config?: string;
-}
-
-function parseTolerances(raw?: string): Partial<Tolerances> | undefined {
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw) as Partial<Tolerances>;
-  } catch (err) {
-    throw new Error(`--tolerances must be JSON, e.g. '{"gainDbAbs":0.5,"freqRelPct":5}': ${(err as Error).message}`);
-  }
 }
 
 function printReport(r: CrossValidationReport): void {
@@ -65,29 +56,17 @@ function fmt(v: number | null): string {
   return v.toPrecision(4);
 }
 
-function parseSolverList(spec: string | undefined, config: Awaited<ReturnType<typeof loadConfig>>): SolverId[] {
-  const requested = (spec ?? 'ltspice,ngspice').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const ids: SolverId[] = [];
-  for (const r of requested) {
-    if (r === 'all') {
-      ids.push(...SOLVER_IDS.filter((id) => isSolverEnabled(id, config)));
-    } else if ((SOLVER_IDS as readonly string[]).includes(r)) {
-      ids.push(r as SolverId);
-    } else {
-      throw new Error(`unknown solver '${r}'. valid: ${SOLVER_IDS.join(', ')}, all`);
-    }
-  }
-  return ids;
-}
-
 /** spicehappy compare <netlist> —— 跑仿真 + 交叉验证。 */
 export async function compareCommand(netlist: string, opts: CompareCliOptions): Promise<void> {
   const config = await loadConfig(opts.config);
-  const solverIds = parseSolverList(opts.solver, config);
+  const solverIds = parseSolverList(opts.solver ?? 'ltspice,ngspice', config, { context: 'compare' });
+  const reference = parseSolverId(opts.ref, { flag: '--ref' });
+  const tolerances = parseTolerances(opts.tolerances, { flag: '--tolerances' });
+  const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });
   const report = await crossValidateByRun(netlist, solverIds, config, {
-    ...(opts.ref ? { reference: opts.ref as SolverId } : {}),
-    ...(parseTolerances(opts.tolerances) ? { tolerances: parseTolerances(opts.tolerances)! } : {}),
-    ...(opts.timeout ? { timeoutMs: Number(opts.timeout) } : {}),
+    ...(reference !== undefined ? { reference } : {}),
+    ...(tolerances !== undefined ? { tolerances } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(opts.keep ? { keep: true } : {}),
   });
   if (opts.json) console.log(JSON.stringify(report, null, 2));
@@ -110,9 +89,11 @@ export async function compareRawCommand(opts: CompareCliOptions & { ltspice?: st
       throw new Error(`raw file not found: ${e.path}`);
     }
   }
+  const reference = parseSolverId(opts.ref, { flag: '--ref' });
+  const tolerances = parseTolerances(opts.tolerances, { flag: '--tolerances' });
   const report = await compareRawPaths(entries, {
-    ...(opts.ref ? { reference: opts.ref as SolverId } : {}),
-    ...(parseTolerances(opts.tolerances) ? { tolerances: parseTolerances(opts.tolerances)! } : {}),
+    ...(reference !== undefined ? { reference } : {}),
+    ...(tolerances !== undefined ? { tolerances } : {}),
   });
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else printReport(report);

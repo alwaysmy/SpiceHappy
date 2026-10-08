@@ -75,6 +75,9 @@ npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比�
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /run /compare /compare-raw）
 # 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
+# solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
+#   all = 所有 enabled 的求解器；显式点名 disabled 的求解器会报错（不静默跳过/硬跑）
+#   --timeout 为毫秒（上限 24h），非法值在入口报错，不再 Number() 强转放行
 
 # TINA-TI 挖矿与解密
 npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpice 明文

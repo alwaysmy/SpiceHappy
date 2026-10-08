@@ -65,6 +65,7 @@ src/
 │   ├── validate/
 │   │   ├── metrics.ts      规范化指标提取（跨求解器可比的中间表示）
 │   │   ├── compare.ts      compareSolverMetrics()：四类容差判定（纯函数）
+│   │   ├── request.ts      请求参数校验共享层：solver 列表/超时/容差/sweep 规格（§5.6）
 │   │   └── run-compare.ts  runOne() / crossValidateByRun()：编排（跑 or 读 raw → 比对）
 │   ├── sweep/
 │   │   ├── sweep.ts        expandSweep / expandMonteCarlo / parseSpiceValue / 注入器
@@ -137,6 +138,9 @@ interface SolverCapabilities {
   让编排层能一次检查全部求解器并给出完整诊断（而不是第一个失败就中断）。
 - **能力声明驱动策略**：`nativeStep` 决定扫描模式；`rawFormat` 决定解析方言。
   新增求解器 = 实现接口 + 注册 + 声明能力，编排层不改。
+- **版本探测子进程必须带超时**（审计 §7）：ngspice `-v` 15s；LTspice 读 PE
+  VersionInfo 用 `pwsh -NoProfile`（PS 5.1 禁用，见 DEVELOPMENT.md §1）10s。
+  探测失败只降级 `version: null`，不阻塞可用性判定；探测执行器可注入（测试无子进程）。
 
 ### 5.2 路径解析链（`src/config.ts`）
 
@@ -240,6 +244,52 @@ manifest 随 workDir 生命周期存亡——持久的 run 记录属于未来的
 - `--keep` 保留目录含 raw/log/manifest；manifest 的 raw 哈希与实际文件一致
   （`tests/sweep-native-ltspice.test.ts` 端到端断言）
 - 真实 native sweep 2 点 f3db 比 10.0（理论 1/R），回归 148 项全绿（127→148）
+
+### 5.6 请求参数校验共享层（2026-10-08，审计 §8）
+
+**问题**（2026-10-03 审计 §8）：HTTP `readJsonBody` 的 1 MB 上限与默认 loopback
+值得保留，但不是完整 schema 校验；更早的根因是**校验逻辑从未有过共享层**——
+CLI 三个命令各写一套，HTTP 又一套，行为已经分叉：
+
+| 分叉点 | 修复前 |
+|---|---|
+| disabled solver | `run` 显式报错；`compare` 不查（硬跑）；HTTP `/run` 不查、`/compare` 静默过滤 |
+| timeout | 一律 `Number()` 强转：`'abc'`→NaN、`'1e999'`→Infinity 静默放行，无范围上限 |
+| tolerances | 只 `JSON.parse`：字符串值/负数/未知字段流进比对引擎 |
+| MC runs/seed/distribution | `Number()` 强转深处才炸；未知 distribution 静默按 uniform |
+
+**方案**：`core/validate/request.ts`，纯同步、无 IO 的校验/解析层，CLI 与未来
+HTTP/MCP 共用同一函数（外壳层只做传输：CLI flag / JSON body）：
+
+| 函数 | 契约 |
+|---|---|
+| `parseSolverList(spec, config, {context})` | 逗号列表大小写/空白宽容；`all`=所有 enabled；未知 id 报错列全合法值；**显式 disabled 报错**；去重保序；结果为空报错 |
+| `parseSolverId(raw, {flag})` | 单值（`--ref`）：未知报错 |
+| `parseTimeoutMs(raw)` | 有限正数 ≤ 24h（`MAX_TIMEOUT_MS`）；接受 string（CLI）/number（JSON body） |
+| `parsePositiveInt(raw, {max})` / `parseSeed(raw)` | runs 正整数 ≤ 100k；seed ∈ [0, 2^32]（LCG 字宽） |
+| `parseTolerances(raw)` | JSON 字符串或对象 → `Partial<Tolerances>`；逐字段有限正数；未知字段报错 |
+| `parseSweepSpec` / `parseMcSpec` / `parseDistribution` | 自 `cli/sweep.ts` 迁入（纯函数属 core）；tol ≥ 0、distribution 未知值报错 |
+
+**disabled solver 的统一语义**：点名要某个求解器（`-s qspice`）而它在
+`spicehappy.json` 里 `enabled:false` → **报错**并指路（enable it or remove it
+from the request）。静默跳过（HTTP `/compare` 旧行为）会让调用方以为跑了三个
+引擎实际只跑两个，交叉验证结论失真；硬跑（CLI compare 旧行为）则无视用户的
+分层部署决定。`all` 仍然只展开 enabled 集合。
+
+**依赖方向说明**：本模块 import `config.js`（`isSolverEnabled`）与
+`solvers/types.js`（id 表）——与 `run-compare.ts` import 注册表同属编排级例外，
+不引入求解器实例。注意 `validate/` 目录有两个含义：`request.ts` 是**输入参数
+校验**，metrics/compare/run-compare 是**结果交叉验证**。
+
+**实测**（2026-10-08，本机）：`run -s qspice`（config 禁用）与 `compare -s
+qspice,ltspice` 报同一函数产出的同形错误；`sweep --timeout abc` 入口即报
+`--timeout must be a finite positive number of milliseconds`；正路径 run/doctor
+输出不变（LTspice version 26.0.2.1）。回归 178 项全绿（148→178）。
+
+**遗留**：HTTP server（`src/server/`）尚未接入本层（逐字段校验代码仍在壳里），
+属 M4 薄壳工作——接入后 `/run`、`/compare` 自动获得与 CLI 一致的 disabled/超时/
+容差语义，壳代码只删不加。
+
 
 ## 6. raw 解析注意事项（本机实测）
 
