@@ -4,6 +4,7 @@ import { measureAc, measureTran } from '../core/measure/measure.js';
 import { parseRaw } from '../core/raw/parse.js';
 import type { RawFile } from '../core/raw/types.js';
 import { runNetlist } from '../core/sim/run.js';
+import { runResultToSummary } from '../core/validate/run-compare.js';
 import { SOLVERS } from '../solvers/registry.js';
 import type { SolverId } from '../solvers/types.js';
 import { SOLVER_IDS } from '../solvers/types.js';
@@ -60,7 +61,7 @@ function measuresFor(plot: RawFile['plots'][number]): Record<string, unknown> | 
   return undefined;
 }
 
-export async function runCommand(netlist: string, opts: RunCliOptions): Promise<void> {
+export async function runCommand(netlist: string, opts: RunCliOptions): Promise<SolverRunReport[]> {
   const config = await loadConfig(opts.config);
   const requested = opts.solver.split(',').map((s) => s.trim().toLowerCase());
   const solverIds: SolverId[] = [];
@@ -99,20 +100,20 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
       ...(opts.timeout ? { timeoutMs: Number(opts.timeout) } : {}),
       ...(opts.keep ? { keepWorkDir: true } : {}),
     });
+    // 语义唯一来源：与 runOne/crossValidate 同一套 ok 判定（审计 §2.1 回归）。
+    const summary = await runResultToSummary(id, result);
     const report: SolverRunReport = {
       solver: id,
-      ok: result.ok,
-      durationMs: result.durationMs,
-      rawPath: result.rawPath,
-      logPath: result.logPath,
+      ok: summary.ok,
+      durationMs: summary.durationMs,
+      rawPath: summary.rawPath,
+      logPath: summary.logPath,
       workDir: result.workDir,
+      ...(summary.error !== undefined ? { error: summary.error } : {}),
     };
-    if (!result.ok) {
-      const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-5).join('\n');
-      report.error = `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''}\n${tail}`;
-    } else if (result.rawPath) {
+    if (summary.ok && summary.rawPath) {
       try {
-        const raw = await parseRawForSolver(id, result.rawPath);
+        const raw = await parseRawForSolver(id, summary.rawPath);
         report.raw = {
           dialect: raw.dialect,
           rawType: raw.rawType,
@@ -127,10 +128,9 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
           }),
         };
       } catch (err) {
+        report.ok = false;
         report.error = `raw parse failed: ${(err as Error).message}`;
       }
-    } else {
-      report.error = 'solver exited 0 but produced no raw file';
     }
     reports.push(report);
   }
@@ -153,4 +153,5 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
     }
   }
   if (reports.some((r) => !r.ok)) process.exitCode = 1;
+  return reports;
 }
