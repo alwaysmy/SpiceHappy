@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SpiceHappyConfig } from '../../config.js';
 import { runNetlist } from '../sim/run.js';
+import { cleanupWorkDir, markTempWorkDirOwned } from '../sim/workdir.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import type { SolverId } from '../../solvers/types.js';
 import { expandSweep, instantiateNetlist, ltspiceMcLines, ltspiceStepLines, type McSpec, type SweepSpec } from './sweep.js';
@@ -60,6 +61,13 @@ export interface SweepRunResult {
   report: SweepReport;
   rawPaths: string[];
   warnings: string[];
+  /**
+   * 本次扫描的临时根：native 模式的注入网表与产物、external 模式的逐组合 run 目录
+   * 都在这里（输入目录零写入，审计 §5.5）。未 keep 时已登记清理——顶层调用方
+   * （CLI/HTTP/MCP）消费完 rawPaths 后调用 cleanupWorkDir({ workDir }) 删除；
+   * runSweep 抛错路径自行清理。
+   */
+  workRoot: string;
 }
 
 function stripBom(text: string): string {
@@ -100,116 +108,131 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
   const supportsNative = solver.capabilities.nativeStep && !opts.forceExternal;
   const useNative = supportsNative && opts.sweeps && !opts.mc;
 
-  if (useNative) {
-    // A) 原生 .step：注入后单次运行
-    const lines = ltspiceStepLines(opts.sweeps!);
-    const injected = injectLines(netlistText, lines);
-    const tmpDir = path.dirname(path.resolve(netlistPath));
-    const injectedPath = path.join(tmpDir, `${path.basename(netlistPath, path.extname(netlistPath))}__sweep${path.extname(netlistPath)}`);
-    const { writeFile } = await import('node:fs/promises');
-    await writeFile(injectedPath, injected, 'utf8');
-
-    const result = await runNetlist(opts.solver, info.exePath, injectedPath, {
-      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-      ...(opts.keep ? { keepWorkDir: true } : {}),
-    });
-    if (!result.ok || !result.logPath) {
-      throw new Error(`sweep run failed (exit=${result.exitCode}): ${(result.stdout + result.stderr).split('\n').slice(-4).join(' | ')}`);
-    }
-    const logText = await readFile(result.logPath, 'utf8');
-    const report = parseSweepLog(logText);
-    const requested = (opts.sweeps ?? []).reduce((acc, s) => acc * expandSweep(s).length, 1);
-    const completed = report.samples.length;
-    return {
-      mode: 'native-step',
-      solver: opts.solver,
-      runs: completed,
-      accounting: { requested, completed, failed: 0, noMeasures: Math.max(0, requested - completed) },
-      records: [],
-      report,
-      rawPaths: result.rawPath ? [result.rawPath] : [],
-      warnings: completed === 0 ? ['native .step run produced no measurement samples — check .meas statements in the netlist'] : [],
-    };
-  }
-
-  // B) 外部展开
-  // 只剥离 .step（我们的展开取代它）；.param 定义保留并由 instantiateNetlist 覆盖
-  const cleanedText = stripStepDirectives(netlistText);
-
-  const combos: Array<{ index: number; values: Record<string, number> }> = [];
-  if (opts.mc) {
-    const { expandMonteCarlo } = await import('./sweep.js');
-    combos.push(...expandMonteCarlo(opts.mc));
-  } else if (opts.sweeps && opts.sweeps.length) {
-    // 笛卡尔积
-    let acc: Array<Record<string, number>> = [{}];
-    for (const spec of opts.sweeps) {
-      const values = expandSweep(spec);
-      const next: Array<Record<string, number>> = [];
-      for (const base of acc) for (const v of values) next.push({ ...base, [spec.param]: v });
-      acc = next;
-    }
-    acc.forEach((values, i) => combos.push({ index: i + 1, values }));
-  }
-  if (combos.length === 0) throw new Error('sweep: no parameter combinations (need sweeps or mc)');
-  if (combos.length > 10_000) throw new Error(`sweep: ${combos.length} combinations exceed cap 10000 (reduce points or dimensions)`);
-
-  const { mkdtemp, writeFile } = await import('node:fs/promises');
+  // ---- 临时根（审计 §5.5）：注入网表与逐组合 run 目录都放工具创建的临时目录，
+  // 绝不写网表所在目录（修复前 native 注入的 *__sweep.cir 连同 raw/log 落输入目录：
+  // 污染输入、覆盖同名文件、并发扫描互踩）。
+  const { mkdtemp, writeFile, mkdir } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
+  const inputDir = path.dirname(path.resolve(netlistPath));
   const workRoot = await mkdtemp(path.join(tmpdir(), `spicehappy-sweep-${opts.solver}-`));
+  if (!opts.keep) markTempWorkDirOwned(workRoot);
 
-  const warnings: string[] = [];
-  const perRun: Record<string, number[]> = {};
-  const samples: Array<{ step: number; measures: Record<string, number> }> = [];
-  const records: SweepRunRecord[] = [];
-  const rawPaths: string[] = [];
+  try {
+    if (useNative) {
+      // A) 原生 .step：注入后单次运行。注入网表写 workRoot，走 runNetlist 常规
+      //    复制/产物机制；includeRoot 让相对 .include 依赖仍按原输入目录解析随行。
+      const lines = ltspiceStepLines(opts.sweeps!);
+      const injected = injectLines(netlistText, lines);
+      const injectedPath = path.join(workRoot, `${path.basename(netlistPath, path.extname(netlistPath))}__sweep${path.extname(netlistPath)}`);
+      await writeFile(injectedPath, injected, 'utf8');
 
-  for (const combo of combos) {
-    const text = instantiateNetlist(cleanedText, combo.values);
-    const runDir = path.join(workRoot, `run_${combo.index}`);
-    const { mkdir } = await import('node:fs/promises');
-    await mkdir(runDir, { recursive: true });
-    const runNetlistPath = path.join(runDir, path.basename(netlistPath));
-    await writeFile(runNetlistPath, text, 'utf8');
+      const result = await runNetlist(opts.solver, info.exePath, injectedPath, {
+        workDir: workRoot,
+        includeRoot: inputDir,
+        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+        ...(opts.keep ? { keepWorkDir: true } : {}),
+      });
+      if (!result.ok || !result.logPath) {
+        throw new Error(`sweep run failed (exit=${result.exitCode}): ${(result.stdout + result.stderr).split('\n').slice(-4).join(' | ')}`);
+      }
+      const logText = await readFile(result.logPath, 'utf8');
+      const report = parseSweepLog(logText);
+      const requested = (opts.sweeps ?? []).reduce((acc, s) => acc * expandSweep(s).length, 1);
+      const completed = report.samples.length;
+      return {
+        mode: 'native-step',
+        solver: opts.solver,
+        runs: completed,
+        accounting: { requested, completed, failed: 0, noMeasures: Math.max(0, requested - completed) },
+        records: [],
+        report,
+        rawPaths: result.rawPath ? [result.rawPath] : [],
+        warnings: completed === 0 ? ['native .step run produced no measurement samples — check .meas statements in the netlist'] : [],
+        workRoot,
+      };
+    }
 
-    const r = await runNetlist(opts.solver, info.exePath, runNetlistPath, {
-      workDir: runDir,
-      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-    });
-    if (!r.ok || !r.logPath) {
-      const error = `exit=${r.exitCode}${r.timedOut ? ', timed out' : ''}`;
-      warnings.push(`run ${combo.index} failed (${error})`);
-      records.push({ index: combo.index, values: combo.values, status: 'failed', ...(error ? { error } : {}) });
-      continue;
+    // B) 外部展开
+    // 只剥离 .step（我们的展开取代它）；.param 定义保留并由 instantiateNetlist 覆盖
+    const cleanedText = stripStepDirectives(netlistText);
+
+    const combos: Array<{ index: number; values: Record<string, number> }> = [];
+    if (opts.mc) {
+      const { expandMonteCarlo } = await import('./sweep.js');
+      combos.push(...expandMonteCarlo(opts.mc));
+    } else if (opts.sweeps && opts.sweeps.length) {
+      // 笛卡尔积
+      let acc: Array<Record<string, number>> = [{}];
+      for (const spec of opts.sweeps) {
+        const values = expandSweep(spec);
+        const next: Array<Record<string, number>> = [];
+        for (const base of acc) for (const v of values) next.push({ ...base, [spec.param]: v });
+        acc = next;
+      }
+      acc.forEach((values, i) => combos.push({ index: i + 1, values }));
     }
-    if (r.rawPath) rawPaths.push(r.rawPath);
-    const logText = await readFile(r.logPath, 'utf8');
-    // 审计 §3.3：日志格式按引擎分派——ngspice 是 `name = value` 方言，
-    // 不得套用 LTspice 的 `Measurement:` 表 / `name: ...` 行格式
-    const rep = opts.solver === 'ngspice' ? parseNgspiceMeasLog(logText) : parseSweepLog(logText);
-    const first = rep.samples[0];
-    if (!first) {
-      // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。
-      const error = 'solver exited 0 but no measurements parsed from log';
-      warnings.push(`run ${combo.index}: ${error}`);
-      records.push({ index: combo.index, values: combo.values, status: 'no-measures', error });
-      continue;
+    if (combos.length === 0) throw new Error('sweep: no parameter combinations (need sweeps or mc)');
+    if (combos.length > 10_000) throw new Error(`sweep: ${combos.length} combinations exceed cap 10000 (reduce points or dimensions)`);
+
+    const warnings: string[] = [];
+    const perRun: Record<string, number[]> = {};
+    const samples: Array<{ step: number; measures: Record<string, number> }> = [];
+    const records: SweepRunRecord[] = [];
+    const rawPaths: string[] = [];
+
+    for (const combo of combos) {
+      const text = instantiateNetlist(cleanedText, combo.values);
+      const runDir = path.join(workRoot, `run_${combo.index}`);
+      await mkdir(runDir, { recursive: true });
+      const runNetlistPath = path.join(runDir, path.basename(netlistPath));
+      await writeFile(runNetlistPath, text, 'utf8');
+
+      const r = await runNetlist(opts.solver, info.exePath, runNetlistPath, {
+        workDir: runDir,
+        // 实例化网表在 runDir，但相对 .include 引用相对的是原输入目录
+        includeRoot: inputDir,
+        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+      });
+      if (!r.ok || !r.logPath) {
+        const error = `exit=${r.exitCode}${r.timedOut ? ', timed out' : ''}`;
+        warnings.push(`run ${combo.index} failed (${error})`);
+        records.push({ index: combo.index, values: combo.values, status: 'failed', ...(error ? { error } : {}) });
+        continue;
+      }
+      if (r.rawPath) rawPaths.push(r.rawPath);
+      const logText = await readFile(r.logPath, 'utf8');
+      // 审计 §3.3：日志格式按引擎分派——ngspice 是 `name = value` 方言，
+      // 不得套用 LTspice 的 `Measurement:` 表 / `name: ...` 行格式
+      const rep = opts.solver === 'ngspice' ? parseNgspiceMeasLog(logText) : parseSweepLog(logText);
+      const first = rep.samples[0];
+      if (!first) {
+        // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。
+        const error = 'solver exited 0 but no measurements parsed from log';
+        warnings.push(`run ${combo.index}: ${error}`);
+        records.push({ index: combo.index, values: combo.values, status: 'no-measures', error });
+        continue;
+      }
+      samples.push({ step: combo.index, measures: first.measures });
+      records.push({ index: combo.index, values: combo.values, status: 'ok', step: combo.index });
+      for (const [k, v] of Object.entries(first.measures)) {
+        (perRun[k] ??= []).push(v);
+      }
     }
-    samples.push({ step: combo.index, measures: first.measures });
-    records.push({ index: combo.index, values: combo.values, status: 'ok', step: combo.index });
-    for (const [k, v] of Object.entries(first.measures)) {
-      (perRun[k] ??= []).push(v);
-    }
+
+    const stats: SweepReport['stats'] = {};
+    for (const [name, vals] of Object.entries(perRun)) stats[name] = statsOf(name, vals);
+
+    const accounting: SweepAccounting = {
+      requested: combos.length,
+      completed: samples.length,
+      failed: records.filter((r) => r.status === 'failed').length,
+      noMeasures: records.filter((r) => r.status === 'no-measures').length,
+    };
+    return { mode: 'external', solver: opts.solver, runs: samples.length, accounting, records, report: { samples, stats }, rawPaths, warnings, workRoot };
+  } catch (err) {
+    // 抛错路径自清（审计 §5.5）：workRoot 是本工具建的临时目录，失败也不能留垃圾。
+    // keep 的 workRoot 未登记，此调用为 no-op。
+    await cleanupWorkDir({ workDir: workRoot });
+    throw err;
   }
-
-  const stats: SweepReport['stats'] = {};
-  for (const [name, vals] of Object.entries(perRun)) stats[name] = statsOf(name, vals);
-
-  const accounting: SweepAccounting = {
-    requested: combos.length,
-    completed: samples.length,
-    failed: records.filter((r) => r.status === 'failed').length,
-    noMeasures: records.filter((r) => r.status === 'no-measures').length,
-  };
-  return { mode: 'external', solver: opts.solver, runs: samples.length, accounting, records, report: { samples, stats }, rawPaths, warnings };
 }
