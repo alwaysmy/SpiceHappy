@@ -27,13 +27,24 @@ import { parseNgspiceMeasLog } from '../src/core/sweep/stats.js';
 import { runSweep } from '../src/core/sweep/run-sweep.js';
 import { parseRaw } from '../src/core/raw/parse.js';
 
-// ---- 真实二进制定位（缺失 → skip） ----
-const NGSPICE = (() => {
-  for (const p of [
-    path.resolve('tools/ngspice/Spice64/bin/ngspice_con.exe'),
-    path.resolve('tools/ngspice/bin/ngspice_con.exe'),
-  ]) {
-    if (existsSync(p)) return p;
+// ---- 真实二进制定位与可执行性探测（缺失/不可执行 → skip） ----
+// CI 首跑教训（2026-10-09）：vendored ngspice 是 Windows PE，在 ubuntu runner 上
+// 文件存在但无法执行——只查存在会导致假失败。skip 条件必须含真实执行探测。
+const NGSPICE_CANDIDATES = [
+  path.resolve('tools/ngspice/Spice64/bin/ngspice_con.exe'),
+  path.resolve('tools/ngspice/bin/ngspice_con.exe'),
+];
+const NGSPICE = await (async () => {
+  for (const p of NGSPICE_CANDIDATES) {
+    if (!existsSync(p)) continue;
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    try {
+      await promisify(execFile)(p, ['-v'], { timeout: 15_000 });
+      return p; // 能执行且报版本 → 本机真实可用
+    } catch {
+      // 文件在但跑不了（跨平台 PE 等）→ 继续找下一个候选
+    }
   }
   return null;
 })();
