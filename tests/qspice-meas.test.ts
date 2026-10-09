@@ -25,7 +25,21 @@ import { runNetlist } from '../src/core/sim/run.js';
 
 const QSPICE = 'C:\\Program Files\\QSPICE\\QSPICE64.exe';
 const QPOST = 'C:\\Program Files\\QSPICE\\QPOST.exe';
-const haveQspice = existsSync(QSPICE) && existsSync(QPOST);
+// 探测可执行而不只存在（vendored/跨平台 PE 教训，见 ngspice-meas.test.ts 注释）
+const haveQspice = await (async () => {
+  if (!existsSync(QSPICE) || !existsSync(QPOST)) return false;
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  try {
+    await promisify(execFile)(QPOST, ['-b'], { timeout: 10_000 }); // 文档称报 build 号；实测退 127 报 "No input file given"
+    return true;
+  } catch (err) {
+    // 能执行但参数报错（非零退出）说明本机可运行；真正的不可执行
+    // （跨平台 PE：ENOEXEC/EACCES/ENOENT）才判不可用
+    const e = err as { code?: string };
+    return !e.code || !['ENOENT', 'ENOEXEC', 'EACCES', 'EPERM'].includes(e.code);
+  }
+})();
 
 describe('parseQspiceMeasLog 方言（纯函数）', () => {
   it('单值形态：语句回显 + (value, phase)', () => {
