@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { access } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
@@ -141,6 +141,7 @@ export async function runNetlist(
   let rawPath: string | null;
   let logPath: string | null;
   let actualNetlist = destNetlist;
+  let hasMeas = false;
 
   switch (solverId) {
     case 'ltspice': {
@@ -177,6 +178,13 @@ export async function runNetlist(
       rawPath = replaceExt(destNetlist, '.qraw');
       logPath = replaceExt(destNetlist, '.log');
       args = ['-r', path.basename(rawPath), '-o', path.basename(logPath), ...(opts.extraArgs ?? []), path.basename(destNetlist)];
+      // QSPICE 的 .meas 不由 QSPICE64 内核执行（只嵌入 qraw 作 plot suggestion）——
+      // 真正测量由同目录 QPOST.exe 后处理完成（QSPICE.chm "Measure Statements"，
+      // 2026-10-09 实测）。仿真成功且网表含 .meas 时追加 QPOST 步骤，输出并入 log，
+      // sweep 的 parseQspiceMeasLog 从同一 log 读取。QPOST 缺失/失败不判仿真失败
+      // ——测量缺失走 no-measures 可见路径。
+      const srcText = await readFile(destNetlist, 'utf8');
+      hasMeas = /^\s*\.meas/im.test(srcText);
       break;
     }
   }
@@ -190,7 +198,37 @@ export async function runNetlist(
 
   const started = Date.now();
   const proc = await spawnWithTimeout(exePath, args, workDir, timeoutMs, opts.signal);
-  const durationMs = Date.now() - started;
+  let durationMs = Date.now() - started;
+
+  // QSPICE 两步链路（QSPICE64 → QPOST）：把 .meas 结果并入 log。
+  // QPOST 语法：`QPOST.exe <netlist> -r <qraw>`，网表是位置参数必须在前；
+  // 测量结果默认打 console——用 stdout 捕获后追加到 log（不用 -o，它会整文件
+  // 覆盖 QSPICE64 已写的仿真 log）。
+  if (solverId === 'qspice' && hasMeas && proc.code === 0 && !proc.timedOut && !proc.aborted && logPath && rawPath) {
+    const qpost = path.join(path.dirname(path.resolve(exePath)), 'QPOST.exe');
+    if (await exists(qpost)) {
+      const post = await spawnBounded(
+        qpost,
+        [path.basename(actualNetlist), '-r', path.basename(rawPath)],
+        workDir,
+        timeoutMs,
+        opts.signal,
+      );
+      // QSPICE.chm 说 "printed on the console"——实测 QPOST 46 把测量结果写
+      // stderr 管道（node 管道下现形；终端手动跑时 stdout/stderr 混流不可辨）。
+      const measText = `${post.stdout}${post.stderr}`.trim();
+      if (measText) await appendFile(logPath, `
+${measText}
+`, 'utf8');
+      if (post.code !== 0 && post.stderr) {
+        // QPOST 失败信息附到仿真输出（不影响 ok 语义——波形仍在）
+        proc.stderr = `${proc.stderr}
+[qspice QPOST exit=${post.code}] ${post.stderr.trim()}`.trim();
+      }
+    } else if (proc.stderr === '') {
+      proc.stderr = '[spicehappy] QPOST.exe not found next to QSPICE64.exe — .meas results unavailable';
+    }
+  }
 
   const rawExists = rawPath !== null && (await exists(rawPath));
   const logExists = logPath !== null && (await exists(logPath));
