@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import type { SpiceHappyConfig } from '../../config.js';
 import { parseRaw } from '../raw/parse.js';
 import { runNetlist } from '../sim/run.js';
+import type { RunResult } from '../sim/run.js';
+import { cleanupWorkDir } from '../sim/workdir.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import type { SolverId } from '../../solvers/types.js';
 import type { SolverMetrics } from './metrics.js';
@@ -11,6 +13,10 @@ import { compareSolverMetrics, DEFAULT_TOLERANCES, type MetricVerdict, type Solv
 /**
  * 交叉验证编排层：跑仿真（或读已有 raw）→ 提取规范化指标 → 比对 → 报告。
  * CLI 与 HTTP server 共用这一层；MCP 将来也直接包它。
+ *
+ * workDir 生命周期（审计 §5.5）：本层是 runNetlist 产物的终端消费方（raw 在这里
+ * 解析成指标），消费完即 cleanupWorkDir。未 keep 时报告里的 raw/log 路径是溯源
+ * 记录，目录已清理；需要留存产物用 keep: true（CLI --keep）。
  */
 
 export interface SolverRunSummary {
@@ -57,7 +63,7 @@ async function collectWarnings(logPath: string | null): Promise<string[]> {
 }
 
 function worstVerdict(vs: MetricVerdict[]): MetricVerdict {
-  const rank: Record<MetricVerdict, number> = { fail: 3, warn: 2, pass: 1, skip: 0 };
+  const rank: Record<MetricVerdict, number> = { fail: 5, not_comparable: 4, warn: 3, pass: 2, skip: 1 };
   let out: MetricVerdict = 'skip';
   for (const v of vs) if (rank[v] > rank[out]) out = v;
   return out;
@@ -97,43 +103,85 @@ export async function crossValidateByRun(
       ...(opts.keep ? { keepWorkDir: true } : {}),
       ...(opts.workDir ? { workDir: opts.workDir } : {}),
     });
-    const warnings = await collectWarnings(result.logPath);
-    if (!result.ok) {
-      const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-3).join(' | ');
-      runs.push({
-        solver: id,
-        ok: false,
-        durationMs: result.durationMs,
-        rawPath: result.rawPath,
-        logPath: result.logPath,
-        warnings,
-        error: `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`,
-      });
-      continue;
-    }
-    if (!result.rawPath) {
-      runs.push({ solver: id, ok: false, durationMs: result.durationMs, rawPath: null, logPath: result.logPath, warnings, error: 'no raw file produced' });
-      continue;
-    }
     try {
-      const buf = await readFile(result.rawPath);
-      const raw = parseRaw(buf, id === 'qspice' ? 'qspice' : undefined);
-      metricsById.set(id, extractMetrics(raw));
-      runs.push({ solver: id, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings });
-    } catch (err) {
-      runs.push({
-        solver: id,
-        ok: false,
-        durationMs: result.durationMs,
-        rawPath: result.rawPath,
-        logPath: result.logPath,
-        warnings,
-        error: `raw parse failed: ${(err as Error).message}`,
-      });
+      const warnings = await collectWarnings(result.logPath);
+      if (!result.ok) {
+        const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-3).join(' | ');
+        runs.push({
+          solver: id,
+          ok: false,
+          durationMs: result.durationMs,
+          rawPath: result.rawPath,
+          logPath: result.logPath,
+          warnings,
+          error: `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`,
+        });
+        continue;
+      }
+      if (!result.rawPath) {
+        runs.push({ solver: id, ok: false, durationMs: result.durationMs, rawPath: null, logPath: result.logPath, warnings, error: 'no raw file produced' });
+        continue;
+      }
+      try {
+        const buf = await readFile(result.rawPath);
+        const raw = parseRaw(buf, id === 'qspice' ? 'qspice' : undefined);
+        metricsById.set(id, extractMetrics(raw));
+        runs.push({ solver: id, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings });
+      } catch (err) {
+        runs.push({
+          solver: id,
+          ok: false,
+          durationMs: result.durationMs,
+          rawPath: result.rawPath,
+          logPath: result.logPath,
+          warnings,
+          error: `raw parse failed: ${(err as Error).message}`,
+        });
+      }
+    } finally {
+      // 产物已消费（warnings/raw 解析都在上面完成）→ 清理默认临时目录（审计 §5.5）
+      await cleanupWorkDir(result);
     }
   }
 
   return buildReport(netlist, reference, tolerances, runs, metricsById);
+}
+
+/**
+ * 将 runner 的 RunResult 归约为语义正确的 SolverRunSummary。
+ * 成功的唯一形态：进程退出 0、未超时、raw 存在且可完整解析。
+ * 任何产物缺失或解析失败都是非成功（2026-10-03 审计 §2.1：此前 CLI
+ * 另写一套映射，只写 error 不翻 ok，导致"缺 raw/坏 raw 仍 ok:true 退出 0"）。
+ */
+export async function runResultToSummary(solverId: SolverId, result: RunResult): Promise<SolverRunSummary> {
+  const warnings = await collectWarnings(result.logPath);
+  if (!result.ok || !result.rawPath) {
+    const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-3).join(' | ');
+    return {
+      solver: solverId,
+      ok: false,
+      durationMs: result.durationMs,
+      rawPath: result.rawPath,
+      logPath: result.logPath,
+      warnings,
+      error: result.ok ? 'no raw file produced' : `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`,
+    };
+  }
+  try {
+    const buf = await readFile(result.rawPath);
+    parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined); // 解析即校验
+    return { solver: solverId, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings };
+  } catch (err) {
+    return {
+      solver: solverId,
+      ok: false,
+      durationMs: result.durationMs,
+      rawPath: result.rawPath,
+      logPath: result.logPath,
+      warnings,
+      error: `raw parse failed: ${(err as Error).message}`,
+    };
+  }
 }
 
 /** 单求解器运行 + 指标提取（/run 端点与 doctor 风格检查共用）。 */
@@ -153,25 +201,19 @@ export async function runOne(
     ...(opts.keep ? { keepWorkDir: true } : {}),
     ...(opts.workDir ? { workDir: opts.workDir } : {}),
   });
-  const warnings = await collectWarnings(result.logPath);
-  if (!result.ok || !result.rawPath) {
-    const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-3).join(' | ');
-    return {
-      solver: solverId,
-      ok: false,
-      durationMs: result.durationMs,
-      rawPath: result.rawPath,
-      logPath: result.logPath,
-      warnings,
-      error: result.ok ? 'no raw file produced' : `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`,
-    };
-  }
+  // runResultToSummary 内部读 raw/log 完成语义判定 → 消费完再清理（审计 §5.5）
+  const summary = await runResultToSummary(solverId, result);
   try {
-    const buf = await readFile(result.rawPath);
-    const raw = parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined);
-    return { solver: solverId, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings, metrics: extractMetrics(raw) };
-  } catch (err) {
-    return { solver: solverId, ok: false, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings, error: `raw parse failed: ${(err as Error).message}` };
+    if (!summary.ok) return summary;
+    try {
+      const buf = await readFile(summary.rawPath!);
+      const raw = parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined);
+      return { ...summary, metrics: extractMetrics(raw) };
+    } catch (err) {
+      return { ...summary, ok: false, error: `raw parse failed: ${(err as Error).message}` };
+    }
+  } finally {
+    await cleanupWorkDir(result);
   }
 }
 

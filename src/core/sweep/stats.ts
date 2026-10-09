@@ -41,7 +41,7 @@ export interface SweepReport {
 }
 
 /**
- * 解析 LTspice log 里的 .step + .meas 表格。
+ * 解析 LTspice log 里的 .step + .meas 表格（LTspice 方言专用，勿用于其它引擎）。
  * 一个 .meas 名称对应一张表；返回按 step 对齐的样本列表。
  *
  * 同时兼容**单次运行**的 .meas 输出格式（外部展开时每个 run 一份 log）：
@@ -104,8 +104,97 @@ export function parseSweepLog(logText: string): SweepReport {
   for (const [step, measures] of [...byStep.entries()].sort((a, b) => a[0] - b[0])) {
     samples.push({ step, measures });
   }
+  return { samples, stats: buildStats(samples) };
+}
 
-  // 统计
+/**
+ * 解析 ngspice 方言的测量日志（审计 §3.3：各引擎日志格式不同，不得混用）。
+ *
+ * ngspice 控制流 meas 的成功输出（实测 ngspice 46）：
+ *   f3db                =  1.58808e+02
+ *   gain_dc             =  9.99980e-01
+ * 失败形态（WHEN 无穿越 / AT 越界）：
+ *   Error: measure  never  when(WHEN) : out of interval
+ *    meas ac never when __shm1=99 failed!
+ * 失败名称必须剔除——ngspice 缺向量时 when 型仍会打印 `name = 0` 的假值行。
+ * `let` + `print` 的输出同为 `name = value`，是 PARAM 翻译的载体，一并解析。
+ * 日志里的统计/内存行（"Total elapsed time ... = 0.624"、"... = 10.129 MB."）
+ * 因名称含空格或值带单位后缀，天然不会命中 `name = value` 精确形态。
+ */
+export function parseNgspiceMeasLog(logText: string): SweepReport {
+  const measures: Record<string, number> = {};
+  const failed = new Set<string>();
+  for (const rawLine of logText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    // 失败行：` meas ac <name> ... failed!` 或 `Error: measure <name> ...`
+    const fail = /^meas\s+\S+\s+(\S+).*failed!$/i.exec(line) ?? /^error:\s*measure\s+(\S+)/i.exec(line);
+    if (fail) {
+      failed.add(fail[1]!);
+      continue;
+    }
+    const m = /^([A-Za-z_][\w$.#]*)\s*=\s*(-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*$/.exec(line);
+    if (m) {
+      const v = Number.parseFloat(m[2]!);
+      if (Number.isFinite(v)) measures[m[1]!] = v;
+    }
+  }
+  for (const name of failed) delete measures[name];
+
+  const samples: SweepSample[] = Object.keys(measures).length > 0 ? [{ step: 1, measures }] : [];
+  return { samples, stats: buildStats(samples) };
+}
+
+
+/**
+ * 解析 QSPICE 方言的测量日志（QPOST.exe 后处理器输出，实测 QSPICE 2026-09 build）。
+ *
+ * QSPICE 的 .meas 不由 QSPICE64 仿真内核执行——内核只把语句嵌入 .qraw 作
+ * plot suggestion；真正的测量由同目录的 QPOST.exe 后处理完成（官方 QSPICE.chm
+ * "Measure Statements" 节明示，2026-10-09 实测确认）。输出方言：
+ *
+ * 单值（无 .step）：
+ *   .meas ac f3db when mag(v(out))=0.7079:
+ *        (   158.808,         0)
+ * 多步（.step，每步一行，前缀 step 号）：
+ *   .meas ac f3db when mag(v(out))=0.7079:
+ *     1 (   158.808,         0)
+ *     2 (   15.8808,         0)
+ * 失败：值位置为 nan（如 when 无穿越），解析为缺失、不进样本。
+ *
+ * 结果为 (value, phase) 复数形式——when/FIND-at 型取 value（横轴位置/幅值）。
+ */
+export function parseQspiceMeasLog(logText: string): SweepReport {
+  const samples: SweepSample[] = [];
+  const lines = logText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    // 语句回显行：`.meas <analysis> <name> ...:`（取 name）
+    const head = /^\.meas\s+\S+\s+([A-Za-z_][\w$.#]*)[\s\S]*:\s*$/.exec(lines[i]!.trim());
+    if (!head) continue;
+    const name = head[1]!;
+    // 紧随的结果行（一条或多条带 step 号的）；单值形态无 step 号
+    const steps: Array<{ step: number; value: number }> = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j]!.trim();
+      const m = /^(?:(\d+)\s+)?\(\s*(-?[\d.eE+-]+|nan)\s*,/.exec(line);
+      if (!m) break; // 非结果行：本条 meas 结束
+      if (/^nan$/i.test(m[2]!)) continue; // 失败步：缺失，不进样本
+      const v = Number.parseFloat(m[2]!);
+      if (Number.isFinite(v)) steps.push({ step: m[1] ? Number.parseInt(m[1], 10) : 1, value: v });
+    }
+    if (steps.length === 0) continue;
+    const maxStep = Math.max(...steps.map((x) => x.step));
+    for (let k = 0; k < maxStep; k++) {
+      const hit = steps.find((x) => x.step === k + 1);
+      if (hit === undefined) continue; // 该步此量缺失（nan 失败步）：不写键，样本仍占位
+      samples[k] ??= { step: k + 1, measures: {} };
+      samples[k]!.measures[name] = hit.value;
+    }
+  }
+  const out = samples.filter((x) => Object.keys(x.measures).length > 0);
+  return { samples: out, stats: buildStats(out) };
+}
+
+function buildStats(samples: SweepSample[]): Record<string, SweepStats> {
   const stats: Record<string, SweepStats> = {};
   const names = new Set<string>();
   for (const s of samples) for (const k of Object.keys(s.measures)) names.add(k);
@@ -137,8 +226,7 @@ export function parseSweepLog(logText: string): SweepReport {
       outliers,
     };
   }
-
-  return { samples, stats };
+  return stats;
 }
 
 /** 对离线样本（例如外部展开跑出的多组结果）做统计。 */

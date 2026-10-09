@@ -15,7 +15,9 @@
    ```
 
 2. **提交前必须跑** `npm run check`（类型 + 测试 + 文档一致性）。
-   测试基线：57 项全绿；不应出现回归。
+   基线要求：干净克隆（`npm ci && npm test`）必须全绿——测试 golden 一律入库
+   （噪声 golden 见 `tests/fixtures/noise/README.md`），不得依赖开发者机器上的
+   未跟踪文件；回归测试只增不减。
 
 3. **文档持续维护**（用户明确要求）。触发即更新，详见 `docs/DEVELOPMENT.md` §4：
    | 改了什么 | 更新哪里 |

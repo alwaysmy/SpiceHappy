@@ -1,8 +1,23 @@
 import path from 'node:path';
-import { isSolverEnabled, loadConfig } from '../config.js';
+import { loadConfig } from '../config.js';
+import { cleanupWorkDir } from '../core/sim/workdir.js';
 import { runSweep } from '../core/sweep/run-sweep.js';
-import { parseSpiceValue, type McSpec, type SweepSpec } from '../core/sweep/sweep.js';
+import type { SweepSpec } from '../core/sweep/sweep.js';
+import {
+  MAX_MC_RUNS,
+  parseDistribution,
+  parseMcSpec,
+  parsePositiveInt,
+  parseSeed,
+  parseSolverList,
+  parseSweepSpec,
+  parseTimeoutMs,
+} from '../core/validate/request.js';
 import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
+
+// 规格解析已迁入 core/validate/request.ts（共享校验层，审计 §8）；
+// 此处 re-export 保持既有导入路径（tests/probes/dbg-sweep-spec.ts）可用。
+export { parseSweepSpec, parseMcSpec } from '../core/validate/request.js';
 
 export interface SweepCliOptions {
   solver?: string;
@@ -24,47 +39,9 @@ export interface SweepCliOptions {
   config?: string;
 }
 
-/** 解析 "Name=lin:start:stop:points" / "Name=log:start:stop:decades" / "Name=list:v1,v2,v3" */
-export function parseSweepSpec(text: string): SweepSpec {
-  const eq = text.indexOf('=');
-  if (eq < 0) throw new Error(`sweep spec must be Name=kind:..., got: ${text}`);
-  const param = text.slice(0, eq).trim();
-  const rest = text.slice(eq + 1).trim();
-  const parts = rest.split(':');
-  const kind = parts[0]!.toLowerCase();
-  if (kind === 'lin' || kind === 'log') {
-    if (parts.length < 4) throw new Error(`sweep ${kind} needs start:stop:points, got: ${rest}`);
-    return {
-      param,
-      kind: kind as 'lin' | 'log',
-      start: parseSpiceValue(parts[1]!),
-      stop: parseSpiceValue(parts[2]!),
-      points: Number(parts[3]),
-    };
-  }
-  if (kind === 'list') {
-    const values = rest.slice(rest.indexOf(':') + 1).split(',').map((s) => parseSpiceValue(s.trim()));
-    if (values.some((v) => !Number.isFinite(v))) throw new Error(`invalid list values: ${rest}`);
-    return { param, kind: 'list', values };
-  }
-  throw new Error(`unknown sweep kind '${kind}' (expected lin|log|list)`);
-}
-
-/** 解析 "Name:nominal:tol[,Name2:nominal:tol...]" */
-export function parseMcSpec(text: string, runs: number, seed: number, distribution: 'uniform' | 'normal'): McSpec {
-  const params = text.split(',').map((item) => {
-    const parts = item.split(':');
-    if (parts.length < 3) throw new Error(`mc param must be Name:nominal:tol, got: ${item}`);
-    const nominal = parseSpiceValue(parts[1]!);
-    const tol = Number(parts[2]);
-    if (!Number.isFinite(nominal) || !Number.isFinite(tol)) throw new Error(`invalid mc numbers: ${item}`);
-    return { param: parts[0]!.trim(), nominal, tol, distribution };
-  });
-  return { params, runs, seed };
-}
-
 function printReport(res: Awaited<ReturnType<typeof runSweep>>): void {
-  console.log(`sweep: ${res.solver}  mode=${res.mode}  runs=${res.runs}`);
+  const a = res.accounting;
+  console.log(`sweep: ${res.solver}  mode=${res.mode}  requested=${a.requested} completed=${a.completed} failed=${a.failed} no-measures=${a.noMeasures}`);
   if (res.warnings.length) {
     console.log(`warnings (${res.warnings.length}):`);
     for (const w of res.warnings.slice(0, 5)) console.log(`  ! ${w}`);
@@ -78,6 +55,7 @@ function printReport(res: Awaited<ReturnType<typeof runSweep>>): void {
     console.log(`  3σ=[${fmt(s.mean3Sigma[0])}, ${fmt(s.mean3Sigma[1])}]${s.outliers.length ? `  outliers@steps ${s.outliers.join(',')}` : ''}`);
   }
   if (res.runs === 0) console.log('(no samples parsed — check that the netlist has .meas statements)');
+  else if (a.completed < a.requested) console.log(`(incomplete: ${a.requested - a.completed}/${a.requested} samples missing — see records/warnings)`);
   console.log('-'.repeat(72));
   if (res.report.samples.length) {
     const names = Object.keys(res.report.stats);
@@ -90,39 +68,49 @@ function printReport(res: Awaited<ReturnType<typeof runSweep>>): void {
   }
 }
 
-export async function sweepCommand(netlist: string, opts: SweepCliOptions): Promise<void> {
+export async function sweepCommand(netlist: string, opts: SweepCliOptions): Promise<Awaited<ReturnType<typeof runSweep>>> {
   const config = await loadConfig(opts.config);
-  const solverId = (opts.solver ?? 'ltspice').toLowerCase();
-  if (!(SOLVER_IDS as readonly string[]).includes(solverId)) {
-    throw new Error(`unknown solver '${solverId}'. valid: ${SOLVER_IDS.join(', ')}`);
+  // solver/数值字段的校验统一走共享层（审计 §8）：与 run/compare 同一套语义。
+  const solverIds = parseSolverList(opts.solver ?? 'ltspice', config, { context: 'sweep' });
+  if (solverIds.length !== 1) {
+    throw new Error(
+      `sweep runs on exactly one solver, resolved ${solverIds.length}: ${solverIds.join(', ')} — pass a single id (${SOLVER_IDS.join(' | ')})`,
+    );
   }
-  if (!isSolverEnabled(solverId as SolverId, config)) {
-    throw new Error(`solver '${solverId}' is disabled in config`);
-  }
+  const solverId: SolverId = solverIds[0]!;
   if (!opts.sweep?.length && !opts.mc) {
     throw new Error('need --sweep or --mc');
   }
 
-  const sweeps = opts.sweep?.map(parseSweepSpec);
-  const mc = opts.mc
-    ? parseMcSpec(
-        opts.mc,
-        opts.runs ? Number(opts.runs) : 100,
-        opts.seed ? Number(opts.seed) : 1,
-        (opts.distribution as 'uniform' | 'normal') ?? 'uniform',
-      )
-    : undefined;
+  const sweeps: SweepSpec[] | undefined = opts.sweep?.map(parseSweepSpec);
+  const runs = parsePositiveInt(opts.runs, { flag: '--runs', max: MAX_MC_RUNS }) ?? 100;
+  const seed = parseSeed(opts.seed, { flag: '--seed' }) ?? 1;
+  const distribution = parseDistribution(opts.distribution, { flag: '--distribution' });
+  const mc = opts.mc ? parseMcSpec(opts.mc, runs, seed, distribution) : undefined;
+  const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });
 
   const res = await runSweep(path.resolve(netlist), {
-    solver: solverId as SolverId,
+    solver: solverId,
     ...(sweeps ? { sweeps } : {}),
     ...(mc ? { mc } : {}),
     ...(opts.external ? { forceExternal: true } : {}),
-    ...(opts.timeout ? { timeoutMs: Number(opts.timeout) } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(opts.keep ? { keep: true } : {}),
     config,
   });
 
-  if (opts.json) console.log(JSON.stringify(res, null, 2));
-  else printReport(res);
+  try {
+    if (opts.json) console.log(JSON.stringify(res, null, 2));
+    else printReport(res);
+    // 完整性退出码（审计 §2.3）：任一样本失败或缺测量 → 非成功。
+    // 统计只来自幸存样本时（completed < requested），MC 成品率/分布结论不可信。
+    if (res.accounting.failed > 0 || res.accounting.noMeasures > 0 || res.accounting.completed === 0) {
+      process.exitCode = 1;
+    }
+  } finally {
+    // 报告产出后清理扫描临时根（审计 §5.5）；--keep 的根未登记，此处为 no-op，
+    // rawPaths 保留可用。
+    await cleanupWorkDir({ workDir: res.workRoot });
+  }
+  return res;
 }

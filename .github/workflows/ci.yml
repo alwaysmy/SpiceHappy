@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Tests (real solvers auto-skip when absent)
+        run: npx vitest run
+
+      # 文档一致性脚本经 npx tsx 起 CLI 子进程取命令清单。
+      # 2026-10-03 外部审计报告过它在某 Linux 环境因 tsx 的 Unix IPC pipe 失败
+      # （属环境问题而非仓库缺陷）；GitHub runner 未实测，故 CI 上降级为
+      # 非阻塞步骤，Windows 跑失败也不掩盖真实问题（本地开发仍以
+      # `npm run check` 为准——那里它是硬门槛）。
+      - name: Docs consistency (non-blocking on CI)
+        run: node scripts/docs-consistency.mjs
+        continue-on-error: true

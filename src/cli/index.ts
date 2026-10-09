@@ -24,9 +24,9 @@ program
   .option('--timeout <ms>', 'per-solver timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep the working directory (printed in output)', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((netlist: string, opts: { solver: string; json?: boolean; timeout: string; keep?: boolean; config?: string }) =>
-    runCommand(netlist, opts),
-  );
+  .action(async (netlist: string, opts: { solver: string; json?: boolean; timeout: string; keep?: boolean; config?: string }) => {
+    await runCommand(netlist, opts);
+  });
 
 program
   .command('doctor')
@@ -144,7 +144,9 @@ program
   .option('-k, --keep', 'keep working directories', false)
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((netlist: string, opts: Parameters<typeof sweepCommand>[1]) => sweepCommand(netlist, opts));
+  .action(async (netlist: string, opts: Parameters<typeof sweepCommand>[1]) => {
+    await sweepCommand(netlist, opts);
+  });
 
 program
   .command('decrypt <file>')

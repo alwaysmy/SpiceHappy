@@ -57,12 +57,15 @@ src/
 ├── config.ts               路径解析（6 个 resolve* 函数，每个返回 {path, source}）
 ├── core/
 │   ├── sim/run.ts          唯一进程运行器：spawn 求解器、超时、临时目录、产物定位
+│   ├── sim/workdir.ts      workDir 所有权登记表 + cleanupWorkDir（生命周期，§5.5）
+│   ├── sim/manifest.ts     run manifest：buildManifest/readRunManifest（§5.5）
 │   ├── raw/parse.ts        raw 解析器入口 parseRaw(buf, dialectHint)：四方言自动识别
 │   ├── raw/types.ts        RawFile / RawPlot / Series 数据结构
 │   ├── measure/measure.ts  测量语义层：measureAc / measureTran / findCrossing（时间加权）
 │   ├── validate/
 │   │   ├── metrics.ts      规范化指标提取（跨求解器可比的中间表示）
 │   │   ├── compare.ts      compareSolverMetrics()：四类容差判定（纯函数）
+│   │   ├── request.ts      请求参数校验共享层：solver 列表/超时/容差/sweep 规格（§5.6）
 │   │   └── run-compare.ts  runOne() / crossValidateByRun()：编排（跑 or 读 raw → 比对）
 │   ├── sweep/
 │   │   ├── sweep.ts        expandSweep / expandMonteCarlo / parseSpiceValue / 注入器
@@ -135,6 +138,9 @@ interface SolverCapabilities {
   让编排层能一次检查全部求解器并给出完整诊断（而不是第一个失败就中断）。
 - **能力声明驱动策略**：`nativeStep` 决定扫描模式；`rawFormat` 决定解析方言。
   新增求解器 = 实现接口 + 注册 + 声明能力，编排层不改。
+- **版本探测子进程必须带超时**（审计 §7）：ngspice `-v` 15s；LTspice 读 PE
+  VersionInfo 用 `pwsh -NoProfile`（PS 5.1 禁用，见 DEVELOPMENT.md §1）10s。
+  探测失败只降级 `version: null`，不阻塞可用性判定；探测执行器可注入（测试无子进程）。
 
 ### 5.2 路径解析链（`src/config.ts`）
 
@@ -164,9 +170,11 @@ interface ResolvedPath {
 | 职责 | 实现 |
 |---|---|
 | 超时 | `opts.timeoutMs`，超时杀进程并标记 `timedOut: true` |
-| 临时工作目录 | `opts.workDir` 指定；不指定则创建临时目录 |
+| 临时工作目录 | `opts.workDir` 指定（调用方拥有，永不清理）；不指定则创建临时目录（默认清理，见 §5.5） |
 | 产物定位 | 返回 `.raw` / `.log` 的绝对路径（找不到则为 null） |
 | 退出码 | 原样返回 `exitCode` + stdout + stderr |
+| run manifest | 每次运行（含失败/超时/中止）写 `spicehappy-run.json`（见 §5.5） |
+| 依赖随行 | 相对 `.include/.lib` 按解析根（`opts.includeRoot`，默认网表所在目录）复制进 workDir |
 
 **为什么收敛到单一入口**：三个求解器的命令行差异封装在各自的 `Solver` 实现里，
 但"如何安全地跑一个子进程"是共通的——超时/清理/产物定位只写一次。
@@ -184,6 +192,104 @@ interface ResolvedPath {
 
 **原则**：可预期的失败（求解器不收敛、文件不存在）用返回值；不可预期的
 （编程错误、IO 异常）用异常。不要把"求解器不收敛"当异常。
+
+### 5.5 workDir 生命周期与 run manifest（2026-10-08，审计 §5.5）
+
+**问题**（2026-10-03 审计 §5.5）：`keepWorkDir` 被层层传递但无消费逻辑，注释声称
+默认临时目录会清理、实际从不清理（%TEMP% 无限累积）；run 无身份记录；
+native sweep 把注入的 `*__sweep.cir` 与 raw/log 写进**网表所在目录**（污染输入、
+覆盖同名文件、并发扫描互踩）。
+
+**所有权模型**（`src/core/sim/workdir.ts`）：
+
+| workDir 来源 | 登记 | 清理责任 |
+|---|---|---|
+| `runNetlist` 自建默认临时目录，未 `keepWorkDir` | 登记 | 产物消费方调 `cleanupWorkDir(result)` |
+| `runNetlist` 自建默认临时目录，`keepWorkDir: true` | 不登记 | 无（保留给调用方，`--keep` 语义兑现） |
+| 调用方 `opts.workDir` 指定 | **永不登记** | 调用方（`cleanupWorkDir` 对其恒为 no-op） |
+| `runSweep` 自建的 `workRoot`（未 keep） | 登记 | 顶层调用方（CLI finally）；runSweep 抛错路径自清 |
+
+**清理时机 = 消费完成之后，而不是 runNetlist 返回之前**。曾考虑在 `runNetlist`
+内部删除，但 `RunResult.rawPath/logPath` 指向 workDir 内文件、是返回契约的一部分，
+返回即删会让所有消费方（`runResultToSummary` 解析 raw、CLI 打印路径、HTTP 响应）
+拿到失效路径——删除必须是消费方的显式动作。接线点：
+
+- CLI `run`：报告产出后 finally 清理（`tests/run-lifecycle.test.ts` 锁定）
+- `runOne` / `crossValidateByRun`（core 编排层，同时服务 CLI compare 与 HTTP）：
+  raw 解析成指标后 finally 清理
+- CLI `sweep`：报告打印后 finally 清 `workRoot`
+
+语义后果（文档化妥协）：未 keep 时报告里的 raw/log/workDir 路径是**溯源记录**
+（目录已清理）；需要留存产物用 `--keep`。HTTP `/run`、`/compare` 响应中的路径同理
+（响应体已含解析出的测量/指标数据，路径非取数契约——服务器无按路径取 raw 的端点）。
+
+**run manifest**（`src/core/sim/manifest.ts`）：每次运行在 workDir 写
+`spicehappy-run.json`——`manifestVersion / createdAt / solverId / solverExe / ok /
+exitCode / timedOut / aborted / durationMs / netlist{name,sha256} /
+raw{log,deps}{name,bytes,sha256}`，成功/失败/超时/中止都写（失败也要可审计）；
+复用 workDir 时 stale manifest 与 stale raw/log 一同预清（不把上一次记录当本次）。
+读取：`readRunManifest(workDir)`；纯函数 `buildManifest` 供单测锁定字段形态。
+manifest 随 workDir 生命周期存亡——持久的 run 记录属于未来的 jobs 设施，先不做。
+
+**native sweep 隔离**（`src/core/sweep/run-sweep.ts`）：注入网表写工具临时
+`workRoot`（不再写输入目录），以 `workDir: workRoot` 走 `runNetlist` 常规复制/产物
+机制；新增 `RunOptions.includeRoot`（可选字段）把相对 `.include/.lib` 的解析根指回
+原输入目录，依赖仍随行复制（外部展开的实例化网表同理，此前其相对 include 会静默丢失）。
+
+**实测依据**（2026-10-08，本机 LTspice 26.0.2.1 / ngspice-46）：
+
+- CLI 连跑 2 次 native sweep + 1 次 run + 1 次 compare：`%TEMP%` 对应前缀目录数
+  不变（5→5 / 18→18 / 131→131 / 12→12），`examples/sweep/` `git status` 干净
+  （修复前每次 sweep 在输入目录多出 `rc_sweep__sweep.net/.raw/.log`）
+- `--keep` 保留目录含 raw/log/manifest；manifest 的 raw 哈希与实际文件一致
+  （`tests/sweep-native-ltspice.test.ts` 端到端断言）
+- 真实 native sweep 2 点 f3db 比 10.0（理论 1/R），回归 148 项全绿（127→148）
+
+### 5.6 请求参数校验共享层（2026-10-08，审计 §8）
+
+**问题**（2026-10-03 审计 §8）：HTTP `readJsonBody` 的 1 MB 上限与默认 loopback
+值得保留，但不是完整 schema 校验；更早的根因是**校验逻辑从未有过共享层**——
+CLI 三个命令各写一套，HTTP 又一套，行为已经分叉：
+
+| 分叉点 | 修复前 |
+|---|---|
+| disabled solver | `run` 显式报错；`compare` 不查（硬跑）；HTTP `/run` 不查、`/compare` 静默过滤 |
+| timeout | 一律 `Number()` 强转：`'abc'`→NaN、`'1e999'`→Infinity 静默放行，无范围上限 |
+| tolerances | 只 `JSON.parse`：字符串值/负数/未知字段流进比对引擎 |
+| MC runs/seed/distribution | `Number()` 强转深处才炸；未知 distribution 静默按 uniform |
+
+**方案**：`core/validate/request.ts`，纯同步、无 IO 的校验/解析层，CLI 与未来
+HTTP/MCP 共用同一函数（外壳层只做传输：CLI flag / JSON body）：
+
+| 函数 | 契约 |
+|---|---|
+| `parseSolverList(spec, config, {context})` | 逗号列表大小写/空白宽容；`all`=所有 enabled；未知 id 报错列全合法值；**显式 disabled 报错**；去重保序；结果为空报错 |
+| `parseSolverId(raw, {flag})` | 单值（`--ref`）：未知报错 |
+| `parseTimeoutMs(raw)` | 有限正数 ≤ 24h（`MAX_TIMEOUT_MS`）；接受 string（CLI）/number（JSON body） |
+| `parsePositiveInt(raw, {max})` / `parseSeed(raw)` | runs 正整数 ≤ 100k；seed ∈ [0, 2^32]（LCG 字宽） |
+| `parseTolerances(raw)` | JSON 字符串或对象 → `Partial<Tolerances>`；逐字段有限正数；未知字段报错 |
+| `parseSweepSpec` / `parseMcSpec` / `parseDistribution` | 自 `cli/sweep.ts` 迁入（纯函数属 core）；tol ≥ 0、distribution 未知值报错 |
+
+**disabled solver 的统一语义**：点名要某个求解器（`-s qspice`）而它在
+`spicehappy.json` 里 `enabled:false` → **报错**并指路（enable it or remove it
+from the request）。静默跳过（HTTP `/compare` 旧行为）会让调用方以为跑了三个
+引擎实际只跑两个，交叉验证结论失真；硬跑（CLI compare 旧行为）则无视用户的
+分层部署决定。`all` 仍然只展开 enabled 集合。
+
+**依赖方向说明**：本模块 import `config.js`（`isSolverEnabled`）与
+`solvers/types.js`（id 表）——与 `run-compare.ts` import 注册表同属编排级例外，
+不引入求解器实例。注意 `validate/` 目录有两个含义：`request.ts` 是**输入参数
+校验**，metrics/compare/run-compare 是**结果交叉验证**。
+
+**实测**（2026-10-08，本机）：`run -s qspice`（config 禁用）与 `compare -s
+qspice,ltspice` 报同一函数产出的同形错误；`sweep --timeout abc` 入口即报
+`--timeout must be a finite positive number of milliseconds`；正路径 run/doctor
+输出不变（LTspice version 26.0.2.1）。回归 178 项全绿（148→178）。
+
+**遗留**：HTTP server（`src/server/`）尚未接入本层（逐字段校验代码仍在壳里），
+属 M4 薄壳工作——接入后 `/run`、`/compare` 自动获得与 CLI 一致的 disabled/超时/
+容差语义，壳代码只删不加。
+
 
 ## 6. raw 解析注意事项（本机实测）
 
@@ -228,6 +334,9 @@ server/server.ts              POST /compare /compare-raw
 **设计要点**：
 - **确定性 LCG 采样**替代 LTspice `rand()`——后者每次运行结果不同，无法复现。
   Box-Muller 支持正态分布；同 `--seed` 完美复现。
+- **目录隔离（2026-10-08，审计 §5.5）**：native 注入网表与 external 逐组合网表
+  都写工具临时 `workRoot`，输入目录零写入；相对 `.include` 经 `includeRoot`
+  按原输入目录解析随行（详见 §5.5）。
 - 外部展开前**剥离网表里已有的 `.step` 与同名 `.param`**（否则冲突报错）。
 - 统计量：mean / σ / CV / min / max / range / 3σ 区间 / 离群点步骤号。
 - `.meas` 日志有两种格式（`.step` 表格 / 单次逐行），解析器同时支持；
