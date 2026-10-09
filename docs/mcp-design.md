@@ -5,6 +5,14 @@
 
 **状态**：调研完成｜决策定稿｜实现未开始
 
+> **2026-10-08 接入前置说明**：MCP 实现后置，先完成 core+CLI 的可靠性修复
+> （2026-10-03 外部审计，台账见 `docs/audit-20261003.md`）。本轮已就位的前置依赖：
+> run/compare/sweep 的诚实语义（`runResultToSummary`、`not_comparable` 裁决、
+> 样本对账）、进程树治理与 AbortSignal、run manifest、共享校验层
+> （`src/core/validate/request.ts`）。7 工具面设计维持不变；接入时以
+> `docs/architecture.md` 最新契约为准，HTTP/MCP 壳直接复用校验层与
+> runResultToSummary，不再各写一套（审计 §8 的教训）。
+
 ---
 
 ## 1. 调研：同类项目的工具面设计（2026-09-29）

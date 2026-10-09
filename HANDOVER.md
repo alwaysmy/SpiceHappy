@@ -22,7 +22,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ---
 
-## 2. 当前状态（2026-09-29）
+## 2. 当前状态（2026-10-08）
 
 ### 已完成的里程碑
 
@@ -40,16 +40,17 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
-| **M4 MCP server** | ⏳ **下一步首选** | **设计已定稿**（7 工具面，见 `docs/mcp-design.md`）；core 已就绪 |
+| **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① HTTP server 壳内校验接共享层（随 M4）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
+| **M4 MCP server** | ⏳ 接续审计修复之后 | 7 工具面设计已定稿（`docs/mcp-design.md`）；审计结论：先修完上表剩余项再接薄层 |
 | **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
-| 直调 TINA 解密函数 | 🔬 探索性 | 已定位函数头 `0x17112c`，天级工作量，不保证成功 |
+| 直调 TINA 解密函数 | 🔬 探索性 | 静态逆向分支 `feat/tina-static-extract`（32 轮）：加密格式已破译为 `pt=ct⊕ct_prev⊕G(ct)`，剩 G 配方识别（见 `re/BATTLELOG.md` 三十二轮） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 
 ### 代码规模
 
-- 27 个 TS 源文件，约 4000 行；57 个测试全绿（`npm test`）
-- 测试覆盖：raw 解析 / 测量层 / 交叉验证 / HSPICE 探测 / 配置优先级 / 扫描统计 / TINA 提取
+- TS 源文件 + 测试持续增长（见 `npm test` 输出；回归只增不减）
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离
 
 ---
 
@@ -60,7 +61,7 @@ cd D:\WorkDesigns\3_WorkTools\SpiceHappy
 npm install
 npm run spicehappy -- setup     # 校验内置工具 + 自动创建 Frida 环境（需 uv）
 npm run spicehappy -- doctor    # 看环境就绪状态与路径来源
-npm test                        # 57 个测试
+npm test                        # 全量回归（数量随修复增长）
 ```
 
 冒烟测试（应该全通过）：

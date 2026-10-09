@@ -110,7 +110,8 @@ export function measureAc(plot: RawPlot, varIndex = 1): AcMeasures | null {
   // Bandwidth: -3dB point after the peak (high-side); if peak is at DC edge,
   // this is the classic LPF cutoff.
   const bw = findCrossingAfter(plot, varIndex, target, peakIdx);
-  const unity = findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) > 0);
+  // 审计 §6: 初始增益高于 0dB 的低通响应是【下降】穿越——方向按初值自动判定
+  const unity = findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) < 0);
   return {
     analysis: 'ac',
     peakGainDb: peakDb,
@@ -149,7 +150,17 @@ export function phaseAtFreq(plot: RawPlot, freq: number, varIndex = 1): number |
     const hi = Math.log10(axis[i]!);
     if (logF >= Math.min(lo, hi) && logF <= Math.max(lo, hi)) {
       const frac = (logF - lo) / (hi - lo || Number.EPSILON);
-      return phaseDegAt(values, i - 1) + frac * (phaseDegAt(values, i) - phaseDegAt(values, i - 1));
+      const p0 = phaseDegAt(values, i - 1);
+      let p1 = phaseDegAt(values, i);
+      // 审计 §6: ±180° 卷绕段的线性插值会得 0°——先 unwrap 再插值
+      if (p1 - p0 > 180) p1 -= 360;
+      else if (p1 - p0 < -180) p1 += 360;
+      const out = p0 + frac * (p1 - p0);
+      // 归一化回 (-180, 180]
+      let norm = out;
+      while (norm > 180) norm -= 360;
+      while (norm <= -180) norm += 360;
+      return norm;
     }
   }
   return null;
@@ -206,10 +217,13 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
   const mean = monotonic && totalDt > 0 ? sum / totalDt : data[0] !== undefined ? avg(data, plot.nPoints) : 0;
   const rms = monotonic && totalDt > 0 ? Math.sqrt(sumSq / totalDt) : Math.sqrt(avgSq(data, plot.nPoints));
 
-  // 10/90% rise time between the first 10% and first 90% crossings of the span.
-  const level10 = min + 0.1 * span;
-  const level90 = min + 0.9 * span;
-  const level50 = min + 0.5 * span;
+  // 10/90% rise time on the FINAL-STEP amplitude (first sample → last sample),
+  // 与接口注释一致（审计 §6：旧实现用 min/max 振幅，[0,1,2,1] 波形给 1.6 而非 0.8）。
+  const start = data[0]!;
+  const step = final - start;
+  const level10 = start + 0.1 * step;
+  const level90 = start + 0.9 * step;
+  const level50 = start + 0.5 * step;
   let t10: number | null = null;
   let t90: number | null = null;
   let t50: number | null = null;

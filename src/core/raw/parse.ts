@@ -232,7 +232,10 @@ function readAsciiPlot(
         const comma = line.indexOf(',');
         const re = Number.parseFloat(comma >= 0 ? line.slice(0, comma) : line);
         const im = comma >= 0 ? Number.parseFloat(line.slice(comma + 1)) : 0;
-        if (Number.isNaN(re)) throw new RawParseError(`Invalid complex value "${line}" at point ${p}`);
+        // 审计 §6: 实部与虚部都必须是有限数——'1,bogus' 不得静默变成 NaN 虚部
+        if (!Number.isFinite(re) || !Number.isFinite(im)) {
+          throw new RawParseError(`Invalid complex value "${line}" at point ${p}`);
+        }
         if (v === 0) {
           axis[p] = re;
           axisIm![p] = im;
@@ -243,7 +246,7 @@ function readAsciiPlot(
         }
       } else {
         const val = Number.parseFloat(line);
-        if (Number.isNaN(val)) throw new RawParseError(`Invalid value "${line}" at point ${p}`);
+        if (!Number.isFinite(val)) throw new RawParseError(`Invalid value "${line}" at point ${p}`);
         if (v === 0) axis[p] = val;
         else (values[v - 1] as { kind: 'real'; data: Float64Array }).data[p] = val;
       }
@@ -270,6 +273,14 @@ export function parseRaw(buf: Buffer, dialectHint?: RawDialect): RawFile {
   let rawType: RawFile['rawType'] = 'binary';
   let cursorChar = 0;
 
+  // 字符位置 ↔ 字节位置换算：UTF-8 头部含多字节字符（如中文 Title）时二者不相等，
+  // 二进制数据起点必须按【字节】计算（审计 §6：旧实现 dataChar * 1 当字节用，
+  // 头部每多一个多字节字符数据就错位 1+ 字节）。
+  const charToByte = (c: number): number =>
+    encoding === 'utf16le' ? c * 2 : Buffer.byteLength(text.slice(0, c), 'utf8');
+  const byteToChar = (b: number): number =>
+    encoding === 'utf16le' ? b / 2 : buf.toString('utf8', 0, b).length;
+
   for (;;) {
     const titleChar = text.indexOf('Title:', cursorChar);
     if (titleChar < 0) break;
@@ -277,11 +288,11 @@ export function parseRaw(buf: Buffer, dialectHint?: RawDialect): RawFile {
     const dialect = dialectHint ?? detectDialect(header.rawParams);
     const dataChar = titleChar + header.dataOffsetChars;
     if (header.terminator === 'binary:') {
-      const dataByte = dataChar * bytesPerChar;
+      const dataByte = charToByte(dataChar);
       const plot = readBinaryPlot(buf.subarray(dataByte), header.rawParams, header.variables, dialect);
       plots.push(plot);
       const kind = resolveValueKind(dialect, plot.flags, plot.plotname);
-      cursorChar = dataChar + (plot.nPoints * recordSizeOf(kind, plot.variables.length)) / bytesPerChar;
+      cursorChar = byteToChar(dataByte + plot.nPoints * recordSizeOf(kind, plot.variables.length));
       rawType = 'binary';
     } else {
       const { plot, endChar } = readAsciiPlot(text, dataChar, header.rawParams, header.variables, dialect);
