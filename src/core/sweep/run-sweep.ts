@@ -6,7 +6,7 @@ import { cleanupWorkDir, markTempWorkDirOwned } from '../sim/workdir.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import type { SolverId } from '../../solvers/types.js';
 import { expandSweep, instantiateNetlist, ltspiceMcLines, ltspiceStepLines, type McSpec, type SweepSpec } from './sweep.js';
-import { parseNgspiceMeasLog, parseSweepLog, statsOf, type SweepReport } from './stats.js';
+import { parseNgspiceMeasLog, parseQspiceMeasLog, parseSweepLog, statsOf, type SweepReport } from './stats.js';
 
 /**
  * 扫描编排：
@@ -136,7 +136,9 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
         throw new Error(`sweep run failed (exit=${result.exitCode}): ${(result.stdout + result.stderr).split('\n').slice(-4).join(' | ')}`);
       }
       const logText = await readFile(result.logPath, 'utf8');
-      const report = parseSweepLog(logText);
+      // 日志方言按求解器分派（native .step 同样存在方言差异：LTspice 表格 /
+      // QSPICE QPOST 输出；ngspice 无 native step 不走此分支）
+      const report = opts.solver === 'qspice' ? parseQspiceMeasLog(logText) : parseSweepLog(logText);
       const requested = (opts.sweeps ?? []).reduce((acc, s) => acc * expandSweep(s).length, 1);
       const completed = report.samples.length;
       return {
@@ -203,7 +205,11 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
       const logText = await readFile(r.logPath, 'utf8');
       // 审计 §3.3：日志格式按引擎分派——ngspice 是 `name = value` 方言，
       // 不得套用 LTspice 的 `Measurement:` 表 / `name: ...` 行格式
-      const rep = opts.solver === 'ngspice' ? parseNgspiceMeasLog(logText) : parseSweepLog(logText);
+      const rep = opts.solver === 'ngspice'
+        ? parseNgspiceMeasLog(logText)
+        : opts.solver === 'qspice'
+          ? parseQspiceMeasLog(logText)
+          : parseSweepLog(logText);
       const first = rep.samples[0];
       if (!first) {
         // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。

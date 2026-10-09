@@ -144,6 +144,56 @@ export function parseNgspiceMeasLog(logText: string): SweepReport {
   return { samples, stats: buildStats(samples) };
 }
 
+
+/**
+ * 解析 QSPICE 方言的测量日志（QPOST.exe 后处理器输出，实测 QSPICE 2026-09 build）。
+ *
+ * QSPICE 的 .meas 不由 QSPICE64 仿真内核执行——内核只把语句嵌入 .qraw 作
+ * plot suggestion；真正的测量由同目录的 QPOST.exe 后处理完成（官方 QSPICE.chm
+ * "Measure Statements" 节明示，2026-10-09 实测确认）。输出方言：
+ *
+ * 单值（无 .step）：
+ *   .meas ac f3db when mag(v(out))=0.7079:
+ *        (   158.808,         0)
+ * 多步（.step，每步一行，前缀 step 号）：
+ *   .meas ac f3db when mag(v(out))=0.7079:
+ *     1 (   158.808,         0)
+ *     2 (   15.8808,         0)
+ * 失败：值位置为 nan（如 when 无穿越），解析为缺失、不进样本。
+ *
+ * 结果为 (value, phase) 复数形式——when/FIND-at 型取 value（横轴位置/幅值）。
+ */
+export function parseQspiceMeasLog(logText: string): SweepReport {
+  const samples: SweepSample[] = [];
+  const lines = logText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    // 语句回显行：`.meas <analysis> <name> ...:`（取 name）
+    const head = /^\.meas\s+\S+\s+([A-Za-z_][\w$.#]*)[\s\S]*:\s*$/.exec(lines[i]!.trim());
+    if (!head) continue;
+    const name = head[1]!;
+    // 紧随的结果行（一条或多条带 step 号的）；单值形态无 step 号
+    const steps: Array<{ step: number; value: number }> = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j]!.trim();
+      const m = /^(?:(\d+)\s+)?\(\s*(-?[\d.eE+-]+|nan)\s*,/.exec(line);
+      if (!m) break; // 非结果行：本条 meas 结束
+      if (/^nan$/i.test(m[2]!)) continue; // 失败步：缺失，不进样本
+      const v = Number.parseFloat(m[2]!);
+      if (Number.isFinite(v)) steps.push({ step: m[1] ? Number.parseInt(m[1], 10) : 1, value: v });
+    }
+    if (steps.length === 0) continue;
+    const maxStep = Math.max(...steps.map((x) => x.step));
+    for (let k = 0; k < maxStep; k++) {
+      const hit = steps.find((x) => x.step === k + 1);
+      if (hit === undefined) continue; // 该步此量缺失（nan 失败步）：不写键，样本仍占位
+      samples[k] ??= { step: k + 1, measures: {} };
+      samples[k]!.measures[name] = hit.value;
+    }
+  }
+  const out = samples.filter((x) => Object.keys(x.measures).length > 0);
+  return { samples: out, stats: buildStats(out) };
+}
+
 function buildStats(samples: SweepSample[]): Record<string, SweepStats> {
   const stats: Record<string, SweepStats> = {};
   const names = new Set<string>();

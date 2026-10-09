@@ -171,3 +171,16 @@ out_step  (n=10)
 - `PARAM "expr"` 翻译为 `let name = (expr)` + `print name`（print 输出同为 `name = value`，可解析）
 - 失败剔除：缺向量时 when 型会打假 0 值行，`failed!`/`Error: measure` 行里的名字必须剔除
 - 跨求解器一致性（LTspice vs ngspice 同网表扫 R，2026-10-08）：f3db 两引擎 3~4 位有效数字一致（158.800 vs 158.808 Hz），差异来自 AC 网格分辨率
+
+
+## QSPICE .meas 链路（2026-10-09 实测，QSPICE 2026-09 build）
+
+- **QSPICE64 内核不执行 `.meas`**——语句只嵌入 .qraw 作 plot suggestion（官方
+  QSPICE.chm "Measure Statements" 明示 "executed by post processor QPOST.exe"）。
+  直接跑完 log 里只有步骤与耗时，测量静默丢失（`-o`/`-r` 组合无关）。
+- 正确链路两步：`QSPICE64 -r x.qraw -o x.log net.net` → `QPOST.exe net.net -r x.qraw`
+  （**网表是位置参数必须在前**；`-o` 会整文件覆盖仿真 log，勿用）。
+- **QPOST 结果写 stderr**（非 stdout）：终端手动跑混流不可辨，管道下现形。
+- 方言：语句行 `.meas <an> <name> …:` 回显；结果行 `( value, phase )`，
+  `.step` 多步时前缀 step 号（`  1 ( 158.808, 0)`）；失败步值为 `nan`。
+- 与 LTspice 交叉：同 RC 网 f3db 158.808（LTspice 158.800，量级一致）。
