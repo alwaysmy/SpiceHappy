@@ -114,6 +114,31 @@ def answer_dialog_via_frida(session, edit_hwnd, save_hwnd, out_path):
     return msgs
 
 
+def dismiss_startup_warning(pid):
+    """TINA 启动时的库数据库一致性警告（忽略/否/是）会挡住编辑器，自动点『忽略』。"""
+    dlg = find_top(pid, 'TMessageForm')
+    if dlg is None:
+        return False
+    btn = (find_child(dlg, 'TButton', '忽略')
+           or find_child(dlg, 'TButton', 'Ignore')
+           or find_child(dlg, 'TButton', 'OK'))
+    if btn is None:
+        return False
+    user32.SendMessageW(btn, 0xF5, 0, 0)  # BM_CLICK
+    return True
+
+
+def resolve_exported(out_abs):
+    """TINA 会按导出类型给文件名追加扩展名（网表导出 → .CIR），这里做兜底解析。"""
+    if os.path.exists(out_abs):
+        return out_abs
+    for ext in ('.CIR', '.cir', '.NET', '.net', '.TXT', '.txt'):
+        cand = out_abs + ext
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tsc', required=True)
@@ -126,6 +151,8 @@ def main():
     ap.add_argument('--tina', default=TINA_DEFAULT)
     ap.add_argument('--keep-open', action='store_true')
     ap.add_argument('--quiet', action='store_true', help='不打印 hook 过程日志')
+    ap.add_argument('--trace-js', default=None,
+                    help='附加 Frida 脚本（引擎探针，如 tina_sparse_trace.js）')
     args = ap.parse_args()
 
     def cid(s):
@@ -156,6 +183,21 @@ def main():
 
     quiet_script.on('message', on_quiet)
     quiet_script.load()
+
+    # 可选：引擎探针（Phase 3 M2）。在 resume 之前挂载，脚本内部自行等待模块加载。
+    if args.trace_js:
+        trace_src = open(args.trace_js, encoding='utf-8').read()
+        trace_script = session.create_script(trace_src)
+
+        def on_trace(m, d):
+            if m.get('type') == 'send':
+                print('[trace]', json.dumps(m['payload'], ensure_ascii=False), flush=True)
+            elif m.get('type') == 'error':
+                print('[trace!]', m.get('description'), flush=True)
+
+        trace_script.on('message', on_trace)
+        trace_script.load()
+
     device.resume(pid)
 
     # Python 侧看门狗（保险层）
@@ -179,9 +221,11 @@ def main():
 
     while time.time() < deadline:
         sweep_offscreen(pid, hidden)
-        if os.path.exists(out_abs):
+        if resolve_exported(out_abs):
             break
         if editor is None:
+            if dismiss_startup_warning(pid):
+                time.sleep(1)
             editor = find_top(pid, 'TSchematicEditor')
             if editor is None:
                 time.sleep(0.3)
@@ -191,7 +235,8 @@ def main():
         if analysis_cmd is not None and not analysis_done:
             user32.PostMessageW(editor, 0x111, analysis_cmd, 0)
             time.sleep(3)
-            dlg = find_top(pid, 'TTranAnalDlg') or find_top(pid, 'TACAnalDlg')
+            dlg = (find_top(pid, 'TTranAnalDlg') or find_top(pid, 'TACAnalDlg')
+                   or find_top(pid, 'TACTransferDlg'))
             if dlg:
                 ok = find_child(dlg, 'TBitBtn', '确定')
                 if ok:
@@ -230,8 +275,9 @@ def main():
     if not args.keep_open:
         subprocess.run(['taskkill', '/F', '/IM', 'tina.exe'], capture_output=True)
 
-    if os.path.exists(out_abs):
-        print(f'[OK] exported: {out_abs} ({os.path.getsize(out_abs)} bytes)')
+    exported = resolve_exported(out_abs)
+    if exported:
+        print(f'[OK] exported: {exported} ({os.path.getsize(exported)} bytes)')
         return 0
     print(f'[FAIL] nothing written to {out_abs}')
     return 2

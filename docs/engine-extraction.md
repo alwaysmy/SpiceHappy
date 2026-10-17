@@ -45,10 +45,16 @@
 ## 4. 里程碑
 
 - **M1（已完成）**：加密库纯静态解密（388/388），模型侧不再依赖 Frida。
-- **M2（本阶段）**：引擎调用面测绘（运行时 + 静态联查）：
-  1. Frida 加载 `sparse_dll.dll` 并 hook `_SMPcLUfac` / `_SMPcSolve`，跑一次 DC/TRAN，抓调用栈；
+- **M2（步骤 1 已完成，2026-10-17）**：引擎调用面测绘（运行时 + 静态联查）：
+  1. Frida 加载 `sparse_dll.dll` 并 hook `_SMPcSolve`，跑一次 AC，抓调用栈；
   2. 由栈上的静态地址反查/标注 Ghidra 函数（项目内持久命名）；
   3. 产出 `re/ENGINE_CALLGRAPH.md`：编译 → MNA 装配 → 求解 → 后处理的分层清单。
+
+  **已获结果**：AC 扫描确实走 `sparse_dll!_SMPcSolve`（单次扫描 ≥20 次调用）；
+  调用链 `FUN_00715cb0`(AC 扫描) → `0x510c58`(条件包装器) → `0x510670`(跳板) → `_SMPcSolve`；
+  镜像内找到完整指针表（RVA `0x1BDAF20`，dump 时基址 `0x04400000`）；
+  求解驱动 `0x473368` 按分析类型分派（type==8 走 sparse）。
+  详见 `re/ENGINE_CALLGRAPH.md`（含可复现命令）。
 - **M3（可选）**：若 M2 显示调用链足够简单（≈50 函数内、无 VCL 交互），评估 A 路线最小原型
   （Frida RPC：网表文本入 → 结果数组出）。
 

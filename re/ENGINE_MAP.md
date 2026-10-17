@@ -37,6 +37,20 @@
 （对象/VCL/字符串），工程量数周。
 **务实替代**：
 1. **harness 路线**——`sparse_dll.dll` 已是独立 LU 原语库可直接链接；
-   引擎调用入口可经 0x58f851（网表编译）等编排点驱动
+   引擎调用链已实测定位（见下节），可由 0x473368 求解驱动 / 0x510c58 包装器切入
 2. **调用点复用**——解密 CLI（tina_export.py）的触发管线同样能驱动仿真，
    以"进程内引擎"形态提供能力（已在 tina-run 工具验证）
+
+## 运行时实测（2026-10-17，M2 步骤 1）
+
+Frida 探针 `tools/tina-run/tina_sparse_trace.js` + Ghidra 对账，详见
+[ENGINE_CALLGRAPH.md](ENGINE_CALLGRAPH.md)。要点：
+
+- AC 扫描每次求解都进 `sparse_dll.dll!_SMPcSolve`（单次扫描 ≥20 次调用）
+- 调用链：`FUN_00715cb0`(AC 扫描, RVA 0x315cb0) → `0x510c58`(条件包装器) →
+  `0x510670`(跳板) → `_SMPcSolve`
+- 镜像内有完整 sparse 指针表：RVA `0x1BDAF20`，dump 时基址 `0x04400000`；
+  跳板岛 RVA `0x510620–0x510670`
+- 求解驱动 `0x473368`：`type==8` 走 sparse，其它走另一条路径（待确认）
+- 结论修正：`0x58F851` 不是网表编译入口（实为签名/更新/库加载模块）；
+  LU/求解的主路径确认是 `sparse_dll.dll`，不是 0x2E7000 的"线性代数区"

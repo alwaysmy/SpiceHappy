@@ -82,6 +82,17 @@ save_dlg['保存(&S)'].click()
 
 实测：DAC8820 参考设计 → PSpice 网表（6234B，52 器件，含 .AC/.TRAN 指令与 .LIB 引用）。
 
+### 2026-10-17 修复与引擎探针
+
+- **启动警告自动忽略**：TINA 启动时可能弹 `TMessageForm`「警告」（库数据库与 SPICELIB 不一致，
+  按钮 忽略/否/是），不点掉则编辑器永远不出现 → 工具现在每轮检查并点『忽略』。
+- **AC 对话框类名**：AC 分析的参数框实际是 **`TACTransferDlg`**（「AC 传输特性」），
+  旧代码只找 `TACAnalDlg`，导致 AC 一直不执行。现已加入。
+- **导出扩展名**：TINA 会按导出类型自动追加扩展名（PSpice 网表 → `.CIR`），
+  保存路径按 `out + .CIR/.NET/.TXT` 兜底解析，不再误报 FAIL。
+- **新参数 `--trace-js`**：可挂任意 Frida 探针（Phase 3 用 `tina_sparse_trace.js` 抓
+  `_SMPcSolve` 调用栈，见 `re/ENGINE_CALLGRAPH.md`）。
+
 ### 关键实现要点（三个坑，都踩过）
 
 1. **跨进程 SendMessage 对 Delphi 对话框无效** —— `SetWindowText` + `BM_CLICK` 从外部进程
