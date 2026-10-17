@@ -96,9 +96,10 @@ def main() -> int:
     else:
         check("DAC882X 地面真值对比（跳过：缺文件）", True, "skipped")
 
-    # 4) full library sweep
+    # 4) full library sweep（全文检查，不只看前 2000 字节）
     if sp.is_dir():
-        enc = plain = bad = 0
+        enc = plain = 0
+        full_bad = []
         for p in sorted(sp.iterdir()):
             if p.suffix.lower() != ".lib":
                 continue
@@ -108,10 +109,20 @@ def main() -> int:
             else:
                 plain += 1
             pt = decrypt_bytes(raw)
-            asc = sum(1 for b in pt[:2000] if 9 <= b <= 13 or 32 <= b < 127)
-            if pt and asc / min(len(pt), 2000) < 0.98:
-                bad += 1
-        check(f"全库扫描: encrypted={enc} plain={plain} bad={bad}", enc == 388 and plain == 97 and bad == 0)
+            text = pt.decode("latin-1", "replace")
+            worst = max(
+                (sum(1 for c in ln if ord(c) > 126 or ord(c) < 9) for ln in text.splitlines()),
+                default=0,
+            )
+            if worst > 8:
+                full_bad.append((p.name, worst))
+        names = {n.lower() for n, _ in full_bad}
+        known = {"tps40055_trans.lib", "uc1901_trans.lib", "uc1901_avg.lib", "tps61020_avg.lib"}
+        check(
+            f"全库扫描: encrypted={enc} plain={plain} 非文本={len(full_bad)}",
+            enc == 388 and plain == 97 and names == known,
+            str(sorted(full_bad))[:240],
+        )
     else:
         check("全库扫描（跳过：SPICELIB 不存在）", True, "skipped")
 

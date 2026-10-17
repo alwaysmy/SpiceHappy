@@ -202,10 +202,50 @@ def sweep_offscreen(tina_pid, hidden):
     return moved
 
 
+def find_first_button(parent, label_sub=None):
+    result = []
+
+    def cb(h, lp):
+        if class_of(h) in ('TButton', 'TBitBtn'):
+            t = title_of(h)
+            if label_sub is None or label_sub in t:
+                result.append(h)
+                return False
+        return True
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    user32.EnumChildWindows(parent, WNDENUMPROC(cb), 0)
+    return result[0] if result else None
+
+
+def dismiss_startup_warning(tina_pid):
+    """TINA 的『库数据库不一致』警告会挡住编辑器；自动点『忽略』。"""
+    found = []
+
+    def cb(h, lp):
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value == tina_pid and class_of(h) == 'TMessageForm' and user32.IsWindowVisible(h):
+            found.append(h)
+            return False
+        return True
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    if not found:
+        return False
+    btn = find_first_button(found[0], '忽略') or find_first_button(found[0], 'OK')
+    if btn is None:
+        return False
+    user32.SendMessageW(btn, 0xF5, 0, 0)  # BM_CLICK
+    return True
+
+
 def wait_for_window(cls_name, tina_pid, timeout_s, hidden):
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         sweep_offscreen(tina_pid, hidden)
+        dismiss_startup_warning(tina_pid)
         result = []
 
         def cb(h, lp):
@@ -391,6 +431,11 @@ def main():
             if p.get('type') == 'capture' and data:
                 captures.append((p.get('source'), data))
                 print(f'[capture] {len(data)} bytes via {p.get("source")}', flush=True)
+                # raw dump for byte-level comparison against the static decryption
+                rawdir = os.environ.get('TINA_RAW_CAP_DIR', r'C:\Users\dell\AppData\Local\Temp\tina_probe\raw_caps')
+                os.makedirs(rawdir, exist_ok=True)
+                with open(os.path.join(rawdir, f'cap_{len(captures):02d}_{p.get("source")}_{len(data)}.bin'), 'wb') as fh:
+                    fh.write(data)
             elif p.get('type') == 'import-path':
                 print(f'[import] dialog answered invisibly with {p.get("path")} (api {p.get("api")})', flush=True)
             elif p.get('type') == 'import-error':
