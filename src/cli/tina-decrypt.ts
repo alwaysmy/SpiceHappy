@@ -1,16 +1,24 @@
 import { spawn } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { resolveFridaPython, resolveTinaExe, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
+import {
+  resolveFridaPython,
+  resolveTinaExe,
+  resolveTinaInstallDir,
+  type SpiceHappyConfig,
+} from '../config.js';
+import { decryptTinaLibStatic, staticDecryptAvailable } from '../core/tina/static-decrypt.js';
 
 /**
- * spicehappy tina-decrypt: orchestrate the headless Frida worker per library.
+ * spicehappy tina-decrypt: 解密 TINA 加密模型库。
  *
- * TINA-TI 是"解密提供者"而非仿真后端（无法程序化驱动仿真，见 docs/tina-research.md）。
- * 路径解析全部走 config.ts 的统一链路（config > env > bundled > known > PATH），
- * 不再硬编码 %TEMP% 回退（临时目录会被系统清理，导致环境静默失效）。
+ * 默认路径 = **纯静态解密**（标准 Blowfish-CBC，`re/tina_static_decrypt.py`）：
+ * 不需要 TINA 运行、不需要 Frida、无窗口与触发电路（2026-10-17 起）。
+ * `SPICELIB/<MODEL>.lib` 直接解密；`all` 批量处理全部加密库（明文库原样直通）。
+ *
+ * 兼容兜底：静态解密不可用（缺 Python/pycryptodome 或找不到 SPICELIB）时，
+ * 自动回退到原 Frida 触发链（tina_worker.py + model_map.json）。
  */
 
 export interface DecryptOptions {
@@ -51,15 +59,75 @@ function runWorker(
   });
 }
 
+/** 在 SPICELIB 中按型号查找 .lib（大小写不敏感）。 */
+function findLibFile(spicelib: string, model: string): string | null {
+  const wanted = `${model}.lib`.toLowerCase();
+  for (const name of readdirSync(spicelib)) {
+    if (name.toLowerCase() === wanted) return path.join(spicelib, name);
+  }
+  return null;
+}
+
+interface ItemResult {
+  model: string;
+  status: string;
+  out?: string;
+  note?: string;
+}
+
 export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise<void> {
   const { loadConfig } = await import('../config.js');
   const cfg: SpiceHappyConfig = await loadConfig(opts.config);
 
-  // 解密提供者的路径全部走统一解析链（带来源标注，便于诊断）
+  const outDir = opts.out ?? path.resolve('decrypted-tina');
+  await mkdir(outDir, { recursive: true });
+
+  // ---------- 纯静态解密（默认） ----------
+  const tinaDir = resolveTinaInstallDir(cfg);
+  const spicelib = tinaDir.path ? path.join(tinaDir.path, 'SPICELIB') : null;
+  const canStatic = staticDecryptAvailable() && !!spicelib && existsSync(spicelib);
+
+  if (canStatic) {
+    const libs =
+      target === 'all'
+        ? readdirSync(spicelib!)
+            .filter((n) => n.toLowerCase().endsWith('.lib'))
+            .map((n) => path.join(spicelib!, n))
+        : (() => {
+            const f = findLibFile(spicelib!, target);
+            return f ? [f] : [];
+          })();
+
+    if (libs.length === 0) {
+      throw new Error(`no library found for ${target} in ${spicelib} (static decrypt path)`);
+    }
+
+    const results: ItemResult[] = [];
+    for (const lib of libs) {
+      const model = path.basename(lib, path.extname(lib));
+      const outPath = path.join(outDir, path.basename(lib));
+      const r = await decryptTinaLibStatic(lib, outPath);
+      results.push({
+        model,
+        status: r.ok ? 'ok' : 'fail',
+        ...(r.ok ? { out: outPath } : { note: r.log }),
+      });
+      if (!opts.json) {
+        console.log(`[${r.ok ? 'OK  ' : 'FAIL'}] ${model} -> ${r.ok ? outPath : r.log}`);
+      }
+    }
+
+    if (opts.json) console.log(JSON.stringify(results, null, 2));
+    if (results.some((r) => r.status === 'fail')) process.exitCode = 1;
+    return;
+  }
+
+  // ---------- 兜底：原 Frida 触发链 ----------
   const frida = resolveFridaPython({ ...cfg, ...(opts.config ? {} : {}) });
   if (!frida) throw new Error(
     'Frida environment not found. Run `spicehappy setup` to create it (needs uv), ' +
-    'or set decrypt.tina.fridaPython / SPICEHAPPY_FRIDA_PY.',
+    'or set decrypt.tina.fridaPython / SPICEHAPPY_FRIDA_PY. ' +
+    '(Static decrypt is unavailable: check Python + `pip install pycryptodome`.)',
   );
   const tinaExe = resolveTinaExe(cfg);
   if (!tinaExe) throw new Error(
@@ -69,15 +137,11 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
 
   const map = await loadModelMap();
   const timeoutS = opts.timeout ? Number(opts.timeout) : 60;
-  const outDir = opts.out ?? path.resolve('decrypted-tina');
-  await mkdir(outDir, { recursive: true });
 
   const targets: Array<{ model: string; lib: string }> = [];
 
   if (target === 'all') {
     for (const [model, tsc] of Object.entries(map)) {
-      // only models whose .lib exists and is encrypted are targets; the map
-      // already only contains models TINA ships, so treat all as targets
       targets.push({ model, lib: tsc });
     }
   } else {
@@ -86,10 +150,9 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
     targets.push({ model: target.toUpperCase(), lib: tsc });
   }
 
-  const results: Array<{ model: string; status: string; out?: string; note?: string }> = [];
-  // TINA 安装目录走统一解析（支持 config/env 覆盖；非默认安装时不会失效）
-  const tinaDir = resolveTinaInstallDir(cfg);
-  if (!tinaDir.path) {
+  const results: ItemResult[] = [];
+  const tinaDirLegacy = resolveTinaInstallDir(cfg);
+  if (!tinaDirLegacy.path) {
     throw new Error(
       'TINA install directory not found — cannot locate example circuits. ' +
       'Install TINA-TI or set decrypt.tina.installDir / decrypt.tina.exe / SPICEHAPPY_TINA.',
@@ -97,7 +160,7 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   }
   for (const { model, lib: tsc } of targets) {
     const outPath = path.join(outDir, `${model}.lib`);
-    const tscAbs = path.resolve(tinaDir.path, tsc);
+    const tscAbs = path.resolve(tinaDirLegacy.path, tsc);
     if (!existsSync(tscAbs)) {
       results.push({ model, status: 'skip', note: `example missing: ${tsc}` });
       continue;
@@ -119,4 +182,3 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   const failed = results.filter((r) => r.status === 'fail').length;
   if (failed) process.exitCode = 1;
 }
-

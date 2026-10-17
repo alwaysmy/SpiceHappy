@@ -4,6 +4,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { loadConfig, resolveDecryptedDir, resolveFridaPython, resolveSpiceCryptDir, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
+import { decryptTinaLibStatic, staticDecryptAvailable } from '../core/tina/static-decrypt.js';
 import { tinaDecrypt } from './tina-decrypt.js';
 
 const execFileAsync = promisify(execFile);
@@ -15,7 +16,7 @@ const execFileAsync = promisify(execFile);
  *  - 模型不随工具分发；本命令只负责"把加密模型变成明文"
  *  - 输出目录可配置（decryptedDir / SPICEHAPPY_DECRYPTED_DIR，默认 ./decrypted-tina）
  *  - 按文件头自动识别格式并路由到对应解密器：
- *      `<Encrypted Library>`      → TINA 加密库 → Frida 内存截获（tina-decrypt 路径）
+ *      `<Encrypted Library>`      → TINA 加密库 → 纯静态 Blowfish-CBC（2026-10-17；Frida 兜底）
  *      `**$ENCRYPTED_LIB`         → PSpice 加密   → spice-crypt
  *      LTspice 加密头（.CIR/.SUB） → spice-crypt
  *  - 不做模型索引/清单（用户用 Everything 检索，性能足够）
@@ -107,24 +108,31 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     report.ok = true;
     report.log = 'already plaintext — nothing to decrypt';
   } else if (format === 'tina') {
-    // TINA 加密库：tina-decrypt 按"型号 → 触发电路"工作。
-    // 型号推导策略：用完整文件名（大小写不敏感），因为 TINA 库名通常就是型号
-    // （TL431_AVG.LIB → TL431_AVG；DAC882X.LIB → DAC882X 需人工核对）。
-    // model_map 里找不到时 tina-decrypt 会给出明确错误，提示用 tina-decrypt 显式指定。
-    const model = base;
-    report.log = `TINA encrypted library → routed to tina-decrypt (model: ${model}). ` +
-      `If the model name differs from the filename, run \`spicehappy tina-decrypt <MODEL>\` directly.`;
-    try {
-      await tinaDecrypt(model, {
-        out: outDir.path,
-        ...(opts.config ? { config: opts.config } : {}),
-        ...(opts.timeout ? { timeout: opts.timeout } : {}),
-      });
-      const produced = path.join(outDir.path, `${model}.lib`);
-      report.ok = existsSync(produced) || existsSync(outPath);
-      if (report.ok) report.output = existsSync(produced) ? produced : outPath;
-    } catch (err) {
-      report.log += ` | failed: ${(err as Error).message}`;
+    // TINA 加密库：默认走纯静态解密（标准 Blowfish-CBC，无需 TINA/Frida）。
+    // 静态不可用/失败时才回退到原 Frida 触发链（按"型号 → 触发电路"）。
+    const abs = path.resolve(file);
+    const staticRes = staticDecryptAvailable()
+      ? await decryptTinaLibStatic(abs, outPath)
+      : { ok: false, out: outPath, log: 'static decryptor missing (re/tina_static_decrypt.py)' };
+    if (staticRes.ok) {
+      report.ok = true;
+      report.output = outPath;
+      report.log = 'static Blowfish-CBC decrypt (no TINA/Frida required)';
+    } else {
+      const model = base;
+      report.log = `static decrypt failed (${staticRes.log}); falling back to tina-decrypt (model: ${model})`;
+      try {
+        await tinaDecrypt(model, {
+          out: outDir.path,
+          ...(opts.config ? { config: opts.config } : {}),
+          ...(opts.timeout ? { timeout: opts.timeout } : {}),
+        });
+        const produced = path.join(outDir.path, `${model}.lib`);
+        report.ok = existsSync(produced) || existsSync(outPath);
+        if (report.ok) report.output = existsSync(produced) ? produced : outPath;
+      } catch (err) {
+        report.log += ` | failed: ${(err as Error).message}`;
+      }
     }
   } else if (format === 'pspice' || format === 'ltspice') {
     const crypt = resolveSpiceCryptDir(config);

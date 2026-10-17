@@ -21,7 +21,7 @@
 | 10 | 导出路径窗口闪现 | 批量/演示时肉眼可见 | 🟡 **已接受** | 解密路径已完全隐形；导出路径的彻底方案见 #12 | — |
 | 11 | `tina_run.py` 健壮性细节：确定按钮用跨进程 `SendMessageW`；`tina_hide.js` 无存在性检查；只认 TTran/TAC 对话框；按中文标题匹配"导出" | 版本/语言变化即失效；偶发挂死 | ⏳ **待做**（P2） | 统一 PostMessage+轮询；对话框类名表化；标题按类名 fallback | 0.5~1 天 |
 | 12 | 直调内部解密函数（原目标 `0x17112c`） | ~~成功后摆脱窗口/触发电路/时序脆弱性~~ | ✅ **已解决（2026-10-17）** | 实际路径：`0x17112c` 是 Delphi 单元初始化桩（作废）；真正算法 = 标准 Blowfish-CBC，密钥 = RIPEMD-256(镜像内 40B 常量)，IV 常量。`re/tina_static_decrypt.py` 纯静态解密，388/388 全过 | — |
-| 17 | 旧 Frida 解密链路（`tina_export.py` / `libpipe` / `cap_*` / 触发电路）已被纯静态取代 | 文档与 CLI 存在两套解密路径，接手者易误用旧链；触发电路/窗口隐形等脆弱点全部保留 | ⏳ **待做**（P1，整理） | 文档标注 deprecated；`tina-decrypt` CLI 默认路由到 `re/tina_static_decrypt.py` 的逻辑；Frida 链仅保留为兜底并加说明 | 0.5 天 |
+| 17 | 旧 Frida 解密链路（`tina_export.py` / `libpipe` / `cap_*` / 触发电路）已被纯静态取代 | 文档与 CLI 存在两套解密路径，接手者易误用旧链 | ✅ **已修（2026-10-17）** | `decrypt` / `tina-decrypt` CLI 已路由为**纯静态优先**（Frida 仅兜底）；`tina_export.py` 标注弃用；文档同步 | — |
 | 13 | Frida venv 未锁版本（hook 依赖 Frida 17 专有 API） | frida 大版本升级会静默失效整条解密链 | ⏳ **待做**（P2） | setup 锁 `frida>=17,<18`；doctor 报 frida 版本 | 0.5 天 |
 | 14 | TINA 版本差异（全部结论基于 9.3.150 中文版） | 升级/换语言版本可能全链路静默失效 | ⏳ **待做**（P2） | 加版本门禁（worker/doctor 检测版本，非实测版本告警） | 门禁 0.5 天 |
 | 15 | `tests/probes/tina_worker.py` 是旧版分叉（与正式版不同步） | 易被误改误用 | ⏳ **待做**（P3） | 删除或加指向正式版的说明 | 0.5 小时 |

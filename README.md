@@ -82,7 +82,7 @@ npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cm
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto]  # 统一解密入口（自动识别格式并路由）
-npm run spicehappy -- tina-decrypt <model|all>      # TINA 加密库（按型号，需触发电路映射）
+npm run spicehappy -- tina-decrypt <model|all>      # TINA 加密库（静态优先；Frida 兜底）
 python re/tina_static_decrypt.py --all              # ★ 纯静态解密全部加密库（无需 TINA/Frida；产物 → decrypted-tina/）
 
 # 测试

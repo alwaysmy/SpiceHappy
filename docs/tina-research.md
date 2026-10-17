@@ -64,8 +64,13 @@
 ### CLI
 
 ```
-spicehappy tina-decrypt <model|all>   # 单库或全量
+spicehappy tina-decrypt <model|all>   # 单库或全量（2026-10-17 起：静态优先，Frida 兜底）
+spicehappy decrypt <file>             # 统一入口（按文件头路由；TINA → 纯静态）
 ```
+
+- **纯静态路径（默认）**：`<installDir>/SPICELIB/<MODEL>.lib` 直接解密（标准 Blowfish-CBC，
+  无需 TINA/Frida；`re/tina_static_decrypt.py`）。`all` = 批量全部加密库。
+- 触发电路映射（下节）仅作为静态不可用时的 Frida 兜底路径保留。
 
 - 触发电路映射：扫描 TINA 自带 1482 个示例 .TSC 的内嵌模型名 → model_map.json，
   **349/388 加密库有现成触发电路**；余 39 个需造触发电路（见下节）

@@ -14,7 +14,7 @@
 加密文件格式：b"<Encrypted Library>\\n\\r" + 密文（21 字节头）。
 
 用法：
-    python re/tina_static_decrypt.py <某个 .lib> [输出路径]
+    python re/tina_static_decrypt.py <某个 .lib> [输出路径]   # 或 --out <精确文件> <输入>
     python re/tina_static_decrypt.py --all [输出目录]     # 批量 SPICELIB
     python re/tina_static_decrypt.py --dir <SPICELIB 路径> [输出目录]
 """
@@ -174,6 +174,15 @@ def main() -> None:
     if not args:
         print(__doc__)
         return
+    if args[0] == "--out":
+        if len(args) < 3:
+            raise SystemExit("usage: tina_static_decrypt.py --out <file> <input>")
+        out_file = pathlib.Path(args[1])
+        src = pathlib.Path(args[2])
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_bytes(decrypt_bytes(src.read_bytes()))
+        print(f"decrypted -> {out_file}")
+        return
     if args[0] in ("--all", "--dir"):
         sp = pathlib.Path(args[1] if args[0] == "--dir" else default_sp)
         out = pathlib.Path(args[2] if len(args) > 2 else str(pathlib.Path(__file__).resolve().parent.parent / "decrypted-tina"))
@@ -190,5 +199,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
