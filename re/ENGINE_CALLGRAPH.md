@@ -128,3 +128,29 @@ python D:\WorkDesigns\3_WorkTools\TINA-RE\scripts\find_sparse_callsites.py
 1. 用 DC 工作点（0xA2）探针确认 `FUN_0089FA3C` 路径，补齐第二条链。
 2. 抓 `_SMPmakeElt` / `_SMPnewMatrix` 的调用栈 → 定位 **MNA 矩阵装配**（器件 stamping）代码。
 3. 抓 `_SMPcLUfac` → 确认分解调用点，建立"装配 → 分解 → 求解"三段的完整地图。
+
+## 8. 全导出探针：装配 / 分解 / 求解三段（已补）
+
+脚本 `tools/tina-run/tina_sparse_trace_all.js`（挂 11 个导出，每个函数记前 3 条栈 + 计数），
+同一 AC 场景一次运行的实测结果：
+
+| 导出 | 次数 | 引擎侧进入点（RVA） | 上层 |
+|---|---|---|---|
+| `_SMPnewMatrix` | 1 | `0x50372C`（包装器 `FUN_0090372c`，间接经 `FUN_00910678`） | `0x31662C`（AC 工作函数） |
+| `_SMPmakeElt` | **1014** | `0x5110EB/0x511101/0x511118`（第二层跳板）→ 返回 `0x185EA0`（`FUN_00585ea0`，装配循环） | `0x185EA0` |
+| `_SMPclear` | 每步 | `0x51096D` → 返回 `0x188926` | `0x4733A6`（求解驱动） |
+| `_SMPpreOrder` | 每步 | `0x51073C` | `0x4733A6` |
+| `_SMPreorder` | 每步 | `0x510AB7` | `0x4733A6` |
+| `_SMPsolve` | 每步 | `0x510BAD` | `0x473DBF`（分析派发 `FUN_00873638`，4186 B） |
+| `_SMPcSolve` | 每步 | `0x510C72`（条件包装器） | `0x31630D`（AC 扫描） |
+| `_SMPcLUfac` / `_SMPluFac` / `_SMPcReorder` | 0（本次样本） | — | 小矩阵可能走 `_SMPsolve` 内部 |
+
+结论：
+
+1. **求解器区 RVA 0x177000–0x186000 的归属被证实**——装配循环 `0x185EA0` 就在其中，
+   每次扫描向稀疏矩阵写入 1014 个元素。
+2. 完整链路（AC）：`FUN_00715cb0`(AC 扫描) → `FUN_0090372c`(建矩阵) →
+   `FUN_00585ea0`(装配, 1014×makeElt) → `FUN_00873638`(分析派发) →
+   `FUN_00873368`(求解驱动) → `0x510c58`(条件包装) → `_SMPcSolve`。
+3. 第二层跳板（RVA `0x5110xx`）是 Delphi 包装类的方法入口，和第一层（`0x5106xx`，导入跳板）
+   分成两个层次——后续命名时不要混。
