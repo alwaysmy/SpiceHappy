@@ -28,6 +28,11 @@
 
 ## 剥离路线评估（Phase 3）
 
+> 2026-10-17：测绘与路线已独立成文 → 见 [../docs/engine-extraction.md](../docs/engine-extraction.md)。
+> 本次 Ghidra 实测修正两处归属：`0x58F851` 实为签名/更新/库加载模块（非网表编译）；
+> "线性代数 0x2E7000" 最大函数形似绘图渲染（LU 更可能来自 sparse_dll.dll）。
+> 近期路线定为 B（调用点复用），M2 = 用 sparse_dll 运行时 hook 反查求解调用链。
+
 完全静态剥离（独立可执行）难度：ASProtect 虚拟化外壳 + Delphi 运行时深度耦合
 （对象/VCL/字符串），工程量数周。
 **务实替代**：
