@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 """SpiceHappy 解密导出器 v1 —— tina-export
 =============================================
+[已弃用，2026-10-17] 加密库解密已改为纯静态：见 re/tina_static_decrypt.py
+（标准 Blowfish-CBC，无需 TINA/Frida；388/388 库验证通过）。
+本脚本仅保留为历史兜底方案，不再作为默认解密路径。
+
 用途: 把 TINA-TI 加密模型库(.lib)解密导出为明文 SPICE 库。
 原理: TINA 装载引用目标模型的电路时在内存解密全文；
      RtlFreeHeap 钩子(ntdll 层,不触发 ASProtect)在缓冲释放瞬间整块截获。
