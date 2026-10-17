@@ -2,6 +2,15 @@
 
 > TINA-TI 专项：能力边界、GUI 消息自动化、加密库解密。项目整体架构与求解器
 > 选型见 [architecture.md](architecture.md)。
+>
+> **★ 2026-10-17 更新（纯静态解密达成）**：加密 .lib 解密已完全离线化，**不再需要 TINA 运行时 / Frida / 窗口**。
+> `pt = Blowfish-CBC-decrypt(ct)`；密钥 = `RIPEMD-256(镜像内 40B 常量 @ RVA 0x58FAD0)`；
+> IV = `0x864D93CD4B27E92D`（常量；21B 头后按 8B 对齐，尾部不满 8B 原样直通）。
+> 验证：DAC882X 与 Frida 地面真值 `ks_ground.bin` 逐字节一致（仅末尾 2B 部分块差异）；
+> SPICELIB 388 个加密库全部解密成功、文本 ASCII 纯净。
+> 工具：`python re/tina_static_decrypt.py --all`（产物 → `decrypted-tina/`，不入 git）；
+> 自检：`python re/verify_static_decrypt.py`（7 项全 PASS）。
+> 完整分析档案（Ghidra 静态链、旧模型 `G(x)=D(x)^x` 的等价关系、失败归因）见 TINA-RE 仓库 `docs/findings.md §13`。
 
 ## 一、能力边界结论
 
@@ -13,7 +22,7 @@
 | GUI 消息自动化 | **全链路可通**（可无头：窗口移出屏幕） | WM_COMMAND/WM_SETTEXT/BM_CLICK |
 | .TSC 格式 | **部分可读**：OBSS 魔数+长度前缀记录流，内嵌 PSpice 宏模型明文可提取 | 字节分析+提取器（已入库） |
 | .tld 库索引 | 明文（型号/引脚/分类） | 直接解析 |
-| 加密 .lib | **可解密**（Frida hook 截获解密缓冲，完整性由构造保证） | RtlFreeHeap hook |
+| 加密 .lib | **可解密**（**纯静态 Blowfish-CBC**，2026-10-17；Frida 截获降级为历史/兜底） | `re/tina_static_decrypt.py`（§三） |
 | TINA 引擎 hook 化 | **不经济**（引擎整体在 tina.exe 内，sparse_dll 仅 LU 原语） | 导出表分析 |
 
 ## 二、GUI 消息自动化地图（已实证）
@@ -34,6 +43,10 @@
 导出最后一公里：TINA 的保存对话框是 Vista IFileDialog，裸 SetWindowText 不改 COM 内部状态——需 pywinauto（SendInput）或 IFileSaveDialog COM 接口直调（未完成项）。
 
 ## 三、加密库解密（已验证 + CLI 化）
+
+> **2026-10-17 状态**：本节描述的 Frida 链路（RtlFreeHeap 截获、触发电路、窗口隐形）
+> 已被**纯静态 Blowfish-CBC 解密**取代（见文首更新与 `re/tina_static_decrypt.py`）。
+> 以下内容保留为历史过程与兜底方案。
 
 ### 原理
 
@@ -93,7 +106,10 @@ TINA 只解密"当前电路用到的库"。`tina-decrypt` 的原理是：**让 T
 - [ ] M3 兼容层：PSpice 数字 IO 小模型（IO_HCT/lld 等）补齐——这些是 TINA
       仿真时运行时注入的，解密库里没有；对公开 PSpice 模型同样是需求
 
-## 六、解密入口逆向（进行中，2026-09-29）
+## 六、解密入口逆向（2026-09-29 起；2026-10-17 已被纯静态解密切面取代）
+
+> 结论先行：真正的解密入口链 = `0x171084（TSC 解密入口）→ 工厂 → TCipher_Blowfish（委托 TProtection→哈希层）`，
+> 最终落地为**标准 Blowfish-CBC**（密钥 = RIPEMD-256(40B 常量)，IV 常量）。以下为过程记录。
 
 - **tina.exe 磁盘文件加壳**（代码节 VSize 0x60b000 ≈ 3× RawSize，磁盘字节伪随机）——静态反汇编无效；必须运行时 dump
 - 已完成：内存映像 dump 工具（tests/probes/dump_module.py → tina_mem_dump.bin 31.5MB，运行时已自解密，反汇编有效）

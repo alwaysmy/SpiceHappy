@@ -35,7 +35,10 @@ for idx, s in enumerate(pe.sections):
     rawsz = (vsz + file_align - 1) // file_align * file_align
     if va == 0:
         continue
-    struct.pack_into('<II', data, sec_off + idx*40 + 16, va, rawsz)  # 16=PtrRawData, 20=SizeRawData
+    # PE 规范: +16 = SizeOfRawData, +20 = PointerToRawData。
+    # 2026-10-17 修正: 原实现把两个字段写反(va 落到 +16、rawsz 落到 +20),
+    # 导致 PE 加载器(Ghidra/IDA)映射错位(代码区错乱, Ghidra 仅识别 8456 个函数)。
+    struct.pack_into('<II', data, sec_off + idx*40 + 16, rawsz, va)
     print(f'  {name:8} VA={va:#9x} VSz={vsz:#9x} -> RawPtr={va:#x} RawSz={rawsz:#x}')
 
 # SizeOfHeaders 缩到节表末尾(头之后紧跟第一节)

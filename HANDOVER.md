@@ -33,6 +33,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | M2 交叉验证引擎（core/CLI/HTTP） | ✅ | `17625e5` |
 | M2 参数扫描 + 蒙特卡洛 | ✅ | `d1fd15f` |
 | M3 模型解密（统一入口 + TINA 无头） | ✅ | `22065f4` |
+| TINA 纯静态解密（round 33） | ✅ | `re/tina_static_decrypt.py`，388/388 加密库（见 `docs/tina-research.md` 文首） |
 | 适配性（分层部署 + 路径配置） | ✅ | `6ac04a2` |
 | TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
 
@@ -43,7 +44,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | **M4 MCP server** | ⏳ **下一步首选** | **设计已定稿**（7 工具面，见 `docs/mcp-design.md`）；core 已就绪 |
 | **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
-| 直调 TINA 解密函数 | 🔬 探索性 | 已定位函数头 `0x17112c`，天级工作量，不保证成功 |
+| 直调 TINA 解密函数 | ❌ 不再需要 | 已被纯静态 Blowfish-CBC 解密解决（2026-10-17），见 `docs/tina-research.md` 文首 |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 
 ### 代码规模
@@ -88,6 +89,9 @@ npm run spicehappy -- decrypt <file>
 ---
 
 ## 4. 下一步做什么（推荐顺序）
+
+> 2026-10-17 新增：解密已纯静态化；建议把「退役 Frida 解密链」的整理（`tina-issues` #17）
+> 与 M4 并行推进。
 
 ### 首选：M4 MCP server
 
@@ -140,7 +144,7 @@ models 用判别式合并 decrypt/extract/inventory/find。
 |---|---|---|
 | LTspice 主力后端 | 收敛/速度实测最优（同模型 611s vs ngspice 跑不完） | `docs/architecture.md` |
 | TINA-TI 只做解密提供者 | 无法程序化驱动仿真（CLI 是商业版独有） | `docs/tina-research.md` |
-| 解密用 Frida 内存截获 | 破解算法不可行（每文件密钥流密码）；截获的是 TINA 自己用的原文，完整性由构造保证 | `docs/tina-research.md` |
+| 解密用 Frida 内存截获 | 破解算法不可行（每文件密钥流密码）；截获的是 TINA 自己用的原文，完整性由构造保证。**2026-10-17 已被纯静态 Blowfish-CBC 取代（Frida 仅作兜底）** | `docs/tina-research.md` |
 | 模型不随工具分发 | 网表自带 `.include` 路径；模型量大用 Everything 检索 | `docs/architecture.md` |
 | sweep 用确定性 LCG | LTspice `rand()` 每次不同，无法复现 | `docs/measurement-playbook.md` |
 

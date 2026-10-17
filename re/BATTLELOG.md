@@ -857,3 +857,25 @@ TCipher_{Gost,Blowfish,IDEA,SAFER*,TEA,TEAN,SCOP,Q128,3Way,Twofish,Shark,Square}
    out[k] = T[a>>(8k)&0xff] ^ T[b>>(8k)&0xff]<<8 ^ T[c>>(8k)&0xff]<<16 ^ T[d>>(8k)&0xff]<<24 ^ src[k]
    (k=0.., 输入 eax/ebx/esi/edx; T=0xa26564 256B 已提取; 这是 40B 密码串→密码器 Init 的加工, 未接入模型)
    SAT 路线实测: v3/raw/P01 单组合 120s 超时, 全量求逆不现实(除非加约束缩小)。
+
+## 第三十三轮：G 破解——实为标准 CBC（2026-10-17，纯 Ghidra 静态分析）
+
+> 结论：加密库解密 = **标准 Blowfish-CBC**。此前"每文件密钥流 / 自定义算法"的表象，
+> 来自把 CBC 改写成 `pt_b = ct_b ^ ct_{b-1} ^ G(ct_b)` 后对 G 的观测；G 的真身 = `D_k(x) ^ x`。
+
+### 破解路径
+1. `rebuild_pe.py` 节表 +16/+20 字段互换 bug 修复（否则 Ghidra/IDA 载入错位，仅识别 8456 函数）→ Ghidra 可用。
+2. 解密链反编译：入口 `0x171084` → 工厂 `0x170bfc` → **TCipher_Blowfish**（实例 VMT `0x569E88`，经全局 `0xA28B64`）
+   → 委托 `obj+0xC`（**TProtection**，VMT `0x559338`）→ 哈希层 **THash_RipeMD256**（`0xA1A0BC` → `0x55B910`）。
+3. 哈希族定案：RipeMD256 = 标准实现（用 Ghidra **p-code 模拟**其压缩函数 `0x561588` 取金向量，
+   与官方向量逐字节一致）；`0x98FAD0` 的 40B 常量 = 密钥串，**密钥 = RMD256(它)**。
+4. 对撞：`G(x) = D_k(x) ^ x` 三点命中（G(0)=D(0)、G(2cfe90…)、G(f5a4c7…)）→ 还原为 CBC；
+   IV 由已知明文反解，再以 `ks_ground.bin` 全量验证。（过程教训：IV 手误 0x93→0x9d 造成块 0 单字节错位。）
+
+### 验证
+- DAC882X：11626 字节 vs `ks_ground.bin` 仅尾部 2B 不完整块不同。
+- SPICELIB：388/388 加密库 ASCII 纯净、全部解密成功；97 个明文库直通。
+
+### 交付
+- `re/tina_static_decrypt.py`（纯静态，无需 TINA/Frida）、`re/verify_static_decrypt.py`（7 项自检）。
+- 完整档案：TINA-RE 仓库（`docs/findings.md` §10-13、`out/round1-14` 原始证据、Ghidra 脚本集）。

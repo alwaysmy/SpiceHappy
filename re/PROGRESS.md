@@ -134,3 +134,15 @@ python tina_export.py --all             # 全量 439 模型
 - **G 预言机可用**: oracle_tail.py ~90s 出一个 G(x)；G 跨文件通用、确定性
 - **库真身 = DEC (Delphi Encryption Compendium 3.x)**；Haval v3/v4/v5 调度器全部精确转录（static_g.py）
 - 未闭环: G 构造（单哈希族/标准Blowfish/双哈希已全灭；剩 6 条路线在 BATTLELOG）
+
+## 第三十三轮：纯静态解密达成（2026-10-17）
+
+- **G 破解 = 标准 Blowfish-CBC**：`pt_b = D_k(ct_b) ^ ct_{b-1}`；密钥 = RIPEMD-256(镜像内 40B 常量 @ RVA 0x58FAD0)；
+  IV = `0x864D93CD4B27E92D`（常量）。既有模型 `pt = ct ^ ct_prev ^ G(ct)` 与之等价：`G(x) = D(x) ^ x`
+  （oracle 三点全对上：G(0)=D(0)、G(2cfe90…)与 G(f5a4c7…) = D^ct）。
+- **验证**：DAC882X 全量 vs `ks_ground.bin` 地面真值逐字节一致（仅末尾 2B 不完整块直通）；
+  SPICELIB 388 个加密库全部解密成功（ASCII 纯净），另 97 个为明文库。
+- **交付**：`re/tina_static_decrypt.py`（单文件 / `--all`，无需 TINA/Frida）；
+  `re/verify_static_decrypt.py`（7 项自检全 PASS，含官方向量与二进制模拟向量）。
+- **镜像修复**：`re/rebuild_pe.py` 节表 +16/+20 字段互换 bug 已修（否则 Ghidra/IDA 载入错位，仅识别 8456 函数）。
+- **影响**：Frida 解密链路（tina_export.py / 触发电路 / 窗口隐形）不再是必需品 → tina-issues #17 退役整理。

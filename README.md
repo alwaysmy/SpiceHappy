@@ -9,12 +9,12 @@
 ## 架构决策（调研结论）
 
 - **形态**：TypeScript/Node 核心库 + 多层外壳（CLI / HTTP API / MCP）
-- **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。它的角色是**解密提供者**（从加密库取明文模型），见下文 TINA 小节。
+- **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。它的角色是**解密提供者**（从加密库取明文模型），见下文 TINA 小节。2026-10-17 起解密已**纯静态化**（`re/tina_static_decrypt.py`），TINA 安装仅用于复核与引擎研究。
 - **PSpice for TI 不做无人值守后端**：登录激活 + 3 设备上限 + 许可证年检，agent 场景不可靠。
 - **解密**（`spicehappy decrypt <file>` 统一入口，自动识别格式并路由）：
   - `**$ENCRYPTED_LIB`（PSpice）→ `spice-crypt`（内置，AGPL-3.0）
   - `* LTspice Encrypted File` → `spice-crypt`
-  - `<Encrypted Library>`（TINA）→ Frida 内存截获（需 TINA-TI + Frida 环境）
+  - `<Encrypted Library>`（TINA）→ **纯静态 Blowfish-CBC 解密**（`re/tina_static_decrypt.py`，2026-10-17；无需 TINA/Frida）
   - 明文模型 → 直接报告"无需解密"
 
   **模型不随工具分发**：解密产物与厂商模型都是本地资产，输出目录可配置
@@ -35,7 +35,7 @@
 | Frida venv | 152MB | MIT 等 | **`spicehappy setup` 自动创建**（`.venv-frida/`，不入 git） |
 | LTspice | 145MB | ADI 专有 | 用户安装（自动探测常见路径） |
 | QSPICE | 140MB | Qorvo 专有 | 用户安装（自动探测） |
-| TINA-TI | 595MB | TI/DesignSoft 专有 | 用户安装；**仅作解密提供者** |
+| TINA-TI | 595MB | TI/DesignSoft 专有 | 用户安装；解密已纯静态化（安装仅用于复核/引擎研究） |
 
 首次使用：
 
@@ -83,6 +83,7 @@ npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描�
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto]  # 统一解密入口（自动识别格式并路由）
 npm run spicehappy -- tina-decrypt <model|all>      # TINA 加密库（按型号，需触发电路映射）
+python re/tina_static_decrypt.py --all              # ★ 纯静态解密全部加密库（无需 TINA/Frida；产物 → decrypted-tina/）
 
 # 测试
 npm test
