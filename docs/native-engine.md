@@ -119,7 +119,30 @@ void slu_dispose(); void slu_dispose_c();
 后者的主要开销是给 1000 个变量各算一遍 final/mean/rms/riseTime，不是求解本身。
 只需要波形时可直接用 `NativeCircuit`。
 
-## 6. 明确不做（v0.1）
+## 6. Monte Carlo / 良率
+
+`spicehappy mc` 直接复用原生引擎，按样本扰动元件值后重跑同一张分析卡：
+
+```bash
+spicehappy mc rc.cir \
+  --mc "R1:0.01,C1:0.05" \
+  --analysis ".tran 10u 5m" \
+  --runs 1000 --seed 7 \
+  --measure "v(out):final" \
+  --spec "4.8:5.0"
+```
+
+- 容差是相对值：`0.01` = ±1%；`normal` 时按 3σ 处理；
+- 采样：`--sampling mc`（默认）或 `lhs`；同一 seed 完全可复现；
+- 测量：`final/max/min/mean/rms/riseTime1090`（瞬态/OP）或
+  `bw3dB/peakGainDb/dcGainDb/unityGainFreq/phaseAtBw`（AC）；
+- 统计：mean/std(ddof=1)/min/max/p1/p5/p50/p95/p99；给了 `--spec` 就输出 yield；
+- 失败的样本计入 `failed` 并给出首个错误，不会静默变成 0。
+
+实测（DC 分压器 4000 样本，R1/R2 ±1%）：std=0.01830，解析线性化 0.0182；
+yield 80.1%（规范 6.64–6.69 V）。
+
+## 7. 明确不做（v0.1）
 
 - 层次化子电路、`.include/.lib` 文件加载。
 - 非线性器件的 AC 小信号（需要先做工作点线性化）。
@@ -129,13 +152,15 @@ void slu_dispose(); void slu_dispose_c();
 
 这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似。
 
-## 7. 代码位置
+## 8. 代码位置
 
 | 文件 | 作用 |
 |---|---|
 | `src/core/native/netlist.ts` | 网表/器件/模型/波形解析 |
 | `src/core/native/circuit.ts` | MNA 装配、Newton、DC/TRAN/AC |
 | `src/core/native/analyze.ts` | 分析卡 → 引擎 → RawFile/metrics |
+| `src/core/native/montecarlo.ts` | MC/LHS 采样、统计、良率 |
+| `src/core/native/backend.ts` | WASM/稠密后端选择 |
 | `src/core/sim/sparse-solver.ts` | SparseSolver 接口、WASM 加载、稠密回退 |
 | `src/core/sim/contract.ts` | `SimRequest/SimResult` |
 | `src/core/sim/split.ts` | 分析拆分与 `.meas` 归属 |

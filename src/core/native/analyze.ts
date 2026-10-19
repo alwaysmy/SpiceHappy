@@ -142,14 +142,13 @@ function branchSeriesComplex(
   }));
 }
 
-/** Run one analysis card against a netlist using the native engine. */
-export function runNativeAnalysis(
-  netlistText: string,
+/** Run one analysis card against a parsed netlist using the native engine. */
+export function runNativeAnalysisOn(
+  parsed: ReturnType<typeof parseNativeNetlist>,
   card: string,
   opts: NativeEngineOptions = {},
 ): NativeRunResult {
   const analysis = parseNativeAnalysis(card);
-  const parsed = parseNativeNetlist(netlistText);
   const circuit = new NativeCircuit(parsed, opts);
   const warnings = [...new Set(parsed.warnings)];
   try {
@@ -241,4 +240,13 @@ export function runNativeAnalysis(
   } finally {
     circuit.dispose();
   }
+}
+
+/** Parse netlist text, then run one analysis card. */
+export function runNativeAnalysis(
+  netlistText: string,
+  card: string,
+  opts: NativeEngineOptions = {},
+): NativeRunResult {
+  return runNativeAnalysisOn(parseNativeNetlist(netlistText), card, opts);
 }

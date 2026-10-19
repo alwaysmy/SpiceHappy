@@ -74,6 +74,7 @@ npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida
 npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
 npm run spicehappy -- sim circuit.cir -s "native,ngspice" --json   # 统一契约：按分析拆分并行
 npm run spicehappy -- sim circuit.cir -s native --analysis ".ac dec 20 1 1meg" --meas ".meas ac f3db WHEN mag(v(out))=0.7079"
+npm run spicehappy -- mc circuit.cir --mc "R1:0.01,C1:0.05" --runs 1000 --seed 7 --measure "v(out):final" --spec "4.8:5"
 npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
 npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）

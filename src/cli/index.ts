@@ -15,6 +15,7 @@ import { tinaExportCommand } from './tina-export.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
 import { collectSimCard, simCommand } from './sim.js';
+import { mcCommand } from './mc.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -180,6 +181,20 @@ program
   .action(async (netlist: string, opts: Parameters<typeof simCommand>[1]) => {
     await simCommand(netlist, opts);
   });
+
+program
+  .command('mc <netlist>')
+  .description('Native Monte Carlo / LHS: per-element tolerances, percentiles and yield')
+  .requiredOption('--mc <spec>', 'variations: R1:0.01,C1:0.05[:uniform|normal] (relative tolerance)')
+  .option('--analysis <card>', 'raw analysis card to run per sample', '.op')
+  .option('--runs <n>', 'sample count', '100')
+  .option('--seed <n>', 'RNG seed (reproducible)', '1')
+  .option('--sampling <mode>', 'mc | lhs', 'mc')
+  .option('--distribution <d>', 'default distribution: uniform | normal', 'uniform')
+  .option('--measure <node:mode>', 'measurement: v(out):final | v(out):max | v(out):bw3dB …', 'out:final')
+  .option('--spec <min:max>', 'optional yield bounds, either side may be empty')
+  .option('--json', 'machine-readable result', false)
+  .action((netlist: string, opts: Parameters<typeof mcCommand>[1]) => mcCommand(netlist, opts));
 
 program
   .command('compare-raw')

@@ -36,7 +36,7 @@ import {
 import { planSimulation, parseMeasureCard, type PlannedAnalysis, type SimulationPlan } from './split.js';
 import { runNetlist } from './run.js';
 import { cleanupWorkDir } from './workdir.js';
-import { createWasmSolver } from './sparse-solver.js';
+import { loadNativeBackend, type NativeBackend } from '../native/backend.js';
 
 export interface SimulateOptions {
   config?: SpiceHappyConfig;
@@ -232,39 +232,6 @@ interface ExecuteTask {
 
 const NATIVE_ANALYSES = new Set(['none', 'op', 'tran', 'ac', 'dc']);
 
-interface NativeSetup {
-  options: NativeEngineOptions;
-  warning?: string;
-  dispose?: () => void;
-}
-
-/**
- * Prefer the bundled WASM sparse solver; fall back to the dense TS solver when
- * the artifact has not been built (small circuits / development only).
- */
-async function resolveNativeSetup(opts: SimulateOptions): Promise<NativeSetup> {
-  if (opts.nativeOptions) return { options: opts.nativeOptions };
-  try {
-    const [real, complex] = await Promise.all([createWasmSolver(), createWasmSolver()]);
-    return {
-      options: {
-        createRealSolver: () => real,
-        createComplexSolver: () => complex,
-        ownsSolvers: false,
-      },
-      dispose: () => {
-        real.dispose();
-        complex.dispose();
-      },
-    };
-  } catch (err) {
-    return {
-      options: {},
-      warning: `WASM sparse solver unavailable (${(err as Error).message}); using the dense fallback — small circuits only`,
-    };
-  }
-}
-
 export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Promise<SimResult> {
   const config = opts.config ?? {};
   const solvers = solverOrder(parseSolvers(req.solvers));
@@ -277,10 +244,10 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const circuit = await loadCircuit(req.circuit);
   const plan = planSimulation(circuit.text, { analyses: externalAnalyses, measures: externalMeasures });
   const externalNames = externalMeasureNames(plan);
-  const nativeSetup: NativeSetup = solvers.includes(NATIVE_ID)
-    ? await resolveNativeSetup(opts)
-    : { options: opts.nativeOptions ?? {} };
-  const globalWarnings = [...plan.warnings, ...(nativeSetup.warning ? [nativeSetup.warning] : [])];
+  const nativeBackend: NativeBackend = solvers.includes(NATIVE_ID)
+    ? await loadNativeBackend(opts.nativeOptions)
+    : { options: opts.nativeOptions ?? {}, dispose: () => {} };
+  const globalWarnings = [...plan.warnings, ...(nativeBackend.warning ? [nativeBackend.warning] : [])];
 
   // Detect solvers up front: one failing probe must not abort the matrix.
   const infos = await Promise.all(
@@ -326,7 +293,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     if (task.solver === NATIVE_ID) {
       const started = Date.now();
       try {
-        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, nativeSetup.options);
+        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, nativeBackend.options);
         return {
           solver: task.solver,
           solverVersion: task.version,
@@ -538,7 +505,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     }
   }
 
-  nativeSetup.dispose?.();
+  nativeBackend.dispose();
   return result;
 }
 
