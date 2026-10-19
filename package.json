@@ -1,7 +1,7 @@
 {
   "name": "spicehappy",
-  "version": "0.1.0",
-  "description": "Multi-solver SPICE agent toolkit: drive LTspice / ngspice / QSPICE headless, cross-validate, sweep, manage model libraries, decrypt LTspice-encrypted models.",
+  "version": "0.2.0",
+  "description": "Multi-solver SPICE agent toolkit: LTspice / ngspice / QSPICE plus a bundled native engine (TS MNA + WASM LU); unified sim contract, cross-validation, sweep/MC, model decryption, CLI/HTTP/MCP.",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -9,8 +9,23 @@
   "bin": {
     "spicehappy": "dist/cli/index.js"
   },
+  "files": [
+    "dist",
+    "wasm/dist",
+    "tools/ngspice",
+    "tools/tina-decrypt",
+    "tools/tina-run",
+    "spice-crypt",
+    "docs",
+    "examples",
+    "README.md",
+    "HANDOVER.md",
+    "CHANGELOG.md",
+    "spicehappy.example.json"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepack": "npm run build",
     "dev": "tsx",
     "spicehappy": "tsx src/cli/index.ts",
     "test": "vitest run",
@@ -19,7 +34,9 @@
     "check": "tsc --noEmit && vitest run && node scripts/docs-consistency.mjs"
   },
   "dependencies": {
-    "commander": "^14.0.0"
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "commander": "^14.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

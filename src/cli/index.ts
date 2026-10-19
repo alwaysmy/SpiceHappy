@@ -14,6 +14,9 @@ import { tinaRunCommand } from './tina-run.js';
 import { tinaExportCommand } from './tina-export.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
+import { collectSimCard, simCommand } from './sim.js';
+import { mcCommand } from './mc.js';
+import { serveMcp } from '../mcp/server.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -33,7 +36,7 @@ async function fileVersion(exe: string): Promise<string | null> {
 
 const program = new Command();
 
-program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE)').version('0.1.0');
+program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE / native)').version('0.2.0');
 
 program
   .command('run <netlist>')
@@ -166,6 +169,35 @@ program
   .action((netlist: string, opts: Parameters<typeof compareCommand>[1]) => compareCommand(netlist, opts));
 
 program
+  .command('sim <netlist>')
+  .description('Unified simulation contract: split analyses, run (solver × analysis) in parallel, inline measurements')
+  .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice or all', 'ltspice')
+  .option('--analysis <card>', 'raw analysis card appended to the netlist (repeatable)', collectSimCard, [])
+  .option('--meas <card>', 'raw .meas card appended to the netlist (repeatable)', collectSimCard, [])
+  .option('--jobs <n>', 'max concurrent runs (default: min(4, cpuCount))')
+  .option('--timeout <ms>', 'per-run timeout in milliseconds', '120000')
+  .option('-k, --keep', 'keep per-run artifacts and report their paths', false)
+  .option('--json', 'emit a SimResult JSON document', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action(async (netlist: string, opts: Parameters<typeof simCommand>[1]) => {
+    await simCommand(netlist, opts);
+  });
+
+program
+  .command('mc <netlist>')
+  .description('Native Monte Carlo / LHS: per-element tolerances, percentiles and yield')
+  .requiredOption('--mc <spec>', 'variations: R1:0.01,C1:0.05[:uniform|normal] (relative tolerance)')
+  .option('--analysis <card>', 'raw analysis card to run per sample', '.op')
+  .option('--runs <n>', 'sample count', '100')
+  .option('--seed <n>', 'RNG seed (reproducible)', '1')
+  .option('--sampling <mode>', 'mc | lhs', 'mc')
+  .option('--distribution <d>', 'default distribution: uniform | normal', 'uniform')
+  .option('--measure <node:mode>', 'measurement: v(out):final | v(out):max | v(out):bw3dB …', 'out:final')
+  .option('--spec <min:max>', 'optional yield bounds, either side may be empty')
+  .option('--json', 'machine-readable result', false)
+  .action((netlist: string, opts: Parameters<typeof mcCommand>[1]) => mcCommand(netlist, opts));
+
+program
   .command('compare-raw')
   .description('Offline cross-validation of existing raw files (no simulation)')
   .option('--ltspice <path>', 'LTspice .raw file')
@@ -229,9 +261,15 @@ program
   .action((tsc: string, opts: Parameters<typeof tinaExportCommand>[1]) => tinaExportCommand(tsc, opts));
 
 program
+  .command('mcp')
+  .description('Run the MCP server over stdio (tools: sim_run / sim_compare / sim_sweep / inspect)')
+  .action(async () => {
+    await serveMcp();
+  });
+
+program
   .command('serve')
-  .description('Start the SpiceHappy HTTP API (thin shell over the core; MCP later wraps the same core)')
-  .option('-p, --port <port>', 'listen port', '8787')
+  .description('Start the SpiceHappy HTTP API (thin shell over the core)')  .option('-p, --port <port>', 'listen port', '8787')
   .option('--host <host>', 'bind address', '127.0.0.1')
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((opts: { port: string; host?: string; config?: string }) => serveCommand(opts));

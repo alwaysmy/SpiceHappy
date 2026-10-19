@@ -1,0 +1,252 @@
+/**
+ * Analysis cards → native engine runs → solver-agnostic RawFile + metrics.
+ *
+ * Supported: .op, .tran, .ac (dec/oct/lin), .dc (single source sweep).
+ * `.noise/.tf/.pz` and multi-dimensional `.dc` are rejected explicitly.
+ */
+
+import type { RawFile, RawPlot, Series } from '../raw/types.js';
+import type { SolverMetrics } from '../validate/metrics.js';
+import { extractMetrics } from '../validate/metrics.js';
+import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
+import { parseNativeNetlist, parseSpiceNumber } from './netlist.js';
+
+export type NativeAnalysis =
+  | { kind: 'op' }
+  | { kind: 'tran'; tstep: number; tstop: number; tstart: number; tmax: number | null; uic: boolean }
+  | { kind: 'ac'; scale: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number }
+  | { kind: 'dc'; source: string; start: number; stop: number; step: number };
+
+export interface NativeRunResult {
+  analysis: NativeAnalysis;
+  raw: RawFile;
+  metrics: SolverMetrics;
+  warnings: string[];
+}
+
+const ANALYSIS_RE = /^\s*\.(op|tran|ac|dc|noise|tf|pz)\b(.*)$/i;
+
+function tokens(rest: string): string[] {
+  return rest.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+}
+
+/** Parse one raw analysis card. Throws for unsupported analyses. */
+export function parseNativeAnalysis(card: string): NativeAnalysis {
+  const trimmed = card.trim();
+  if (!trimmed) return { kind: 'op' };
+  const m = ANALYSIS_RE.exec(trimmed);
+  if (!m) throw new Error(`native backend cannot parse analysis card: ${trimmed}`);
+  const kind = m[1]!.toLowerCase();
+  const p = tokens(m[2]!);
+
+  if (kind === 'op') return { kind: 'op' };
+
+  if (kind === 'tran') {
+    const uic = p.some((t) => t.toLowerCase() === 'uic');
+    const args = p.filter((t) => t.toLowerCase() !== 'uic');
+    if (args.length < 2) throw new Error(`.tran needs tstep and tstop: ${trimmed}`);
+    const tstep = parseNativeNumber(args[0]!);
+    const tstop = parseNativeNumber(args[1]!);
+    const tstart = args[2] ? parseNativeNumber(args[2]) : 0;
+    const tmax = args[3] ? parseNativeNumber(args[3]) : null;
+    if (!(tstep > 0) || !(tstop > 0)) throw new Error(`.tran needs positive tstep/tstop: ${trimmed}`);
+    return { kind: 'tran', tstep, tstop, tstart, tmax, uic };
+  }
+
+  if (kind === 'ac') {
+    if (p.length < 4) throw new Error(`.ac needs <dec|oct|lin> <points> <fstart> <fstop>: ${trimmed}`);
+    const scale = p[0]!.toLowerCase();
+    if (scale !== 'dec' && scale !== 'oct' && scale !== 'lin') {
+      throw new Error(`.ac scale must be dec, oct or lin: ${trimmed}`);
+    }
+    const points = Number.parseInt(p[1]!, 10);
+    const fstart = parseNativeNumber(p[2]!);
+    const fstop = parseNativeNumber(p[3]!);
+    if (!Number.isFinite(points) || points < 1) throw new Error(`.ac points must be a positive integer: ${trimmed}`);
+    if (!(fstart > 0) || !(fstop >= fstart)) throw new Error(`.ac needs 0 < fstart <= fstop: ${trimmed}`);
+    return { kind: 'ac', scale, points, fstart, fstop };
+  }
+
+  if (kind === 'dc') {
+    // .dc [lin] <source> <start> <stop> <step>
+    const args = p[0]?.toLowerCase() === 'lin' ? p.slice(1) : p;
+    if (args.length < 4) throw new Error(`.dc needs <source> <start> <stop> <step>: ${trimmed}`);
+    if (args[0]!.toLowerCase() === 'oct' || args[0]!.toLowerCase() === 'dec') {
+      throw new Error(`native backend only supports linear .dc sweeps: ${trimmed}`);
+    }
+    return {
+      kind: 'dc',
+      source: args[0]!.toUpperCase(),
+      start: parseNativeNumber(args[1]!),
+      stop: parseNativeNumber(args[2]!),
+      step: parseNativeNumber(args[3]!),
+    };
+  }
+
+  throw new Error(`native backend does not support .${kind} yet — use an external solver`);
+}
+
+function parseNativeNumber(token: string): number {
+  return parseSpiceNumber(token);
+}
+
+function rawPlot(
+  title: string,
+  plotname: string,
+  command: string,
+  axisName: string,
+  axis: Float64Array | null,
+  series: Array<{ name: string; data: Series }>,
+  axisType = 'time',
+): RawPlot {
+  const variables = [
+    ...(axis ? [{ name: axisName, type: axisType }] : []),
+    ...series.map((s) => ({ name: s.name, type: s.data.kind === 'complex' ? 'complex' : 'voltage' })),
+  ];
+  return {
+    title,
+    plotname,
+    command,
+    flags: ['real'],
+    rawParams: {},
+    variables,
+    nPoints: axis ? axis.length : (series[0]?.data.kind === 'real' ? series[0].data.data.length : 0),
+    series: [...(axis ? [{ kind: 'real' as const, data: axis }] : []), ...series.map((s) => s.data)],
+  };
+}
+
+function nodeSeries(circuit: NativeCircuit, values: Record<string, Float64Array>): Array<{ name: string; data: Series }> {
+  return circuit.nodes.map((n) => ({ name: `v(${n})`, data: { kind: 'real' as const, data: values[n]! } }));
+}
+
+function branchSeries(values: Record<string, Float64Array>): Array<{ name: string; data: Series }> {
+  return Object.entries(values).map(([n, data]) => ({ name: `i(${n.toLowerCase()})`, data: { kind: 'real' as const, data } }));
+}
+
+function nodeSeriesComplex(
+  circuit: NativeCircuit,
+  values: Record<string, { re: Float64Array; im: Float64Array }>,
+): Array<{ name: string; data: Series }> {
+  return circuit.nodes.map((n) => ({
+    name: `v(${n})`,
+    data: { kind: 'complex' as const, re: values[n]!.re, im: values[n]!.im },
+  }));
+}
+
+function branchSeriesComplex(
+  values: Record<string, { re: Float64Array; im: Float64Array }>,
+): Array<{ name: string; data: Series }> {
+  return Object.entries(values).map(([n, v]) => ({
+    name: `i(${n.toLowerCase()})`,
+    data: { kind: 'complex' as const, re: v.re, im: v.im },
+  }));
+}
+
+/** Run one analysis card against a parsed netlist using the native engine. */
+export function runNativeAnalysisOn(
+  parsed: ReturnType<typeof parseNativeNetlist>,
+  card: string,
+  opts: NativeEngineOptions = {},
+): NativeRunResult {
+  const analysis = parseNativeAnalysis(card);
+  const circuit = new NativeCircuit(parsed, opts);
+  const warnings = [...new Set(parsed.warnings)];
+  try {
+    if (analysis.kind === 'op') {
+      const dc = circuit.solveDc();
+      const series: Array<{ name: string; data: Series }> = [
+        ...circuit.nodes.map((n) => ({ name: `v(${n})`, data: { kind: 'real' as const, data: Float64Array.of(dc.voltages[n]!) } })),
+        ...Object.entries(dc.branchCurrents).map(([n, v]) => ({
+          name: `i(${n.toLowerCase()})`,
+          data: { kind: 'real' as const, data: Float64Array.of(v) },
+        })),
+      ];
+      const plot: RawPlot = {
+        title: 'Operating Point',
+        plotname: 'Operating Point',
+        command: '.op',
+        flags: ['real'],
+        rawParams: {},
+        variables: series.map((s) => ({ name: s.name, type: 'voltage' })),
+        nPoints: 1,
+        series: series.map((s) => s.data),
+      };
+      const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+      return { analysis, raw, metrics: extractMetrics(raw), warnings };
+    }
+
+    if (analysis.kind === 'tran') {
+      const dt = analysis.tstep;
+      const result = circuit.solveTran(analysis.tstop, dt, 'trap', { uic: analysis.uic });
+      const plot = rawPlot(
+        'Transient Analysis',
+        'Transient Analysis',
+        card,
+        'time',
+        result.times,
+        [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents)],
+      );
+      const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+      if (analysis.tmax !== null && analysis.tmax < dt) {
+        warnings.push(`.tran tmax=${analysis.tmax} is smaller than tstep=${dt}; fixed-step engine used tstep`);
+      }
+      return { analysis, raw, metrics: extractMetrics(raw), warnings };
+    }
+
+    if (analysis.kind === 'ac') {
+      const result = circuit.acSweep(analysis.fstart, analysis.fstop, analysis.points, analysis.scale);
+      const plot = rawPlot(
+        'AC Analysis',
+        'AC Analysis',
+        card,
+        'frequency',
+        result.freqs,
+        [...nodeSeriesComplex(circuit, result.voltages), ...branchSeriesComplex(result.branchCurrents)],
+        'frequency',
+      );
+      const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+      return { analysis, raw, metrics: extractMetrics(raw), warnings };
+    }
+
+    // DC sweep
+    if (analysis.step === 0) throw new Error('.dc step must be non-zero');
+    const span = (analysis.stop - analysis.start) / analysis.step;
+    if (span < 0) throw new Error('.dc start/stop/step have inconsistent signs');
+    const points = Math.max(1, Math.floor(span + 1e-9) + 1);
+    if (points > 100_000) throw new Error(`.dc needs ${points} points; increase the step`);
+    const axis = new Float64Array(points);
+    const nodeData: Record<string, Float64Array> = {};
+    circuit.nodes.forEach((n) => (nodeData[n] = new Float64Array(points)));
+    const branchData: Record<string, Float64Array> = {};
+    for (let i = 0; i < points; i++) {
+      const value = analysis.start + analysis.step * i;
+      axis[i] = value;
+      const dc = circuit.solveDc({ name: analysis.source, value });
+      circuit.nodes.forEach((n) => (nodeData[n]![i] = dc.voltages[n]!));
+      for (const [name, v] of Object.entries(dc.branchCurrents)) {
+        (branchData[name] ??= new Float64Array(points))[i] = v;
+      }
+    }
+    const plot = rawPlot(
+      'DC transfer characteristic',
+      'DC transfer characteristic',
+      card,
+      analysis.source.toLowerCase(),
+      axis,
+      [...nodeSeries(circuit, nodeData), ...branchSeries(branchData)],
+    );
+    const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+    return { analysis, raw, metrics: extractMetrics(raw), warnings };
+  } finally {
+    circuit.dispose();
+  }
+}
+
+/** Parse netlist text, then run one analysis card. */
+export function runNativeAnalysis(
+  netlistText: string,
+  card: string,
+  opts: NativeEngineOptions = {},
+): NativeRunResult {
+  return runNativeAnalysisOn(parseNativeNetlist(netlistText), card, opts);
+}
