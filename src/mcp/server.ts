@@ -12,6 +12,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { packageVersion } from '../version.js';
 import {
   CORE_TOOL_NAMES,
   GATEWAY_TOOL_DESCRIPTION,
@@ -23,8 +24,8 @@ import {
   type GatewayArgs,
 } from './registry.js';
 
-/** 与 package.json 保持一致（v0.3.0 起 MCP 表面为渐进式发现）。 */
-export const MCP_SERVER_VERSION = '0.3.0';
+/** 唯一版本来源：package.json（v0.3.0 起 MCP 表面为渐进式发现）。 */
+export const MCP_SERVER_VERSION = packageVersion();
 
 function ok(value: unknown): { content: Array<{ type: 'text'; text: string }> } {
   return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };

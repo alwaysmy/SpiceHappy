@@ -19,6 +19,7 @@ import { sweepCommand } from './sweep.js';
 import { collectSimCard, simCommand } from './sim.js';
 import { mcCommand } from './mc.js';
 import { serveMcp } from '../mcp/server.js';
+import { packageVersion } from '../version.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -38,7 +39,7 @@ async function fileVersion(exe: string): Promise<string | null> {
 
 const program = new Command();
 
-program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE / native)').version('0.3.0');
+program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE / native)').version(packageVersion());
 
 program
   .command('run <netlist>')
