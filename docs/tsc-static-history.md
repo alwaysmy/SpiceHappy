@@ -131,3 +131,26 @@ task-24（研究 TOP2 + TOP4）：
   - 剩余 **87 个文件**含未覆盖 typeId（Top：47/161/59/43/81/35/36/52/44）。
 - 测试：`tests/tsc-analysis.test.ts`（10 项：合成 F2 记录/周期波形展开/显式卡优先/真实样例）、
   `tests/tsc-typeid.test.ts`（9 项：typeId20 识别与 fail-closed、仪器跳过、未知类型仍 warning）。
+
+## 8. TRAN 全参数解码 + 剩余 typeId 收尾（2026-10-20，`feat/tsc-remaining`）
+
+task-28（v0.8 收尾）：
+
+- **TRAN tstart/tmax/UIC**：`0x83f2 +6` = tstart（double）、`+3` = UIC 标志字节
+  （1=关，0/2=开）、`0x8cf2 +176` = tmax（double；`1e10` 为“未设置”哨兵）。
+  解码后写 `.TRAN step stop [tstart [tmax]] [UIC]`；对 26 个 tina-export oracle 样本：
+  AC 24/24、TRAN 全参数 **23/24**（TPS40007 `5U 2.5M 0 25N UIC`、UCC3803
+  `10U 5M 0 10N UIC`、TPS2491 `38U 19M 14M` 均逐参数命中；1 例 83f2 版本变体未解码）。
+- **`.DC` 扫描源/启用标志**：对 20+13 个 oracle 样本做了字段拟合（81f2/83f2/8af2/92f2 等
+  全记录、字符串/组件索引/启用位分离），**未找到稳定承载字段**（源名仅在 2 个旧版本
+  样本里以字符串出现，且与 oracle 源名不一致）→ 保持“只解 start/stop、不生成 .DC 卡 +
+  warning”，避免把未启用的扫描写进网表。
+- **剩余 typeId**：新增 oracle 覆盖 47/161/59/43/81/35/52/44（13 个新样本），
+  这些符号在 TINA 网表中**均不出现**（仪器/虚拟/开关符号）→ 加入跳过集，
+  skip 类型共 14 个（32/35/43/44/47/52/59/61/64/81/83/87/88/161）；
+  typeId36 = 电位器宏（oracle `XP1 … PotMeter PARAMS:`）仍需引脚/参数映射，保持 warning。
+- 全量 1482 survey：build error **90** / ok **1380**（与 v0.7 相同，TRAN 扩展不改 error 数）；
+  **含未覆盖 typeId 的文件 87 → 21**（目标 ≤40 达成）；190 个文件含被跳过符号、
+  220 个文件只含“已处理/已跳过”类型。剩余 typeId：36(6 文件) + 89/12/37/46/60/86/17/85/96。
+- 测试：`tests/tsc-analysis.test.ts` 扩到 13 项（UIC / tstart / tmax+UIC / 哨兵 /
+  真实 TPS40007/TPS2491）；`tests/tsc-typeid.test.ts` 扩到 17 项（14 个跳过类型）。
