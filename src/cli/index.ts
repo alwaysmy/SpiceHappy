@@ -20,6 +20,7 @@ import type { tinaRunCommand } from './tina-run.js';
 import type { tinaExportCommand } from './tina-export.js';
 import type { tscExportCommand } from './tsc-export.js';
 import type { decryptCommand } from './decrypt.js';
+import type { modelsConvertCommand } from './models.js';
 import type { sweepCommand } from './sweep.js';
 import type { simCommand } from './sim.js';
 import type { mcCommand } from './mc.js';
@@ -316,6 +317,36 @@ program
   .action(async (file: string, opts: Parameters<typeof decryptCommand>[1]) => {
     const { decryptCommand } = await import('./decrypt.js');
     await decryptCommand(file, opts);
+  });
+
+program
+  .command('models')
+  .description(
+    'Model library utilities (convert TINA-engine private models to standard SPICE)',
+  )
+  .command('convert <file.lib>')
+  .description(
+    'Convert TINA private-engine models (Y + COMP/AMPLI) to standard PSpice/ngspice SPICE (offline Python tool; no TINA/Frida)',
+  )
+  .option(
+    '-o, --out <dir>',
+    'output directory (default: decryptedDir from config/env, else ./decrypted-tina)',
+  )
+  .option('--dialect <dialect>', 'output dialect: pspice | ngspice', 'pspice')
+  .option(
+    '--smpsm <file>',
+    'TINA_SMPSM.lib used to inline cross-library helpers (COMP2INPAND / AMPLIGNDREF / ...)',
+  )
+  .option(
+    '--on-unsupported <mode>',
+    'reject-file (fail-closed, default) | warn (write convertible subset + explicit warnings)',
+    'reject-file',
+  )
+  .option('--json', 'machine-readable conversion report', false)
+  .option('-c, --config <path>', 'path to spicehappy.json (python / decryptedDir)')
+  .action(async (file: string, opts: Parameters<typeof modelsConvertCommand>[1]) => {
+    const { modelsConvertCommand } = await import('./models.js');
+    await modelsConvertCommand(file, opts);
   });
 
 program

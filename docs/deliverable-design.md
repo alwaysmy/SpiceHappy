@@ -98,7 +98,7 @@
 | LTspice `.asc` 原理图 | ⛔ 未支持 | ✅ 平面图 v1（R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令）；CLI/core/HTTP/MCP 入口均可直接吃 `.asc`；层次/总线 fail-closed |
 | TINA `.tsc` → 网表 | ✅ beta（`tsc-export`） | 覆盖率提升（分析属性/typeId）列为 v0.7 |
 | TINA 加密库解密 | ✅ 485/485 | 保持 |
-| TINA 私有模型转换 | 🟡 原型 | 集成进 `spicehappy models convert`（v0.7） |
+| TINA 私有模型转换 | 🟡 原型 | ✅ `spicehappy models convert`（v0.8；pspice/ngspice 双方言，默认 fail-closed + `--on-unsupported warn`，报告 blocks/rejected/warnings；实测 TPS61020_AVG 8/8） |
 | PSpice/LTspice 方言补丁 | ✅ 补丁流水线（文档化） | 保持（自动应用 + manifest 记录待 v0.7） |
 | HSPICE 路由 | ✅ → ngspice | 保持 |
 | 原生引擎 | ✅ DC/TRAN/AC/MC/`.meas` | ✅ 性能基线 + 5k AC/TRAN 2.3–3.4× 优化 |
@@ -119,7 +119,7 @@
 
 ## 6. Agent 调用设计
 
-- **渐进式发现**（已落地）：MCP 暴露 5 个工具（4 核心 + 网关），catalog 14 项；`search` 只给短描述、
+- **渐进式发现**（已落地）：MCP 暴露 5 个工具（4 核心 + 网关），catalog 16 项；`search` 只给短描述、
   `describe` 给 schema、`call` 校验执行——避免一次性塞满上下文。
 - **稳定契约**：SimResult schemaVersion；错误含 `code/field/message`；所有路径/版本/哈希可追溯。
 - **提高设计效率的配方**（写入 `docs/agent-playbook.md`）：
@@ -135,7 +135,8 @@
 | 版本 | 内容 | 验收 |
 |---|---|---|
 | v0.6.0 | ASC 导入 v1 + 结构化 I/O 文档/样例 + 性能基准报告 + Agent playbook | `.asc` 与 LTspice 直接跑对照通过；`npm run check` 全绿；bench 有基线数字 |
-| v0.7.0 | 私有模型转换集成 CLI + TSC 分析属性/typeId 提升 | 转换/导出有矩阵与实测；不造假 |
+| v0.7.0 | TSC 分析属性/typeId 提升 + MCP schematic 工具 + `schema` 契约命令 | 导出/工具面有矩阵与实测；不造假 |
+| v0.8.0 | TINA 私有模型转换 CLI 产品化：`spicehappy models convert`（pspice/ngspice 双方言，fail-closed + warn） | TPS61020_AVG 真实转换 8/8 块；TINA_SMPSM 子集；不可转换项非零退出或明确 warning；`npm run check` 全绿 |
 | v1.0 | 打包/CI/发布硬化、文档完整、示例库 | 干净安装 + 外部 cwd 冒烟 + 独立验证 PASS |
 
 ## 8. 风险

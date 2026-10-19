@@ -116,6 +116,11 @@ npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出（TINA 参考
 npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不依赖 TINA/Frida）；从 TSC 解码 .TRAN/.AC 分析卡，--analysis 追加/覆盖，--no-analysis-from-tsc 关闭
 # tsc-export 是 fail-closed 的：0 组件（TINA 6/7 旧布局）/未支持记录/外部模型缺失都会
 # 非零退出且不写网表；缺模型只有显式 --allow-missing-models 才放行（manifest 记 warning）
+npm run spicehappy -- models convert <file.lib> [-o <dir>] [--dialect pspice|ngspice] [--smpsm TINA_SMPSM.lib] [--on-unsupported reject-file|warn] [--json]
+#   TINA 私有引擎模型（Y + .MODEL COMP/AMPLI）→ 标准 PSpice/ngspice 网表 + JSON 报告（blocks/转换/拒绝/warnings）；
+#   bundled 离线 Python 工具（无 TINA/Frida）。默认 fail-closed：不可转换 → 非零退出且不写网表；
+#   --on-unsupported warn 才写可转换子集并明确列 rejected（不静默造假）。
+#   Python 解析：config `python` / env SPICEHAPPY_PYTHON / PATH；输出默认到 decryptedDir（同 decrypt）
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto] [--check] [--baseline tina-baseline.json]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物，--baseline 对命中模型做 bytes+sha256 硬校验

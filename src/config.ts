@@ -51,6 +51,12 @@ export interface SpiceHappyConfig {
    * 工具不接管模型解析）。用户模型量大时建议用 Everything 等工具检索。
    */
   modelDirs?: string[];
+  /**
+   * 通用 Python 3 解释器（bundled 离线工具用，如 `models convert` 调用的
+   * `tools/tina-private-convert/`）。Frida hook 专用解释器见 `decrypt.tina.fridaPython`。
+   * 解析顺序：本字段 > env `SPICEHAPPY_PYTHON` > PATH（python/python3）。
+   */
+  python?: string;
 }
 
 /** 路径来源标注，doctor 用它告诉用户"这个路径是怎么来的"。 */
@@ -321,4 +327,36 @@ export function resolveDecryptedDir(config?: SpiceHappyConfig): ResolvedPath {
   const envDir = process.env['SPICEHAPPY_DECRYPTED_DIR'];
   if (envDir) return { path: path.resolve(envDir), source: 'env' };
   return { path: path.resolve(process.cwd(), 'decrypted-tina'), source: 'bundled' };
+}
+
+/**
+ * 通用 Python 3 解释器（bundled 离线工具用，如 `models convert`）。
+ * 优先级：config.python > env `SPICEHAPPY_PYTHON` > PATH（python/python3）。
+ * 与 Frida 专用解释器（`resolveFridaPythonDetailed`）分开：后者只在 tina-decrypt 的
+ * hook 路径使用，不应把 Frida venv 的 Python 误当通用解释器。
+ */
+export function resolvePythonDetailed(config?: SpiceHappyConfig): ResolvedPath {
+  const configured = config?.python;
+  if (configured) {
+    return existsSync(configured)
+      ? { path: configured, source: 'config' }
+      : { path: null, source: 'config', hint: `configured python does not exist: ${configured}` };
+  }
+  const envPy = process.env['SPICEHAPPY_PYTHON'];
+  if (envPy) {
+    return existsSync(envPy)
+      ? { path: envPy, source: 'env' }
+      : { path: null, source: 'env', hint: `env SPICEHAPPY_PYTHON points to a missing file: ${envPy}` };
+  }
+  const found = findOnPath(['python.exe', 'python3.exe', 'python', 'python3']);
+  if (found) return { path: found, source: 'path-lookup' };
+  return {
+    path: null,
+    source: 'missing',
+    hint: 'install Python 3 (python on PATH), or set config `python` / env SPICEHAPPY_PYTHON',
+  };
+}
+
+export function resolvePython(config?: SpiceHappyConfig): string | null {
+  return resolvePythonDetailed(config).path;
 }

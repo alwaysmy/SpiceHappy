@@ -109,6 +109,12 @@
       `E` 行为源子电路，B 类 9 个跨库名由 `TINA_SMPSM.lib` 内联；`TPS61020_AVG.lib`
       完整转换并通过 ngspice，`TINA_SMPSM.lib` 子集可用；VCO/CNTN 与
       `TPS40055_TRANS` 损坏区 fail-closed（报告 `audit/exec/research-private-model-conversion.md`）。
+- [x] 转换 CLI 产品化（v0.8.0）：`spicehappy models convert <file.lib> [-o dir]
+      [--dialect pspice|ngspice] [--smpsm TINA_SMPSM.lib] [--on-unsupported reject-file|warn] [--json]`
+      —— 子进程调用 bundled 离线 Python 工具，输出网表 + 报告（blocks/rejected/warnings）；
+      Python 解析 `config.python` / env `SPICEHAPPY_PYTHON` / PATH；默认 fail-closed
+      （不可转换→非零退出、不写网表），`warn` 才写可转换子集并明确列 rejected。
+      实测 `TPS61020_AVG.lib` 8/8 块（pspice + ngspice 方言），回归 `tests/models-convert-cli.test.ts`。
       剩余：VCO 行为模型或原厂 PSpice 替代、PSpice 商业版回归。
 - [ ] M3 兼容层：PSpice 数字 IO 小模型（IO_HCT/lld 等）补齐——这些是 TINA
       仿真时运行时注入的，解密库里没有；对公开 PSpice 模型同样是需求
