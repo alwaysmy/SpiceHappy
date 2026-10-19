@@ -329,6 +329,37 @@ solver 列表、`reference`、`tolerances`、`timeoutMs`、`maxConcurrency`、`k
 实测：最小 HSPICE 网表（`.option post`/`.probe`/`$` 注释/PULSE/`.tran`）经路由后 ngspice 正常出 raw + `.meas`；
 `.ALTER` 在 ngspice 报 "unimplemented dot command"，故必须前置拦截。回归见 `tests/sim-hspice-route.test.ts`。
 
+### 5.7 性能基线（2026-10-20，task-22）
+
+`bench/` 是随仓库维护的性能套件（`node bench/run-bench.mjs`，只测 `npm run build` 后的 dist），
+覆盖 CLI 冷启动（dist vs tsx）、native RC 1k/5k 节点的 parse/engine/analyze/simulate 分层、
+外部求解器小电路（含最小 `.op` 进程启动地板）、native MC 100 样本 / ngspice 外部扫描 100 点、
+MCP `initialize`+`tools/list`。每个场景校验运行成功后才计时；结果写 JSON，`bench/baseline.json`
+是本机参考基线（跨机不可直接比）。
+
+实测（本机，v0.5.0 dist；交叉 A/B 或 min-of-repeats，细节见 `audit/exec/perf-baseline.md`）：
+
+| 项 | 优化前 | 优化后 |
+|---|---|---|
+| CLI `--version` 冷启动（dist） | 307 ms | **116 ms**（Node 地板 ~105 ms） |
+| native 5k RC `.ac` 61 点（engine） | 536 ms | **221 ms** |
+| native 5k RC `.tran` 20 步（engine） | 99 ms | **29 ms** |
+| native 5k `simulate` 端到端 AC / TRAN | 627 / 135 ms | **261 / 59 ms** |
+| ngspice 小电路（`-b`） | — | 59–63 ms（其中 ~57 ms 是进程启动地板） |
+| LTspice 小电路（`-Run -b`） | — | ~631–648 ms（几乎全是进程启动地板） |
+| MCP `tools/list` 往返 | — | 1–2 ms |
+
+关键决策与依据：
+1. **CLI 命令实现惰性加载**（`src/cli/index.ts`）：`--version`/`--help` 只加载 commander + version，
+   其余命令在 action 内 `await import()`。依据：优化前冷启动的 ~200 ms 是静态 import 整条工具链
+   （solver registry/HTTP server/MCP SDK+zod/TSC parser），与命令执行无关；优化后到 Node 启动地板。
+2. **native 引擎热路径**（`src/core/native/circuit.ts`）：节点去重从 `Array.includes`（O(nodes²)）
+   改为 Set（保持首次出现顺序）；CSC 矩阵累积改槽位 Map + 扁平数组 + 计数排序；
+   AC 装配的节点/支路索引按电路缓存一次。依据：5k profile 中构造器 47%、AC 装配 50%。
+   输出 CSC 结构不变，全部原生/契约/对拍测试通过。
+3. **不做**：WASM 复数 LU 的每频点分解（需要扩 C ABI 复用 symbolic factorization，风险/收益不符）；
+   MCP SDK 与 Node 启动成本（结构性地板）；外部求解器进程启动（第三方行为）。
+
 ## 7. 里程碑设计与实测（M2/M3）
 
 ### 7.1 交叉验证引擎（M2）
