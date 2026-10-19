@@ -4,6 +4,7 @@ import { readTscInventoryFile } from '../src/core/tina/tsc-reader.js';
 
 const RTD3 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\RTD Simulator\\RTD3.TSC';
 const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
+const REF3312 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\REF3312.TSC';
 
 describe('TSC 静态记录扫描（本机有 TINA 样例时运行）', () => {
   it.skipIf(!existsSync(RTD3))('RTD3：组件/引脚数/导线', async () => {
@@ -29,5 +30,16 @@ describe('TSC 静态记录扫描（本机有 TINA 样例时运行）', () => {
     expect(inv.polylines).toHaveLength(9);
     const u1 = inv.components.find((c) => c.name === 'U1')!;
     expect(u1.pins).toHaveLength(7);
+  });
+
+  it.skipIf(!existsSync(REF3312))('REF3312：数值字段按记录 schema 解析', async () => {
+    const inv = await readTscInventoryFile(REF3312);
+    const values = Object.fromEntries(inv.components.map((c) => [c.name, c.value]));
+    expect(values.VIN).toBe(3);
+    expect(values.C1).toBeCloseTo(1e-6, 15);
+    expect(values.C2).toBeCloseTo(1e-7, 15);
+    expect(values.R1).toBe(250);
+    expect(values.VOUT).toBeUndefined();
+    expect(values.U1).toBeUndefined();
   });
 });

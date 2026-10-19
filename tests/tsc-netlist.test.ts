@@ -7,6 +7,10 @@ import { extractSpiceFromTsc } from '../src/core/tina/tsc.js';
 
 const RTD3 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\RTD Simulator\\RTD3.TSC';
 const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
+const ALLPASS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Filters_Others\\All-Pass Filter 455kHz.TSC';
+const TLV431_TRANS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TLV431\\TLV431_TRANS.TSC';
+const TLV342 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\TLV342.TSC';
+const TPS61020 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TPS6102X\\TPS61020_TINA_TRANS\\TPS61020_TRANS_STEADY.TSC';
 
 async function build(file: string) {
   const buf = await readFile(file);
@@ -54,5 +58,32 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     expect(pins.get('C1')).toContain('0');
     expect(pins.get('C1')).toContain(pins.get('V1')![0]);
     expect(pins.get('C1')).not.toContain('Vout');
+  });
+
+  it.skipIf(!existsSync(ALLPASS))('All-Pass：SIN 波形与 DC 源不重复加 AC', async () => {
+    const r = await build(ALLPASS);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^Vin \S+ \S+ DC 0 AC 1 SIN\(0 0\.5 6000000 0 0 0\)$/m);
+    expect(r.text).toMatch(/^Vin_DC \S+ 0 DC 2\.5 AC 0$/m);
+  });
+
+  it.skipIf(!existsSync(TLV431_TRANS))('TLV431_TRANS：DC=0 时不生成多余的 _DC 源', async () => {
+    const r = await build(TLV431_TRANS);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^V2 \S+ \S+ DC 0 AC 1 SIN\(0 1 10000 0 0 0\)$/m);
+    expect(r.text).not.toMatch(/^V2_DC\b/m);
+  });
+
+  it.skipIf(!existsSync(TPS61020))('TPS61020：type9 PWL 点表与 type34 电流箭头', async () => {
+    const r = await build(TPS61020);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^VG1 \S+ \S+ DC 0 AC 1 PWL\(0 1\.8 500u 1\.8 510u 2\.4 1m 2\.4 1010u 1\.8\)$/m);
+    expect(r.text).toMatch(/^VIOut \S+ \S+ 0 ; meter IOut$/m);
+    expect(r.text).not.toMatch(/^IIOut\b/m);
+  });
+
+  it.skipIf(!existsSync(TLV342))('TLV342：未映射的 type5 波形必须报错，不能猜', async () => {
+    const r = await build(TLV342);
+    expect(r.errors.some((e) => e.includes('未支持的波形类型 5'))).toBe(true);
   });
 });

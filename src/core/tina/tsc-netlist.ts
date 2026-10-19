@@ -4,11 +4,11 @@
  * 输入：tsc-reader 的组件/导线/引脚 inventory + 原始字节（取值/模型名）。
  * 输出：单份 SPICE 网表文本（不含分析卡；调用方可用 export.ts 的分析拆分）。
  *
- * 当前支持：地、网络标签、电压源、电阻、电容、子电路。
+ * 当前支持：地、网络标签、V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL 发生器。
  * 电流/电压表（typeId 5/6）只在其 flags2!=0 时输出 0V 源（TINA 的 ammeter 表示）；
- * 其余未知 typeId 明确 warning，不静默生成错误器件。
+ * 未覆盖的波形/类型进入 errors，生产 CLI 必须失败而不是静默生成错网表。
  */
-import type { TscComponentRecord, TscInventory } from './tsc-reader.js';
+import { TSC_VALUE_FIELD_OFFSET, type TscComponentRecord, type TscInventory } from './tsc-reader.js';
 
 interface Pt { x: number; y: number; }
 
@@ -22,6 +22,8 @@ export interface TscNetlistOptions {
 export interface TscNetlistResult {
   text: string;
   warnings: string[];
+  /** 会导致网表电气含义错误的问题；生产 CLI 必须拒绝输出。 */
+  errors: string[];
   /** 每个组件引脚的最终节点名（调试/回归用）。 */
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
 }
@@ -70,22 +72,66 @@ function scanModelName(buf: Buffer, c: TscComponentRecord): string {
   return c.name;
 }
 
-function scanValue(buf: Buffer, c: TscComponentRecord): number | null {
-  const start = c.offset + 0x50;
-  const end = Math.min(c.offset + 0x90, buf.length - 8);
-  for (let i = start; i < end; i++) {
-    const v = buf.readDoubleLE(i);
-    if (!Number.isFinite(v) || v === 0) continue;
-    if (Math.abs(v) < 1e-15 || Math.abs(v) > 1e12) continue;
-    // 跳过 1/2/4/8 附近的图形字段假阳性
-    if ([1, 2, 4, 8].some((x) => Math.abs(v - x) < 1e-9)) continue;
-    return v;
+type GeneratorWaveform =
+  | { kind: 'sin'; amplitude: number; frequency: number; phase: number }
+  | { kind: 'pulse'; amplitude: number; delay: number }
+  | { kind: 'pwl'; points: string[] }
+  | { kind: 'unsupported'; code: number };
+
+/**
+ * type16 的记录属性块在 value 之后是“波形类型 + 变体 payload”。这不是猜测：
+ *   type=2 PULSE:  double 高电平, double 延时, ...
+ *   type=4 SIN:    double 幅度, double 频率, double 内部相位
+ *   type=9 PWL:    u32 点数，然后每个点 u8 len + ASCII "time value" + 4B 尾字段
+ * 其余类型（3/5/6/1）的 payload 还没按字段表解析，明确报错而不是猜。
+ */
+function readGeneratorWaveform(buf: Buffer, c: TscComponentRecord): GeneratorWaveform | undefined {
+  const base = TSC_VALUE_FIELD_OFFSET[buf[c.offset + 1]!];
+  if (base === undefined) return undefined;
+  const idEnd = c.endOffset + c.symbolIdLength;
+  if (idEnd + 1 > buf.length) return undefined;
+  const descLen = buf[idEnd]!;
+  if (descLen < 1 || descLen > 80) return undefined;
+  const valueOffset = idEnd + 1 + descLen + base;
+  if (valueOffset + 10 > buf.length) return undefined;
+  const code = buf[valueOffset + 9]!;
+
+  if (code === 9) {
+    if (valueOffset + 18 > buf.length) return undefined;
+    const count = buf.readUInt32LE(valueOffset + 14);
+    if (count === 0 || count > 10_000) return { kind: 'unsupported', code };
+    const points: string[] = [];
+    let p = valueOffset + 18;
+    for (let i = 0; i < count; i++) {
+      if (p >= buf.length) return { kind: 'unsupported', code };
+      const len = buf[p]!;
+      p++;
+      if (len < 4 || len > 80 || p + len > buf.length) return { kind: 'unsupported', code };
+      const text = buf.subarray(p, p + len).toString('latin1');
+      p += len;
+      if (text.charCodeAt(text.length - 1) !== 0) return { kind: 'unsupported', code };
+      const body = text.slice(0, -1).trim();
+      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[a-zA-Z]*\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[a-zA-Z]*$/.test(body)) {
+        return { kind: 'unsupported', code };
+      }
+      points.push(body);
+      p += 4;
+    }
+    return { kind: 'pwl', points };
   }
-  return null;
+
+  if (valueOffset + 34 > buf.length) return undefined;
+  const amplitude = buf.readDoubleLE(valueOffset + 10);
+  const frequency = buf.readDoubleLE(valueOffset + 18);
+  const phase = buf.readDoubleLE(valueOffset + 26);
+  if (![amplitude, frequency, phase].every(Number.isFinite)) return undefined;
+  if (code === 4) return { kind: 'sin', amplitude, frequency, phase: phase + 90 };
+  if (code === 2) return { kind: 'pulse', amplitude, delay: frequency };
+  return { kind: 'unsupported', code };
 }
 
-function deviceName(c: TscComponentRecord, prefix: string): string {
-  return c.name.toUpperCase().startsWith(prefix) ? c.name : `${prefix}${c.name}`;
+function deviceName(name: string, prefix: string): string {
+  return name.toUpperCase().startsWith(prefix) ? name : `${prefix}${name}`;
 }
 
 /** 只保留 .SUBCKT..ENDS 块，避免把 TSC 顶层说明/重复 .param 拼进网表。 */
@@ -106,6 +152,15 @@ export function buildTscNetlist(
   opts: TscNetlistOptions = {},
 ): TscNetlistResult {
   const warnings: string[] = [];
+  const errors: string[] = [];
+  const designators = new Map<TscComponentRecord, string>();
+  const nameCounts = new Map<string, number>();
+  for (const c of inv.components) {
+    const n = (nameCounts.get(c.name) ?? 0) + 1;
+    nameCounts.set(c.name, n);
+    designators.set(c, n === 1 ? c.name : `${c.name}_${n}`);
+  }
+  const idOf = (c: TscComponentRecord): string => designators.get(c)!;
   const parent = new Map<string, string>();
   const find = (a: string): string => {
     let p = parent.get(a);
@@ -157,10 +212,11 @@ export function buildTscNetlist(
   for (const c of inv.components) {
     const pos = { x: c.y, y: c.w };
     const base = baseOffsets(c);
+    const id = idOf(c);
     if (base.length === 0) {
-      pinMap.set(c.name, []);
+      pinMap.set(id, []);
       if (![2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 57, 58, 67].includes(c.typeId)) {
-        warnings.push(`unsupported component typeId=${c.typeId} (${c.name})`);
+        warnings.push(`unsupported component typeId=${c.typeId} (${id})`);
       }
       continue;
     }
@@ -199,10 +255,10 @@ export function buildTscNetlist(
       }
       if (score > bestScore) { bestScore = score; best = cand; }
     }
-    if (process.env.TSC_DEBUG_PINS === c.name) {
-      console.log(`[tsc] ${c.name} pos=${pos.x},${pos.y} score=${bestScore} best=${JSON.stringify(best)}`);
+    if (process.env.TSC_DEBUG_PINS === id) {
+      console.log(`[tsc] ${id} pos=${pos.x},${pos.y} score=${bestScore} best=${JSON.stringify(best)}`);
     }
-    pinMap.set(c.name, best.map((off) => ({ x: pos.x + off.x, y: pos.y + off.y })));
+    pinMap.set(id, best.map((off) => ({ x: pos.x + off.x, y: pos.y + off.y })));
   }
 
   // 4) 引脚落到导线上
@@ -222,7 +278,7 @@ export function buildTscNetlist(
   const labels = new Map<string, string>();
   for (const c of inv.components) {
     if (c.typeId !== 4) continue;
-    const p = pinMap.get(c.name)?.[0];
+    const p = pinMap.get(idOf(c))?.[0];
     if (p) labels.set(find(key(p)), c.name);
   }
 
@@ -244,44 +300,82 @@ export function buildTscNetlist(
   const lines: string[] = ['* generated by spicehappy tsc-static'];
   const componentPins: TscNetlistResult['componentPins'] = [];
   for (const c of inv.components) {
-    const pts = pinMap.get(c.name) ?? [];
+    const id = idOf(c);
+    const pts = pinMap.get(id) ?? [];
     const nodes = pts.map(netName);
-    componentPins.push({ name: c.name, typeId: c.typeId, nodes });
-
-    if (c.typeId === 67 || c.typeId === 14 || c.typeId === 33) {
-      if (nodes.length < 2) { warnings.push(`source ${c.name} has <2 pins`); continue; }
-      lines.push(`${deviceName(c, 'V')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
-    } else if (c.typeId === 16) {
-      // TINA 的电压发生器导出为 Vin(PWL) + Vin_DC(DC) 两个串联源。
-      if (nodes.length < 2) { warnings.push(`generator ${c.name} has <2 pins`); continue; }
-      const mid = `${c.name}_mid`;
-      lines.push(`${deviceName(c, 'V')} ${nodes[0]} ${mid} 0`);
-      lines.push(`${deviceName(c, 'V')}_DC ${mid} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
-    } else if (c.typeId === 9) {
-      if (nodes.length < 2) { warnings.push(`resistor ${c.name} has <2 pins`); continue; }
-      lines.push(`${deviceName(c, 'R')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
-    } else if (c.typeId === 10) {
-      if (nodes.length < 2) { warnings.push(`capacitor ${c.name} has <2 pins`); continue; }
-      lines.push(`${deviceName(c, 'C')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
-    } else if (c.typeId === 11) {
-      if (nodes.length < 2) { warnings.push(`inductor ${c.name} has <2 pins`); continue; }
-      lines.push(`${deviceName(c, 'L')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
-    } else if (c.typeId === 13 || c.typeId === 15 || c.typeId === 34) {
-      if (nodes.length < 2) { warnings.push(`current source ${c.name} has <2 pins`); continue; }
-      lines.push(`${deviceName(c, 'I')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
-    } else if (c.typeId === 23) {
-      if (nodes.length < 2) { warnings.push(`diode ${c.name} has <2 pins`); continue; }
-      lines.push(`${deviceName(c, 'D')} ${nodes[0]} ${nodes[1]} ${scanModelName(buf, c)}`);
-    } else if (c.typeId === 57) {
-      if (nodes.length < c.pinCount) warnings.push(`subckt ${c.name}: ${nodes.length}/${c.pinCount} pins resolved`);
-      lines.push(`${deviceName(c, 'X')} ${nodes.join(' ')} ${scanModelName(buf, c)}`);
-    } else if (c.typeId === 5 || c.typeId === 6) {
-      // TINA 的电流表在网表里是 0V 源；flags2=0 的测点只参与节点，不生成器件。
-      if (c.flags2 !== 0 && nodes.length >= 2) {
-        lines.push(`${deviceName(c, 'V')} ${nodes[0]} ${nodes[1]} 0 ; meter ${c.name}`);
+    componentPins.push({ name: id, typeId: c.typeId, nodes });
+    const valueOrError = (kind: string): number | undefined => {
+      if (c.value === undefined) {
+        errors.push(`${kind} ${id}: 未识别到数值字段`);
+        return undefined;
       }
-    } else if (c.typeId === 4 || c.typeId === 2 || c.typeId === 3 || c.typeId === 58) {
-      // label / ground / power port：只参与网络命名
+      return c.value;
+    };
+
+    if (c.typeId === 67 || c.typeId === 14) {
+      if (nodes.length < 2) { warnings.push(`source ${id} has <2 pins`); continue; }
+      const value = valueOrError('source');
+      if (value === undefined) continue;
+      lines.push(`${deviceName(id, 'V')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 16) {
+      if (nodes.length < 2) { warnings.push(`generator ${id} has <2 pins`); continue; }
+      const dc = valueOrError('generator');
+      if (dc === undefined) continue;
+      const waveform = readGeneratorWaveform(buf, c);
+      if (!waveform) {
+        errors.push(`generator ${id}: 无法解析波形记录`);
+        continue;
+      }
+      if (waveform.kind === 'unsupported') {
+        errors.push(`generator ${id}: 未支持的波形类型 ${waveform.code}`);
+        continue;
+      }
+      const wave = waveform.kind === 'sin'
+        ? `SIN(0 ${waveform.amplitude} ${waveform.frequency} 0 0 ${waveform.phase})`
+        : waveform.kind === 'pulse'
+          ? `PULSE(0 ${waveform.amplitude} ${waveform.delay} 0 0 1e19 1e20)`
+          : `PWL(${waveform.points.join(' ')})`;
+      const name = deviceName(id, 'V');
+      if (Math.abs(dc) <= 1e-18) {
+        lines.push(`${name} ${nodes[0]} ${nodes[1]} DC 0 AC 1 ${wave}`);
+      } else {
+        const mid = `${id}_mid`;
+        lines.push(`${name} ${nodes[0]} ${mid} DC 0 AC 1 ${wave}`);
+        lines.push(`${name}_DC ${mid} ${nodes[1]} DC ${dc} AC 0`);
+      }
+    } else if (c.typeId === 9) {
+      if (nodes.length < 2) { warnings.push(`resistor ${id} has <2 pins`); continue; }
+      const value = valueOrError('resistor');
+      if (value === undefined) continue;
+      lines.push(`${deviceName(id, 'R')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 10) {
+      if (nodes.length < 2) { warnings.push(`capacitor ${id} has <2 pins`); continue; }
+      const value = valueOrError('capacitor');
+      if (value === undefined) continue;
+      lines.push(`${deviceName(id, 'C')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 11) {
+      if (nodes.length < 2) { warnings.push(`inductor ${id} has <2 pins`); continue; }
+      const value = valueOrError('inductor');
+      if (value === undefined) continue;
+      lines.push(`${deviceName(id, 'L')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 13 || c.typeId === 15) {
+      if (nodes.length < 2) { warnings.push(`current source ${id} has <2 pins`); continue; }
+      const value = valueOrError('current source');
+      if (value === undefined) continue;
+      lines.push(`${deviceName(id, 'I')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 23) {
+      if (nodes.length < 2) { warnings.push(`diode ${id} has <2 pins`); continue; }
+      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${scanModelName(buf, c)}`);
+    } else if (c.typeId === 57) {
+      if (nodes.length < c.pinCount) warnings.push(`subckt ${id}: ${nodes.length}/${c.pinCount} pins resolved`);
+      lines.push(`${deviceName(id, 'X')} ${nodes.join(' ')} ${scanModelName(buf, c)}`);
+    } else if (c.typeId === 5 || c.typeId === 6 || c.typeId === 34) {
+      // 5/6=表头，34=电流箭头；TINA 网表里都表示为 0V 源（测点）。
+      if (nodes.length >= 2 && (c.typeId === 34 || c.flags2 !== 0)) {
+        lines.push(`${deviceName(id, 'V')} ${nodes[0]} ${nodes[1]} 0 ; meter ${id}`);
+      }
+    } else if (c.typeId === 4 || c.typeId === 2 || c.typeId === 3 || c.typeId === 33 || c.typeId === 58) {
+      // label / ground / power port / voltage arrow：只参与网络命名
     } else if (pts.length === 0) {
       // warning already emitted
     }
@@ -295,5 +389,5 @@ export function buildTscNetlist(
   }
   lines.push('.END');
 
-  return { text: `${lines.join('\n')}\n`, warnings, componentPins };
+  return { text: `${lines.join('\n')}\n`, warnings, errors, componentPins };
 }

@@ -241,7 +241,7 @@ tsc-export（纯静态）
 回归测试：`tests/tsc-full-flow.test.ts`（本机求解器不可用时 skip）。
 `tina-run` 保留，作为维护/兜底工具，不删除；生产导出走 `tsc-export`。
 
-### 4.2 全盘 inventory 与批量抽样（2026-10-19）
+### 4.2 全盘 inventory 与批量抽样（2026-10-19，初版；修正见 4.3）
 
 本机共找到 **1494 个 .TSC**（TINA 安装 1482 + WorkDesigns 12）。
 
@@ -254,14 +254,14 @@ tsc-export（纯静态）
   - DIFF 282
   - ONE_EMPTY 97（静态/ oracle 一侧 0 器件）
   - EMPTY 2（两侧都 0，不算 MATCH）
-  - ERROR 3（TINA 导出失败）
+  - ERROR 3（初版；重试后 2 个可导出，`LPF Type Comparison` 仍失败且疑似空图）
 - 其中 ONE_EMPTY：
   - 88 个是 **oracle 导出的网表只有 .LIB/.AC 等，没有顶层器件**
     （层级图/导出不完整，属于 oracle 侧问题，不是静态解析器可修）；
-  - 9 个是静态侧 0 器件（层级图/特殊文件，待查）。
-- 真 MATCH（有器件且拓扑/值一致）：
+  - 9 个是静态侧 0 器件：8 个 TINA 6.02 + 1 个 TINA 7.0.15 旧记录布局（见 4.3）。
+- 严格字段解析后重建，真 MATCH 6 个（AC/拓扑口径）：
   `All-Pass Filter 455kHz`、`Precise Active Voltage Divider`、
-  `TLV431_AC`、`TLVH431_AC`、`TLV342`。
+  `TLV431_AC`、`TLV431_TRANS`、`TLVH431_AC`、`TLVH431_TRANS`。
 - 修复 C1 后，Divider 从 DIFF → MATCH；修复通用 record magic 后，
   DAC8831/All-Pass 等之前 0 组件的文件也能解析。
 - 注意：早期脚本把“两侧都 0 器件”误判成 MATCH；已修为 `EMPTY`，
@@ -275,6 +275,34 @@ npx tsx tests/probes/tsc-batch-regress.ts <list.txt> <workdir> [--limit N]
 ```
 
 `tsc-batch-regress` 可断点续跑（`results.jsonl`），oracle 已存在时直接复用。
+
+### 4.3 严格字段解析与失败策略（2026-10-19 核对后）
+
+**不再使用 `scanValue()` 扫描“像数字的 double”。** 组件数值按记录版本的固定字段读取：
+
+- 版本 `0x36/0x37/0x39`：`symbolId` 后有 `u8 descLen + desc`，value 在属性块 `+0x34`；
+- 版本 `0x42`：value 在 `+0x36`（属性块多 2B 字段）。
+
+已与 TINA oracle 对账：REF3312 的 `3 / 1u / 100n / 250`、Divider 的 `5 / 1n / 2.048`、
+TLV431 的 `1k / 10k`、TPS40007 的 `C7=1.5n` 都按字段直接读出。
+
+type16 的波形是“类型 + 变体 payload”，不是猜：
+
+- `type=4` SIN（幅度/频率/内部相位；内部相位 `-90°` 对应导出相位 `0°`）；
+- `type=2` PULSE（高电平/延时）；
+- `type=9` PWL（`u32` 点数 + 长度前缀 ASCII `"time value"` 点表）；
+- `type=3/5/6/1` 的 payload 尚未映射，进入 `errors`，`tsc-export` 非零退出。
+
+同时修正了两个会静默出错的地方：
+
+- type33 是电压测点/标签，不再当电压源；type34 是电流箭头，输出 0V 测点而不是电流源；
+- type16 的 `_DC` 源写 `AC 0`，否则 `ensureAcSources()` 会给主源和 DC 源同时加 AC 1，AC 分析双源激励。
+
+重复 designator 生成 `_2/_3`，不再让同名器件互相覆盖 `pinMap`。
+未映射波形/缺失数值字段现在由 `tsc-export` 拒绝输出，而不是生成 DC 假源。
+
+仍待完成：`scanModelName()` 仍是长度前缀字符串扫描（模型名需继续按字段表定位）；
+type3/5/6/1 波形；引脚几何；TINA 6/7 旧布局。
 
 对每个样例比较：
 
@@ -361,14 +389,13 @@ npx tsx tests/probes/tsc-batch-regress.ts <list.txt> <workdir> [--limit N]
 
 已知未闭环：
 
-1. **meter 方向/命名**：VM1 的 0V 源两脚仍与 TINA 不一致
-   （TINA 是 net5/0；原型是 U1 pin6/pin7 之间）。
+1. **meter/测点方向**：VM1 等 0V 测点的两脚仍可能和 TINA 不一致。
 2. **分析设置**：尚未从 TSC 二进制属性解码；当前用 `--analysis` 外部卡。
-3. **模型库依赖**：Divider 的 INA132E 内部引用 A3_132E，后者在外部
-   `Difference Amplifiers.LIB`；TSC 只带 INA132E 文本。需要库解析/内联，
-   否则 LTspice 会报 `A3_132E not defined`。
-4. **器件覆盖**：只覆盖 V/R/C/子电路/地/标签；L、二极管、晶体管、
-   受控源、数字器件未做。
-5. **层次图/多页/总线**：未做。
+3. **模型库依赖**：已实现 `SPICELIB` 依赖内联（Divider 的 A3_132E 已验证）；
+   仍需覆盖更多库/缺失模型。
+4. **器件/波形覆盖**：V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL(type9) 已做；
+   type3/5/6/1 波形、部分 symbol 几何/晶体管/受控源/数字器件未做。
+5. **模型名定位**：`scanModelName()` 仍是长度前缀字符串扫描，需改为字段表。
+6. **层次图/多页/总线/旧版 TINA 6/7 布局**：未做。
 
-下一步：meter、模型库内联、分析设置解码，然后把 5 个样例纳入差分回归。
+下一步：type3/5/6/1 波形字段表、模型名字段、引脚几何，然后重跑 oracle 批跑。
