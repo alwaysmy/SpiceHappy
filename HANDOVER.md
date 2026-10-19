@@ -1,7 +1,7 @@
 # 接手说明（HANDOVER）
 
 > **新接手者从这里开始。** 本文回答三个问题：这是什么、现在到哪了、下一步做什么。
-> 30 分钟读完本文 + `README.md` + `docs/README.md` 就能上手开发。
+> 先读本文 + `README.md` + `docs/README.md`，再按任务查 `docs/README.md` 的入口。
 
 **仓库**：https://github.com/alwaysmy/SpiceHappy（私有）
 
@@ -47,7 +47,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 | 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
-| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 批量覆盖有限 | `tsc-export` 纯静态出网表（不调用 TINA）；Divider 全流程 LTspice/ngspice f3dB 465.9k 一致。已按记录版本严格解析 R/C/L/V/I 值，type16 支持 SIN/PULSE/PWL(type9)/六段 PWL(type3)/方波(type5)/三角波(type6)，重复 designator/type33/34/AC 双源已修；未映射波形（type1）明确报错。复用已有 oracle 静态重建：真 MATCH 16、DIFF 271、ONE_EMPTY 97（其中 88 个是 TINA 导出无顶层器件）、EMPTY 2、ERROR 3（重试后 2 个可导出）。符号几何/测点/分析设置仍待扩展。`tina-run` 保留为维护/兜底，见 `docs/tsc-static-design.md` §4.3 |
+| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 静态重建 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR（复用 389 个缓存 oracle）。计划/决策/开放问题见 `docs/tsc-static-plan.md`；格式/架构/边界见 `docs/tsc-static-design.md`；历史结果见 `docs/tsc-static-history.md`。 |
 
 ### 代码规模
 
@@ -152,6 +152,7 @@ models 用判别式合并 decrypt/extract/inventory/find。
 | TINA 解密用纯静态 Blowfish-CBC | 2026-10-17 逆向确认算法（key=RIPEMD-256(40B 常量)，IV 常量，CFB8 尾）；不复依赖 TINA/Frida/窗口；Frida 仅作兜底 | `docs/tina-research.md` |
 | 模型不随工具分发 | 网表自带 `.include` 路径；模型量大用 Everything 检索 | `docs/architecture.md` |
 | sweep 用确定性 LCG | LTspice `rand()` 每次不同，无法复现 | `docs/measurement-playbook.md` |
+| TSC 静态导出 fail-closed | 不猜值/不猜波形；未覆盖记录必须非零退出 | `docs/tsc-static-plan.md` |
 
 ### 硬性陷阱（都踩过，务必先读）
 
@@ -179,7 +180,10 @@ SpiceHappy/
 │   ├── patches-and-convergence.md ← 补丁账本 + 收敛技巧
 │   ├── tina-issues.md ⭐ TINA 问题清单（唯一权威）
 │   ├── tina-research.md ← TINA 逆向研究总账
-│   └── tina-automation.md ← TINA 自动化配方
+│   ├── tina-automation.md ← TINA 自动化配方
+│   ├── tsc-static-design.md ← TSC 格式/架构/边界
+│   ├── tsc-static-plan.md ← TSC 计划/决策/状态
+│   └── tsc-static-history.md ← TSC 历史批跑/修复记录
 ├── src/
 │   ├── core/     ← 纯逻辑（无 IO 依赖，可单测）
 │   │   ├── raw/       raw 文件解析（三方方言）

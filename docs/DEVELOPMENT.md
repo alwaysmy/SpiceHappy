@@ -116,6 +116,9 @@ examples/*/           可运行示例（含 .net 与说明）
 | `docs/measurement-playbook.md` | 测量/扫描/MC 的实操经验与坑 | 架构决策 |
 | `docs/patches-and-convergence.md` | 补丁账本（分级 + 溯源）、收敛技巧 | 通用架构 |
 | `docs/tina-*.md` | TINA 专项研究/配方 | 其他求解器内容 |
+| `docs/tsc-static-design.md` | TSC 格式事实、架构、边界、验收 | 状态、计划、修复日志 |
+| `docs/tsc-static-plan.md` | TSC 目标、阶段、决策、状态、开放问题 | 代码级格式细节 |
+| `docs/tsc-static-history.md` | TSC 历史批跑与修复记录 | 当前计划/验收依据 |
 | `docs/DEVELOPMENT.md` | 本文件：规范与机制 | 项目状态（放 HANDOVER） |
 
 ### 4.2 什么时候必须更新文档（硬性）
@@ -124,6 +127,7 @@ examples/*/           可运行示例（含 .net 与说明）
 |---|---|
 | 新增/修改 CLI 命令 | `README.md` 命令清单 + `HANDOVER.md` 状态表 |
 | 新增架构决策（选型、依赖、协议） | `docs/architecture.md`（含**依据与实测数据**） |
+| TSC 决策/阶段/状态变化 | `docs/tsc-static-plan.md`（决策/阶段/开放问题） |
 | 发现新坑/新的收敛技巧 | 对应 playbook（measurement 或 patches-and-convergence） |
 | 对模型文件做新补丁 | `docs/patches-and-convergence.md` 补丁账本（必须分级 A/B/C/D） |
 | 完成/放弃一个待办 | `HANDOVER.md` 状态表（完成的移到"已完成"，放弃的写原因） |

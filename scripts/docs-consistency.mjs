@@ -53,6 +53,7 @@ const docs = [
   'README.md', 'HANDOVER.md', 'docs/README.md', 'docs/DEVELOPMENT.md',
   'docs/architecture.md', 'docs/measurement-playbook.md',
   'docs/patches-and-convergence.md', 'docs/tina-research.md', 'docs/tina-automation.md',
+  'docs/tsc-static-design.md', 'docs/tsc-static-plan.md', 'docs/tsc-static-history.md',
 ];
 for (const doc of docs) {
   if (!existsSync(path.join(ROOT, doc))) {

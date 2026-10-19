@@ -39,7 +39,9 @@
 
 ## 我要做 TSC 纯静态导出
 
-[`tsc-static-design.md`](tsc-static-design.md) —— `.TSC` 记录结构、组件/导线扫描、静态重建网表的阶段计划（进行中）
+- [`tsc-static-plan.md`](tsc-static-plan.md) —— 目标、阶段、当前状态、决策、开放问题
+- [`tsc-static-design.md`](tsc-static-design.md) —— `.TSC` 记录结构、实现架构、边界、验收标准
+- [`tsc-static-history.md`](tsc-static-history.md) —— 历史批跑结果与修复记录
 
 ## 我要了解为什么这么设计
 
@@ -59,5 +61,8 @@
 | [`tina-issues.md`](tina-issues.md) | 问题清单（唯一权威） | 完成/新增 TINA 问题时 |
 | [`tina-research.md`](tina-research.md) | 逆向研究总账 | 研究有进展时 |
 | [`tina-automation.md`](tina-automation.md) | 自动化配方 | 自动化改动时 |
+| [`tsc-static-plan.md`](tsc-static-plan.md) | 计划/决策/状态 | 决策、阶段、状态变化时 |
+| [`tsc-static-design.md`](tsc-static-design.md) | 格式与架构 | 格式事实/架构变化时 |
+| [`tsc-static-history.md`](tsc-static-history.md) | 历史结果 | 新批跑/修复归档时 |
 
 **维护机制细则见 [`DEVELOPMENT.md`](DEVELOPMENT.md) §4**（含提交前检查清单）。
