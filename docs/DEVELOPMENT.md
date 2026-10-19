@@ -76,7 +76,7 @@ server/   HTTP 薄壳：同上
 ## 3. 测试要求
 
 ```bash
-npm test                 # 全量（合并后以 npm run check 为准；当前约 45 个测试文件 / 424 个用例）
+npm test                 # 全量（合并后以 npm run check 为准；当前约 48 个测试文件 / 459 个用例）
 npx vitest run tests/sweep.test.ts    # 单文件
 
 # spice-crypt（vendored Python，pytest）：走项目环境；裸 python -m pytest 会缺 package metadata

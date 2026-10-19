@@ -22,6 +22,7 @@ import { parseNgspiceMeasLog, parseQspiceMeasLog, parseSweepLog } from '../sweep
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES, type SolverComparison } from '../validate/compare.js';
+import { routeHspiceToNgspice } from '../compat/hspice.js';
 import { runNativeAnalysis } from '../native/analyze.js';
 import type { NativeEngineOptions } from '../native/circuit.js';
 import {
@@ -29,6 +30,7 @@ import {
   type SimComparison,
   type SimMeasurement,
   type SimRequest,
+  type SimRequestedSolverId,
   type SimResult,
   type SimRunResult,
   type SimSolverId,
@@ -78,22 +80,23 @@ async function runPool<T>(tasks: Array<() => Promise<T>>, limit: number): Promis
   return results;
 }
 
-function solverOrder(solvers: SimSolverId[]): SimSolverId[] {
+function solverOrder(solvers: SimRequestedSolverId[]): SimRequestedSolverId[] {
   return [...new Set(solvers)];
 }
 
 const NATIVE_ID = 'native' as const;
-const ALL_SOLVER_IDS: readonly SimSolverId[] = [...SOLVER_IDS, NATIVE_ID];
+const HSPICE_REQUEST_ID = 'hspice' as const;
+const ALL_SOLVER_IDS: readonly SimRequestedSolverId[] = [...SOLVER_IDS, NATIVE_ID, HSPICE_REQUEST_ID];
 
-function parseSolvers(raw: unknown): SimSolverId[] {
+function parseSolvers(raw: unknown): SimRequestedSolverId[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('solvers must be a non-empty array of solver ids');
-  const out: SimSolverId[] = [];
+  const out: SimRequestedSolverId[] = [];
   for (const value of raw) {
     const id = String(value).toLowerCase();
     if (!(ALL_SOLVER_IDS as readonly string[]).includes(id)) {
       throw new Error(`unknown solver '${id}' (expected ${ALL_SOLVER_IDS.join(', ')})`);
     }
-    if (!out.includes(id as SimSolverId)) out.push(id as SimSolverId);
+    if (!out.includes(id as SimRequestedSolverId)) out.push(id as SimRequestedSolverId);
   }
   return out;
 }
@@ -224,9 +227,11 @@ function unavailableRun(
   analysis: PlannedAnalysis,
   error: string,
   plan: SimulationPlan,
+  routedFrom?: 'hspice',
 ): SimRunResult {
   return {
     solver,
+    ...(routedFrom ? { routedFrom } : {}),
     solverVersion: version,
     analysisId: analysis.id,
     analysisType: analysis.type,
@@ -242,10 +247,15 @@ function unavailableRun(
 }
 
 interface ExecuteTask {
+  /** Backend that actually executes the netlist (hspice requests execute on ngspice). */
   solver: SimSolverId;
+  /** Set when this task came from a routed pseudo-solver request (currently hspice). */
+  routedFrom?: 'hspice';
   version: string | null;
   exePath: string | null;
   analysis: PlannedAnalysis;
+  /** Netlist text to write for this run (HSPICE routing may rewrite directives). */
+  text: string;
 }
 
 const NATIVE_ANALYSES = new Set(['none', 'op', 'tran', 'ac', 'dc']);
@@ -261,17 +271,57 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
   const circuit = await loadCircuit(req.circuit);
   const plan = planSimulation(circuit.text, { analyses: externalAnalyses, measures: externalMeasures });
+  const hspiceRequested = solvers.includes(HSPICE_REQUEST_ID);
+  const hspiceRoute = hspiceRequested ? routeHspiceToNgspice(circuit.text) : null;
+  // HSPICE preprocessing only rewrites directive lines (it never changes analysis
+  // cards); plan again on the routed text so per-analysis injected netlists are clean.
+  const hspicePlan = hspiceRoute?.routed
+    ? planSimulation(hspiceRoute.netlist, { analyses: externalAnalyses, measures: externalMeasures })
+    : null;
   const externalNames = externalMeasureNames(plan);
   const nativeBackend: NativeBackend = solvers.includes(NATIVE_ID)
     ? await loadNativeBackend(opts.nativeOptions)
     : { options: opts.nativeOptions ?? {}, dispose: () => {} };
-  const globalWarnings = [...plan.warnings, ...(nativeBackend.warning ? [nativeBackend.warning] : [])];
+  const globalWarnings = [
+    ...plan.warnings,
+    ...(nativeBackend.warning ? [nativeBackend.warning] : []),
+    ...(hspiceRoute?.warnings ?? []),
+    ...(hspiceRoute && !hspiceRoute.routed ? [`hspice routing failed: ${hspiceRoute.errors.join('; ')}`] : []),
+  ];
 
   // Detect solvers up front: one failing probe must not abort the matrix.
   const infos = await Promise.all(
     solvers.map(async (id) => {
       if (id === NATIVE_ID) {
         return { id, exePath: null as string | null, version: 'native-0.1', available: true, problems: [] as string[] };
+      }
+      if (id === HSPICE_REQUEST_ID) {
+        if (hspiceRoute && !hspiceRoute.routed) {
+          return {
+            id,
+            exePath: null as string | null,
+            version: null as string | null,
+            available: false,
+            problems: [`hspice routing failed: ${hspiceRoute.errors.join('; ')}`],
+          };
+        }
+        if (!isSolverEnabled('ngspice', config)) {
+          return {
+            id,
+            exePath: null as string | null,
+            version: null as string | null,
+            available: false,
+            problems: ['hspice → ngspice requested but ngspice is disabled in config (solvers.ngspice.enabled)'],
+          };
+        }
+        const info = await SOLVERS.ngspice.detect(config);
+        return {
+          id,
+          exePath: info.exePath,
+          version: info.version,
+          available: info.available,
+          problems: info.problems.map((p) => `hspice → ngspice: ${p}`),
+        };
       }
       if (!isSolverEnabled(id, config)) {
         return { id, exePath: null as string | null, version: null as string | null, available: false, problems: ['disabled in config (solvers.*.enabled)'] };
@@ -283,24 +333,45 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
   const tasks: Array<{ task: ExecuteTask } | { failed: SimRunResult }> = [];
   for (const info of infos) {
-    for (const analysis of plan.analyses) {
-      if (!info.available || (info.id !== NATIVE_ID && !info.exePath)) {
-        tasks.push({ failed: unavailableRun(info.id, info.version, analysis, `solver not available: ${info.problems.join('; ')}`, plan) });
+    const routedFrom = info.id === HSPICE_REQUEST_ID ? ('hspice' as const) : undefined;
+    const engineId: SimSolverId = routedFrom ? 'ngspice' : (info.id as SimSolverId);
+    const analyses = info.id === HSPICE_REQUEST_ID ? (hspicePlan?.analyses ?? plan.analyses) : plan.analyses;
+    for (const analysis of analyses) {
+      if (!info.available || (engineId !== NATIVE_ID && !info.exePath)) {
+        tasks.push({ failed: unavailableRun(engineId, info.version, analysis, `solver not available: ${info.problems.join('; ')}`, plan, routedFrom) });
         continue;
       }
-      if (info.id === NATIVE_ID) {
+      if (engineId === NATIVE_ID) {
         if (!NATIVE_ANALYSES.has(analysis.type)) {
-          tasks.push({ failed: unavailableRun(info.id, info.version, analysis, `native backend does not support .${analysis.type} yet`, plan) });
+          tasks.push({ failed: unavailableRun(engineId, info.version, analysis, `native backend does not support .${analysis.type} yet`, plan, routedFrom) });
           continue;
         }
       } else if (analysis.type !== 'none' && analysis.type !== 'control') {
         const card = `.${analysis.type}` as const;
-        if (!SOLVERS[info.id].capabilities.analyses.includes(card)) {
-          tasks.push({ failed: unavailableRun(info.id, info.version, analysis, `solver ${info.id} does not support ${card}`, plan) });
+        if (!SOLVERS[engineId].capabilities.analyses.includes(card)) {
+          tasks.push({
+            failed: unavailableRun(
+              engineId,
+              info.version,
+              analysis,
+              `solver ${engineId} does not support ${card}${routedFrom ? ' (routed from hspice)' : ''}`,
+              plan,
+              routedFrom,
+            ),
+          });
           continue;
         }
       }
-      tasks.push({ task: { solver: info.id, version: info.version, exePath: info.exePath, analysis } });
+      tasks.push({
+        task: {
+          solver: engineId,
+          ...(routedFrom ? { routedFrom } : {}),
+          version: info.version,
+          exePath: info.exePath,
+          analysis,
+          text: analysis.text,
+        },
+      });
     }
   }
 
@@ -344,17 +415,22 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       }
     }
 
-    const runDir = path.join(root, sanitizeSegment(task.solver), sanitizeSegment(task.analysis.id));
+    const runDir = path.join(
+      root,
+      sanitizeSegment(task.routedFrom ? `${task.routedFrom}-via-${task.solver}` : task.solver),
+      sanitizeSegment(task.analysis.id),
+    );
     await mkdir(runDir, { recursive: true });
     const netlistName = path.extname(circuit.name) ? circuit.name : `${circuit.name}.cir`;
     const netlistPath = path.join(runDir, netlistName);
-    await writeFile(netlistPath, task.analysis.text, 'utf8');
+    await writeFile(netlistPath, task.text, 'utf8');
 
     let result;
     const exePath = task.exePath;
     if (!exePath) {
       return {
         solver: task.solver,
+        ...(task.routedFrom ? { routedFrom: task.routedFrom } : {}),
         solverVersion: task.version,
         analysisId: task.analysis.id,
         analysisType: task.analysis.type,
@@ -378,6 +454,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     } catch (err) {
       return {
         solver: task.solver,
+        ...(task.routedFrom ? { routedFrom: task.routedFrom } : {}),
         solverVersion: task.version,
         analysisId: task.analysis.id,
         analysisType: task.analysis.type,
@@ -392,7 +469,8 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       };
     }
 
-    const warnings = [...planWarningsForRun(plan)];
+    const routeWarnings = task.routedFrom ? (hspiceRoute?.warnings ?? []) : [];
+    const warnings = [...planWarningsForRun(plan), ...routeWarnings];
     if (result.logPath) {
       try {
         warnings.push(...logWarnings(await readFile(result.logPath, 'utf8')));
@@ -420,6 +498,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
     return {
       solver: task.solver,
+      ...(task.routedFrom ? { routedFrom: task.routedFrom } : {}),
       solverVersion: task.version,
       analysisId: task.analysis.id,
       analysisType: task.analysis.type,
@@ -466,13 +545,22 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     }
   }
 
+  // Comparisons happen between actual backends: a routed hspice request executes
+  // on ngspice, so it counts as ngspice (requesting hspice + ngspice together is
+  // deduplicated into one backend — comparing a backend with itself is meaningless).
+  const comparisonSolvers: SimSolverId[] = [];
+  for (const id of solvers) {
+    const actual: SimSolverId = id === HSPICE_REQUEST_ID ? 'ngspice' : id;
+    if (!comparisonSolvers.includes(actual)) comparisonSolvers.push(actual);
+  }
+
   const comparisons: SimComparison[] = [];
-  if (solvers.length >= 2) {
-    const reference = solvers[0]!;
+  if (comparisonSolvers.length >= 2) {
+    const reference = comparisonSolvers[0]!;
     for (const analysis of plan.analyses) {
       const ref = runResults.find((r) => r.solver === reference && r.analysisId === analysis.id && r.ok && r.metrics);
       if (!ref?.metrics) continue;
-      for (const other of solvers.slice(1)) {
+      for (const other of comparisonSolvers.slice(1)) {
         const peer = runResults.find((r) => r.solver === other && r.analysisId === analysis.id && r.ok && r.metrics);
         if (!peer?.metrics) continue;
         comparisons.push({

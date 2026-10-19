@@ -65,15 +65,32 @@ int32_t slu_last_error_c(void);
 
 **v1 用 Eigen SparseLU** 打通接口与性能基线；若不够快，再换 SuperLU（BSD）。
 
-## 5. 构建
+## 5. 构建（可复现：`wasm/PINS.json`）
 
 ```powershell
-# 依赖：emsdk（已装到 D:\MyPrograms\emsdk）、Eigen 头文件
-.\wasm\build.ps1
+# 依赖：emsdk（PIN 的版本；默认找 D:\MyPrograms\emsdk 或 $env:EMSDK）+ git/网络（首次拉 Eigen）
+.\wasm\build.ps1                          # 完整构建：校验 emsdk / 检出 Eigen pin / 编译 / 校验产物
+.\wasm\build.ps1 -VerifyOnly              # 只校验入库产物与 PINS（本机无 emsdk 也能跑）
+.\wasm\build.ps1 -ForceCheckout           # Eigen 树不在 pin 时强制 fetch+checkout
+.\wasm\build.ps1 -AllowToolchainMismatch  # 本地实验：允许非 pin 的 emsdk（其他环境仍严格）
 # 产物：wasm/dist/sparse_solver.mjs + sparse_solver.wasm
 ```
 
-构建参数要点：
+`wasm/PINS.json` 是构建的唯一事实来源（也是 CI 的校验输入）：
+
+| 字段 | 内容 |
+|---|---|
+| `toolchain.emsdk.version` | 期望的 emsdk 版本（build.ps1 用 `emcc --version` 校验，不匹配默认报错） |
+| `eigen.version` / `eigen.commit` | Eigen 版本与精确 commit；build.ps1 clone 后校验 `git rev-parse HEAD`，不一致默认拒绝（`-ForceCheckout` 可纠正） |
+| `eigen.checkoutDir` | 本地构建依赖目录（不入 git） |
+| `build.source` / `compiler` / `flags` | 编译输入与参数（`-O3 -std=c++17` 等） |
+| `artifacts[]` | 每个入库产物的 `path/bytes/sha256`；构建后与 `-VerifyOnly` 都校验 |
+
+**版本升级流程**：改 `PINS.json` → 用对应 emsdk/Eigen 重建 → 新产物哈希自动对上；若只重建不改 PINS，
+脚本会以 "intentional rebuild? update wasm/PINS.json" 失败。CI 用 `node wasm/verify-pins.mjs`
+（与 `tests/wasm-pins.test.ts` 同一套断言）保证入库产物没有悄悄偏离。
+
+构建参数要点（PINS 已固化，改参数要同步 PINS 与产物哈希）：
 
 - `-O3 -std=c++17`；
 - `-sMODULARIZE=1 -sEXPORT_ES6=1`（Node ESM 直接 import）；
@@ -116,4 +133,4 @@ int32_t slu_last_error_c(void);
 1. Eigen SparseLU 在极端病态矩阵上不如 SuperLU 稳（可换后端）；
 2. WASM 内存增长策略需要压测（`ALLOW_MEMORY_GROWTH` 有重分配成本）；
 3. 异常/abort 跨边界：C++ 侧不抛异常，统一返回码；
-4. 构建可复现性：emsdk/Eigen 版本需锁定（记录在 build.ps1）。当前 `build.ps1` 仍 clone Eigen HEAD、emsdk 路径硬编码；已用 CI 固定产物 size+sha256（重建换版本必须更新哈希）作为过渡。
+4. 构建可复现性：已由 `wasm/PINS.json` 锁定（emsdk 版本、Eigen commit、编译参数、产物 bytes+sha256）；`build.ps1` 校验/检出这些 pin，CI 用 `wasm/verify-pins.mjs` 防止产物悄悄偏离。残余风险是 pin 的 Eigen commit 需在有网络环境用 `git rev-parse` 复核一次（本机审计环境无法访问上游）。
