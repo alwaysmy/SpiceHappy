@@ -64,3 +64,6 @@ tests/fixtures/tps40140_tina-ti_transient_reference_design.tsc
 tests/fixtures/dac8820.tsc
 
 wasm/third_party/
+
+# npm pack output
+*.tgz

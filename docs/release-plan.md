@@ -89,7 +89,8 @@
 | **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍；WASM 基准达标；`sim -s native` 可用 | ✅ 完成（D/Q/M 提前到 M2） |
 | **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | ✅ 完成（DC 分压器 4000 样本 std 0.01830 vs 解析 0.0182） |
 | **M4 TSC beta 门禁** | 取值/符号/分析字段解码；model resolver；支持子集回归 | 支持子集 MATCH ≥95%；失败信息明确；文档更新 | 2–3 周（与 M2/M3 并行） |
-| **M5 发布硬化** | 打包、CI、性能、错误处理、许可、release notes | 第 3 节全部门槛通过；npm 安装验收 | 1–2 周 |
+| **M4b MCP** | stdio server：`sim_run` / `sim_compare` / `sim_sweep` / `inspect` | ✅ 4 工具已实现；`models/measure/jobs` 待做 |
+| **M5 发布硬化** | 打包、CI、性能、错误处理、许可、release notes | 🟡 npm pack 安装冒烟通过；CI 产物校验已加 |
 
 总周期：**约 10–14 周**（单人 + 代理并行；TSC 线是关键路径）。
 
