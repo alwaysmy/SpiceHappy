@@ -5,7 +5,7 @@
 >
 > 核心决策：
 > - 输入仍以 **SPICE 网表文件路径**为主；不做 stdin。
-> - `.cir` / `.net` / 任意文本网表可用；`.asc` 不支持；`.tsc` 整图仍需 TINA 导出。
+> - `.cir` / `.net` / 任意文本网表可用；`.asc` 不支持；`.tsc` 纯静态导出为 beta（子集），未覆盖时回退 TINA 导出。
 > - 仿真类型：网表内已有分析语句**不替换**；外部 `--analysis` 以原始卡透传追加。
 > - 多个分析语句 → **拆成多个网表并行跑**，最后合并结果。
 > - `.meas` 留在网表里，或外部原始卡透传；v1 不做跨方言抽象。
@@ -53,7 +53,7 @@ type CircuitSource =
   | { kind: 'netlist-text'; text: string; name?: string };
 ```
 
-v1 只实现这两种。`.asc` / `.tsc` 不进入 core 的电路输入，理由见下。
+v1 只实现这两种。`.asc` 不进入 core；`.tsc` 可经静态 beta 导出或 `tina-export` 转成网表后进入，理由见下。
 
 ### 2.2 输入矩阵
 
@@ -63,7 +63,7 @@ v1 只实现这两种。`.asc` / `.tsc` 不进入 core 的电路输入，理由�
 | `netlist-text`（HTTP/MCP） | ✅（P1） | 写入本次 workDir 的临时网表，hash 原文 |
 | stdin | ❌ | 明确不做 |
 | LTspice `.asc` | ❌ | 原理图不是网表；需先在 LTspice 导出网表 |
-| TINA `.tsc` | ⚠️ 先 `tina-export` | 整图需 TINA 导出；产出每分析一份可跑网表，见 §2.3 |
+| TINA `.tsc` | ⚠️ beta（子集） | 纯静态 `tsc-export` 已能处理子集；未覆盖/校验失败时回退 `tina-export`，见 §2.3 |
 | TINA `.tsm` | ❌（电路） | 宏容器，`decrypt` 只提取 `.SUBCKT..ENDS` |
 | 加密/明文 `.lib` | ✅ | 通过网表内 `.include/.lib`；相对依赖随行复制 |
 | `.raw` | ❌（仿真） | 只用于 `compare-raw` 离线比对 |
@@ -72,32 +72,32 @@ v1 只实现这两种。`.asc` / `.tsc` 不进入 core 的电路输入，理由�
 相对 `.include/.lib` 的解析规则保持现状：默认相对网表目录，随行复制到
 workDir；绝对路径原样保留。
 
-### 2.3 为什么 `.tsc` 还需要 TINA
+### 2.3 `.tsc` 的静态导出（beta）与回退
 
-`.TSC` 是 OBSS 记录流，当前能静态提取的是**内嵌的 PSpice 宏文本**
-（`.SUBCKT/.MODEL`），不是完整电路网表：
+`.TSC` 是 OBSS 记录流。文本记录只含注释、符号标签和宏模型内部网表；
+顶层连接在二进制记录里，需要解码组件/导线/引脚。
 
-- `tina-extract` 的定位是“模型来源”，会保留 `.SUBCKT..ENDS` 块和指令/注释；
-  当前提取器没有稳定恢复顶层器件连接和分析设置的路径。
-- 实测一个 TSC 的文本记录只有 184 条，能找到模型内部器件，但**没有顶层
-  `.ac/.tran/.op` 指令**和完整电路连接。
-- 完整 `.TSC → 网表` 目前走 TINA 的编译/导出路径；`tina-run` 已验证用 GUI
-  自动化完成（Frida 辅助导出）。没有证据表明可以纯静态恢复整图。
+现状（`feat/tsc-static` 分支，2026-10-19）：
 
-补充实测（2026-10-19）：TINA 9.3.150 的 PSpice 导出**会带出电路的分析卡**。
-`Cload Compensation_3.TSC` 导出得到 `.AC DEC 16 10 10MEG`、`.TRAN 80U 40M`、
-`.DC LIN Vin 0 2.5 25M` 三条。因此“TSC 是否存分析指令”不影响导出契约——
-导出后的网表才是准绳；这些分析还要按 §3 拆分（LTspice 拒绝一份网表多个分析）。
+- 已实现纯静态 `tsc-export`：组件、导线折线、子电路引脚、V/R/C/L/D/子电路；
+- 对 `Precise Active Voltage Divider`、`All-Pass Filter` 达到拓扑 MATCH；
+- 仍有限制：2 引脚方向是几何启发式、值/模型名是窗口扫描、分析卡未解码、
+  模型依赖内联在补、器件覆盖仍为子集；oracle 抽样 15 个中 4 MATCH。
 
-结论：**v1 不把 `.tsc` 直接作为 `sim` 的输入**，而是两步：
+契约：
+
+- `sim` 接受 `.tsc` 的前提是文件属于**已支持子集**且静态导出通过校验；
+- 不在子集内或校验失败 → 明确报错并提示 `tina-export` 回退，**绝不静默生成错网表**；
+- 分析卡补全前，静态导出需要外部 `--analysis`；TINA 导出仍会带出分析卡（实测
+  `Cload Compensation_3.TSC` 含 `.AC/.TRAN/.DC` 三条），导出后的网表是准绳；
+- 多分析仍需按 §3 拆分。
+
+回退路径（未覆盖时）：
 
 ```bash
 spicehappy tina-export circuit.tsc -o outdir   # -> outdir/circuit.ac1.cir ...
 spicehappy sim outdir/circuit.tran1.cir ...
 ```
-
-`tina-export` 已实现：原始导出 + 规范化 + 每分析一份网表 + manifest。
-如果以后做 `.tsc` 静态解析，必须先证明顶层连接/分析可恢复，不能只靠模型文本。
 
 ### 2.4 为什么 `.asc` 不做解析
 
@@ -377,8 +377,8 @@ MCP 的 `sim_run` / `sim_compare` 直接接 `SimRequest/SimResult`：
    保持可用。
 4. **`.meas` 解析**：复用/抽取现有 log 解析，填 `measurements[].source`。
 5. **HTTP `/sim`**：与 CLI 共用契约。
-6. **源适配**：`.tsc` 已有 `tina-export`（每分析一份网表）；后续可让
-   `sim` 直接接 `tina-export`。`.asc` 只做明确报错，不写 parser。
+6. **源适配**：`.tsc` 先接 `tsc-export`（纯静态，beta），校验不过时回退
+   `tina-export`；`.asc` 只做明确报错，不写 parser。
 7. **抽象层（最后）**：类型化 AnalysisSpec / MeasureSpec，若确实需要再做。
 
 ---
@@ -410,8 +410,8 @@ MCP 的 `sim_run` / `sim_compare` 直接接 `SimRequest/SimResult`：
 
 ## 附录 B：`.tsc` / `.asc` 的明确边界
 
-- `.tsc`：`tina-extract` 只提取内嵌模型文本；完整电路/分析需 TINA 导出。
-  `sim` v1 不接受 `.tsc`，先 `tina-export` 生成每分析一份网表。
+- `.tsc`：纯静态 `tsc-export` 为 **beta（子集）**，拓扑/值校验通过才接受；
+  未覆盖或校验失败时明确报错，回退 `tina-export`（每分析一份网表）。
 - `.asc`：`sim` v1 不接受；错误信息指向 LTspice 导出网表。
 - `.tsm`：不是电路，`decrypt`/`tina-inventory` 处理。
 - `.raw`：`compare-raw` 处理，不进入 `sim`。
