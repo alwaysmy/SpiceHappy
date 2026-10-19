@@ -1,10 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-10-20
 
 ### Added
 
-- **LTspice `.asc` import v1.1**（`src/core/import/ltspice-asc.ts`）:
+- **`spicehappy models convert`**: productized TINA private-engine model conversion
+  (`models` command group, the 20th CLI command). `Y` + `.MODEL COMP / COMP_GR /
+  COMP_GR_nINP / AMPLI / AMPLI_GR` devices are rewritten as standard `E`/`G`
+  behavioural sources + `R`/`C` equivalents by the bundled offline Python tool
+  `tools/tina-private-convert/tina_private_convert.py`; no TINA/Frida process is
+  started. Options: `-o/--out <dir>`, `--dialect pspice|ngspice`, `--smpsm
+  <TINA_SMPSM.lib>`, `--on-unsupported reject-file|warn`, `--json`, `-c/--config`.
+  Output: `<stem>.converted[.ngspice].lib` + report JSON (blocks/converted/rejected/
+  warnings/y-devices/inlined). Fail-closed by default; `--on-unsupported warn` exports
+  the convertible subset and explicitly lists rejected blocks. Python resolution:
+  `config.python` > env `SPICEHAPPY_PYTHON` > PATH. Verified on local TINA 9 SPICELIB:
+  `TPS61020_AVG.lib` 8/8 blocks both dialects; `TINA_SMPSM.lib` 16/21 (pspice) / 7/21
+  (ngspice) as an explicitly partial library. New suite `tests/models-convert-cli.test.ts`.
+- **TSC TRAN full parameters**: static `.TSC` analysis decoder now also reads
+  `tstart` (`0x83f2 +6`), `tmax` (`0x8cf2 +176`; `1e10` = unset) and the UIC flag
+  (`0x83f2 +3`) and writes `.TRAN step stop [tstart [tmax]] [UIC]`; explicit
+  `--analysis` cards still win. 26 TINA-export oracle files: AC 24/24, TRAN full
+  parameters 23/24 (one older-version `0x83f2` layout variant stays undecoded with a
+  warning). `.DC` still decodes only start/stop (sweep source/enable bit has no stable
+  field) so no `.DC` card is emitted (warning retained).
+- **TSC remaining typeIds**: 13 additional oracle samples cover types
+  47/161/59/43/81/35/52/44 — all TINA instrument/virtual/switch symbols omitted by the
+  TINA netlister, now skipped with a warning (skip set 14 typeIds, 190 files).
+  Files containing an uncovered typeId drop from 87 to 21 (top: typeId 36 potentiometer
+  macro, 6 files). Full 1482-file static survey: build error 90 / ok 1380 (unchanged).
+- **LTspice `.asc` import v1.1** (`src/core/import/ltspice-asc.ts`):
   - **Prefix X subcircuit symbols**: `.asy Prefix X` + `SpiceModel`/`Value`/`SpiceLine`/
     `SpiceLine2`/`ModelFile` → `X<InstName> <nodes by SpiceOrder> <model> <params>`
     (instance attributes override the symbol; `ModelFile` → trailing `.lib`; SpiceOrder
@@ -12,18 +37,24 @@
     duplicate SpiceOrder, and models with no definition source fail closed.
   - **Buses**: `FLAG B[0:7]` / `B[0..7]` mark graphical bus wires; `BUSTAP` connects a
     bus to member wires; member nets keep LTspice's literal `B[i]` names (ngspice
-    accepts bracketed node names — verified). Ambiguous bit mappings (pin on the bus,
-    unlabeled bus tap, out-of-range member) fail closed instead of guessing.
+    accepts bracketed node names — verified). Ambiguous bit mappings fail closed.
   - **Multi-page schematics**: multiple `SHEET` records in one `.asc` are flattened with
     per-page coordinate spaces; pages connect only through FLAG net names (matches
-    LTspice `-netlist`). Cross-file hierarchy (`IOPIN` / `.asc` sub-sheet symbols)
-    remains fail-closed with an explicit boundary message.
-  - Symbol resolution now indexes `lib/sym` recursively by basename (e.g. `AD4000` →
+    LTspice `-netlist`). Cross-file hierarchy remains fail-closed with a boundary message.
+  - Symbol resolution indexes `lib/sym` recursively by basename (e.g. `AD4000` →
     `ADC/AD4000.asy`), matching LTspice lookup.
   - Verified against LTspice `-netlist` line by line (synthetic X/bus/multi-page fixtures
     and the real `Applications/AD4000.asc` X sample) and with `-Run -b` end-to-end runs
-    (direct `.asc` vs converted netlist: all compared FLAG-net metrics relative diff 0).
-    Docs: `docs/architecture.md` §7c, `docs/deliverable-design.md` §4, README.
+    (all compared FLAG-net metrics relative diff 0).
+
+### Fixed
+
+- MCP error payloads now forward machine-readable codes (`AscImportError.code` such as
+  `UNKNOWN_SYMBOL`, Node `ENOENT`, …) in addition to `error`/`errorType`/`issues`, so
+  agents can branch on the code instead of parsing messages (v0.7 verification P3).
+- npm package now ships `tools/tina-private-convert/` (the `models convert` command
+  needs it at runtime) — verified by `npm pack --dry-run` (427 files).
+
 ## 0.7.0 — 2026-10-20
 
 ### Added
@@ -357,3 +388,4 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
