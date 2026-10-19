@@ -159,6 +159,38 @@ recv('scan', function () {
 
 user32 = ctypes.windll.user32
 
+# 解密出的 SPICE 文本是纯 ASCII；TINA 内部的二进制捕获块可打印率明显偏低。
+_MIN_TEXT_PRINTABLE_RATIO = 0.99
+
+
+def _looks_text(data: bytes) -> bool:
+    """Leading bytes are not NUL-heavy binary.
+
+    TINA 内部记录/二进制捕获块 NUL 密集，解密出的文本没有 NUL。只用于排除明显
+    二进制，不单独当作"这是文本"的判据（8 KB 二进制缓冲也可能只含 3 个 NUL）。
+    """
+    return data[:4000].count(b"\x00") <= 4
+
+
+def _printable_ratio(data: bytes) -> float:
+    """Fraction of bytes that are printable ASCII (tab/CR/LF included)."""
+    if not data:
+        return 0.0
+    printable = sum(1 for b in data if b in (0x09, 0x0A, 0x0D) or 0x20 <= b <= 0x7E)
+    return printable / len(data)
+
+
+def _has_subckt_structure(text: str) -> bool:
+    """Require at least one ``.SUBCKT`` and a matching number of ``.ENDS``.
+
+    TINA 顶层宏写作无点号的 ``SUBCKT``，两种写法都接受（大小写不敏感）。
+    提取窗口从 pattern 行（CLI 约定 ``SUBCKT <model>``）开始、止于最后一个
+    ``.ENDS`` 行，所以起始数与结束数不等意味着捕获被截断或混入了其它缓冲。
+    """
+    starts = len(re.findall(r"(?im)^\s*\.?subckt\b", text))
+    ends = len(re.findall(r"(?im)^\s*\.?ends\b", text))
+    return starts >= 1 and ends == starts
+
 
 def class_of(h):
     buf = ctypes.create_unicode_buffer(64)
@@ -284,6 +316,24 @@ def extract_lib_text(raw: bytes, pattern: str) -> str | None:
     if last_end < 0:
         return None
     return text[start:start + last_end]
+
+
+def _extract_candidate(raw: bytes, pattern: str) -> str | None:
+    """Extract the decrypted library text from *raw* and validate it.
+
+    校验作用在**提取候选**上而不是原始捕获：捕获可能是"二进制头 + 内嵌文本"的
+    混合缓冲，按原始缓冲丢弃会误杀可用文本（8 KB 二进制缓冲也可能通过 NUL 密度
+    检查）。返回通过校验的文本，失败返回 ``None``。
+    """
+    cand = extract_lib_text(raw, pattern)
+    if not cand:
+        return None
+    data = cand.encode('latin1', 'replace')
+    if not _looks_text(data) or _printable_ratio(data) < _MIN_TEXT_PRINTABLE_RATIO:
+        return None
+    if not _has_subckt_structure(cand):
+        return None
+    return cand
 
 
 def normalize_for_spice(lib_text: str) -> str:
@@ -509,13 +559,10 @@ def main():
 
         deadline = time.time() + args.timeout
         # 等到出现"完整"捕获或超时：TINA 的内部读取可能先产生中间分块缓冲
-        # （实测偶发只抓到 8192B 半截块），必须等到含 ENDS 的完整库文本。
+        # （实测偶发只抓到 8192B 半截块），必须等到能提取出完整库文本的捕获。
+        # 判据作用在"提取候选"上：捕获可能是二进制头 + 内嵌文本的混合缓冲。
         def has_complete_capture():
-            for _src, data in captures:
-                text = data.decode('latin1', errors='ignore')
-                if args.pattern in text and '.ENDS' in text.upper():
-                    return True
-            return False
+            return any(_extract_candidate(data, args.pattern) for _src, data in captures)
 
         while time.time() < deadline and not has_complete_capture():
             script.post('scan')
@@ -564,18 +611,15 @@ def main():
         print('[error] no captures', flush=True)
         return 2
 
-    # pick the largest COMPLETE capture (contains .ENDS); fall back to largest
-    def complete(c):
-        t = c[1].decode('latin1', errors='ignore')
-        return args.pattern in t and '.ENDS' in t.upper()
-    captures.sort(key=lambda c: (complete(c), len(c[1])), reverse=True)
+    # 从最大的捕获开始选：候选必须通过文本性 + .SUBCKT 结构校验才采用。
+    # 校验作用在提取候选上，二进制/半截缓冲自然落到后面的候选。
     lib_text = None
-    for src, data in captures:
-        lib_text = extract_lib_text(data, args.pattern)
+    for _src, data in sorted(captures, key=lambda c: len(c[1]), reverse=True):
+        lib_text = _extract_candidate(data, args.pattern)
         if lib_text:
             break
     if not lib_text:
-        print('[error] pattern found but no .SUBCKT/.ENDS structure extractable', flush=True)
+        print('[error] no capture yields text with .SUBCKT/.ENDS structure', flush=True)
         return 4
 
     normalized = normalize_for_spice(lib_text)
