@@ -44,8 +44,9 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | **M4 MCP server** | ⏳ 接续审计修复之后 | 7 工具面设计已定稿（`docs/mcp-design.md`）；审计结论：先修完上表剩余项再接薄层 |
 | **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
-| 直调 TINA 解密函数 | 🔬 探索性 | 静态逆向分支 `feat/tina-static-extract`（32 轮）：加密格式已破译为 `pt=ct⊕ct_prev⊕G(ct)`，剩 G 配方识别（见 `re/BATTLELOG.md` 三十二轮） |
+| 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
+| 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
 
 ### 代码规模
 
