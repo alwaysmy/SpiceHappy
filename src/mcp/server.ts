@@ -32,9 +32,12 @@ function ok(value: unknown): { content: Array<{ type: 'text'; text: string }> } 
 }
 
 function fail(err: unknown): { isError: true; content: Array<{ type: 'text'; text: string }> } {
-  const e = err as { message?: string; name?: string; issues?: unknown };
+  const e = err as { message?: string; name?: string; issues?: unknown; code?: unknown };
   const body: Record<string, unknown> = { error: e?.message ?? String(err) };
   if (e?.name && e.name !== 'Error') body['errorType'] = e.name;
+  // Preserve machine-readable codes (e.g. AscImportError.code = UNKNOWN_SYMBOL,
+  // or Node fs ENOENT) so agents can branch without parsing the message.
+  if (typeof e?.code === 'string') body['code'] = e.code;
   if (e?.issues !== undefined) body['issues'] = e.issues;
   return { isError: true, content: [{ type: 'text', text: JSON.stringify(body) }] };
 }
