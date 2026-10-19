@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **HTTP server now uses the shared request-validation layer** (`core/validate/request.ts`)
+  on all four POST routes (`/sim`, `/run`, `/compare`, `/compare-raw`):
+  - explicitly disabled solvers are an error (previously `/compare` silently filtered
+    them out, so "3 solvers requested" could run 2 without any hint);
+  - `reference` must be a known solver id **and** one of the compared solvers;
+  - `tolerances` are validated field-by-field (finite positive numbers, unknown fields
+    rejected) instead of being cast blindly;
+  - `native` is only accepted by `/sim` (clear pointer instead of "unknown solver");
+  - validation failures return a structured `400 { error, code: "invalid_request",
+    details: [{ field, message }] }` with every invalid field at once; malformed JSON →
+    `body` detail, >1 MB body → `413`, unknown route → `404`, unexpected errors → `500`.
+  - `startServer()` / `RunningServer` exported for in-process tests (port `0` = ephemeral);
+    `tests/server.test.ts` covers the contract (32 cases).
+  - v0.3.0 has no `/sweep` HTTP route; this change does not add one (sweep stays CLI/MCP).
+
+### Added
+
+- **Native `.tran tstart/tmax`** (was parsed but silently ignored):
+  - `tstart` filters the output window (`[tstart, tstop]`; integration still runs from 0,
+    first sample is the first grid point `>= tstart`); waveform metrics (mean/rms/riseTime)
+    therefore cover the window only;
+  - `tmax` caps the fixed step (`dt = min(tstep, tmax)`), matching SPICE's maximum
+    internal timestep semantics;
+  - invalid values (`tstart >= tstop`, `tstart < 0`, `tmax <= 0`) fail closed in
+    `parseNativeAnalysis`; docs updated (`docs/native-engine.md`).
+  - Example: `.tran 10u 5m 1m 100u` → 401 samples starting at 1 ms, step 10 µs
+    (`tests/native-engine.test.ts`).
+
 ## 0.3.0 — 2026-10-20
 
 ### Added
