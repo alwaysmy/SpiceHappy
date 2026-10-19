@@ -50,5 +50,9 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     expect(pins.get('U1')![1]).toBe('Vout');
     expect(pins.get('U1')![2]).toBe(pins.get('V1')![0]);
     expect(pins.get('U1')![3]).toBe('0');
+    // C1 是跨 V1 的 56-unit 水平电容，不是 Vout 对地
+    expect(pins.get('C1')).toContain('0');
+    expect(pins.get('C1')).toContain(pins.get('V1')![0]);
+    expect(pins.get('C1')).not.toContain('Vout');
   });
 });

@@ -85,7 +85,8 @@ npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpi
 npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/引脚/加密状态）
 npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cmd 0x19
                                                     # 跑现成 .TSC 并导出（网表/结果）
-npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出：每个分析一份可跑网表 + manifest.json
+npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出（TINA 参考 oracle）：每个分析一份可跑网表 + manifest.json
+npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不依赖 TINA/Frida），可 --analysis 追加分析卡
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto] [--check]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物

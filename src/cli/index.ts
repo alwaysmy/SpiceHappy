@@ -12,6 +12,7 @@ import { serveCommand } from '../server/server.js';
 import { setupCommand } from './setup.js';
 import { tinaRunCommand } from './tina-run.js';
 import { tinaExportCommand } from './tina-export.js';
+import { tscExportCommand } from './tsc-export.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
 
@@ -227,6 +228,15 @@ program
   .option('--json', 'machine-readable manifest', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((tsc: string, opts: Parameters<typeof tinaExportCommand>[1]) => tinaExportCommand(tsc, opts));
+
+program
+  .command('tsc-export <file.tsc>')
+  .description('Export a TINA .TSC to SPICE netlist(s) with the pure-static parser (no TINA/Frida)')
+  .requiredOption('-o, --out <dir>', 'output directory')
+  .option('--analysis <card>', 'append a raw analysis card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
+  .option('--meas <card>', 'append a raw .meas card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
+  .option('--json', 'machine-readable manifest', false)
+  .action((tsc: string, opts: Parameters<typeof tscExportCommand>[1]) => tscExportCommand(tsc, opts));
 
 program
   .command('serve')
