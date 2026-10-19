@@ -63,6 +63,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | npm 打包安装冒烟（v0.4.1） | ✅ | `npm pack` 397 文件/11.46MB；干净目录安装后从外部 cwd 实测 CLI/MCP/native/ngspice/doctor；证据 `audit/exec/release-smoke-v041.md` |
 | LTspice `.asc` 原理图导入 v1（平面图） | ✅ 已实现（v0.6） | `src/core/import/ltspice-asc.ts`；`sim/run/compare/sweep` 自动识别 + `schematic` 命令；core/HTTP/MCP 的 `SimRequest` 也可直接传 `.asc`；e2e 对照见 `audit/exec/fix-asc-import.md`、设计见 `docs/architecture.md` §7c |
 | 性能基线 + 低风险优化（bench 套件） | ✅ | `bench/`（CLI/native/external/sweep/MCP，JSON+`baseline.json`）；CLI 冷启动 307→116 ms、native 5k AC/TRAN 2.3–3.4x；`docs/architecture.md` §5.7、`audit/exec/perf-baseline.md` |
+| 性能二阶段：AC 位置表 + MCP 冷启动 | ✅ | native 5k AC engine 199.8→115.2 ms（1.73x）、simulate 端到端 222.8→161.1 ms，输出与优化前逐位相同（610,244 样本）；MCP 冷 initialize 297.4→275.6 ms、tools/list 仍 5 工具；`audit/exec/perf-phase2.md`、`docs/architecture.md` §5.7 |
 
 ### 未完成 / 已知问题
 
