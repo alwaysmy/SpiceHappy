@@ -410,7 +410,7 @@ CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able�
 - Frida venv：项目内 `.venv-frida/`（`spicehappy setup` 创建，Python 3.12）
 - 路径解析：config > env > bundled（§5.2），`doctor` 显示每条的来源
 
-## 9. MCP 设计要点（开工前定稿）
+## 9. MCP 设计要点（2026-09-29 调研定稿；2026-10-20 实现收敛）
 
 **背景调研结论**（同类项目横向对比，2026-09-29）：
 - 工具选择准确率在**约 15 个工具之后下降**（ltspice-mcp 作者语，多方印证）
@@ -433,6 +433,20 @@ CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able�
 4. 三通道分离：`observations`（数据可信度事实）/ `warnings`（测量假设）/ `failures`
 5. 默认回结构化测量值；波形走 artifact handle（含 sha256）
 6. 不把网表文本编辑包成工具（宿主 agent 的文件工具更合适）
+
+### 最终实现（v0.3.0，2026-10-20）：渐进式发现
+
+调研结论里的"不做隐藏式 dispatcher"针对的是 **KiCAD `execute_tool`（只给工具名、
+让模型猜 schema）**。最终实现把暴露面压到 **5 个工具**（4 核心 + `spicehappy` 网关），
+但网关 `describe` 返回**完整 JSON Schema**（与运行时 zod 校验同一份定义），
+`call` 参数错误带字段级 issues——是"按需下发 schema"，不是"隐藏 schema"。
+
+- 5 暴露：`sim_run` / `sim_compare` / `sim_sweep` / `inspect` / `spicehappy`
+- 14 内部能力：上述 4 个 + `models_*`(inventory/decrypt/extract/find) +
+  `measure` + `jobs_*`(run/status/wait/cancel/list)
+- 启动 context 从 14 个 schema 降到 5 个；`search` 结果只含名字+短描述
+- 代价：发现多一次往返；高频 4 操作仍显式暴露，不受影响
+- 设计与契约：`docs/mcp-design.md` §2.10；实现 `src/mcp/registry.ts`
 
 ## 10. 附录：GWL 宏模型架构通用性调研（2026-09-29）
 
