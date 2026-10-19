@@ -19,7 +19,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 1. **模型解密闭环** —— TI/LTspice/PSpice 加密模型 → 明文 → 喂给任意开源求解器
 2. **跨求解器交叉验证** —— 同一网表跑多个引擎，自动比对测量值（捕捉"收敛但结果错"）
 3. **求解器无关的扫描/MC** —— ngspice 没有 `.step`，工具层展开
-4. **多层外壳共享同一核心** —— CLI / HTTP API / MCP，都只是 core 的薄壳（MCP 为渐进式发现：5 暴露工具 + 14 项 catalog）
+4. **多层外壳共享同一核心** —— CLI / HTTP API / MCP，都只是 core 的薄壳（MCP 为渐进式发现：5 暴露工具 + 16 项 catalog）
 
 ---
 
@@ -40,6 +40,9 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > v0.7.0：**TSC 分析属性解码**（1482 静态 survey error 206→90、periodic 116→0）与 typeId 映射
 > （未覆盖文件 241→87）；native AC 装配二阶段（5k AC 199.8→115.2ms，1.73x）与 MCP 冷启动 -22ms；
 > MCP catalog 新增 `schematic_import`/`tsc_export`（14→16 项，暴露仍 5）；`spicehappy schema` 输出契约 JSON Schema。
+> v0.8.0：**TINA 私有模型转换 CLI 产品化**——`spicehappy models convert <file.lib>`
+> （pspice/ngspice 双方言，默认 fail-closed + `--on-unsupported warn`，输出网表 + 报告；
+> Python 解析 config/env/PATH）；实测 `TPS61020_AVG.lib` 8/8 块，`TINA_SMPSM.lib` 子集显式部分转换。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -57,7 +60,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 仿真 API 契约 + `sim`（分析拆分/并行） | ✅ | `docs/sim-api-design.md` |
 | 原生引擎（TS MNA + WASM LU） | ✅ | `docs/native-engine.md` |
 | 原生 `.meas` 求值（tran/ac/dc 常用子集） | ✅ | `tests/native-meas.test.ts`、`docs/native-engine.md` §1.1 |
-| TINA 私有模型转换原型（`Y`/COMP/AMPLI→行为源） | 🟡 原型 | `tools/tina-private-convert/`、`audit/exec/research-private-model-conversion.md` |
+| TINA 私有模型转换（`Y`/COMP/AMPLI→行为源） | ✅ **CLI 产品化**（v0.8） | `spicehappy models convert`（`src/core/models/convert.ts` + `src/cli/models.ts` + bundled `tools/tina-private-convert/`）；pspice/ngspice 双方言、默认 fail-closed、`--on-unsupported warn` 写可转换子集并列 rejected；实测 TPS61020_AVG 8/8 块、TINA_SMPSM 16/21(pspice)/7/21(ngspice) 子集；回归 `tests/models-convert-cli.test.ts`、`audit/exec/fix-models-convert.md`、`audit/exec/research-private-model-conversion.md` |
 | MCP server（渐进式发现：5 暴露 / 14 catalog，stdio） | ✅ | `docs/mcp-design.md` |
 | TSC 静态导出（beta，fail-closed） | ✅ 已合入主线 | `docs/tsc-static-*` |
 | 2026-10-19 审计 P0/P1 修复 | ✅ | `docs/audit-20261020.md` |
@@ -73,18 +76,18 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 项目 | 状态 | 说明 |
 |---|---|---|
 | **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① ~~HTTP server 壳内校验接共享层~~ ✅ 已完成（4 个 POST 路由走 `request.ts` + 结构化 400，`tests/server.test.ts`）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
-| **MCP server** | ✅ 渐进式发现 | `tools/list` 只暴露 5 个工具（`sim_run`/`sim_compare`/`sim_sweep`/`inspect`/`spicehappy` 网关）；内部 catalog 14 项：`models_inventory`/`models_decrypt`/`models_extract`/`models_find`/`measure`/`jobs_run|status|wait|cancel|list`，经网关 `action=search/describe/call` 按需发现与校验执行。设计见 `docs/mcp-design.md` §2.10 |
+| **MCP server** | ✅ 渐进式发现 | `tools/list` 只暴露 5 个工具（`sim_run`/`sim_compare`/`sim_sweep`/`inspect`/`spicehappy` 网关）；内部 catalog 16 项：`schematic_import`/`tsc_export`/`models_inventory`/`models_decrypt`/`models_extract`/`models_find`/`measure`/`jobs_run|status|wait|cancel|list`，经网关 `action=search/describe/call` 按需发现与校验执行。设计见 `docs/mcp-design.md` §2.10 |
 | **TINA 遗留问题（18 项）** | ✅ **除 #16 外全部完成** | #5~#9、#11~#15、#17~#18 已收尾（静态解密 + 结构完整性校验 + 进程安全 + 版本门禁）；仅剩 #16 TPS61376 长算力验证，见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | ✅ 已接入编排 | `sim -s hspice`：检测 HSPICE 方言 → 兼容预处理 → ngspice，结果标 `routedFrom:'hspice'`；`.ALTER`/`.PROT`/`.TRAN ... SWEEP` fail-closed。见 `docs/architecture.md` §5.6.1、`tests/sim-hspice-route.test.ts` |
 | 模型兼容转换（PSpice/LTspice 方言补丁） | ✅ 已有流水线 | `docs/patches-and-convergence.md` #1–#10：`.SUBCKT` 补点/续行合并/装饰行注释、`.MODEL` 续行修复、跨库去重、PSpice `IF()`→ngspice 三元、**二极管 `Dbreak` 模型**（`IS=10f RS=.1 CJO=100f`，TI `Test.out` 溯源）、**感流源串 1mΩ**（TPS61376，C 类启发式）、HSPICE 探测。补丁有 A/B/C/D 分级与溯源流程；注意这是"模型文件预处理/兼容转换"，与下面的 TINA 私有引擎模型转换是两回事 |
-| 私有模型转换工具 | 🟡 **原型已完成** | `tools/tina-private-convert/`（纯离线）：`Y`+`COMP/COMP_GR/nINP`/`AMPLI` → `E` 行为源子电路；B 类 9 个跨库名由 `TINA_SMPSM.lib` 内联；PSpice/ngspice 双方言（`--dialect ngspice` 做 IF→三元、VSWITCH→SW）。实测：`TPS61020_AVG.lib` 完整转换 8/8 块 + ngspice 15/15；`TINA_SMPSM.lib` pspice 16/21 / ngspice 7/21 子集；VCO/CNTN 家族与 `TPS40055_TRANS` 文本损坏区 **fail-closed**，不产假模型。测绘修正：含 `Y` 器件的是 5 个文件（非 6）。详见 `audit/exec/research-private-model-conversion.md` |
+| 私有模型转换工具 | ✅ **CLI 产品化（v0.8）** | `spicehappy models convert <file.lib> [-o dir] [--dialect pspice|ngspice] [--smpsm TINA_SMPSM.lib] [--on-unsupported reject-file|warn] [--json]`：子进程调用 bundled 离线 Python 工具（无 TINA/Frida），输出 `<stem>.converted[.ngspice].lib` + JSON 报告（blocks/转换/拒绝/warnings）；Python 解析 `config.python` / env `SPICEHAPPY_PYTHON` / PATH。默认 **fail-closed**（不可转换 → 非零退出且不写网表）；`warn` 才写可转换子集并明确列 rejected。实测：`TPS61020_AVG.lib` 8/8 块（双方言）、`TINA_SMPSM.lib` pspice 16/21 / ngspice 7/21 子集；VCO/CNTN 家族与 `TPS40055_TRANS` 文本损坏区 fail-closed，不产假模型。回归 `tests/models-convert-cli.test.ts`；原型研究见 `audit/exec/research-private-model-conversion.md`，本次 `audit/exec/fix-models-convert.md` |
 | TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 原 389 oracle 缓存已丢失，历史 MATCH/DIFF **不可复现**。2026-10-20 全量 1482 静态 survey：分析属性解码后 build error **90** / ok **1380**（旧口径 error 206；PWL type9 修复 319→206，分析解码 206→90；周期波形 error 116→0，分析卡覆盖 1482/1482）。20 个 tina-export 样本 oracle 对账：AC 20/20、TRAN 19/20。typeId：20=VCVS(E) 已识别但引脚顺序不可靠 fail-closed；32/61/64/83/87/88=仪器/虚拟符号按 TINA 行为跳过（125 文件）；剩余 87 文件含未覆盖 typeId（Top 47/161/59/43/81）。fail-closed：0 组件旧布局、未支持记录、外部模型缺失非零退出；缺模型需 `--allow-missing-models`。计划/决策见 `docs/tsc-static-plan.md`（§5 开放问题）/`tsc-static-design.md`/`tsc-static-history.md` §7；归因研究 `audit/exec/research-tsc-coverage.md`、`audit/exec/fix-tsc-analysis-typeid.md`。 |
 
 ### 代码规模
 
-- **56 个测试文件 / 555 个测试**（`npm run check`：554 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **57 个测试文件 / 571 个测试**（`npm run check`：570 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---

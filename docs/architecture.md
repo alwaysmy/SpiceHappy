@@ -448,6 +448,24 @@ Blowfish-CBC（key = RIPEMD-256(镜像内 40B 常量)，IV 常量），2026-10-1
 **为什么 TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，
 TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。
 
+### 7.3.1 TINA 私有模型转换（v0.8.0 CLI 产品化，task-30）
+
+```
+CLI: models convert（TINA 私有引擎模型 → 标准 SPICE；纯离线，无 TINA/Frida）
+  ├── Python 解析：config.python > env SPICEHAPPY_PYTHON > PATH（python/python3）
+  ├── bundled 工具：tools/tina-private-convert/tina_private_convert.py（子进程，stdlib-only）
+  ├── 方言：pspice（默认，保留 IF/LIMIT/VSWITCH/PARAMS:）| ngspice（IF→三元、LIMIT→min/max、VSWITCH→SW）
+  └── 输出：<stem>.converted[.ngspice].lib + <stem>.converted[.ngspice].report.json（blocks/rejected/warnings）
+```
+
+**fail-closed 路由**：默认 `--on-unsupported reject-file`——出现 TINA 引擎原语
+（VCO/CNTN）、未知 `LOGICFUNC`、未定义子电路等不可转换块时**不写网表、退出码非零**；
+`--on-unsupported warn` 才写"可转换子集"，并把 rejected/warnings 明确列在报告与 stderr
+（不静默造假）。实测：`TPS61020_AVG.lib` 8/8 块完整转换且 ngspice 可跑；`TINA_SMPSM.lib`
+pspice 16/21、ngspice 7/21 子集；`TPS61000.lib`/`TPS61020_TRANS.lib` 等 VCO 链
+fail-closed（详见 `audit/exec/research-private-model-conversion.md`、CLI 回归
+`tests/models-convert-cli.test.ts`）。
+
 ## 7b. TINA 加密库纯静态解密（2026-10-19 集成）
 
 算法（TINA-RE 仓库 Ghidra 静态逆向 + 地面真值验证，跨 4 次独立运行一致）：

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0 — Unreleased
+
+### Added
+
+- **`spicehappy models convert`**: productized TINA private-engine model conversion
+  (`models` command group, the 20th CLI command). `Y` + `.MODEL COMP / COMP_GR /
+  COMP_GR_nINP / AMPLI / AMPLI_GR` devices are rewritten as standard `E`/`G`
+  behavioural sources + `R`/`C` equivalents by the bundled offline Python tool
+  `tools/tina-private-convert/tina_private_convert.py`; no TINA/Frida process is
+  started. Options: `-o/--out <dir>`, `--dialect pspice|ngspice` (ngspice does
+  IF→ternary, LIMIT→min/max, VSWITCH→SW, `X ... PARAMS:` → positional params),
+  `--smpsm <TINA_SMPSM.lib>` (inline the 9 B-class cross-library helpers),
+  `--on-unsupported reject-file|warn`, `--json`, `-c/--config`. Output is
+  `<stem>.converted[.ngspice].lib` + `<stem>.converted[.ngspice].report.json`
+  (blocks/converted/rejected/warnings/y-devices/inlined).
+  Fail-closed by default: unconvertible blocks (TINA-engine VCO/CNTN, unknown
+  `LOGICFUNC`, unresolved subcircuits) exit non-zero and write no netlist;
+  `--on-unsupported warn` exports the convertible subset and lists all rejected
+  blocks explicitly (never silently fakes a model). Python resolution:
+  `config.python` > env `SPICEHAPPY_PYTHON` > PATH (`python`/`python3`), with
+  actionable errors when missing. Verified on the local TINA 9 SPICELIB:
+  `TPS61020_AVG.lib` converts 8/8 blocks in both dialects; `TINA_SMPSM.lib`
+  converts 16/21 (pspice) / 7/21 (ngspice) as an explicitly partial library.
+  New regression suite `tests/models-convert-cli.test.ts`.
+
 ## 0.7.0 — 2026-10-20
 
 ### Added
