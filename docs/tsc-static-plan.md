@@ -118,3 +118,15 @@
 5. 用更多 oracle 覆盖剩余 typeId（47/161/59/43/81/35…）与 typeId20 引脚顺序。
 6. 支持 TINA 6/7 旧布局。
 7. 重跑 1251 个文件的 oracle 批跑，更新 MATCH/DIFF 基线。
+
+## v0.8 更新（2026-10-20）
+
+- **TRAN 全参数解码**：`0x83f2 +6` = tstart、`+3` = UIC（1=关，0/2=开）、`0x8cf2 +176` = tmax（1e10 = 未设置）；
+  输出 `.TRAN step stop [tstart [tmax]] [UIC]`。26 个 tina-export oracle 样本：AC 24/24、TRAN 全参数 23/24
+  （TPS40007 `.TRAN 5U 2.5M 0 25N UIC`、UCC3803、TPS2491 均逐参数命中；1 例旧版本 0x83f2 布局变体保持 warning）。
+- **`.DC` 边界**：扫描源/分析启用标志在 20+13 个 oracle 样本中无可信承载字段 → 只解 start/stop，不生成 `.DC` 卡
+  （warning 保留，避免写入用户未启用的扫描）。
+- **typeId 收尾**：新增 13 个 oracle 样本，47/161/59/43/81/35/52/44 均为 TINA 不导出的仪器/虚拟/开关符号 →
+  跳过集扩到 14 个 typeId（190 文件受益）；含未覆盖 typeId 的文件 **87 → 21**（Top：typeId 36 电位器宏 6 文件）。
+- 全量 1482 静态 survey：build error **90** / ok **1380**（与 v0.7 相同，TRAN 扩展不改变 error 数）；分析卡解码 1482/1482。
+- 测试：`tsc-analysis` 13 项、`tsc-typeid` 17 项；报告 `audit/exec/fix-tsc-remaining.md`。
