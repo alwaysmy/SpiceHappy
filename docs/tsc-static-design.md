@@ -46,6 +46,8 @@ OBSS 1a 01 ...
 记录字段（经验证，RTD3 + Divider 两个样例可解析）：
 
 ```
+u8  tag              // 记录前一个字节；组件 tag = typeId + 1
+u8[3] magic          // 02 36 00 / 02 42 00
 u32 x
 u16 y
 u16 w
@@ -60,6 +62,24 @@ u16 reserved
 u8  symbolIdLen
 u8[symbolIdLen] symbolId   // T_... 或 08...
 ```
+
+**tag = typeId + 1**（RTD3 / Divider 两样例、7 种器件全部吻合）。
+已确认的 typeId（与 TINA XML 导出对照）：
+
+| typeId | 含义 | 例子 |
+|---|---|---|
+| 2 | 地/导线类 | ground 符号、wire |
+| 4 | 网络标签 | `Vout` |
+| 5 | 电压表/测点 | `V-RTD`、`VM1` |
+| 6 | 电流表/测点 | `I-RTD` |
+| 9 | 电阻 | `Rbias` |
+| 10 | 电容 | `C1` |
+| 57 | 子电路/宏 | `U1` |
+| 67 | 电压源 | `V2`、`VT`、`Vref`、`V1` |
+
+**位置映射（重要）**：TSC 记录里的 `(y, w)` = TINA XML 的 `(x, y)`。
+例如 TSC `V2`：y=456, w=280 → XML `position="456,280"`。
+`x` / `h` / `f1` / flags 还需要继续解码（疑似符号尺寸/方向/镜像）。
 
 已从 RTD3 提取到：
 
@@ -168,6 +188,17 @@ spicehappy sim circuit.tsc ...
 spicehappy tina-export circuit.tsc -o oracle/
 ```
 
+另外，TINA 的 **XML 导出**（`--export-cmd 0x1C`）是更细的 oracle：
+包含 `<component position/orientation/typeid/id>`、`<pin position/text>`、
+`<wire points>`。它已经用于确认：
+
+- TSC `(y,w)` 就是 XML `position(x,y)`；
+- `tag = typeId + 1`；
+- 子电路引脚偏移（RTD3 U1：`(-48,-16),(-48,8),(-16,40),(16,40),(48,-16),(48,8)`）；
+- 导线折线点（TSC 只存包围盒，XML 存完整 points）。
+
+XML 只在开发期用于学习/对账，不进入运行时。
+
 对每个样例比较：
 
 1. 组件集合（名称/类型/值/引脚数）
@@ -221,10 +252,37 @@ spicehappy tina-export circuit.tsc -o oracle/
 6. **分析设置**：二进制属性记录未完全解码；oracle 可先验证已有导出。
 7. **不能保证 100% 覆盖**：目标是一个可验证的子集，遇到不支持项明确失败。
 
-## 7. 当前进度
+## 7. 当前进度（2026-10-19）
 
-- 已确认组件记录/导线记录字段，并能在 RTD3、Divider 两个样例上提取
-  组件名称、引脚数、符号 ID、导线包围盒。
-- 已确认 TINA 导出包含分析卡；`tina-export` 已能作为 oracle。
-- 下一步：把 scratch 扫描器固化为 `tsc/reader.ts` + inventory probe，
-  再补 5 个样例的组件对账；连接关系（P2）在组件对账稳定后开始。
+已落地：
+
+- `src/core/tina/tsc-reader.ts`
+  - 组件记录（两种 magic、tag=typeId+1）
+  - 真正导线折线（两种记录变体：带 25B symbolId / 无 symbolId）
+  - 子电路 pin 记录（text + 相对偏移）
+  - TSC 文本记录严格解码（5×NUL + len + text），修复了长度字节污染
+- `src/core/tina/tsc-netlist.ts`（原型）
+  - 组件位置 `(TSC y, TSC w)`
+  - 2 引脚器件方向候选（按导线/地接触评分 + 同线短路惩罚）
+  - 导线并查集 → 节点；地=0；标签命名
+  - 器件：V/R/C/子电路；meter 只在 flags2!=0 时输出 0V 源
+  - 值扫描（V/R/C）；子电路模型名；只拼接 `.SUBCKT..ENDS`
+- 回归：
+  - RTD3：`VT 25`、`V2 5`、`Rbias 1000`、`XU1 ... RTD3`；
+    VT/U1 pin4、U1 pin5=0、V2/Rbias、Rbias/U1 pin1 拓扑对账通过
+  - Divider：`Vref 2.048`、`V1 5`、`XU1 ... INA132E`；
+    Vref/U1 pin1、V1/U1 pin3、Vout 对账通过
+
+已知未闭环：
+
+1. **C1 归属**：Divider 原型把 C1 接到 `Vout`，TINA 导出是 `C1 0 3`；
+   需要继续核对 C1 的 symbol pin 长度/方向（疑似 64 vs 40 或 pin 偏移）。
+2. **meter 方向/命名**：VM1 的 0V 源两脚网名仍与 TINA 不一致
+   （TINA 是 net5/0；原型是 U1 pin6/pin7 之间）。
+3. **分析设置**：尚未从 TSC 二进制属性解码；当前用 oracle/手工卡。
+4. **器件覆盖**：只覆盖 V/R/C/子电路/地/标签；L、二极管、晶体管、
+   受控源、数字器件未做。
+5. **层次图/多页/总线**：未做。
+
+下一步：先修 C1 + meter 方向，再把 5 个样例纳入差分回归；
+分析设置解码放在器件覆盖稳定之后。

@@ -33,6 +33,9 @@ export const TSC_RECORD_MAGICS: readonly Buffer[] = [
 export interface TscComponentRecord {
   kind: 'component';
   offset: number;
+  /** 记录前的 tag 字节；对组件 tag = typeId + 1（TINA 9.3.150 样例验证）。 */
+  tag: number;
+  typeId: number;
   name: string;
   x: number;
   y: number;
@@ -43,11 +46,23 @@ export interface TscComponentRecord {
   flags2: number;
   pinCount: number;
   symbolId: string;
+  /** symbolId 结束后的文件偏移（用于继续扫描模型名/参数）。 */
+  endOffset: number;
+  /** 子电路/宏符号的引脚偏移（相对组件位置）；普通 2 引脚器件通常为空。 */
+  pins?: TscPin[];
+}
+
+export interface TscPin {
+  offset: number;
+  text: string;
+  dx: number;
+  dy: number;
 }
 
 export interface TscWireRecord {
   kind: 'wire';
   offset: number;
+  tag: number;
   x: number;
   y: number;
   w: number;
@@ -59,9 +74,19 @@ export interface TscWireRecord {
 
 export type TscRecord = TscComponentRecord | TscWireRecord;
 
+/** TSC 里的导线对象（折线点，不是上面的 nameLen=0 符号记录）。 */
+export interface TscPolyline {
+  offset: number;
+  symbolId: string;
+  points: Array<{ x: number; y: number }>;
+}
+
 export interface TscInventory {
   components: TscComponentRecord[];
+  /** nameLen=0 的符号记录（地/端口等），不是真正的导线折线。 */
   wires: TscWireRecord[];
+  /** 真正的导线折线（点列表）。 */
+  polylines: TscPolyline[];
 }
 
 const COMPONENT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
@@ -73,6 +98,8 @@ function printableAscii(s: string): boolean {
 }
 
 function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | null {
+  if (offset < 1) return null;
+  const tag = buf[offset - 1]!;
   let o = offset + magicLength;
   if (o + 4 + 2 + 2 + 2 + 2 + 2 > buf.length) return null;
 
@@ -103,7 +130,15 @@ function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | 
     const symbolId = buf.subarray(o, o + idLen).toString('latin1').replace(/\0$/, '');
     if (!SYMBOL_ID_RE.test(symbolId)) return null;
     if (x > 50_000 || y > 50_000 || w > 50_000 || Math.abs(h) > 50_000) return null;
-    return { kind: 'component', offset, name, x, y, w, h, f1, flags, flags2, pinCount, symbolId };
+    return {
+      kind: 'component',
+      offset,
+      tag,
+      typeId: tag - 1,
+      name,
+      x, y, w, h, f1, flags, flags2, pinCount, symbolId,
+      endOffset: o,
+    };
   }
 
   // 导线：nameLen=0，无 flags2/pinCount；直接是 idLen。
@@ -113,7 +148,45 @@ function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | 
   const symbolId = buf.subarray(o, o + idLen).toString('latin1').replace(/\0$/, '');
   if (!SYMBOL_ID_RE.test(symbolId)) return null;
   if (x > 50_000 || y > 50_000 || w > 50_000 || Math.abs(h) > 50_000) return null;
-  return { kind: 'wire', offset, x, y, w, h, f1, flags, symbolId };
+  return { kind: 'wire', offset, tag, x, y, w, h, f1, flags, symbolId };
+}
+
+const PIN_PREFIX = Buffer.from([0x03, 0x01, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00]);
+const PIN_RECORD_LEN = 0x36;
+export const PIN_OFFSET_IN_RECORD = 0x1d;
+
+/** 子电路符号的 pin 记录：text + 相对偏移。 */
+export function readTscPins(buf: Buffer): TscPin[] {
+  const out: TscPin[] = [];
+  let i = -1;
+  while ((i = buf.indexOf(PIN_PREFIX, i + 1)) >= 0) {
+    const textLen = buf[i + 8]!;
+    if (textLen < 1 || textLen > 8) continue;
+    const textRaw = buf.subarray(i + 9, i + 9 + textLen).toString('latin1');
+    if (!/^[\x20-\x7e]+\0?$/.test(textRaw)) continue;
+    const off = i + PIN_OFFSET_IN_RECORD;
+    if (off + 4 > buf.length) continue;
+    const dx = buf.readInt16LE(off);
+    const dy = buf.readInt16LE(off + 2);
+    if (Math.abs(dx) > 2000 || Math.abs(dy) > 2000) continue;
+    out.push({ offset: i, text: textRaw.replace(/\0$/, ''), dx, dy });
+    i += PIN_RECORD_LEN - 1;
+  }
+  return out;
+}
+
+function attachPins(components: TscComponentRecord[], pins: TscPin[]): void {
+  for (const pin of pins) {
+    let host: TscComponentRecord | null = null;
+    for (const c of components) {
+      if (c.typeId !== 57 || c.offset >= pin.offset) continue;
+      if (pin.offset - c.offset > 0x1000) continue;
+      if (host === null || c.offset > host.offset) host = c;
+    }
+    if (!host) continue;
+    host.pins ??= [];
+    if (host.pins.length < host.pinCount) host.pins.push(pin);
+  }
 }
 
 /** 扫描整份 .TSC，按文件偏移排序返回组件与导线。 */
@@ -128,10 +201,84 @@ export function readTscInventory(buf: Buffer): TscInventory {
     }
   }
   const records = [...found.values()].sort((a, b) => a.offset - b.offset);
+  const components = records.filter((r): r is TscComponentRecord => r.kind === 'component');
+  attachPins(components, readTscPins(buf));
   return {
-    components: records.filter((r): r is TscComponentRecord => r.kind === 'component'),
+    components,
     wires: records.filter((r): r is TscWireRecord => r.kind === 'wire'),
+    polylines: readTscPolylines(buf),
   };
+}
+
+/**
+ * 导线折线：记录形如
+ *   u8 25 (idLen) + 25B symbolId + 10B header + u16 flags + u32 dataLen
+ *   + i16 bbox x1/y1/x2/y2 + u16 pointCount + pointCount*(i16 x,y)
+ *   + ff ff 00 00 00 00 ff ff
+ * 只有一个 0x19 字节不足为凭，用 ID 形态 + 点数量/坐标/trailer 联合校验。
+ */
+function readPolylineBody(
+  buf: Buffer,
+  i: number,
+  pointsStart: number,
+  symbolId: string,
+): TscPolyline | null {
+  const flags = buf.readUInt16LE(i);
+  if (flags > 0x1000) return null;
+  const dataLen = buf.readUInt32LE(i + 2);
+  if (dataLen === 0 || dataLen > 100_000) return null;
+  let o = i + 6;
+  const x1 = buf.readInt16LE(o); o += 2;
+  const y1 = buf.readInt16LE(o); o += 2;
+  const x2 = buf.readInt16LE(o); o += 2;
+  const y2 = buf.readInt16LE(o); o += 2;
+  const count = buf.readUInt16LE(o); o += 2;
+  if (count < 2 || count > 200) return null;
+  if (o + count * 4 + 8 > buf.length) return null;
+  const points: Array<{ x: number; y: number }> = [];
+  for (let p = 0; p < count; p++) {
+    const x = buf.readInt16LE(o); o += 2;
+    const y = buf.readInt16LE(o); o += 2;
+    if (x < -10_000 || x > 50_000 || y < -10_000 || y > 50_000) return null;
+    points.push({ x, y });
+  }
+  if (buf[o] !== 0xff || buf[o + 1] !== 0xff || buf[o + 6] !== 0xff || buf[o + 7] !== 0xff) return null;
+  return { offset: pointsStart, symbolId, points };
+}
+
+export function readTscPolylines(buf: Buffer): TscPolyline[] {
+  const out: TscPolyline[] = [];
+  const seen = new Set<number>();
+  const seenPoints = new Set<string>();
+  const push = (p: TscPolyline | null): void => {
+    if (!p) return;
+    const key = p.points.map((q) => `${q.x},${q.y}`).join(';');
+    if (seenPoints.has(key)) return;
+    seenPoints.add(key);
+    out.push(p);
+  };
+
+  // 变体 A：idLen=25 + symbolId + 9B header
+  for (let i = 0; i < buf.length - 1; i++) {
+    if (buf[i] !== 25 || seen.has(i)) continue;
+    const idStart = i + 1;
+    const idEnd = idStart + 25;
+    if (idEnd + 10 + 2 + 4 + 8 + 2 > buf.length) continue;
+    const idRaw = buf.subarray(idStart, idEnd).toString('latin1');
+    if (!/^T_[0-9A-F]{20,}\0$/i.test(idRaw)) continue;
+
+    seen.add(i);
+    push(readPolylineBody(buf, idEnd + 9, i, idRaw.replace(/\0$/, '')));
+  }
+
+  // 变体 B：无 symbolId，记录以 01 开头
+  for (let i = 0; i < buf.length - 1; i++) {
+    if (buf[i] !== 1 || seen.has(i)) continue;
+    if (i + 1 + 2 + 4 + 8 + 2 > buf.length) continue;
+    push(readPolylineBody(buf, i + 1, i, ''));
+  }
+
+  return out.sort((a, b) => a.offset - b.offset);
 }
 
 export async function readTscInventoryFile(file: string): Promise<TscInventory> {
