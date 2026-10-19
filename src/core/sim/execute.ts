@@ -25,6 +25,7 @@ import { compareSolverMetrics, DEFAULT_TOLERANCES, type SolverComparison } from 
 import { routeHspiceToNgspice } from '../compat/hspice.js';
 import { runNativeAnalysis } from '../native/analyze.js';
 import type { NativeEngineOptions } from '../native/circuit.js';
+import { importLtspiceAscFile } from '../import/ltspice-asc.js';
 import {
   SIM_SCHEMA_VERSION,
   type SimComparison,
@@ -118,6 +119,10 @@ interface LoadedCircuit {
   /** Directory relative includes resolve against (null for text input). */
   baseDir: string | null;
   sourcePath: string | null;
+  /** Set when the source was a schematic converted to a netlist before running. */
+  importedFrom?: 'asc';
+  /** Import-level warnings (e.g. skipped .asc records) surfaced in SimResult. */
+  importWarnings?: string[];
 }
 
 async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit> {
@@ -126,13 +131,24 @@ async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit
     const file = path.resolve(source.path);
     const ext = path.extname(file).toLowerCase();
     if (ext === '.asc') {
-      throw new Error(
-        '.asc is an LTspice schematic, not a netlist. Export the netlist from LTspice (View -> SPICE Netlist / Save As) and pass the .cir',
-      );
+      // `.asc` is an LTspice schematic: import it to a netlist directly so both
+      // CLI and agent/HTTP callers can pass a schematic without a manual export.
+      const imported = await importLtspiceAscFile(file, source.ascOptions);
+      const text = imported.netlist.replace(/^\uFEFF/, '');
+      return {
+        text,
+        name: path.basename(file),
+        sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
+        kind: 'netlist-path',
+        baseDir: path.dirname(file),
+        sourcePath: file,
+        importedFrom: 'asc',
+        importWarnings: imported.report.warnings.map((w) => `[asc] ${w.message ?? w.code}`),
+      };
     }
     if (ext === '.tsc') {
       throw new Error(
-        '.tsc is a TINA schematic. Run `spicehappy tina-export <file.tsc> -o <dir>` first, then pass one of the exported netlists',
+        '.tsc is a TINA schematic. Run `spicehappy tsc-export <file.tsc> -o <dir>` (or `tina-export` for TINA-generated netlists) first, then pass one of the exported netlists',
       );
     }
     if (ext === '.tsm') {
@@ -288,6 +304,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const nativeRunKey = (solver: string, analysisId: string): string => `${solver}|${analysisId}`;
   const globalWarnings = [
     ...plan.warnings,
+    ...(circuit.importWarnings ?? []),
     ...(nativeBackend.warning ? [nativeBackend.warning] : []),
     ...(hspiceRoute?.warnings ?? []),
     ...(hspiceRoute && !hspiceRoute.routed ? [`hspice routing failed: ${hspiceRoute.errors.join('; ')}`] : []),
@@ -603,6 +620,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     status,
     circuit: {
       kind: circuit.kind,
+      ...(circuit.importedFrom ? { importedFrom: circuit.importedFrom } : {}),
       name: circuit.name,
       sha256: circuit.sha256,
       inlineAnalyses: plan.inlineAnalyses,

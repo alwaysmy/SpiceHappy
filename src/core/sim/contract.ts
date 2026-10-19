@@ -26,7 +26,16 @@ export type SimSolverId = SolverId | 'native';
 export type SimRequestedSolverId = SimSolverId | 'hspice';
 
 export type CircuitSource =
-  | { kind: 'netlist-path'; path: string }
+  | {
+      kind: 'netlist-path';
+      path: string;
+      /**
+       * When `path` points at an LTspice `.asc` schematic, it is imported to a
+       * netlist before simulation. These options override symbol discovery
+       * (default: installed LTspice `lib/sym` + built-in pin map).
+       */
+      ascOptions?: { symbolDirs?: string[]; ltspiceDir?: string; allowUnconnected?: boolean };
+    }
   | { kind: 'netlist-text'; text: string; name?: string };
 
 export interface SimRequest {
@@ -93,6 +102,8 @@ export interface SimResult {
   status: 'ok' | 'partial' | 'fail';
   circuit: {
     kind: 'netlist-path' | 'netlist-text';
+    /** Set when a schematic (currently `.asc`) was imported before simulation. */
+    importedFrom?: 'asc';
     name: string;
     sha256: string;
     inlineAnalyses: string[];
