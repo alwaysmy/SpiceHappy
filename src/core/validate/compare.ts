@@ -153,11 +153,14 @@ function judgeValue(
   // 否则 |ref|、|other| 都趋零时只剩绝对下限（1e-6，对固定步长积分过紧）。
   const magnitude = Math.max(Math.abs(ref), Math.abs(other), seriesScale);
   const limit = Math.max(tol.valueAbs, (tol.valueRelPct / 100) * magnitude);
-  const diff = magnitude > tol.valueAbs ? relPct(ref, other) : absDiff;
+  const scaledBySeries = seriesScale > Math.max(Math.abs(ref), Math.abs(other));
+  // 以 series scale 判定的近零指标报告绝对差（与 ✓ 容差描述一致），
+  // 其余沿用"相对差优先、近零用绝对差"的口径。
+  const diff = scaledBySeries || magnitude <= tol.valueAbs ? absDiff : relPct(ref, other);
   return {
     plot, variable, metric,
     ref, other, diff, absDiff,
-    tolerance: seriesScale > Math.max(Math.abs(ref), Math.abs(other))
+    tolerance: scaledBySeries
       ? `±${tol.valueRelPct}% of series ${seriesScale.toPrecision(3)} or ±${tol.valueAbs}`
       : `±${tol.valueRelPct}% or ±${tol.valueAbs}`,
     verdict: absDiff <= limit ? 'pass' : 'fail',
