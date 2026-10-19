@@ -29,16 +29,26 @@
 | 卡片 | 支持 | 备注 |
 |---|---|---|
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
-| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`UIC` 从零状态起步 |
+| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`UIC` 时电容初值 0、电感初电流 0，t=0 采样取满足源/网络约束的一致性初值 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性电路；非线性器件的 AC 尚未实现 |
-| `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描 |
+| `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
 | `.meas` | ⚠️ | 引擎暂不求值；结果用 `metrics`（final/bw3dB/rms…） |
 | `.subckt/.include/.lib` | ❌ | 明确报错，先展平或用外部求解器 |
 
-**瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流），
-`UIC` 才从零状态开始。这是与早期 Python 原型不同的地方（原型总是零状态）。
+**瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流）；
+`UIC` 才从初值起步：电容 0 V、电感 0 A，独立源按 t=0 求值，其余器件按 DC 求解——
+即 t=0 采样满足电路代数约束（5 V 源节点的 `v(in)` 是 5 V，而不是全零状态）。
+若"电容初值钉住"的方程奇异（例如去耦电容直接并在理想电压源两端、或同节点并联电容
+造成冗余约束），t=0 采样退化为极短步长 BE 首步的极限（源值胜出、电容保持初值附近）
+并在 `warnings` 里说明。这是与早期 Python 原型（总是零状态）不同的地方。
+
+### 指标种类（`metrics.plots[].kind`）
+
+plotname 分类是显式的（白名单 + 词边界），不是子串匹配：`ac` / `dc` / `tran` /
+`op` / `noise` / `other`。`.dc` 的指标走实数波形语义（final/min/max/mean/rms），
+`riseTime1090` 恒为 null（横轴是扫描变量）。跨求解器比较只配对同 kind 的 plot。
 
 ## 2. 数值实现
 
@@ -90,6 +100,12 @@ void slu_dispose(); void slu_dispose_c();
 ## 4. 与 ngspice 对拍
 
 `sim -s "native,ngspice"` 会在同一个 `SimResult` 里给出两边的规范化指标并自动比较。
+
+**native 专用比较容差**：固定步长积分的误差量级是 1e-4（外部求解器是自适应步长）。
+因此 native 参与的比较启用专用档：幅值绝对下限 1e-4，且近零指标用该变量在同一
+plot 内的幅度量级（series scale）做相对尺度——例如整流电路 `v(in).mean` 的
+native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解器之间的比较保持
+默认容差不变；比较失败即使 `status=ok` 也会汇总进顶层 `warnings`。
 
 已固化的样本（`tests/native-engine.test.ts` + `tests/sim-contract.test.ts`）：
 
