@@ -166,7 +166,11 @@ function segmentPoints(
  * type16 的记录属性块在 value 之后是“波形类型 + 变体 payload”。这不是猜测：
  *   type=2 PULSE:  double 高电平, double 延时, ...
  *   type=4 SIN:    double 幅度, double 频率, double 内部相位
- *   type=9 PWL:    u32 点数，然后每个点 u8 len + ASCII "time value" + 4B 尾字段
+ *   type=9 PWL:    u32 记录数，然后每条记录 u8 len + ASCII 点表 + 4B 尾字段。
+ *                  点表有两种打包：早期样例每条记录恰好一个 "time value" 对；
+ *                  TINA 9 的部分文件把**多个对塞进同一条记录**
+ *                  （例：count=1, text="0 0 10u 5 1.00001 5 1.00002 0"），
+ *                  两种都必须支持（历史 bug：只认单对 → 117 个文件报“未支持的波形类型 9”）。
  *   type=3:        d1/d2 两个电平、d3..d8 六段时长、d9 初始延时
  *   type=5 方波 / type=6 三角波：幅度/频率/上升沿
  * 其余类型（type1）的 payload 还没按字段表解析，明确报错而不是猜。
@@ -192,17 +196,24 @@ function readGeneratorWaveform(buf: Buffer, c: TscComponentRecord): GeneratorWav
       if (p >= buf.length) return { kind: 'unsupported', code };
       const len = buf[p]!;
       p++;
-      if (len < 4 || len > 80 || p + len > buf.length) return { kind: 'unsupported', code };
+      if (len < 1 || len > 250 || p + len > buf.length) return { kind: 'unsupported', code };
       const text = buf.subarray(p, p + len).toString('latin1');
       p += len;
       if (text.charCodeAt(text.length - 1) !== 0) return { kind: 'unsupported', code };
-      const body = text.slice(0, -1).trim();
-      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[a-zA-Z]*\s+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[a-zA-Z]*$/.test(body)) {
-        return { kind: 'unsupported', code };
+      // 一条记录内可能有 0..N 个 "time value" 对：TINA 的打包变体有
+      // 单对/多对、末尾空记录（len=1/2 的空文本）、空白/逗号分隔，
+      // 以及 PSpice 风格的 "(time,value)" 括号记录。
+      const body = text.slice(0, -1).trim().replace(/[()]/g, '');
+      const tokens = body.split(/[\s,]+/).filter(Boolean);
+      if (tokens.length === 0) { p += 4; continue; }
+      if (tokens.length % 2 !== 0) return { kind: 'unsupported', code };
+      for (const token of tokens) {
+        if (parseSpiceNumber(token) === undefined) return { kind: 'unsupported', code };
       }
-      points.push(body);
+      for (let k = 0; k < tokens.length; k += 2) points.push(`${tokens[k]} ${tokens[k + 1]}`);
       p += 4;
     }
+    if (points.length === 0) return { kind: 'unsupported', code };
     return { kind: 'pwl', points };
   }
 
