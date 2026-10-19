@@ -291,7 +291,9 @@ type16 的波形是“类型 + 变体 payload”，不是猜：
 - `type=4` SIN（幅度/频率/内部相位；内部相位 `-90°` 对应导出相位 `0°`）；
 - `type=2` PULSE（高电平/延时）；
 - `type=9` PWL（`u32` 点数 + 长度前缀 ASCII `"time value"` 点表）；
-- `type=3/5/6/1` 的 payload 尚未映射，进入 `errors`，`tsc-export` 非零退出。
+- `type=5` 方波（幅度/频率/上升沿）和 `type=6` 三角波（幅度/频率）
+  按 `.TRAN` 的 stop 展开成有限 PWL（LTspice/ngspice 不支持 TINA 的
+  `REPEAT FOREVER` 语法）；`type=3/1` 的 payload 尚未映射，进入 `errors`。
 
 同时修正了两个会静默出错的地方：
 
@@ -302,7 +304,7 @@ type16 的波形是“类型 + 变体 payload”，不是猜：
 未映射波形/缺失数值字段现在由 `tsc-export` 拒绝输出，而不是生成 DC 假源。
 
 仍待完成：`scanModelName()` 仍是长度前缀字符串扫描（模型名需继续按字段表定位）；
-type3/5/6/1 波形；引脚几何；TINA 6/7 旧布局。
+type3/1 波形；引脚几何；TINA 6/7 旧布局。
 
 对每个样例比较：
 
@@ -393,9 +395,10 @@ type3/5/6/1 波形；引脚几何；TINA 6/7 旧布局。
 2. **分析设置**：尚未从 TSC 二进制属性解码；当前用 `--analysis` 外部卡。
 3. **模型库依赖**：已实现 `SPICELIB` 依赖内联（Divider 的 A3_132E 已验证）；
    仍需覆盖更多库/缺失模型。
-4. **器件/波形覆盖**：V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL(type9) 已做；
-   type3/5/6/1 波形、部分 symbol 几何/晶体管/受控源/数字器件未做。
+4. **器件/波形覆盖**：V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL(type9)、
+   type5 方波、type6 三角波已做；type3/1 波形、部分 symbol 几何/
+   晶体管/受控源/数字器件未做。
 5. **模型名定位**：`scanModelName()` 仍是长度前缀字符串扫描，需改为字段表。
 6. **层次图/多页/总线/旧版 TINA 6/7 布局**：未做。
 
-下一步：type3/5/6/1 波形字段表、模型名字段、引脚几何，然后重跑 oracle 批跑。
+下一步：type3/1 波形字段表、模型名字段、引脚几何，然后重跑 oracle 批跑。

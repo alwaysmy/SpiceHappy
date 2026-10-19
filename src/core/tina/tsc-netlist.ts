@@ -4,7 +4,7 @@
  * 输入：tsc-reader 的组件/导线/引脚 inventory + 原始字节（取值/模型名）。
  * 输出：单份 SPICE 网表文本（不含分析卡；调用方可用 export.ts 的分析拆分）。
  *
- * 当前支持：地、网络标签、V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL 发生器。
+ * 当前支持：地、网络标签、V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL/方波/三角波。
  * 电流/电压表（typeId 5/6）只在其 flags2!=0 时输出 0V 源（TINA 的 ammeter 表示）；
  * 未覆盖的波形/类型进入 errors，生产 CLI 必须失败而不是静默生成错网表。
  */
@@ -76,7 +76,75 @@ type GeneratorWaveform =
   | { kind: 'sin'; amplitude: number; frequency: number; phase: number }
   | { kind: 'pulse'; amplitude: number; delay: number }
   | { kind: 'pwl'; points: string[] }
+  | { kind: 'square'; amplitude: number; frequency: number; rise: number }
+  | { kind: 'triangle'; amplitude: number; frequency: number }
   | { kind: 'unsupported'; code: number };
+
+function parseSpiceNumber(raw: string): number | undefined {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*)$/i.exec(raw.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return undefined;
+  const mult: Record<string, number> = {
+    '': 1, t: 1e12, g: 1e9, meg: 1e6, k: 1e3,
+    m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15,
+  };
+  return n * (mult[(m[2] ?? '').toLowerCase()] ?? 1);
+}
+
+function analysisInfo(extraLines: string[]): { stop?: number; hasAnalysis: boolean } {
+  let stop: number | undefined;
+  let hasAnalysis = false;
+  for (const line of extraLines) {
+    const t = line.trim();
+    if (/^\.tran\b/i.test(t)) {
+      hasAnalysis = true;
+      const tokens = t.split(/\s+/);
+      const value = tokens[2] ? parseSpiceNumber(tokens[2]) : undefined;
+      if (value !== undefined && value > 0) stop = stop === undefined ? value : Math.max(stop, value);
+    } else if (/^\.(ac|noise|dc|op|tf|pz)\b/i.test(t)) {
+      hasAnalysis = true;
+    }
+  }
+  return { hasAnalysis, ...(stop !== undefined ? { stop } : {}) };
+}
+
+function formatNumber(v: number): string {
+  return Number(v.toPrecision(12)).toString();
+}
+
+/** 周期波形按 .TRAN stop 展开成有限 PWL；不依赖 TINA 的 REPEAT FOREVER 语法。 */
+function periodicPoints(
+  waveform: Extract<GeneratorWaveform, { kind: 'square' | 'triangle' }>,
+  stop: number | undefined,
+): string[] | null {
+  const period = 1 / waveform.frequency;
+  if (!Number.isFinite(period) || period <= 0) return null;
+  const cycles = stop === undefined ? 1 : Math.ceil(stop / period) + 1;
+  if (!Number.isFinite(cycles) || cycles < 1 || cycles > 10_000) return null;
+  const points: string[] = ['0 0'];
+  const add = (t: number, v: number): void => { points.push(`${formatNumber(t)} ${formatNumber(v)}`); };
+
+  if (waveform.kind === 'square') {
+    if (!(waveform.rise > 0) || waveform.rise >= period / 2) return null;
+    for (let k = 0; k < cycles; k++) {
+      const t0 = k * period;
+      add(t0 + waveform.rise, waveform.amplitude);
+      add(t0 + period / 2 - waveform.rise, waveform.amplitude);
+      add(t0 + period / 2 + waveform.rise, -waveform.amplitude);
+      add(t0 + period - waveform.rise, -waveform.amplitude);
+      add(t0 + period, 0);
+    }
+  } else {
+    for (let k = 0; k < cycles; k++) {
+      const t0 = k * period;
+      add(t0 + period / 4, waveform.amplitude);
+      add(t0 + (3 * period) / 4, -waveform.amplitude);
+      add(t0 + period, 0);
+    }
+  }
+  return points;
+}
 
 /**
  * type16 的记录属性块在 value 之后是“波形类型 + 变体 payload”。这不是猜测：
@@ -127,6 +195,12 @@ function readGeneratorWaveform(buf: Buffer, c: TscComponentRecord): GeneratorWav
   if (![amplitude, frequency, phase].every(Number.isFinite)) return undefined;
   if (code === 4) return { kind: 'sin', amplitude, frequency, phase: phase + 90 };
   if (code === 2) return { kind: 'pulse', amplitude, delay: frequency };
+  if (code === 5 && frequency > 0 && phase > 0) {
+    return { kind: 'square', amplitude, frequency, rise: phase };
+  }
+  if (code === 6 && frequency > 0) {
+    return { kind: 'triangle', amplitude, frequency };
+  }
   return { kind: 'unsupported', code };
 }
 
@@ -153,6 +227,7 @@ export function buildTscNetlist(
 ): TscNetlistResult {
   const warnings: string[] = [];
   const errors: string[] = [];
+  const analysis = analysisInfo(opts.extraLines ?? []);
   const designators = new Map<TscComponentRecord, string>();
   const nameCounts = new Map<string, number>();
   for (const c of inv.components) {
@@ -330,11 +405,25 @@ export function buildTscNetlist(
         errors.push(`generator ${id}: 未支持的波形类型 ${waveform.code}`);
         continue;
       }
-      const wave = waveform.kind === 'sin'
-        ? `SIN(0 ${waveform.amplitude} ${waveform.frequency} 0 0 ${waveform.phase})`
-        : waveform.kind === 'pulse'
-          ? `PULSE(0 ${waveform.amplitude} ${waveform.delay} 0 0 1e19 1e20)`
-          : `PWL(${waveform.points.join(' ')})`;
+      let wave: string;
+      if (waveform.kind === 'sin') {
+        wave = `SIN(0 ${waveform.amplitude} ${waveform.frequency} 0 0 ${waveform.phase})`;
+      } else if (waveform.kind === 'pulse') {
+        wave = `PULSE(0 ${waveform.amplitude} ${waveform.delay} 0 0 1e19 1e20)`;
+      } else if (waveform.kind === 'pwl') {
+        wave = `PWL(${waveform.points.join(' ')})`;
+      } else {
+        if (!analysis.hasAnalysis) {
+          errors.push(`generator ${id}: 周期波形需要 .TRAN 或其它分析卡才能展开`);
+          continue;
+        }
+        const points = periodicPoints(waveform, analysis.stop);
+        if (!points) {
+          errors.push(`generator ${id}: 周期波形参数/时长超出可展开范围`);
+          continue;
+        }
+        wave = `PWL(${points.join(' ')})`;
+      }
       const name = deviceName(id, 'V');
       if (Math.abs(dc) <= 1e-18) {
         lines.push(`${name} ${nodes[0]} ${nodes[1]} DC 0 AC 1 ${wave}`);
