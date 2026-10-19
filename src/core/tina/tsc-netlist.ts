@@ -44,7 +44,7 @@ const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
  * 依据：20 个 tina-export oracle 样本里，这些 typeId 的组件均不出现在网表中
  * （示波器/信号发生器/测试探头这类符号只参与 GUI 仿真，不产生器件行）。
  */
-const SKIP_TYPE_IDS = new Set([32, 61, 64, 83, 87, 88]);
+const SKIP_TYPE_IDS = new Set([32, 35, 43, 44, 47, 52, 59, 61, 64, 81, 83, 87, 88, 161]);
 
 /** 已被显式处理/可安全跳过的 typeId（用于抑制“unsupported” warning）。 */
 const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67]);
@@ -619,3 +619,5 @@ export function buildTscNetlist(
     componentPins,
   };
 }
+
+
