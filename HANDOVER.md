@@ -68,7 +68,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | ✅ 已接入编排 | `sim -s hspice`：检测 HSPICE 方言 → 兼容预处理 → ngspice，结果标 `routedFrom:'hspice'`；`.ALTER`/`.PROT`/`.TRAN ... SWEEP` fail-closed。见 `docs/architecture.md` §5.6.1、`tests/sim-hspice-route.test.ts` |
 | 私有模型转换工具 | 🟡 **原型已完成** | `tools/tina-private-convert/`（纯离线）：`Y`+`COMP/COMP_GR/nINP`/`AMPLI` → `E` 行为源子电路；B 类 9 个跨库名由 `TINA_SMPSM.lib` 内联；PSpice/ngspice 双方言（`--dialect ngspice` 做 IF→三元、VSWITCH→SW）。实测：`TPS61020_AVG.lib` 完整转换 8/8 块 + ngspice 15/15；`TINA_SMPSM.lib` pspice 16/21 / ngspice 7/21 子集；VCO/CNTN 家族与 `TPS40055_TRANS` 文本损坏区 **fail-closed**，不产假模型。测绘修正：含 `Y` 器件的是 5 个文件（非 6）。详见 `audit/exec/research-private-model-conversion.md` |
-| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 静态重建 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR（复用 389 个缓存 oracle）。fail-closed 已补齐：0 组件（TINA 6/7 旧布局）、未支持记录、外部模型缺失都非零退出且不写网表；缺模型需显式 `--allow-missing-models` 才放行（manifest 记 warning）。计划/决策/开放问题见 `docs/tsc-static-plan.md`；格式/架构/边界见 `docs/tsc-static-design.md`；历史结果见 `docs/tsc-static-history.md`。 |
+| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 原 389 oracle 缓存已丢失，历史 16/271/97/2/3 **不可复现**；2026-10-20 全量 1482 静态 survey：build ok 1264 / error 206（PWL type9 多对打包修复后 error 319→206，PWL 类 117→0），含未支持 typeId 器件 241 文件。fail-closed 已补齐：0 组件（TINA 6/7 旧布局）、未支持记录、外部模型缺失都非零退出且不写网表；缺模型需显式 `--allow-missing-models` 才放行。计划/决策/开放问题见 `docs/tsc-static-plan.md`；格式/架构/边界见 `docs/tsc-static-design.md`；历史见 `docs/tsc-static-history.md`；归因研究见 `audit/exec/research-tsc-coverage.md`。 |
 
 ### 代码规模
 

@@ -23,6 +23,20 @@
   models. Scope/limits: `tools/tina-private-convert/README.md` and
   `audit/exec/research-private-model-conversion.md`.
 
+### Fixed
+
+- **TSC PWL (type9) packed point lists**: the static exporter accepted only one
+  `time value` pair per record, so records that pack several pairs (or use comma /
+  `(time,value)` syntax, or end with an empty record) were rejected as "unsupported
+  waveform type 9". All observed variants are now parsed; odd/non-numeric tokens still
+  fail closed. Full 1482-file static survey: build errors **319 → 206**, ok **1151 →
+  1264**, type-9 errors **117 → 0** (`tests/tsc-pwl.test.ts`, 15 cases).
+- **TSC oracle comparator normalization**: `+` continuation lines, numeric forms
+  (`1K`/`1000`, `1u`/`1e-6`, `MEG`/`M`) and TINA ammeter V/I forms are normalized before
+  comparison; the 11-file sample moves from MATCH 6 / DIFF 3 to MATCH 7 / DIFF 2 (the two
+  remaining differences are real geometry defects). Historical comparator kept for
+  reproducing old numbers.
+
 ## 0.4.1 — 2026-10-20
 
 ### Fixed
