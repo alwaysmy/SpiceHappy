@@ -16,8 +16,8 @@
 | WASM 求解器 | ✅ 已构建 + 已有自动化测试 | Eigen SparseLU 实数+复数；产物 ~200 KB；测试覆盖加载/求解/奇异/复数/回退；构建版本锁定仍待做 |
 | 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；LTspice 24.x 哨兵与 QSPICE 过期已显式处理 |
 | 仿真 API 契约 | ✅ 已实现 | `SimRequest/SimResult`、分析拆分、任务池、CLI `sim`、HTTP `POST /sim`；契约测试全过 |
-| CLI/HTTP/MCP | 🟡 部分 | 17 个 CLI 命令；`sim`/`mc`/`mcp` 已实现；HTTP `/sim` 已实现；MCP 4/7 工具（缺 `models`/`measure`/`jobs`） |
-| 质量/发布 | 🟡 部分 | 42 个测试文件 / 359 个测试（358 passed / 1 skipped：QSPICE beta 过期）；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟未复验 |
+| CLI/HTTP/MCP | ✅ 已实现 | 17 个 CLI 命令；`sim`/`mc`/`mcp`；HTTP `/sim`；MCP 渐进式发现：`tools/list` 5 个工具（4 核心 + `spicehappy` 网关），内部 catalog 14 项（`models_*`/`measure`/`jobs_*` 全部可用） |
+| 质量/发布 | 🟡 部分 | 44 个测试文件 / 384 个测试（383 passed / 1 skipped：QSPICE beta 过期）；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟未复验 |
 
 ## 2. v1.0 范围
 
@@ -27,7 +27,7 @@
 - 外部求解器：LTspice / ngspice / QSPICE（现有能力收敛到 `sim`）
 - 原生引擎（feature flag）：DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、Monte Carlo
 - WASM 稀疏求解器随包分发
-- CLI + HTTP `/sim` + MCP `sim_run/sim_compare/sim_sweep`
+- CLI + HTTP `/sim` + MCP（`tools/list` 5 工具：`sim_run/sim_compare/sim_sweep/inspect` + `spicehappy` 网关）
 - 文档、CI、打包、发布流程
 
 ### 不做（v1.0 明确排除）
@@ -90,7 +90,7 @@
 | **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍门禁**未单独建**；当前覆盖 = 23 项解析/自测 + native↔ngspice 契约与容差测试 + `.dc`/UIC 回归；`sim -s native` 可用 | 🟡 实现完成，门禁未达 |
 | **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | ✅ 完成（DC 分压器 4000 样本：本引擎 seed=7 std=0.018214 / yield 80.65%；独立解析 σ=0.018144 / yield 80.71%） |
 | **M4 TSC beta 门禁** | 取值/符号/分析字段解码；model resolver；支持子集回归 | 支持子集 MATCH ≥95%；失败信息明确；文档更新 | 2–3 周（与 M2/M3 并行） |
-| **M4b MCP** | stdio server：`sim_run` / `sim_compare` / `sim_sweep` / `inspect` | ✅ 4 工具已实现；`models/measure/jobs` 待做 |
+| **M4b MCP** | stdio server：渐进式发现（4 核心 + 网关）+ 内部 catalog | ✅ 已实现：5 暴露工具 / 14 catalog 能力（`models_*`、`measure`、`jobs_*`）；`tests/mcp-stdio.test.ts` 覆盖 tools/list 与 search/describe/call e2e |
 | **M5 发布硬化** | 打包、CI、性能、错误处理、许可、release notes | 🟡 npm pack 安装冒烟通过；CI 产物校验已加 |
 
 总周期：**约 10–14 周**（单人 + 代理并行；TSC 线是关键路径）。
@@ -118,7 +118,7 @@
 ## 8. 当前差距（按优先级）
 
 1. **P1**：TSC 批量 MATCH 16/271（占可比较样本约 5.9%），离 beta 门禁（≥95%）远——M4；未覆盖项已 fail-closed。
-2. **P1**：MCP 缺 `models`/`measure`/`jobs`（4/7）；HTTP server 壳内校验未接共享层。
+2. **P1（MCP 部分已闭环）**：MCP `models`/`measure`/`jobs` 已通过渐进式发现 catalog 补齐（5 暴露 / 14 catalog）；剩余：HTTP server 壳内校验未接共享层。
 3. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.tran tstart` 仍被忽略。
 4. **P2**：WASM 构建可复现性（emsdk/Eigen 版本锁定）；CI 的 GitHub runner 首跑与 Linux 真实求解器验收。
 5. **P2**：npm 打包安装冒烟复验、release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）。
