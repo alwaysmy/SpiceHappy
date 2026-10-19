@@ -1,0 +1,144 @@
+# 原生仿真引擎（v0.1）
+
+> 状态：可用（M2）。入口 `spicehappy sim <netlist> -s native`。
+> 目标不是复刻 TINA 的数值缺陷，而是用标准 MNA + 稳健稀疏 LU 得到可对拍的结果。
+
+## 1. 能力边界
+
+### 器件
+
+| 器件 | 语法 | 说明 |
+|---|---|---|
+| R | `R1 a b 1k` | 0 电阻报错 |
+| C | `C1 a b 1u` | 瞬态用 BE/梯形积分 |
+| L | `L1 a b 1m` | 瞬态/直流有支路电流 |
+| V / I | `V1 a 0 5`、`V1 a 0 AC 1` | 直流值 + 交流幅值/相位 + 时域波形 |
+| E / G | `E1 out 0 in 0 100k` | VCVS / VCCS |
+| F / H | `F1 a 0 V1 2` | CCCS / CCVS，控制源必须是 V/E/H/L |
+| D | `D1 a 0 [model] [Is=.. N=..]` | 指数模型 + Newton 限幅 |
+| Q | `Q1 c b e [s] [model] [Is= Bf= Br=]` | Ebers-Moll；衬底节点忽略 |
+| M | `M1 d g s b [model] [Vto= Kp= Lambda=]` | Level 1 |
+
+时域波形：`PULSE(v1 v2 td tr tf pw per)`、`SIN(vo va freq td theta phase)`、
+`PWL(t1 v1 t2 v2 ...)`。`EXP/SFFM/AM` 明确报错。
+
+`.model NAME TYPE (IS=... BF=... VTO=...)` 会按实例参数覆盖模型参数。
+
+### 分析
+
+| 卡片 | 支持 | 备注 |
+|---|---|---|
+| `.op` | ✅ | 工作点；未写分析卡时默认执行 |
+| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`UIC` 从零状态起步 |
+| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性电路；非线性器件的 AC 尚未实现 |
+| `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描 |
+| `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
+| `.control` | ❌ | 明确报错 |
+| `.meas` | ⚠️ | 引擎暂不求值；结果用 `metrics`（final/bw3dB/rms…） |
+| `.subckt/.include/.lib` | ❌ | 明确报错，先展平或用外部求解器 |
+
+**瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流），
+`UIC` 才从零状态开始。这是与早期 Python 原型不同的地方（原型总是零状态）。
+
+## 2. 数值实现
+
+- MNA 装配；电压源/VCVS/CCVS/电感使用额外支路行。
+- 非线性：阻尼 Newton（结点电压每步限幅 0.2 V），收敛判据 `max|Δv| < 1e-8`。
+- 瞬态：固定步长；`trap` 为默认，首步用 BE 起步；线性电路矩阵不变时复用 LU。
+- AC：复数 MNA，每个频点分解一次。
+- 每次求解做残差检查：`||Ax-b||∞ > 1e-8 * max(1,||b||∞)` 直接报错。
+- 奇异矩阵给出明确错误，不返回状态码。
+
+求解器通过 `SparseSolver` / `ComplexSparseSolver` 接口注入：
+
+- 生产：`wasm/dist/sparse_solver.mjs`（Eigen SparseLU，COLAMD）。
+- 回退：`DenseSolver` / `DenseComplexSolver`（小电路/单元测试）。
+- `sim` 启动时尝试加载 WASM；缺失时在 `warnings` 里明确说明并回退。
+
+## 3. WASM 求解器
+
+构建：
+
+```powershell
+pwsh -File wasm/build.ps1      # 需要 EMSDK；首次会 clone Eigen 到 wasm/third_party/eigen
+node wasm/bench.mjs            # 三对角基准
+```
+
+产物：`wasm/dist/sparse_solver.mjs` + `sparse_solver.wasm`（约 200 KB）。
+
+C ABI（0-based CSC）：
+
+```c
+int  slu_factorize(int n, int nnz, const int* indptr, const int* indices, const double* data);
+int  slu_solve(const double* b, double* x);
+int  slu_factorize_c(int n, int nnz, const int* indptr, const int* indices,
+                     const double* re, const double* im);
+int  slu_solve_c(const double* b_re, const double* b_im, double* x_re, double* x_im);
+void slu_dispose(); void slu_dispose_c();
+```
+
+返回 0 成功；1 奇异/分解失败；2 参数错误。异常不跨边界。
+
+本机实测（Windows，Node 24）：
+
+| n | 分解 | 求解 |
+|---|---|---|
+| 100 | 0.10 ms | 0.01 ms |
+| 400 | 0.30 ms | 0.01 ms |
+| 1000 | 1.09 ms | 0.04 ms |
+
+## 4. 与 ngspice 对拍
+
+`sim -s "native,ngspice"` 会在同一个 `SimResult` 里给出两边的规范化指标并自动比较。
+
+已固化的样本（`tests/native-engine.test.ts` + `tests/sim-contract.test.ts`）：
+
+| 电路 | 结果 |
+|---|---|
+| 分压器 | 20/3 V，误差 < 1e-12 |
+| 二极管整流 | 与解析 brentq 参考 < 1e-6 V |
+| BJT 共射偏置 | Vbe 与自洽参考 < 2 mV |
+| MOS 共源饱和 | Vd = 4.5 V（解析） |
+| RC 充电（BE/梯形） | 与解析解误差 0.02 / 1e-3 |
+| RC 低通 AC | 截止频率处 \|H\|=1/√2 |
+| RC 脉冲（trap, 0.1 µs 步长） | 终值 4.750941 vs ngspice 4.750940 V |
+| 零对角系统 | 可解（TINA 无主元路径会返回 102） |
+
+## 5. 性能
+
+本机实测（含解析/指标提取，`scripts/bench-native.ts`）：
+
+| 场景 | 时间 |
+|---|---|
+| 1000 节点 `.op` | ~15 ms |
+| 1000 节点 `.ac`（61 频点） | ~124 ms |
+| 1000 节点 `.tran` 1000 步（引擎本体，BE） | ~79 ms |
+| 1000 节点 `.tran` 1000 步（引擎本体，trap） | ~119 ms |
+| 1000 节点 `.tran` 1000 步（经 `sim`，含全节点指标） | ~427 ms |
+
+后者的主要开销是给 1000 个变量各算一遍 final/mean/rms/riseTime，不是求解本身。
+只需要波形时可直接用 `NativeCircuit`。
+
+## 6. 明确不做（v0.1）
+
+- 层次化子电路、`.include/.lib` 文件加载。
+- 非线性器件的 AC 小信号（需要先做工作点线性化）。
+- `.meas` 求值、`.noise/.tf/.pz`、`.control`。
+- 自适应步长/LTE 控制；瞬态是固定步长。
+- 传输线、开关、JFET、耦合电感、行为源。
+
+这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似。
+
+## 7. 代码位置
+
+| 文件 | 作用 |
+|---|---|
+| `src/core/native/netlist.ts` | 网表/器件/模型/波形解析 |
+| `src/core/native/circuit.ts` | MNA 装配、Newton、DC/TRAN/AC |
+| `src/core/native/analyze.ts` | 分析卡 → 引擎 → RawFile/metrics |
+| `src/core/sim/sparse-solver.ts` | SparseSolver 接口、WASM 加载、稠密回退 |
+| `src/core/sim/contract.ts` | `SimRequest/SimResult` |
+| `src/core/sim/split.ts` | 分析拆分与 `.meas` 归属 |
+| `src/core/sim/execute.ts` | 任务矩阵、并行、结果合并 |
+| `wasm/sparse_solver.cpp` | Eigen SparseLU C ABI（实数 + 复数） |
+| `scripts/bench-native.ts` | 规模基准 |

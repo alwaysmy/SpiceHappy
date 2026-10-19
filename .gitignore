@@ -1,6 +1,7 @@
 node_modules/
 .venv-frida/
 dist/
+!wasm/dist/
 *.tsbuildinfo
 
 # vendored tools
@@ -63,4 +64,3 @@ tests/fixtures/tps40140_tina-ti_transient_reference_design.tsc
 tests/fixtures/dac8820.tsc
 
 wasm/third_party/
-wasm/dist/

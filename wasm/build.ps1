@@ -29,7 +29,7 @@ $bat = Join-Path $env:TEMP 'spicehappy_wasm_build.bat'
 call "$emsdk\emsdk_env.bat" >nul 2>nul
 em++ "$cpp" -I "$eigen" -O3 -std=c++17 ^
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=node ^
-  -sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error ^
+  -sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c ^
   -sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32 ^
   -o "$out"
 if errorlevel 1 exit /b 1

@@ -1,0 +1,1038 @@
+/**
+ * Native MNA engine (TypeScript) — R/C/L/V/I/E/G/F/H/D/Q/M.
+ *
+ * Port of the validated Python prototype (`sim_proto.py`), with the same
+ * numerical choices:
+ *   - MNA assembly, optional branch currents for V/E/H/L
+ *   - DC operating point via damped Newton (0.2 V junction limiting)
+ *   - transient: fixed-step backward Euler or trapezoidal
+ *   - AC: complex MNA per frequency
+ *   - LU reuse when the matrix is unchanged (linear transient)
+ *   - residual check on every solve; explicit singular-matrix error
+ *
+ * Solver backend is injected: WASM (Eigen) in production, dense TS for small
+ * circuits and tests.
+ */
+
+import { DenseComplexSolver, DenseSolver, type ComplexSparseSolver, type SparseSolver } from '../sim/sparse-solver.js';
+import type { NativeElement, NativeModel, NativeNetlist } from './netlist.js';
+
+const VT = 0.025852;
+const DEFAULT_IS = 1e-14;
+const DEFAULT_N = 1.0;
+
+export interface NativeEngineOptions {
+  createRealSolver?: () => SparseSolver;
+  createComplexSolver?: () => ComplexSparseSolver;
+  maxNewtonIterations?: number;
+  /** false = the caller owns solver instances (shared pool); dispose() is a no-op. */
+  ownsSolvers?: boolean;
+}
+
+class RealCscBuilder {
+  private readonly map = new Map<number, number>();
+
+  constructor(readonly n: number) {}
+
+  add(i: number, j: number, v: number): void {
+    if (v === 0 || !Number.isFinite(v)) return;
+    const key = i * this.n + j;
+    this.map.set(key, (this.map.get(key) ?? 0) + v);
+  }
+
+  build(): { indptr: Int32Array; indices: Int32Array; data: Float64Array } {
+    const cols: Array<Array<[number, number]>> = Array.from({ length: this.n }, () => []);
+    for (const [key, value] of this.map) {
+      if (value === 0) continue;
+      const i = Math.floor(key / this.n);
+      const j = key - i * this.n;
+      cols[j]!.push([i, value]);
+    }
+    const indptr = new Int32Array(this.n + 1);
+    let nnz = 0;
+    for (let j = 0; j < this.n; j++) {
+      cols[j]!.sort((a, b) => a[0] - b[0]);
+      indptr[j] = nnz;
+      nnz += cols[j]!.length;
+    }
+    indptr[this.n] = nnz;
+    const indices = new Int32Array(nnz);
+    const data = new Float64Array(nnz);
+    let k = 0;
+    for (let j = 0; j < this.n; j++) {
+      for (const [i, v] of cols[j]!) {
+        indices[k] = i;
+        data[k] = v;
+        k++;
+      }
+    }
+    return { indptr, indices, data };
+  }
+}
+
+class ComplexCscBuilder {
+  private readonly reMap = new Map<number, number>();
+  private readonly imMap = new Map<number, number>();
+
+  constructor(readonly n: number) {}
+
+  add(i: number, j: number, re: number, im: number): void {
+    if ((re === 0 && im === 0) || !Number.isFinite(re) || !Number.isFinite(im)) return;
+    const key = i * this.n + j;
+    this.reMap.set(key, (this.reMap.get(key) ?? 0) + re);
+    this.imMap.set(key, (this.imMap.get(key) ?? 0) + im);
+  }
+
+  build(): { indptr: Int32Array; indices: Int32Array; re: Float64Array; im: Float64Array } {
+    const cols: Array<Array<[number, number, number]>> = Array.from({ length: this.n }, () => []);
+    const keys = new Set<number>([...this.reMap.keys(), ...this.imMap.keys()]);
+    for (const key of keys) {
+      const re = this.reMap.get(key) ?? 0;
+      const im = this.imMap.get(key) ?? 0;
+      if (re === 0 && im === 0) continue;
+      const i = Math.floor(key / this.n);
+      const j = key - i * this.n;
+      cols[j]!.push([i, re, im]);
+    }
+    const indptr = new Int32Array(this.n + 1);
+    let nnz = 0;
+    for (let j = 0; j < this.n; j++) {
+      cols[j]!.sort((a, b) => a[0] - b[0]);
+      indptr[j] = nnz;
+      nnz += cols[j]!.length;
+    }
+    indptr[this.n] = nnz;
+    const indices = new Int32Array(nnz);
+    const re = new Float64Array(nnz);
+    const im = new Float64Array(nnz);
+    let k = 0;
+    for (let j = 0; j < this.n; j++) {
+      for (const [i, r, m] of cols[j]!) {
+        indices[k] = i;
+        re[k] = r;
+        im[k] = m;
+        k++;
+      }
+    }
+    return { indptr, indices, re, im };
+  }
+}
+
+export interface DcResult {
+  voltages: Record<string, number>;
+  branchCurrents: Record<string, number>;
+  nodeOrder: string[];
+}
+
+export interface TranResult {
+  times: Float64Array;
+  /** node name → samples (length = times.length) */
+  voltages: Record<string, Float64Array>;
+  branchCurrents: Record<string, Float64Array>;
+}
+
+export interface AcResult {
+  freqs: Float64Array;
+  /** node name → complex samples */
+  voltages: Record<string, { re: Float64Array; im: Float64Array }>;
+  branchCurrents: Record<string, { re: Float64Array; im: Float64Array }>;
+}
+
+export class NativeCircuit {
+  readonly nodes: string[];
+  private readonly index = new Map<string, number>();
+  private readonly elements: NativeElement[];
+  private readonly models: Map<string, NativeModel>;
+  private readonly diodes: NativeElement[];
+  private readonly bjts: NativeElement[];
+  private readonly mosfets: NativeElement[];
+  private readonly caps: NativeElement[];
+  private readonly inds: NativeElement[];
+  private readonly capIdx = new Map<NativeElement, number>();
+  private readonly indIdx = new Map<NativeElement, number>();
+  private readonly realFactory: () => SparseSolver;
+  private readonly complexFactory: () => ComplexSparseSolver;
+  private readonly maxNewton: number;
+  private readonly ownsSolvers: boolean;
+
+  private realCache: { indptr: Int32Array; indices: Int32Array; data: Float64Array; solver: SparseSolver } | undefined;
+  private complexCache: ComplexSparseSolver | undefined;
+
+  /** Branch order of the most recent solve (for current reporting). */
+  private lastBranches: NativeElement[] = [];
+
+  constructor(netlist: NativeNetlist, opts: NativeEngineOptions = {}) {
+    this.elements = netlist.elements;
+    this.models = netlist.models;
+    const nodes: string[] = [];
+    for (const e of this.elements) {
+      for (const n of e.nodes) if (n !== '' && !nodes.includes(n)) nodes.push(n);
+      for (const n of e.ctrlNodes ?? []) if (n !== '' && !nodes.includes(n)) nodes.push(n);
+    }
+    this.nodes = nodes;
+    nodes.forEach((n, i) => this.index.set(n, i));
+    this.diodes = this.elements.filter((e) => e.kind === 'D');
+    this.bjts = this.elements.filter((e) => e.kind === 'Q');
+    this.mosfets = this.elements.filter((e) => e.kind === 'M');
+    this.caps = this.elements.filter((e) => e.kind === 'C');
+    this.inds = this.elements.filter((e) => e.kind === 'L');
+    this.caps.forEach((e, i) => this.capIdx.set(e, i));
+    this.inds.forEach((e, i) => this.indIdx.set(e, i));
+    this.realFactory = opts.createRealSolver ?? (() => new DenseSolver());
+    this.complexFactory = opts.createComplexSolver ?? (() => new DenseComplexSolver());
+    this.maxNewton = opts.maxNewtonIterations ?? 200;
+    this.ownsSolvers = opts.ownsSolvers !== false;
+  }
+
+  dispose(): void {
+    if (!this.ownsSolvers) return;
+    this.realCache?.solver.dispose();
+    this.realCache = undefined;
+    this.complexCache?.dispose();
+    this.complexCache = undefined;
+  }
+
+  private branchList(mode: 'dc' | 'tran' | 'ac'): NativeElement[] {
+    return this.elements.filter((e) => {
+      if (e.kind === 'V' || e.kind === 'E' || e.kind === 'H') return true;
+      return e.kind === 'L' && mode !== 'ac';
+    });
+  }
+
+  private nodeIndex(name: string): number | null {
+    if (name === '') return null;
+    const i = this.index.get(name);
+    return i === undefined ? null : i;
+  }
+
+  private nodeVoltage(v: Float64Array, name: string): number {
+    if (name === '') return 0;
+    const i = this.index.get(name);
+    return i === undefined ? 0 : v[i]!;
+  }
+
+  private paramsOf(e: NativeElement): Record<string, number> {
+    const model = e.model ? this.models.get(e.model) : undefined;
+    return { ...(model?.params ?? {}), ...e.params };
+  }
+
+  /** Time-domain value of a V/I source (DC value when no waveform is attached). */
+  private sourceAt(e: NativeElement, t: number): number {
+    const s = e.source;
+    if (!s) return e.value;
+    if (s.kind === 'pulse') {
+      if (t < s.td) return s.v1;
+      let tt = t - s.td;
+      if (Number.isFinite(s.per) && s.per > 0) tt %= s.per;
+      if (s.tr > 0 && tt < s.tr) return s.v1 + (s.v2 - s.v1) * (tt / s.tr);
+      if (tt < s.tr + s.pw) return s.v2;
+      if (s.tf > 0 && tt < s.tr + s.pw + s.tf) return s.v2 + (s.v1 - s.v2) * ((tt - s.tr - s.pw) / s.tf);
+      return s.v1;
+    }
+    if (s.kind === 'sin') {
+      const phase = s.phase * Math.PI / 180;
+      if (t < s.td) return s.vo + s.va * Math.sin(phase);
+      const dt = t - s.td;
+      return s.vo + s.va * Math.exp(-s.theta * dt) * Math.sin(2 * Math.PI * s.freq * dt + phase);
+    }
+    const points = s.points;
+    if (points.length === 0) return e.value;
+    if (t <= points[0]![0]) return points[0]![1];
+    for (let i = 1; i < points.length; i++) {
+      const [t1, v1] = points[i]!;
+      if (t <= t1) {
+        const [t0, v0] = points[i - 1]!;
+        const span = t1 - t0;
+        return span <= 0 ? v1 : v0 + (v1 - v0) * ((t - t0) / span);
+      }
+    }
+    return points[points.length - 1]![1];
+  }
+
+  private static limit(next: number, prev: number, step = 0.2): number {
+    return prev + Math.max(-step, Math.min(step, next - prev));
+  }
+
+  // ---- real assembly (DC / transient) -------------------------------------
+
+  private assembleReal(
+    mode: 'dc' | 'tran',
+    o: {
+      dt?: number;
+      method?: 'be' | 'trap';
+      stateV?: Float64Array;
+      stateI?: Float64Array;
+      stateIc?: Float64Array;
+      stateVl?: Float64Array;
+      vd?: Float64Array;
+      vb?: Float64Array;
+      vm?: Float64Array;
+      sourceOverride?: { name: string; value: number };
+      time?: number;
+    } = {},
+  ): { A: RealCscBuilder; z: Float64Array } {
+    const n = this.nodes.length;
+    const branches = this.branchList(mode);
+    this.lastBranches = branches;
+    const bidx = new Map<string, number>();
+    branches.forEach((e, i) => bidx.set(e.name, n + i));
+    const size = n + branches.length;
+    const A = new RealCscBuilder(size);
+    const z = new Float64Array(size);
+
+    const g = (i: string, j: string, y: number): void => {
+      const ii = this.nodeIndex(i);
+      const jj = this.nodeIndex(j);
+      if (ii !== null) A.add(ii, ii, y);
+      if (jj !== null) A.add(jj, jj, y);
+      if (ii !== null && jj !== null) {
+        A.add(ii, jj, -y);
+        A.add(jj, ii, -y);
+      }
+    };
+    const cur = (i: string, j: string, value: number): void => {
+      const ii = this.nodeIndex(i);
+      const jj = this.nodeIndex(j);
+      if (ii !== null) z[ii]! -= value;
+      if (jj !== null) z[jj]! += value;
+    };
+    const branch = (p: string, m: string, k: number, rhs: number): void => {
+      const pi = this.nodeIndex(p);
+      const mi = this.nodeIndex(m);
+      if (pi !== null) {
+        A.add(pi, k, 1);
+        A.add(k, pi, 1);
+      }
+      if (mi !== null) {
+        A.add(mi, k, -1);
+        A.add(k, mi, -1);
+      }
+      z[k]! += rhs;
+    };
+    const vccs = (op: string, om: string, cp: string, cm: string, gm: number): void => {
+      const oi = this.nodeIndex(op);
+      const omi = this.nodeIndex(om);
+      const ci = this.nodeIndex(cp);
+      const cmi = this.nodeIndex(cm);
+      if (oi !== null) {
+        if (ci !== null) A.add(oi, ci, gm);
+        if (cmi !== null) A.add(oi, cmi, -gm);
+      }
+      if (omi !== null) {
+        if (ci !== null) A.add(omi, ci, -gm);
+        if (cmi !== null) A.add(omi, cmi, gm);
+      }
+    };
+
+    const dt = o.dt ?? 0;
+    const method = o.method ?? 'be';
+    const stateV = o.stateV;
+    const stateI = o.stateI;
+
+    for (const e of this.elements) {
+      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') continue;
+      const [i, j] = e.nodes as [string, string];
+      switch (e.kind) {
+        case 'R':
+          if (e.value === 0) throw new Error(`resistor ${e.name} has zero resistance`);
+          g(i, j, 1 / e.value);
+          break;
+        case 'I':
+          cur(i, j, o.sourceOverride?.name === e.name
+            ? o.sourceOverride.value
+            : mode === 'tran'
+              ? this.sourceAt(e, o.time ?? 0)
+              : e.value);
+          break;
+        case 'C':
+          if (mode === 'tran') {
+            if (!(dt > 0)) throw new Error('transient step dt must be positive');
+            const y = (method === 'trap' ? 2 : 1) * e.value / dt;
+            const vprev = (stateV ? this.nodeVoltage(stateV, i) : 0) - (stateV ? this.nodeVoltage(stateV, j) : 0);
+            const iprev = method === 'trap' ? (o.stateIc?.[this.capIdx.get(e)!] ?? 0) : 0;
+            g(i, j, y);
+            cur(i, j, -(y * vprev + iprev));
+          }
+          break;
+        case 'L': {
+          const k = bidx.get(e.name);
+          if (k === undefined) throw new Error(`inductor ${e.name} has no branch row`);
+          if (mode === 'dc') {
+            branch(i, j, k, 0);
+          } else if (method === 'trap') {
+            const iprev = stateI?.[k - n] ?? 0;
+            const vprev = o.stateVl?.[this.indIdx.get(e)!] ?? 0;
+            branch(i, j, k, -(2 * e.value / dt) * iprev - vprev);
+            A.add(k, k, -2 * e.value / dt);
+          } else {
+            const iprev = stateI?.[k - n] ?? 0;
+            branch(i, j, k, -(e.value / dt) * iprev);
+            A.add(k, k, -e.value / dt);
+          }
+          break;
+        }
+        case 'V': {
+          const k = bidx.get(e.name)!;
+          const value = o.sourceOverride?.name === e.name
+            ? o.sourceOverride.value
+            : mode === 'tran'
+              ? this.sourceAt(e, o.time ?? 0)
+              : e.value;
+          branch(i, j, k, value);
+          break;
+        }
+        case 'E': {
+          const k = bidx.get(e.name)!;
+          branch(i, j, k, 0);
+          const [cp, cm] = e.ctrlNodes!;
+          const ci = this.nodeIndex(cp);
+          const cmi = this.nodeIndex(cm);
+          if (ci !== null) A.add(k, ci, -e.value);
+          if (cmi !== null) A.add(k, cmi, e.value);
+          break;
+        }
+        case 'G': {
+          const [cp, cm] = e.ctrlNodes!;
+          vccs(i, j, cp, cm, e.value);
+          break;
+        }
+        case 'F': {
+          const kv = bidx.get(e.ctrlSrc!);
+          if (kv === undefined) throw new Error(`F source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+          const ii = this.nodeIndex(i);
+          const jj = this.nodeIndex(j);
+          if (ii !== null) A.add(ii, kv, e.value);
+          if (jj !== null) A.add(jj, kv, -e.value);
+          break;
+        }
+        case 'H': {
+          const k = bidx.get(e.name)!;
+          const kv = bidx.get(e.ctrlSrc!);
+          if (kv === undefined) throw new Error(`H source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+          branch(i, j, k, 0);
+          A.add(k, kv, -e.value);
+          break;
+        }
+      }
+    }
+
+    // Nonlinear devices (linearized around the state passed in).
+    if (mode === 'dc' || mode === 'tran') {
+      for (let d = 0; d < this.diodes.length; d++) {
+        const e = this.diodes[d]!;
+        const [i, j] = e.nodes as [string, string];
+        const params = this.paramsOf(e);
+        const isat = params['is'] ?? DEFAULT_IS;
+        const nvt = (params['n'] ?? DEFAULT_N) * VT;
+        const vdi = o.vd?.[d] ?? 0;
+        const v = Math.max(Math.min(vdi, 40 * nvt), -50 * nvt);
+        const ex = Math.exp(v / nvt);
+        const idd = isat * (ex - 1);
+        const gd = isat / nvt * ex;
+        g(i, j, gd);
+        cur(i, j, idd - gd * v);
+      }
+
+      for (let q = 0; q < this.bjts.length; q++) {
+        const e = this.bjts[q]!;
+        const [c, b, em] = e.nodes as [string, string, string];
+        const params = this.paramsOf(e);
+        const isat = params['is'] ?? DEFAULT_IS;
+        const bf = params['bf'] ?? 100;
+        const br = params['br'] ?? 1;
+        const vbe = o.vb?.[2 * q] ?? 0;
+        const vbc = o.vb?.[2 * q + 1] ?? 0;
+        const exb = Math.exp(Math.max(Math.min(vbe / VT, 40), -50));
+        const exc = Math.exp(Math.max(Math.min(vbc / VT, 40), -50));
+        const ibe = isat / bf * (exb - 1);
+        const ibc = isat / br * (exc - 1);
+        const gbe = isat / bf / VT * exb;
+        const gbc = isat / br / VT * exc;
+        const gm = isat / VT * exb;
+        const gmr = isat / VT * exc;
+        g(b, em, gbe);
+        cur(b, em, ibe - gbe * vbe);
+        g(b, c, gbc);
+        cur(b, c, ibc - gbc * vbc);
+        cur(c, em, isat * (exb - exc) - gm * vbe + gmr * vbc);
+        vccs(c, em, b, em, gm);
+        vccs(c, em, b, c, -gmr);
+      }
+
+      for (let m = 0; m < this.mosfets.length; m++) {
+        const e = this.mosfets[m]!;
+        const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
+        const params = this.paramsOf(e);
+        const vto = params['vto'] ?? 1;
+        const kp = params['kp'] ?? 1e-3;
+        const lam = params['lambda'] ?? 0;
+        const vgs = o.vm?.[2 * m] ?? 0;
+        const vds = o.vm?.[2 * m + 1] ?? 0;
+        const vov = vgs - vto;
+        let idd = 0;
+        let gm = 0;
+        let gds = 0;
+        if (vov <= 0) {
+          idd = 0;
+        } else if (vds < vov) {
+          idd = kp * (vov * vds - 0.5 * vds * vds) * (1 + lam * vds);
+          gm = kp * vds * (1 + lam * vds);
+          gds = kp * (vov - vds) * (1 + lam * vds) + kp * (vov * vds - 0.5 * vds * vds) * lam;
+        } else {
+          idd = 0.5 * kp * vov * vov * (1 + lam * vds);
+          gm = kp * vov * (1 + lam * vds);
+          gds = 0.5 * kp * vov * vov * lam;
+        }
+        cur(d, s, idd - gm * vgs - gds * vds);
+        vccs(d, s, gate, s, gm);
+        vccs(d, s, d, s, gds);
+        void bulk;
+      }
+    }
+
+    return { A, z };
+  }
+
+  // ---- RHS-only assembly (linear transient fast path) ---------------------
+
+  /**
+   * Rebuild only z for a matrix that has not changed since the last
+   * factorization. Mirrors the RHS contributions of assembleReal exactly.
+   */
+  private assembleRhsReal(
+    o: {
+      dt: number;
+      method: 'be' | 'trap';
+      stateV: Float64Array;
+      stateI: Float64Array;
+      stateIc: Float64Array;
+      stateVl: Float64Array;
+      time: number;
+      /** Flattened resolved node indices, 2 per element (-1 = ground). */
+      nodeIdx: Int32Array;
+      /** Branch row by element name. */
+      bidx: Map<string, number>;
+      /** Branch list (same as solveTran's). */
+      branches: NativeElement[];
+    },
+  ): Float64Array {
+    const n = this.nodes.length;
+    const branches = o.branches;
+    this.lastBranches = branches;
+    const z = new Float64Array(n + branches.length);
+    const dt = o.dt;
+    const method = o.method;
+    const idx = o.nodeIdx;
+
+    const cur = (ii: number, jj: number, value: number): void => {
+      if (ii >= 0) z[ii]! -= value;
+      if (jj >= 0) z[jj]! += value;
+    };
+
+    for (let ei = 0; ei < this.elements.length; ei++) {
+      const e = this.elements[ei]!;
+      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') continue;
+      const ii = idx[2 * ei]!;
+      const jj = idx[2 * ei + 1]!;
+      switch (e.kind) {
+        case 'I':
+          cur(ii, jj, this.sourceAt(e, o.time));
+          break;
+        case 'V':
+          z[o.bidx.get(e.name)!]! = this.sourceAt(e, o.time);
+          break;
+        case 'C': {
+          const y = (method === 'trap' ? 2 : 1) * e.value / dt;
+          const vprev = (ii >= 0 ? o.stateV[ii]! : 0) - (jj >= 0 ? o.stateV[jj]! : 0);
+          const iprev = method === 'trap' ? (o.stateIc[this.capIdx.get(e)!] ?? 0) : 0;
+          cur(ii, jj, -(y * vprev + iprev));
+          break;
+        }
+        case 'L': {
+          const k = o.bidx.get(e.name)!;
+          const iprev = o.stateI[k - n] ?? 0;
+          if (method === 'trap') {
+            const vprev = o.stateVl[this.indIdx.get(e)!] ?? 0;
+            z[k]! += -(2 * e.value / dt) * iprev - vprev;
+          } else {
+            z[k]! += -(e.value / dt) * iprev;
+          }
+          break;
+        }
+      }
+    }
+    return z;
+  }
+
+  // ---- complex assembly (AC) ---------------------------------------------
+
+  private assembleAc(s: { re: number; im: number }): {
+    A: ComplexCscBuilder;
+    zRe: Float64Array;
+    zIm: Float64Array;
+  } {
+    const n = this.nodes.length;
+    const branches = this.branchList('ac');
+    this.lastBranches = branches;
+    const bidx = new Map<string, number>();
+    branches.forEach((e, i) => bidx.set(e.name, n + i));
+    const size = n + branches.length;
+    const A = new ComplexCscBuilder(size);
+    const zRe = new Float64Array(size);
+    const zIm = new Float64Array(size);
+
+    const g = (i: string, j: string, re: number, im: number): void => {
+      const ii = this.nodeIndex(i);
+      const jj = this.nodeIndex(j);
+      if (ii !== null) A.add(ii, ii, re, im);
+      if (jj !== null) A.add(jj, jj, re, im);
+      if (ii !== null && jj !== null) {
+        A.add(ii, jj, -re, -im);
+        A.add(jj, ii, -re, -im);
+      }
+    };
+    const cur = (i: string, j: string, re: number, im: number): void => {
+      const ii = this.nodeIndex(i);
+      const jj = this.nodeIndex(j);
+      if (ii !== null) {
+        zRe[ii]! -= re;
+        zIm[ii]! -= im;
+      }
+      if (jj !== null) {
+        zRe[jj]! += re;
+        zIm[jj]! += im;
+      }
+    };
+    const branch = (p: string, m: string, k: number, re: number, im: number): void => {
+      const pi = this.nodeIndex(p);
+      const mi = this.nodeIndex(m);
+      if (pi !== null) {
+        A.add(pi, k, 1, 0);
+        A.add(k, pi, 1, 0);
+      }
+      if (mi !== null) {
+        A.add(mi, k, -1, 0);
+        A.add(k, mi, -1, 0);
+      }
+      zRe[k]! += re;
+      zIm[k]! += im;
+    };
+
+    for (const e of this.elements) {
+      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') {
+        throw new Error(`AC analysis with nonlinear device ${e.name} is not supported by the native backend yet (M3) — use an external solver`);
+      }
+      const [i, j] = e.nodes as [string, string];
+      switch (e.kind) {
+        case 'R':
+          if (e.value === 0) throw new Error(`resistor ${e.name} has zero resistance`);
+          g(i, j, 1 / e.value, 0);
+          break;
+        case 'I': {
+          const mag = e.acMag;
+          const ph = e.acPhase * Math.PI / 180;
+          cur(i, j, mag * Math.cos(ph), mag * Math.sin(ph));
+          break;
+        }
+        case 'C':
+          g(i, j, s.re * e.value, s.im * e.value);
+          break;
+        case 'L': {
+          // y = 1 / (sL) = (re - j im) / |sL|^2
+          const ar = s.re * e.value;
+          const ai = s.im * e.value;
+          const den = ar * ar + ai * ai;
+          if (den === 0) throw new Error(`inductor ${e.name} cannot be evaluated at DC in AC analysis`);
+          g(i, j, ar / den, -ai / den);
+          break;
+        }
+        case 'V': {
+          const k = bidx.get(e.name)!;
+          const mag = e.acMag;
+          const ph = e.acPhase * Math.PI / 180;
+          branch(i, j, k, mag * Math.cos(ph), mag * Math.sin(ph));
+          break;
+        }
+        case 'E': {
+          const k = bidx.get(e.name)!;
+          branch(i, j, k, 0, 0);
+          const [cp, cm] = e.ctrlNodes!;
+          const ci = this.nodeIndex(cp);
+          const cmi = this.nodeIndex(cm);
+          if (ci !== null) A.add(k, ci, -e.value, 0);
+          if (cmi !== null) A.add(k, cmi, e.value, 0);
+          break;
+        }
+        case 'G': {
+          const [cp, cm] = e.ctrlNodes!;
+          const oi = this.nodeIndex(i);
+          const omi = this.nodeIndex(j);
+          const ci = this.nodeIndex(cp);
+          const cmi = this.nodeIndex(cm);
+          if (oi !== null) {
+            if (ci !== null) A.add(oi, ci, e.value, 0);
+            if (cmi !== null) A.add(oi, cmi, -e.value, 0);
+          }
+          if (omi !== null) {
+            if (ci !== null) A.add(omi, ci, -e.value, 0);
+            if (cmi !== null) A.add(omi, cmi, e.value, 0);
+          }
+          break;
+        }
+        case 'F': {
+          const kv = bidx.get(e.ctrlSrc!);
+          if (kv === undefined) throw new Error(`F source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+          const ii = this.nodeIndex(i);
+          const jj = this.nodeIndex(j);
+          if (ii !== null) A.add(ii, kv, e.value, 0);
+          if (jj !== null) A.add(jj, kv, -e.value, 0);
+          break;
+        }
+        case 'H': {
+          const k = bidx.get(e.name)!;
+          const kv = bidx.get(e.ctrlSrc!);
+          if (kv === undefined) throw new Error(`H source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+          branch(i, j, k, 0, 0);
+          A.add(k, kv, -e.value, 0);
+          break;
+        }
+      }
+    }
+    return { A, zRe, zIm };
+  }
+
+  // ---- solving ------------------------------------------------------------
+
+  private solveReal(A: RealCscBuilder, z: Float64Array): Float64Array {
+    return this.solveRealCsc(A.build(), z);
+  }
+
+  private solveRealCsc(
+    csc: { indptr: Int32Array; indices: Int32Array; data: Float64Array },
+    z: Float64Array,
+    assumeSameLu = false,
+  ): Float64Array {
+    const { indptr, indices, data } = csc;
+    const n = indptr.length - 1;
+    let solver: SparseSolver;
+    if (assumeSameLu && this.realCache) {
+      solver = this.realCache.solver;
+    } else if (
+      this.realCache &&
+      this.realCache.indptr.length === indptr.length &&
+      this.realCache.indptr.every((v, i) => v === indptr[i]) &&
+      this.realCache.indices.every((v, i) => v === indices[i]) &&
+      this.realCache.data.every((v, i) => v === data[i])
+    ) {
+      solver = this.realCache.solver;
+    } else {
+      if (this.ownsSolvers) this.realCache?.solver.dispose();
+      solver = this.realFactory();
+      try {
+        solver.factorize(n, indptr, indices, data);
+      } catch (err) {
+        if (this.ownsSolvers) solver.dispose();
+        throw new Error(`matrix factorization failed: ${(err as Error).message}`);
+      }
+      this.realCache = { indptr, indices, data, solver };
+    }
+
+    const x = solver.solve(z);
+    let residual = 0;
+    const acc = new Float64Array(n);
+    for (let j = 0; j < n; j++) {
+      for (let k = indptr[j]!; k < indptr[j + 1]!; k++) {
+        acc[indices[k]!]! += data[k]! * x[j]!;
+      }
+    }
+    let scale = 1;
+    for (let i = 0; i < n; i++) {
+      residual = Math.max(residual, Math.abs(acc[i]! - z[i]!));
+      scale = Math.max(scale, Math.abs(z[i]!));
+    }
+    if (residual > 1e-8 * scale) throw new Error(`linear solve residual too large: ${residual.toExponential(3)}`);
+    return x;
+  }
+
+  private solveComplex(A: ComplexCscBuilder, zRe: Float64Array, zIm: Float64Array): { re: Float64Array; im: Float64Array } {
+    const { indptr, indices, re, im } = A.build();
+    const n = A.n;
+    if (!this.complexCache) this.complexCache = this.complexFactory();
+    try {
+      this.complexCache.factorizeComplex(n, indptr, indices, re, im);
+      return this.complexCache.solveComplex(zRe, zIm);
+    } catch (err) {
+      throw new Error(`complex matrix factorization failed: ${(err as Error).message}`);
+    }
+  }
+
+  // ---- analyses -----------------------------------------------------------
+
+  solveDc(override?: { name: string; value: number }): DcResult {
+    const n = this.nodes.length;
+    let vd = new Float64Array(this.diodes.length);
+    let vb = new Float64Array(this.bjts.length * 2);
+    let vm = new Float64Array(this.mosfets.length * 2);
+    let x: Float64Array = new Float64Array(n);
+
+    let converged = false;
+    for (let iter = 0; iter < this.maxNewton; iter++) {
+      const { A, z } = this.assembleReal('dc', { vd, vb, vm, ...(override ? { sourceOverride: override } : {}) });
+      x = this.solveReal(A, z);
+      const v = x.subarray(0, n);
+      const nvd = new Float64Array(vd.length);
+      for (let d = 0; d < this.diodes.length; d++) {
+        const e = this.diodes[d]!;
+        const next = this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!);
+        nvd[d] = NativeCircuit.limit(next, vd[d]!);
+      }
+      const nvb = new Float64Array(vb.length);
+      for (let q = 0; q < this.bjts.length; q++) {
+        const e = this.bjts[q]!;
+        const [c, b, em] = e.nodes as [string, string, string];
+        nvb[2 * q] = NativeCircuit.limit(this.nodeVoltage(v, b) - this.nodeVoltage(v, em), vb[2 * q]!);
+        nvb[2 * q + 1] = NativeCircuit.limit(this.nodeVoltage(v, b) - this.nodeVoltage(v, c), vb[2 * q + 1]!);
+      }
+      const nvm = new Float64Array(vm.length);
+      for (let m = 0; m < this.mosfets.length; m++) {
+        const e = this.mosfets[m]!;
+        const [d, gate, s] = e.nodes as [string, string, string];
+        nvm[2 * m] = NativeCircuit.limit(this.nodeVoltage(v, gate) - this.nodeVoltage(v, s), vm[2 * m]!);
+        nvm[2 * m + 1] = NativeCircuit.limit(this.nodeVoltage(v, d) - this.nodeVoltage(v, s), vm[2 * m + 1]!);
+      }
+      let delta = 0;
+      for (let i = 0; i < vd.length; i++) delta = Math.max(delta, Math.abs(nvd[i]! - vd[i]!));
+      for (let i = 0; i < vb.length; i++) delta = Math.max(delta, Math.abs(nvb[i]! - vb[i]!));
+      for (let i = 0; i < vm.length; i++) delta = Math.max(delta, Math.abs(nvm[i]! - vm[i]!));
+      vd = nvd;
+      vb = nvb;
+      vm = nvm;
+      if (delta < 1e-8) {
+        converged = true;
+        break;
+      }
+    }
+    if (!converged) throw new Error('DC Newton did not converge');
+
+    const voltages: Record<string, number> = {};
+    this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
+    const branchCurrents: Record<string, number> = {};
+    this.lastBranches.forEach((e, i) => (branchCurrents[e.name] = x[n + i]!));
+    return { voltages, branchCurrents, nodeOrder: [...this.nodes] };
+  }
+
+  solveTran(tstop: number, dt: number, method: 'be' | 'trap' = 'be', opts: { uic?: boolean } = {}): TranResult {
+    if (!(tstop > 0)) throw new Error('transient stop time must be positive');
+    if (!(dt > 0)) throw new Error('transient step must be positive');
+    const steps = Math.max(1, Math.round(tstop / dt));
+    if (steps > 5_000_000) throw new Error(`transient needs ${steps} steps; increase dt`);
+    const n = this.nodes.length;
+    const branches = this.branchList('tran');
+    const nb = branches.length;
+
+    let stateV = new Float64Array(n);
+    let stateI = new Float64Array(nb);
+    if (!opts.uic) {
+      // SPICE semantics: the transient starts at the DC operating point, so
+      // capacitors are pre-charged and inductors carry their DC current.
+      const dc = this.solveDc();
+      this.nodes.forEach((name, i) => (stateV[i] = dc.voltages[name]!));
+      branches.forEach((e, i) => (stateI[i] = dc.branchCurrents[e.name] ?? 0));
+    }
+    let stateIc = new Float64Array(this.caps.length);
+    let stateVl = new Float64Array(this.inds.length);
+    let stateVd = new Float64Array(this.diodes.length);
+    let stateVb = new Float64Array(this.bjts.length * 2);
+    let stateVm = new Float64Array(this.mosfets.length * 2);
+
+    const times = new Float64Array(steps + 1);
+    const nodeSamples = this.nodes.map(() => new Float64Array(steps + 1));
+    const branchSamples = branches.map(() => new Float64Array(steps + 1));
+    nodeSamples.forEach((arr) => arr.set(stateV));
+    branchSamples.forEach((arr, i) => (arr[0] = stateI[i]!));
+
+    const nonlinear = this.diodes.length + this.bjts.length + this.mosfets.length > 0;
+    let linearCsc: { indptr: Int32Array; indices: Int32Array; data: Float64Array } | undefined;
+    let luReady = false;
+    const flatNodeIdx = new Int32Array(this.elements.length * 2);
+    this.elements.forEach((e, ei) => {
+      for (let p = 0; p < 2; p++) {
+        const name = e.nodes[p];
+        const at = name === undefined ? undefined : this.index.get(name);
+        flatNodeIdx[2 * ei + p] = at === undefined ? -1 : at;
+      }
+    });
+    const tranBidx = new Map<string, number>();
+    branches.forEach((e, i) => tranBidx.set(e.name, n + i));
+
+    for (let step = 0; step < steps; step++) {
+      const stepMethod: 'be' | 'trap' = method === 'trap' && step === 0 ? 'be' : method;
+      const prevV = stateV.slice();
+
+      let x: Float64Array;
+      if (!nonlinear) {
+        const needMatrix = step === 0 || (method === 'trap' && step === 1);
+        if (needMatrix) {
+          const { A, z } = this.assembleReal('tran', {
+            dt,
+            method: stepMethod,
+            stateV,
+            stateI,
+            stateIc,
+            stateVl,
+            time: (step + 1) * dt,
+          });
+          linearCsc = A.build();
+          x = this.solveRealCsc(linearCsc, z);
+          luReady = true;
+        } else {
+          const z = this.assembleRhsReal({
+            dt,
+            method: stepMethod,
+            stateV,
+            stateI,
+            stateIc,
+            stateVl,
+            time: (step + 1) * dt,
+            nodeIdx: flatNodeIdx,
+            bidx: tranBidx,
+            branches,
+          });
+          x = this.solveRealCsc(linearCsc!, z, luReady);
+        }
+      } else {
+        let vd = stateVd;
+        let vb = stateVb;
+        let vm = stateVm;
+        let converged = false;
+        x = new Float64Array(n + nb);
+        for (let iter = 0; iter < 100; iter++) {
+          const { A, z } = this.assembleReal('tran', { dt, method: stepMethod, stateV, stateI, stateIc, stateVl, vd, vb, vm, time: (step + 1) * dt });
+          x = this.solveReal(A, z);
+          const v = x.subarray(0, n);
+          const nvd = new Float64Array(vd.length);
+          for (let d = 0; d < this.diodes.length; d++) {
+            const e = this.diodes[d]!;
+            nvd[d] = NativeCircuit.limit(this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!), vd[d]!);
+          }
+          const nvb = new Float64Array(vb.length);
+          for (let q = 0; q < this.bjts.length; q++) {
+            const e = this.bjts[q]!;
+            const [c, b, em] = e.nodes as [string, string, string];
+            nvb[2 * q] = NativeCircuit.limit(this.nodeVoltage(v, b) - this.nodeVoltage(v, em), vb[2 * q]!);
+            nvb[2 * q + 1] = NativeCircuit.limit(this.nodeVoltage(v, b) - this.nodeVoltage(v, c), vb[2 * q + 1]!);
+          }
+          const nvm = new Float64Array(vm.length);
+          for (let m = 0; m < this.mosfets.length; m++) {
+            const e = this.mosfets[m]!;
+            const [d, gate, s] = e.nodes as [string, string, string];
+            nvm[2 * m] = NativeCircuit.limit(this.nodeVoltage(v, gate) - this.nodeVoltage(v, s), vm[2 * m]!);
+            nvm[2 * m + 1] = NativeCircuit.limit(this.nodeVoltage(v, d) - this.nodeVoltage(v, s), vm[2 * m + 1]!);
+          }
+          let delta = 0;
+          for (let i = 0; i < vd.length; i++) delta = Math.max(delta, Math.abs(nvd[i]! - vd[i]!));
+          for (let i = 0; i < vb.length; i++) delta = Math.max(delta, Math.abs(nvb[i]! - vb[i]!));
+          for (let i = 0; i < vm.length; i++) delta = Math.max(delta, Math.abs(nvm[i]! - vm[i]!));
+          vd = nvd;
+          vb = nvb;
+          vm = nvm;
+          if (delta < 1e-8) {
+            converged = true;
+            break;
+          }
+        }
+        if (!converged) throw new Error(`transient Newton did not converge at t=${(step + 1) * dt}`);
+        stateVd = vd;
+        stateVb = vb;
+        stateVm = vm;
+      }
+
+      stateV = new Float64Array(x.subarray(0, n));
+      stateI = new Float64Array(x.subarray(n, n + nb));
+      if (method === 'trap') {
+        const nIc = new Float64Array(this.caps.length);
+        for (let c = 0; c < this.caps.length; c++) {
+          const e = this.caps[c]!;
+          const [i, j] = e.nodes as [string, string];
+          const dv = this.nodeVoltage(stateV, i) - this.nodeVoltage(stateV, j)
+            - (this.nodeVoltage(prevV, i) - this.nodeVoltage(prevV, j));
+          nIc[c] = step === 0 ? (e.value / dt) * dv : (2 * e.value / dt) * dv - stateIc[c]!;
+        }
+        stateIc = nIc;
+        const nVl = new Float64Array(this.inds.length);
+        for (let l = 0; l < this.inds.length; l++) {
+          const e = this.inds[l]!;
+          nVl[l] = this.nodeVoltage(stateV, e.nodes[0]!) - this.nodeVoltage(stateV, e.nodes[1]!);
+        }
+        stateVl = nVl;
+      }
+
+      times[step + 1] = times[step]! + dt;
+      for (let i = 0; i < n; i++) nodeSamples[i]![step + 1] = stateV[i]!;
+      for (let b = 0; b < nb; b++) branchSamples[b]![step + 1] = stateI[b]!;
+    }
+
+    const voltages: Record<string, Float64Array> = {};
+    this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
+    const branchCurrents: Record<string, Float64Array> = {};
+    branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
+    return { times, voltages, branchCurrents };
+  }
+
+  solveAc(freqs: ArrayLike<number>): AcResult {
+    const nf = freqs.length;
+    const n = this.nodes.length;
+    const times = new Float64Array(nf);
+    const nodeRe = this.nodes.map(() => new Float64Array(nf));
+    const nodeIm = this.nodes.map(() => new Float64Array(nf));
+    const branchRe = new Map<string, Float64Array>();
+    const branchIm = new Map<string, Float64Array>();
+
+    for (let f = 0; f < nf; f++) {
+      const freq = freqs[f]!;
+      times[f] = freq;
+      const w = 2 * Math.PI * freq;
+      const s = { re: 0, im: w };
+      const { A, zRe, zIm } = this.assembleAc(s);
+      const x = this.solveComplex(A, zRe, zIm);
+      for (let i = 0; i < n; i++) {
+        nodeRe[i]![f] = x.re[i]!;
+        nodeIm[i]![f] = x.im[i]!;
+      }
+      for (let b = 0; b < this.lastBranches.length; b++) {
+        const name = this.lastBranches[b]!.name;
+        let re = branchRe.get(name);
+        let im = branchIm.get(name);
+        if (!re || !im) {
+          re = new Float64Array(nf);
+          im = new Float64Array(nf);
+          branchRe.set(name, re);
+          branchIm.set(name, im);
+        }
+        re[f] = x.re[n + b]!;
+        im[f] = x.im[n + b]!;
+      }
+    }
+
+    const voltages: Record<string, { re: Float64Array; im: Float64Array }> = {};
+    this.nodes.forEach((name, i) => (voltages[name] = { re: nodeRe[i]!, im: nodeIm[i]! }));
+    const branchCurrents: Record<string, { re: Float64Array; im: Float64Array }> = {};
+    for (const [name, re] of branchRe) branchCurrents[name] = { re, im: branchIm.get(name)! };
+    return { freqs: times, voltages, branchCurrents };
+  }
+
+  /** Log/linear sweep matching SPICE `.ac dec|oct|lin`. */
+  acSweep(fmin: number, fmax: number, ppd = 10, scale: 'dec' | 'oct' | 'lin' = 'dec'): AcResult {
+    if (!(fmin > 0) || !(fmax > fmin)) throw new Error('AC sweep needs 0 < fmin < fmax');
+    let freqs: number[];
+    if (scale === 'lin') {
+      const points = Math.max(2, ppd);
+      freqs = Array.from({ length: points }, (_, i) => fmin + (fmax - fmin) * i / (points - 1));
+    } else {
+      const ratio = scale === 'oct' ? Math.log2(fmax / fmin) : Math.log10(fmax / fmin);
+      const points = Math.max(2, Math.round(ppd * ratio) + 1);
+      freqs = Array.from({ length: points }, (_, i) => fmin * Math.pow(fmax / fmin, i / (points - 1)));
+    }
+    return this.solveAc(freqs);
+  }
+}
