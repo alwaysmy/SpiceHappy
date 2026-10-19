@@ -304,7 +304,7 @@ export function buildTscNetlist(
           }
         }
         // 电阻通常一端接信号、一端接另一个器件/地；地接触不应压过更近的导线连接。
-        const groundWeight = c.typeId === 9 ? 0 : 5;
+        const groundWeight = c.typeId === 9 ? 0.5 : 5;
         for (const g of groundPoints) if (g.x === p.x && g.y === p.y) score += groundWeight;
         hits.push({ p, poly: hitPoly });
       }
