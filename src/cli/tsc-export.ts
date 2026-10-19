@@ -34,6 +34,8 @@ export interface TscExportOptions {
   json?: boolean;
   /** 外部模型缺失时仍导出（默认拒绝：缺模型的网表不可仿真）。 */
   allowMissingModels?: boolean;
+  /** 是否把 TSC 尾部记录解码出的分析卡写入网表（默认 true）。 */
+  decodeAnalysis?: boolean;
 }
 
 function extractLibRefs(text: string): string[] {
@@ -107,7 +109,11 @@ export async function tscExportCommand(tsc: string, opts: TscExportOptions): Pro
 
   const models = (await extractSpiceFromTsc(source)).lines;
   const extraLines = [...(opts.analysis ?? []), ...(opts.meas ?? [])];
-  const built = buildTscNetlist(inv, buf, { modelLines: models, extraLines });
+  const built = buildTscNetlist(inv, buf, {
+    modelLines: models,
+    extraLines,
+    ...(opts.decodeAnalysis === false ? { decodeAnalysis: false } : {}),
+  });
   if (built.errors.length > 0) {
     throw new TscExportError(
       `静态导出遇到未支持/不可靠的记录，拒绝生成网表：\n${built.errors.map((e) => `  - ${e}`).join('\n')}`,
@@ -154,6 +160,7 @@ export async function tscExportCommand(tsc: string, opts: TscExportOptions): Pro
     components: inv.components.length,
     polylines: inv.polylines.length,
     analyses,
+    decodedAnalysis: built.decodedAnalysis,
     modelsAdded: inlined.added,
     modelsMissing,
     libraries: libs.used,
@@ -169,6 +176,14 @@ export async function tscExportCommand(tsc: string, opts: TscExportOptions): Pro
   }
   console.log(`tsc-export (static): ${source}`);
   console.log(`  components: ${inv.components.length}, wires: ${inv.polylines.length}`);
+  const locked = built.decodedAnalysis;
+  if (locked.ac || locked.tran || locked.dc) {
+    const parts: string[] = [];
+    if (locked.ac) parts.push(`AC ${locked.ac.start}→${locked.ac.stop} (${locked.ac.points} pts/dec)`);
+    if (locked.tran) parts.push(`TRAN stop=${locked.tran.stop}`);
+    if (locked.dc) parts.push(`DC ${locked.dc.start}→${locked.dc.stop} (source 未解码)`);
+    console.log(`  TSC 分析属性: ${parts.join('; ')}`);
+  }
   for (const a of analyses) {
     console.log(`  [${a.id}] ${a.card || '(no analysis card)'} -> ${a.file}`);
   }
