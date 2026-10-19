@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Command } from 'commander';
 import { isSolverEnabled, loadConfig, resolveFridaPythonDetailed, resolveSolverExeDetailed, resolveSpiceCryptDirDetailed, resolveTinaExeDetailed } from '../config.js';
 import { detectAll } from '../solvers/registry.js';
@@ -11,6 +13,22 @@ import { setupCommand } from './setup.js';
 import { tinaRunCommand } from './tina-run.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
+
+const execFileAsync = promisify(execFile);
+
+/** 读取 exe 的 FileVersion（Windows）；pwsh 不可用时返回 null，不阻断 doctor。 */
+async function fileVersion(exe: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      'pwsh',
+      ['-NoProfile', '-Command', `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.FileVersion`],
+      { timeout: 8000 },
+    );
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 const program = new Command();
 
@@ -61,12 +79,37 @@ program
     else if (cryptDir.hint) console.log(`             -> ${cryptDir.hint}`);
     const tinaTag = tina.path ? 'OK  ' : 'MISS';
     console.log(`  [${tinaTag}] tina.exe    ${tina.path ?? '-'}`);
-    if (tina.path) console.log(`             source: ${tina.source} (decrypt provider only — not a simulation backend)`);
-    else if (tina.hint) console.log(`             -> ${tina.hint}`);
+    if (tina.path) {
+      console.log(`             source: ${tina.source} (model source only; static decryption does not need the runtime)`);
+      const version = await fileVersion(tina.path);
+      if (version) {
+        console.log(
+          `             version: ${version}${version.startsWith('9.3.150') ? '' : ' (warning: all TINA conclusions were measured on 9.3.150)'}`,
+        );
+      }
+    } else if (tina.hint) {
+      console.log(`             -> ${tina.hint} (not needed for static .lib decryption)`);
+    }
     const fridaTag = frida.path ? 'OK  ' : 'MISS';
     console.log(`  [${fridaTag}] frida env   ${frida.path ?? '-'}`);
-    if (frida.path) console.log(`             source: ${frida.source}`);
-    else if (frida.hint) console.log(`             -> ${frida.hint}`);
+    if (frida.path) {
+      console.log(`             source: ${frida.source}`);
+      try {
+        const { stdout } = await execFileAsync(
+          frida.path,
+          ['-c', 'import frida; print(frida.__version__)'],
+          { timeout: 5000 },
+        );
+        const version = stdout.trim();
+        if (version) {
+          console.log(
+            `             version: ${version}${/^17\./.test(version) ? '' : ' (warning: Frida 17.x is required)'}`,
+          );
+        }
+      } catch {
+        console.log('             version: unavailable');
+      }
+    } else if (frida.hint) console.log(`             -> ${frida.hint}`);
     console.log('='.repeat(70));
     const anyMissing = [...detected.entries()].some(([id, s]) => isSolverEnabled(id, config) && !s.available);
     if (anyMissing) {
@@ -101,9 +144,11 @@ program
   .description('Decrypt TINA encrypted model libraries (static Blowfish-CBC; file/model paths need no TINA; Frida fallback)')
   .option('-o, --out <dir>', 'output directory for decrypted .lib files', 'decrypted-tina')
   .option('--timeout <sec>', 'per-library timeout in seconds', '60')
+  .option('--check', 'verify .SUBCKT/.ENDS balance and text purity after decrypt', false)
+  .option('--allow-known', 'treat known TINA 9.3.150 file-body anomalies as warnings', false)
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json (tinaExe / fridaPython)')
-  .action((target: string, opts: { out: string; timeout: string; json?: boolean; config?: string }) =>
+  .action((target: string, opts: { out: string; timeout: string; check?: boolean; allowKnown?: boolean; json?: boolean; config?: string }) =>
     tinaDecrypt(target, opts),
   );
 
@@ -152,8 +197,9 @@ program
   .command('decrypt <file>')
   .description('Decrypt any encrypted model file: auto-detects TINA / PSpice / LTspice format and routes')
   .option('-o, --out <path>', 'explicit output file path')
-  .option('--format <f>', 'force format: tina | pspice | ltspice | auto', 'auto')
+  .option('--format <f>', 'force format: tina | tsm | pspice | ltspice | auto', 'auto')
   .option('--timeout <sec>', 'per-step timeout in seconds')
+  .option('--check', 'verify TINA output (.SUBCKT/.ENDS balance + text purity)', false)
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((file: string, opts: Parameters<typeof decryptCommand>[1]) => decryptCommand(file, opts));

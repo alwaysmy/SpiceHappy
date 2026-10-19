@@ -388,9 +388,13 @@ TSM（OBSS 宏容器，tsm.ts）：明文容器无加密，提取 `.SUBCKT..ENDS
 `decrypt` 自动识别 OBSS 魔数，默认导出 `.cir`（网表），符号宏导出全部文本记录。
 
 验证：388/388 加密库全解 + 配平 462+21、DAC882X 与运行时捕获 11626/11626
-逐字节一致、ngspice 抽验零 error；回归 `tests/tina-static.test.ts`（17 项，
-含官方/对拍向量、CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able）
-与 `tests/tina-cli.test.ts`（TSM 默认 `.cir` + `tina-decrypt` 文件路径）。
+逐字节一致、ngspice 抽验零 error；`tina-decrypt --check`（`core/tina/verify.ts`）
+检查长度不变式、`.SUBCKT/.ENDS` 配平与单行文本纯度，`--allow-known` 放行
+TINA 9.3.150 的 4 个文件本体异常（本机 `all --check --allow-known`：485 libs /
+4 warnings / 0 fail）。回归 `tests/tina-static.test.ts`（17 项，含官方/对拍向量、
+CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able）、
+`tests/tina-verify.test.ts`、`tests/tina-cli.test.ts`（TSM 默认 `.cir` +
+`tina-decrypt` 文件路径/`--check`）与 `tests/tina-safety.test.ts`（禁止 /IM 批量杀进程）。
 
 ## 8. 环境事实（本机，2026-09-29）
 

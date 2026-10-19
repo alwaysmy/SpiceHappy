@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# NOTE: 默认 TINA 解密已纯静态化（src/core/tina/static-decrypt.ts）。
+# 本脚本仅作为 tina-decrypt 的 Frida 兜底路径保留，日常解密不需要 TINA/Frida。
 """
 SpiceHappy TINA decrypt worker.
 
@@ -363,8 +365,9 @@ def normalize_for_spice(lib_text: str) -> str:
     return text
 
 
-def kill_tina():
-    subprocess.run(['taskkill', '/F', '/IM', 'tina.exe'], capture_output=True)
+def kill_tina(pid):
+    """只结束本次 spawn 的 TINA 进程树，不触碰用户自己打开的 TINA。"""
+    subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True)
 
 
 def main():
@@ -398,9 +401,7 @@ def main():
         elif message.get('type') == 'error':
             print('[script-error]', message.get('description'), flush=True)
 
-    kill_tina()
-    time.sleep(1)
-
+    # 不杀用户已经打开的 TINA；只清理本次 spawn 的 PID（见 finally）。
     device = frida.get_local_device()
     spawn_args = [TINA, args.tsc] if args.tsc else [TINA]
     pid = device.spawn(spawn_args)
@@ -512,7 +513,7 @@ def main():
                 watchdog.stop()
         except Exception:
             pass
-        kill_tina()
+        kill_tina(pid)
 
     if not captures:
         print('[error] no captures', flush=True)

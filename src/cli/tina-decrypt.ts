@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveFridaPython, resolveTinaExe, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
 import { decryptTinaLib, isTinaEncrypted } from '../core/tina/static-decrypt.js';
+import { isKnownTinaAnomaly, verifyTinaLib } from '../core/tina/verify.js';
 
 /**
  * spicehappy tina-decrypt: 解密 TINA 加密模型库。
@@ -21,6 +22,10 @@ export interface DecryptOptions {
   out?: string;
   json?: boolean;
   timeout?: string;
+  /** 解密后做结构校验（长度 + .SUBCKT/.ENDS 配平 + 文本纯度） */
+  check?: boolean;
+  /** 把 TINA 9.3.150 自带的已知文件本体异常降级为 warning */
+  allowKnown?: boolean;
 }
 
 interface ModelMap {
@@ -29,7 +34,7 @@ interface ModelMap {
 
 interface ItemResult {
   model: string;
-  status: 'ok' | 'fail' | 'skip';
+  status: 'ok' | 'warn' | 'fail' | 'skip';
   out?: string;
   note?: string;
 }
@@ -70,20 +75,48 @@ function findLibFile(spicelib: string, model: string): string | null {
   return null;
 }
 
-/** 纯静态解密单个 .lib；明文输入原样复制。 */
-async function decryptOneStatic(lib: string, outDir: string): Promise<ItemResult> {
+/** 纯静态解密单个 .lib；明文输入原样复制；可选结构校验。 */
+async function decryptOneStatic(
+  lib: string,
+  outDir: string,
+  check = false,
+  allowKnown = false,
+): Promise<ItemResult> {
   const model = path.basename(lib, path.extname(lib));
   const outPath = path.join(outDir, path.basename(lib));
   try {
     const raw = await readFile(lib);
-    const encrypted = isTinaEncrypted(raw);
-    const plain = decryptTinaLib(new Uint8Array(raw));
+    const input = new Uint8Array(raw);
+    const encrypted = isTinaEncrypted(input);
+    const plain = decryptTinaLib(input);
     await writeFile(outPath, plain);
+
+    const notes: string[] = [];
+    if (!encrypted) notes.push('plaintext (copied as-is)');
+    if (check) {
+      const v = verifyTinaLib(input, plain);
+      if (!v.ok) {
+        if (allowKnown && isKnownTinaAnomaly(model)) {
+          return {
+            model,
+            status: 'warn',
+            out: outPath,
+            note: `known TINA file anomaly (allowed): ${v.reasons.join('; ')}`,
+          };
+        }
+        return { model, status: 'fail', out: outPath, note: `check failed: ${v.reasons.join('; ')}` };
+      }
+      if (v.warnings.length > 0) {
+        return { model, status: 'warn', out: outPath, note: `check warning: ${v.warnings.join('; ')}` };
+      }
+      notes.push(`check ok: ${v.subckts} subckt(s), ${v.bytes} bytes`);
+    }
+
     return {
       model,
       status: 'ok',
       out: outPath,
-      ...(encrypted ? {} : { note: 'plaintext (copied as-is)' }),
+      ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
     };
   } catch (err) {
     return { model, status: 'fail', note: (err as Error).message };
@@ -95,13 +128,16 @@ function emit(results: ItemResult[], opts: DecryptOptions, summary?: string): vo
     console.log(JSON.stringify(results, null, 2));
   } else if (summary) {
     const failed = results.some((r) => r.status === 'fail');
-    console.log(`[${failed ? 'FAIL' : 'OK  '}] ${summary}`);
+    const warned = results.some((r) => r.status === 'warn');
+    console.log(`[${failed ? 'FAIL' : warned ? 'WARN' : 'OK  '}] ${summary}`);
     for (const r of results.filter((x) => x.status !== 'ok')) {
       console.log(`  ${r.status.toUpperCase()} ${r.model}: ${r.note ?? ''}`);
     }
   } else {
+    const tag = (s: ItemResult['status']): string =>
+      s === 'ok' ? 'OK  ' : s === 'warn' ? 'WARN' : s === 'skip' ? 'SKIP' : 'FAIL';
     for (const r of results) {
-      console.log(`[${r.status === 'ok' ? 'OK  ' : 'FAIL'}] ${r.model} -> ${r.status === 'ok' ? r.out : r.note}`);
+      console.log(`[${tag(r.status)}] ${r.model} -> ${r.status === 'ok' || r.status === 'warn' ? r.out : r.note}`);
     }
   }
   if (results.some((r) => r.status === 'fail')) process.exitCode = 1;
@@ -116,7 +152,7 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   // ---------- 1) 直接文件路径：不依赖 TINA 安装 ----------
   const targetAbs = path.resolve(target);
   if (existsSync(targetAbs) && statSync(targetAbs).isFile()) {
-    const result = await decryptOneStatic(targetAbs, outDir);
+    const result = await decryptOneStatic(targetAbs, outDir, opts.check === true, opts.allowKnown === true);
     emit([result], opts);
     return;
   }
@@ -131,15 +167,22 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
         .map((n) => path.join(spicelib, n));
       if (libs.length === 0) throw new Error(`no .lib files found in ${spicelib}`);
       const results: ItemResult[] = [];
-      for (const lib of libs) results.push(await decryptOneStatic(lib, outDir));
+      for (const lib of libs) {
+        results.push(await decryptOneStatic(lib, outDir, opts.check === true, opts.allowKnown === true));
+      }
       const failed = results.filter((r) => r.status === 'fail').length;
-      emit(results, opts, `all -> ${outDir} (${results.length} libs${failed ? `, ${failed} failed` : ''})`);
+      const warned = results.filter((r) => r.status === 'warn').length;
+      emit(
+        results,
+        opts,
+        `all -> ${outDir} (${results.length} libs${failed ? `, ${failed} failed` : ''}${warned ? `, ${warned} warnings` : ''})`,
+      );
       return;
     }
 
     const lib = findLibFile(spicelib, target);
     if (lib) {
-      const result = await decryptOneStatic(lib, outDir);
+      const result = await decryptOneStatic(lib, outDir, opts.check === true, opts.allowKnown === true);
       emit([result], opts);
       return;
     }

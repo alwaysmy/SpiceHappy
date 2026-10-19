@@ -33,6 +33,7 @@ function buildTsm(lines: string[], type = 'Spice Macro'): Uint8Array {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  process.exitCode = 0;
 });
 
 describe('TINA CLI 路由', () => {
@@ -82,5 +83,51 @@ describe('TINA CLI 路由', () => {
     const missing = path.join(tmpDir('sh-tina-missing-'), 'NOPE.lib');
     await expect(tinaDecrypt(missing, { out: path.join(path.dirname(missing), 'out'), json: true }))
       .rejects.toThrow(/file not found/i);
+  });
+
+  it('--check：结构正确的库 → ok', async () => {
+    const root = tmpDir('sh-tina-check-ok-');
+    const plain = Buffer.from('* static model\n.subckt X 1 2\nR1 1 2 1k\n.ends\n');
+    const lib = path.join(root, 'X.LIB');
+    writeFileSync(lib, encryptTinaLib(plain));
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args) => logs.push(args.join(' ')));
+    await tinaDecrypt(lib, { out: path.join(root, 'out'), json: true, check: true });
+
+    const result = JSON.parse(logs.join('\n')) as Array<{ status: string; note?: string }>;
+    expect(result[0]!.status).toBe('ok');
+    expect(result[0]!.note).toContain('check ok');
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it('--check：.SUBCKT 缺 .ENDS → fail', async () => {
+    const root = tmpDir('sh-tina-check-bad-');
+    const bad = path.join(root, 'BAD.LIB');
+    writeFileSync(bad, '.subckt X 1 2\nR1 1 2 1k\n');
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args) => logs.push(args.join(' ')));
+    await tinaDecrypt(bad, { out: path.join(root, 'out'), json: true, check: true });
+
+    const result = JSON.parse(logs.join('\n')) as Array<{ status: string; note?: string }>;
+    expect(result[0]!.status).toBe('fail');
+    expect(result[0]!.note).toContain('mismatch');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('--check --allow-known：已知文件异常降级为 warning', async () => {
+    const root = tmpDir('sh-tina-check-known-');
+    const bad = path.join(root, 'TPS40055_TRANS.LIB');
+    writeFileSync(bad, '.subckt X 1 2\nR1 1 2 1k\n');
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args) => logs.push(args.join(' ')));
+    await tinaDecrypt(bad, { out: path.join(root, 'out'), json: true, check: true, allowKnown: true });
+
+    const result = JSON.parse(logs.join('\n')) as Array<{ status: string; note?: string }>;
+    expect(result[0]!.status).toBe('warn');
+    expect(result[0]!.note).toContain('known TINA file anomaly');
+    expect(process.exitCode ?? 0).toBe(0);
   });
 });

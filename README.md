@@ -87,8 +87,8 @@ npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cm
                                                     # 跑现成 .TSC 并导出（网表/结果）
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
-npm run spicehappy -- decrypt <file> [--format auto]  # 统一入口：TINA 加密库纯静态解密(离线) / .TSM 宏容器网表提取 / PSpice|LTspice / 明文
-npm run spicehappy -- tina-decrypt <model|all|file.lib>  # TINA 解密：型号/全量/直接文件路径；静态优先，Frida 仅兜底
+npm run spicehappy -- decrypt <file> [--format auto] [--check]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物
+npm run spicehappy -- tina-decrypt <model|all|file.lib> [--check] [--allow-known]  # 静态优先；--check 验证配平/文本
 
 # 测试
 npm test

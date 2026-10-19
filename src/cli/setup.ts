@@ -64,14 +64,15 @@ async function ensureFridaVenv(checkOnly: boolean): Promise<SetupStep> {
   try {
     await mkdir(venvDir, { recursive: true });
     await execFileAsync(uv, ['venv', '--python', '3.12', venvDir], { timeout: 180_000 });
-    await execFileAsync(uv, ['pip', 'install', '--python', venvDir, 'frida', 'frida-tools'], { timeout: 300_000 });
+    // hook 依赖 Frida 17 的 API（Module.getGlobalExportByName）；锁大版本避免静默失效。
+    await execFileAsync(uv, ['pip', 'install', '--python', venvDir, 'frida>=17,<18', 'frida-tools'], { timeout: 300_000 });
     const py = path.join(venvDir, 'Scripts', 'python.exe');
     if (!existsSync(py)) {
       return { step: 'frida-venv', status: 'failed', detail: 'venv created but python.exe missing', hint: `check ${venvDir}` };
     }
     return { step: 'frida-venv', status: 'created', detail: `created ${venvDir} (frida + frida-tools installed)` };
   } catch (err) {
-    return { step: 'frida-venv', status: 'failed', detail: (err as Error).message.slice(0, 200), hint: 'run manually: uv venv --python 3.12 .venv-frida && uv pip install --python .venv-frida frida frida-tools' };
+    return { step: 'frida-venv', status: 'failed', detail: (err as Error).message.slice(0, 200), hint: 'run manually: uv venv --python 3.12 .venv-frida && uv pip install --python .venv-frida "frida>=17,<18" frida-tools' };
   }
 }
 

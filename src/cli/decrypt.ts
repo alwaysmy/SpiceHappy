@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { loadConfig, resolveDecryptedDir, resolveSpiceCryptDir, type SpiceHappyConfig } from '../config.js';
 import { decryptTinaLib } from '../core/tina/static-decrypt.js';
 import { parseTsm, tsmNetlistText } from '../core/tina/tsm.js';
+import { verifyTinaLib } from '../core/tina/verify.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -75,6 +76,8 @@ export interface DecryptCommandOptions {
   timeout?: string;
   /** 覆盖格式识别（tina/tsm/pspice/ltspice/auto） */
   format?: string;
+  /** TINA 解密后做结构校验（长度 + .SUBCKT/.ENDS 配平 + 文本纯度） */
+  check?: boolean;
 }
 
 async function runSpiceCrypt(cryptDir: string, input: string, output: string): Promise<{ ok: boolean; log: string }> {
@@ -132,12 +135,20 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     // `spicehappy tina-decrypt`（需要 TINA 环境时用）。
     try {
       const raw = await readFile(path.resolve(file));
-      const plain = decryptTinaLib(new Uint8Array(raw));
+      const input = new Uint8Array(raw);
+      const plain = decryptTinaLib(input);
       await writeFile(outPath, plain);
       report.ok = existsSync(outPath);
       report.log = report.ok
         ? 'static Blowfish-CBC decrypt ok (offline; no TINA runtime needed)'
         : 'write failed';
+      if (report.ok && opts.check) {
+        const v = verifyTinaLib(input, plain);
+        report.ok = v.ok;
+        report.log += v.ok
+          ? `; check ok (${v.subckts} subckt(s), ${v.bytes} bytes${v.warnings.length ? `; warning: ${v.warnings.join('; ')}` : ''})`
+          : `; check failed: ${v.reasons.join('; ')}`;
+      }
     } catch (err) {
       report.log = `static decrypt failed: ${(err as Error).message}`;
     }
