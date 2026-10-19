@@ -360,6 +360,26 @@ MCP `initialize`+`tools/list`。每个场景校验运行成功后才计时；结
 3. **不做**：WASM 复数 LU 的每频点分解（需要扩 C ABI 复用 symbolic factorization，风险/收益不符）；
    MCP SDK 与 Node 启动成本（结构性地板）；外部求解器进程启动（第三方行为）。
 
+#### 二阶段（2026-10-20，task-25）：AC 位置表直写 + MCP catalog 按需加载
+
+在一阶段（221 ms）基础上继续：native 5k `.ac` engine **199.8→115.2 ms（1.73x）**、`simulate`
+端到端 **222.8→161.1 ms（1.38x）**；MCP 冷 `initialize` **297.4→275.6 ms**（`tools/list` 仍 1 ms）。
+细节与逐位对比证据见 `audit/exec/perf-phase2.md`。
+
+4. **AC 装配位置表直写**（`src/core/native/circuit.ts`）：第 1 频点仍用 builder 建立 CSC，
+   随后缓存 `key→data 位置` 与 `indptr/indices`；把 MNA stamp 拆成"频率无关常量"
+   （R/支路/E-G-F-H 增益/V-I 源 RHS → 预计算 `baseRe/baseIm`、`zRe/zIm`）与"每频点变量"
+   （只有 C/L 导纳）。每频点只做 `base 拷贝 + C/L 写入 + WASM 分解/求解`，无 Map、无 COO、无排序。
+   安全兜底：用第 1 频点矩阵逐元素校验（位置缺失/数值不匹配即回退原 builder 路径）。
+   实测输出与优化前**逐位相同**（5k 梯形 610,244/610,244 个样本完全相等，CSC 结构一致）。
+5. **MCP catalog 工具实现按需加载**（`src/mcp/registry.ts`）：`tools/models/measure/jobs`
+   从静态 import 改为 handler 内动态 import（type-only import 保留类型），`registry` 模块加载
+   27.8→2.2 ms，工具实现延迟到首次调用（15.7 ms 一次性）；暴露面与 schema 不变（仍 5 工具）。
+   冷启动剩余为结构性地板：Node ~100 + MCP SDK ~86 + zod ~63 ms。
+6. **下一步（未做，非低风险）**：优化后 5k AC profile 中 WASM 复数 LU 已 ~68%，要继续提速需扩
+   WASM C ABI 复用 symbolic factorization（一次 `analyzePattern` + 每频点数值分解），
+   涉及 EMSDK 重编 `wasm/dist` 与 PINS 更新。
+
 ## 7. 里程碑设计与实测（M2/M3）
 
 ### 7.1 交叉验证引擎（M2）

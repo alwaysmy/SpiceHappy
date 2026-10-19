@@ -200,6 +200,179 @@ interface AcPlanEntry {
   kv: number;
 }
 
+/**
+ * AC coefficient codes. One definition shared by the direct builder path and the
+ * cached position-table path, so the two cannot diverge.
+ */
+const AC_COEF_CONST = 0; // (1, 0) — voltage-source / VCVS / CCVS branch stamp
+const AC_COEF_R = 1; // (1/R, 0)
+const AC_COEF_C = 2; // (s.re*C, s.im*C)
+const AC_COEF_L = 3; // (ar/den, -ai/den) — see acCoeff
+const AC_COEF_VALUE = 4; // (e.value, 0) — E/G/F/H gain
+const AC_COEF_SOURCE = 5; // (acMag*cos, acMag*sin) — V/I source RHS
+
+/** Scratch pair returned by `acCoeff` (no per-stamp object allocation). */
+const AC_COEF = new Float64Array(2);
+
+/** Evaluate one AC coefficient pair into `AC_COEF`. */
+function acCoeff(code: number, e: NativeElement, sRe: number, sIm: number): void {
+  switch (code) {
+    case AC_COEF_CONST:
+      AC_COEF[0] = 1;
+      AC_COEF[1] = 0;
+      return;
+    case AC_COEF_R:
+      AC_COEF[0] = 1 / e.value;
+      AC_COEF[1] = 0;
+      return;
+    case AC_COEF_C:
+      AC_COEF[0] = sRe * e.value;
+      AC_COEF[1] = sIm * e.value;
+      return;
+    case AC_COEF_L: {
+      const ar = sRe * e.value;
+      const ai = sIm * e.value;
+      const den = ar * ar + ai * ai;
+      if (den === 0) throw new Error(`inductor ${e.name} cannot be evaluated at DC in AC analysis`);
+      AC_COEF[0] = ar / den;
+      AC_COEF[1] = -ai / den;
+      return;
+    }
+    case AC_COEF_VALUE:
+      AC_COEF[0] = e.value;
+      AC_COEF[1] = 0;
+      return;
+    default: {
+      const mag = e.acMag;
+      const ph = e.acPhase * Math.PI / 180;
+      AC_COEF[0] = mag * Math.cos(ph);
+      AC_COEF[1] = mag * Math.sin(ph);
+    }
+  }
+}
+
+/** Stamp sink used by `emitAcEntry`: writes matrix/RHS directly, or records stamps. */
+interface AcEmitter {
+  pair(e: NativeElement, i: number, j: number, code: number, sign: 1 | -1): void;
+  rhs(e: NativeElement, i: number, code: number, sign: 1 | -1): void;
+}
+
+function emitAcBranch(emit: AcEmitter, e: NativeElement, pi: number, mi: number, k: number): void {
+  if (pi >= 0) {
+    emit.pair(e, pi, k, AC_COEF_CONST, 1);
+    emit.pair(e, k, pi, AC_COEF_CONST, 1);
+  }
+  if (mi >= 0) {
+    emit.pair(e, mi, k, AC_COEF_CONST, -1);
+    emit.pair(e, k, mi, AC_COEF_CONST, -1);
+  }
+}
+
+/**
+ * The single definition of every element's AC MNA stamps. `assembleAc` (builder
+ * path, first frequency / fallback) and `buildAcFast` (position-table recorder)
+ * both drive this function.
+ */
+function emitAcEntry(entry: AcPlanEntry, emit: AcEmitter): void {
+  const { e, ii, jj, ci, cmi, k, kv } = entry;
+  switch (e.kind) {
+    case 'R':
+      if (e.value === 0) throw new Error(`resistor ${e.name} has zero resistance`);
+      if (ii >= 0) emit.pair(e, ii, ii, AC_COEF_R, 1);
+      if (jj >= 0) emit.pair(e, jj, jj, AC_COEF_R, 1);
+      if (ii >= 0 && jj >= 0) {
+        emit.pair(e, ii, jj, AC_COEF_R, -1);
+        emit.pair(e, jj, ii, AC_COEF_R, -1);
+      }
+      break;
+    case 'C':
+      if (ii >= 0) emit.pair(e, ii, ii, AC_COEF_C, 1);
+      if (jj >= 0) emit.pair(e, jj, jj, AC_COEF_C, 1);
+      if (ii >= 0 && jj >= 0) {
+        emit.pair(e, ii, jj, AC_COEF_C, -1);
+        emit.pair(e, jj, ii, AC_COEF_C, -1);
+      }
+      break;
+    case 'L':
+      if (ii >= 0) emit.pair(e, ii, ii, AC_COEF_L, 1);
+      if (jj >= 0) emit.pair(e, jj, jj, AC_COEF_L, 1);
+      if (ii >= 0 && jj >= 0) {
+        emit.pair(e, ii, jj, AC_COEF_L, -1);
+        emit.pair(e, jj, ii, AC_COEF_L, -1);
+      }
+      break;
+    case 'I':
+      if (ii >= 0) emit.rhs(e, ii, AC_COEF_SOURCE, -1);
+      if (jj >= 0) emit.rhs(e, jj, AC_COEF_SOURCE, 1);
+      break;
+    case 'V':
+      emitAcBranch(emit, e, ii, jj, k);
+      emit.rhs(e, k, AC_COEF_SOURCE, 1);
+      break;
+    case 'E':
+      emitAcBranch(emit, e, ii, jj, k);
+      if (ci >= 0) emit.pair(e, k, ci, AC_COEF_VALUE, -1);
+      if (cmi >= 0) emit.pair(e, k, cmi, AC_COEF_VALUE, 1);
+      break;
+    case 'G':
+      if (ii >= 0) {
+        if (ci >= 0) emit.pair(e, ii, ci, AC_COEF_VALUE, 1);
+        if (cmi >= 0) emit.pair(e, ii, cmi, AC_COEF_VALUE, -1);
+      }
+      if (jj >= 0) {
+        if (ci >= 0) emit.pair(e, jj, ci, AC_COEF_VALUE, -1);
+        if (cmi >= 0) emit.pair(e, jj, cmi, AC_COEF_VALUE, 1);
+      }
+      break;
+    case 'F':
+      if (ii >= 0) emit.pair(e, ii, kv, AC_COEF_VALUE, 1);
+      if (jj >= 0) emit.pair(e, jj, kv, AC_COEF_VALUE, -1);
+      break;
+    case 'H':
+      emitAcBranch(emit, e, ii, jj, k);
+      emit.pair(e, k, kv, AC_COEF_VALUE, -1);
+      break;
+  }
+}
+
+/** One per-frequency write of a C/L stamp into the cached CSC data array. */
+interface AcVarWrite {
+  /** data-array position in the cached CSC */
+  pos: number;
+  /** 0 = real part, 1 = imaginary part */
+  comp: 0 | 1;
+  sign: 1 | -1;
+}
+
+/** A C/L element plus the matrix writes it performs at every frequency. */
+interface AcVaryingElement {
+  e: NativeElement;
+  code: number;
+  writes: AcVarWrite[];
+}
+
+/**
+ * Cached AC matrix pattern + precomputed constant part.
+ *
+ * Everything except C/L stamps is frequency independent (R, branch rows,
+ * controlled-source gains, V/I source RHS), so those contributions live in
+ * `baseRe/baseIm` / `zRe/zIm` and are computed once. Each frequency only copies
+ * the base and applies the C/L writes at cached CSC positions — no Map lookups,
+ * no COO accumulation, no counting sort, and the symbolic pattern is reused.
+ */
+interface AcFastPattern {
+  size: number;
+  indptr: Int32Array;
+  indices: Int32Array;
+  baseRe: Float64Array;
+  baseIm: Float64Array;
+  re: Float64Array;
+  im: Float64Array;
+  zRe: Float64Array;
+  zIm: Float64Array;
+  varying: AcVaryingElement[];
+}
+
 export class NativeCircuit {
   readonly nodes: string[];
   private readonly index = new Map<string, number>();
@@ -221,6 +394,10 @@ export class NativeCircuit {
   private complexCache: ComplexSparseSolver | undefined;
   /** AC assembly pattern (node/branch indices), resolved once and reused per frequency. */
   private acPlan: { branches: NativeElement[]; entries: AcPlanEntry[] } | undefined;
+  /** Position-table fast path (built from the first frequency's CSC); undefined = builder path. */
+  private acFast: AcFastPattern | undefined;
+  /** Set when the fast path could not reproduce the first frequency exactly (fallback). */
+  private acFastDisabled = false;
 
   /** Branch order of the most recent solve (for current reporting). */
   private lastBranches: NativeElement[] = [];
@@ -711,94 +888,18 @@ export class NativeCircuit {
     const A = new ComplexCscBuilder(size);
     const zRe = new Float64Array(size);
     const zIm = new Float64Array(size);
-
-    // Numeric-index stamping helpers — the same MNA pattern as the real assembly.
-    const g = (ii: number, jj: number, re: number, im: number): void => {
-      if (ii >= 0) A.add(ii, ii, re, im);
-      if (jj >= 0) A.add(jj, jj, re, im);
-      if (ii >= 0 && jj >= 0) {
-        A.add(ii, jj, -re, -im);
-        A.add(jj, ii, -re, -im);
-      }
+    const emit: AcEmitter = {
+      pair: (e, i, j, code, sign) => {
+        acCoeff(code, e, s.re, s.im);
+        A.add(i, j, sign * AC_COEF[0]!, sign * AC_COEF[1]!);
+      },
+      rhs: (e, i, code, sign) => {
+        acCoeff(code, e, s.re, s.im);
+        zRe[i]! += sign * AC_COEF[0]!;
+        zIm[i]! += sign * AC_COEF[1]!;
+      },
     };
-    const cur = (ii: number, jj: number, re: number, im: number): void => {
-      if (ii >= 0) {
-        zRe[ii]! -= re;
-        zIm[ii]! -= im;
-      }
-      if (jj >= 0) {
-        zRe[jj]! += re;
-        zIm[jj]! += im;
-      }
-    };
-    const branch = (pi: number, mi: number, k: number, re: number, im: number): void => {
-      if (pi >= 0) {
-        A.add(pi, k, 1, 0);
-        A.add(k, pi, 1, 0);
-      }
-      if (mi >= 0) {
-        A.add(mi, k, -1, 0);
-        A.add(k, mi, -1, 0);
-      }
-      zRe[k]! += re;
-      zIm[k]! += im;
-    };
-
-    for (const { e, ii, jj, ci, cmi, k, kv } of entries) {
-      switch (e.kind) {
-        case 'R':
-          if (e.value === 0) throw new Error(`resistor ${e.name} has zero resistance`);
-          g(ii, jj, 1 / e.value, 0);
-          break;
-        case 'I': {
-          const mag = e.acMag;
-          const ph = e.acPhase * Math.PI / 180;
-          cur(ii, jj, mag * Math.cos(ph), mag * Math.sin(ph));
-          break;
-        }
-        case 'C':
-          g(ii, jj, s.re * e.value, s.im * e.value);
-          break;
-        case 'L': {
-          // y = 1 / (sL) = (re - j im) / |sL|^2
-          const ar = s.re * e.value;
-          const ai = s.im * e.value;
-          const den = ar * ar + ai * ai;
-          if (den === 0) throw new Error(`inductor ${e.name} cannot be evaluated at DC in AC analysis`);
-          g(ii, jj, ar / den, -ai / den);
-          break;
-        }
-        case 'V': {
-          const mag = e.acMag;
-          const ph = e.acPhase * Math.PI / 180;
-          branch(ii, jj, k, mag * Math.cos(ph), mag * Math.sin(ph));
-          break;
-        }
-        case 'E':
-          branch(ii, jj, k, 0, 0);
-          if (ci >= 0) A.add(k, ci, -e.value, 0);
-          if (cmi >= 0) A.add(k, cmi, e.value, 0);
-          break;
-        case 'G':
-          if (ii >= 0) {
-            if (ci >= 0) A.add(ii, ci, e.value, 0);
-            if (cmi >= 0) A.add(ii, cmi, -e.value, 0);
-          }
-          if (jj >= 0) {
-            if (ci >= 0) A.add(jj, ci, -e.value, 0);
-            if (cmi >= 0) A.add(jj, cmi, e.value, 0);
-          }
-          break;
-        case 'F':
-          if (ii >= 0) A.add(ii, kv, e.value, 0);
-          if (jj >= 0) A.add(jj, kv, -e.value, 0);
-          break;
-        case 'H':
-          branch(ii, jj, k, 0, 0);
-          A.add(k, kv, -e.value, 0);
-          break;
-      }
-    }
+    for (const entry of entries) emitAcEntry(entry, emit);
     return { A, zRe, zIm };
   }
   // ---- solving ------------------------------------------------------------
@@ -856,7 +957,19 @@ export class NativeCircuit {
 
   private solveComplex(A: ComplexCscBuilder, zRe: Float64Array, zIm: Float64Array): { re: Float64Array; im: Float64Array } {
     const { indptr, indices, re, im } = A.build();
-    const n = A.n;
+    return this.factorizeAndSolveComplex(A.n, indptr, indices, re, im, zRe, zIm);
+  }
+
+  /** Factorize + solve one complex AC system (shared by the builder and fast paths). */
+  private factorizeAndSolveComplex(
+    n: number,
+    indptr: Int32Array,
+    indices: Int32Array,
+    re: Float64Array,
+    im: Float64Array,
+    zRe: Float64Array,
+    zIm: Float64Array,
+  ): { re: Float64Array; im: Float64Array } {
     if (!this.complexCache) this.complexCache = this.complexFactory();
     try {
       this.complexCache.factorizeComplex(n, indptr, indices, re, im);
@@ -864,6 +977,112 @@ export class NativeCircuit {
     } catch (err) {
       throw new Error(`complex matrix factorization failed: ${(err as Error).message}`);
     }
+  }
+
+  /** Apply the cached C/L writes for one frequency (base already copied into re/im). */
+  private applyAcVarying(
+    varying: readonly AcVaryingElement[],
+    sIm: number,
+    re: Float64Array,
+    im: Float64Array,
+  ): void {
+    for (const element of varying) {
+      acCoeff(element.code, element.e, 0, sIm);
+      const coefRe = AC_COEF[0]!;
+      const coefIm = AC_COEF[1]!;
+      for (const write of element.writes) {
+        if (write.comp === 0) re[write.pos]! += write.sign * coefRe;
+        else im[write.pos]! += write.sign * coefIm;
+      }
+    }
+  }
+
+  /**
+   * Build the position-table fast path from the first frequency's CSC.
+   *
+   * Returns undefined (caller keeps the builder path) when it cannot reproduce
+   * that matrix exactly: a stamp position missing from the CSC (the pattern would
+   * not be stable over the sweep) or a value mismatch (constant/varying stamp
+   * classification would be wrong). This guard keeps the optimization from
+   * changing results on unusual circuits.
+   */
+  private buildAcFast(
+    csc: { indptr: Int32Array; indices: Int32Array; re: Float64Array; im: Float64Array },
+    sFirst: { re: number; im: number },
+    entries: readonly AcPlanEntry[],
+    size: number,
+  ): AcFastPattern | undefined {
+    const { indptr, indices, re: cscRe, im: cscIm } = csc;
+    const nnz = indptr[size] ?? 0;
+    if (nnz === 0) return undefined;
+    const positions = new Map<number, number>();
+    for (let j = 0; j < size; j++) {
+      const start = indptr[j]!;
+      const end = indptr[j + 1]!;
+      for (let k = start; k < end; k++) positions.set(indices[k]! * size + j, k);
+    }
+    const baseRe = new Float64Array(nnz);
+    const baseIm = new Float64Array(nnz);
+    const zRe = new Float64Array(size);
+    const zIm = new Float64Array(size);
+    const varying: AcVaryingElement[] = [];
+    let mismatch = false;
+    let bucket: AcVaryingElement | undefined;
+    const emit: AcEmitter = {
+      pair: (e, i, j, code, sign) => {
+        const pos = positions.get(i * size + j);
+        if (code === AC_COEF_C || code === AC_COEF_L) {
+          if (bucket === undefined) {
+            mismatch = true;
+            return;
+          }
+          if (pos === undefined) {
+            // Zero at the first frequency: a non-zero coefficient here would mean
+            // the CSC pattern is not stable over the sweep → fall back.
+            acCoeff(code, e, sFirst.re, sFirst.im);
+            if (AC_COEF[0] !== 0 || AC_COEF[1] !== 0) mismatch = true;
+            return;
+          }
+          bucket.writes.push({ pos, comp: 0, sign }, { pos, comp: 1, sign });
+          return;
+        }
+        acCoeff(code, e, sFirst.re, sFirst.im);
+        const re = sign * AC_COEF[0]!;
+        const im = sign * AC_COEF[1]!;
+        if (pos === undefined) {
+          if (re !== 0 || im !== 0) mismatch = true;
+          return;
+        }
+        baseRe[pos]! += re;
+        baseIm[pos]! += im;
+      },
+      rhs: (e, i, code, sign) => {
+        acCoeff(code, e, sFirst.re, sFirst.im);
+        zRe[i]! += sign * AC_COEF[0]!;
+        zIm[i]! += sign * AC_COEF[1]!;
+      },
+    };
+    for (const entry of entries) {
+      bucket = { e: entry.e, code: entry.e.kind === 'L' ? AC_COEF_L : AC_COEF_C, writes: [] };
+      emitAcEntry(entry, emit);
+      if (bucket.writes.length > 0) varying.push(bucket);
+    }
+    if (mismatch) return undefined;
+    const re = baseRe.slice();
+    const im = baseIm.slice();
+    this.applyAcVarying(varying, sFirst.im, re, im);
+    let scale = 1;
+    for (let k = 0; k < nnz; k++) {
+      const ar = Math.abs(cscRe[k]!);
+      if (ar > scale) scale = ar;
+      const ai = Math.abs(cscIm[k]!);
+      if (ai > scale) scale = ai;
+    }
+    const tol = 1e-12 * scale;
+    for (let k = 0; k < nnz; k++) {
+      if (Math.abs(re[k]! - cscRe[k]!) > tol || Math.abs(im[k]! - cscIm[k]!) > tol) return undefined;
+    }
+    return { size, indptr, indices, baseRe, baseIm, re, im, zRe, zIm, varying };
   }
 
   // ---- analyses -----------------------------------------------------------
@@ -1183,39 +1402,59 @@ export class NativeCircuit {
     const times = new Float64Array(nf);
     const nodeRe = this.nodes.map(() => new Float64Array(nf));
     const nodeIm = this.nodes.map(() => new Float64Array(nf));
-    const branchRe = new Map<string, Float64Array>();
-    const branchIm = new Map<string, Float64Array>();
+    const { branches, entries } = this.acAssemblyPlan();
+    this.lastBranches = branches;
+    const size = n + branches.length;
+    const branchRe = branches.map(() => new Float64Array(nf));
+    const branchIm = branches.map(() => new Float64Array(nf));
 
     for (let f = 0; f < nf; f++) {
       const freq = freqs[f]!;
       times[f] = freq;
-      const w = 2 * Math.PI * freq;
-      const s = { re: 0, im: w };
-      const { A, zRe, zIm } = this.assembleAc(s);
-      const x = this.solveComplex(A, zRe, zIm);
+      const sIm = 2 * Math.PI * freq;
+      let x: { re: Float64Array; im: Float64Array };
+      if (this.acFast) {
+        // Fast path: reused pattern, constant part computed once, only C/L
+        // contributions (and the factorization) change per frequency.
+        const pattern = this.acFast;
+        pattern.re.set(pattern.baseRe);
+        pattern.im.set(pattern.baseIm);
+        this.applyAcVarying(pattern.varying, sIm, pattern.re, pattern.im);
+        x = this.factorizeAndSolveComplex(
+          pattern.size,
+          pattern.indptr,
+          pattern.indices,
+          pattern.re,
+          pattern.im,
+          pattern.zRe,
+          pattern.zIm,
+        );
+      } else {
+        const s = { re: 0, im: sIm };
+        const { A, zRe, zIm } = this.assembleAc(s);
+        const csc = A.build();
+        x = this.factorizeAndSolveComplex(size, csc.indptr, csc.indices, csc.re, csc.im, zRe, zIm);
+        if (f === 0 && !this.acFastDisabled) {
+          // Derive the position table from the matrix we just solved, then use it
+          // for the remaining frequencies (guarded by an exactness check).
+          this.acFast = this.buildAcFast(csc, s, entries, size);
+          if (!this.acFast) this.acFastDisabled = true;
+        }
+      }
       for (let i = 0; i < n; i++) {
         nodeRe[i]![f] = x.re[i]!;
         nodeIm[i]![f] = x.im[i]!;
       }
-      for (let b = 0; b < this.lastBranches.length; b++) {
-        const name = this.lastBranches[b]!.name;
-        let re = branchRe.get(name);
-        let im = branchIm.get(name);
-        if (!re || !im) {
-          re = new Float64Array(nf);
-          im = new Float64Array(nf);
-          branchRe.set(name, re);
-          branchIm.set(name, im);
-        }
-        re[f] = x.re[n + b]!;
-        im[f] = x.im[n + b]!;
+      for (let b = 0; b < branches.length; b++) {
+        branchRe[b]![f] = x.re[n + b]!;
+        branchIm[b]![f] = x.im[n + b]!;
       }
     }
 
     const voltages: Record<string, { re: Float64Array; im: Float64Array }> = {};
     this.nodes.forEach((name, i) => (voltages[name] = { re: nodeRe[i]!, im: nodeIm[i]! }));
     const branchCurrents: Record<string, { re: Float64Array; im: Float64Array }> = {};
-    for (const [name, re] of branchRe) branchCurrents[name] = { re, im: branchIm.get(name)! };
+    branches.forEach((e, b) => (branchCurrents[e.name] = { re: branchRe[b]!, im: branchIm[b]! }));
     return { freqs: times, voltages, branchCurrents };
   }
 
