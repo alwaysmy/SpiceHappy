@@ -173,6 +173,73 @@ describe('native engine: transient', () => {
     expect(r.voltages['out']![r.voltages['out']!.length - 1]).toBeCloseTo(5, 9);
     c.dispose();
   });
+
+  it('t=0 sample keeps the per-node DC operating point (not the first node voltage)', () => {
+    // 回归：nodeSamples 初始化曾用 arr.set(stateV)，把"节点值向量"当成了
+    // "时间序列"，于是所有节点的 t=0 采样都等于第 0 个节点的电压。
+    const c = circuit('V1 in 0 10\nR1 in out 1k\nR2 out 0 2k\n');
+    const r = c.solveTran(1e-4, 1e-5);
+    expect(r.voltages['in']![0]).toBeCloseTo(10, 9);
+    expect(r.voltages['out']![0]).toBeCloseTo(20 / 3, 9);
+    expect(r.branchCurrents['V1']![0]).toBeCloseTo(-10 / 3e3, 12);
+    c.dispose();
+  });
+
+  describe('UIC consistent initial state (t=0)', () => {
+    it('RC: v(in)=5 (source at t=0), v(out)=0 (cap IC), i(v1)=-5 mA (charging current)', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      const r = c.solveTran(5e-4, 1e-5, 'trap', { uic: true });
+      expect(r.times[0]).toBe(0);
+      expect(r.warnings).toEqual([]);
+      expect(r.voltages['in']![0]).toBeCloseTo(5, 12);
+      expect(r.voltages['out']![0]).toBeCloseTo(0, 12);
+      expect(r.branchCurrents['V1']![0]).toBeCloseTo(-5e-3, 12);
+      c.dispose();
+    });
+
+    it('RL: inductor starts at 0 A → out is pulled to 5 V with no source current', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nL1 out 0 1m\n');
+      const r = c.solveTran(1e-6, 1e-8, 'be', { uic: true });
+      expect(r.voltages['in']![0]).toBeCloseTo(5, 12);
+      expect(r.voltages['out']![0]).toBeCloseTo(5, 12);
+      expect(r.branchCurrents['V1']![0]).toBeCloseTo(0, 12);
+      expect(r.branchCurrents['L1']![0]).toBeCloseTo(0, 12);
+      c.dispose();
+    });
+
+    it('time-dependent sources are evaluated at t=0 (PULSE starts at v1)', () => {
+      const hi = circuit('V1 in 0 PULSE(5 0 0 1u 1u 1m 2m)\nR1 in out 1k\nC1 out 0 1u\n');
+      const rHi = hi.solveTran(1e-5, 1e-6, 'trap', { uic: true });
+      expect(rHi.voltages['in']![0]).toBeCloseTo(5, 12);
+      hi.dispose();
+
+      const lo = circuit('V1 in 0 PULSE(0 5 1u 1u 1u 1m 2m)\nR1 in out 1k\nC1 out 0 1u\n');
+      const rLo = lo.solveTran(2e-6, 1e-6, 'trap', { uic: true });
+      expect(rLo.voltages['in']![0]).toBeCloseTo(0, 12);
+      lo.dispose();
+    });
+
+    it('series capacitors pin the intermediate node to 0 V', () => {
+      const c = circuit('V1 in 0 5\nR1 in a 1k\nC1 a out 1u\nC2 out 0 1u\n');
+      const r = c.solveTran(1e-4, 1e-6, 'trap', { uic: true });
+      expect(r.warnings).toEqual([]);
+      expect(r.voltages['in']![0]).toBeCloseTo(5, 12);
+      expect(r.voltages['a']![0]).toBeCloseTo(0, 12);
+      expect(r.voltages['out']![0]).toBeCloseTo(0, 12);
+      c.dispose();
+    });
+
+    it('falls back to a short-step limit with a warning when cap ICs conflict with an ideal source', () => {
+      // 去耦电容直接并在 5 V 源两端：引脚 v(C)=0 与 v(source)=5 矛盾（奇异）。
+      const res = runNativeAnalysis('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\nC2 in 0 1u\n', '.tran 10u 100u UIC');
+      expect(res.warnings.some((w) => /UIC initial state is singular/i.test(w))).toBe(true);
+      const plot = res.raw.plots[0]!;
+      const first = new Map(plot.variables.map((v, i) => [v.name, plot.series[i]!.kind === 'real' ? plot.series[i]!.data[0] : NaN]));
+      // 脉冲充电后电源值胜出；输出电容仍保持初值（≈0）
+      expect(first.get('v(in)')).toBeCloseTo(5, 6);
+      expect(Math.abs(first.get('v(out)')!)).toBeLessThan(1e-4);
+    });
+  });
 });
 
 describe('native engine: AC', () => {

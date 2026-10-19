@@ -178,6 +178,7 @@ export function runNativeAnalysisOn(
     if (analysis.kind === 'tran') {
       const dt = analysis.tstep;
       const result = circuit.solveTran(analysis.tstop, dt, 'trap', { uic: analysis.uic });
+      warnings.push(...result.warnings);
       const plot = rawPlot(
         'Transient Analysis',
         'Transient Analysis',

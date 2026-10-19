@@ -6,17 +6,37 @@ import type { RawFile, RawPlot } from '../raw/types.js';
  * AC 图 → 增益/带宽/相位类指标；Tran/OP 图 → 幅值/统计类指标。
  */
 
-export type PlotKind = 'ac' | 'tran' | 'op' | 'noise' | 'other';
+export type PlotKind = 'ac' | 'dc' | 'tran' | 'op' | 'noise' | 'other';
+
+/**
+ * 已知 plotname（小写、去首尾空白）→ 种类。白名单优先于任何分词推测：
+ * 各求解器对同一分析的命名是固定的，显式枚举比启发式安全。
+ * （历史 bug：`includes('ac')` 把 "DC transfer characteristic" 里的 "ac" 当成
+ * 交流分析，于是 .dc 输出 dcGainDb/peakFreq 并让跨求解器比较两边同错地 pass。）
+ */
+const KNOWN_PLOTNAMES: Readonly<Record<string, PlotKind>> = {
+  'operating point': 'op',
+  'transient analysis': 'tran',
+  'ac analysis': 'ac',
+  'dc transfer characteristic': 'dc',
+  'noise spectral density curves': 'noise',
+  'integrated noise': 'other',
+};
 
 export function classifyPlot(plotname: string): PlotKind {
-  const n = plotname.toLowerCase();
+  const n = plotname.trim().toLowerCase();
+  const known = KNOWN_PLOTNAMES[n];
+  if (known !== undefined) return known;
   // ngspice 噪声分析附带 "Integrated Noise"（累计噪声）——语义与谱密度不同，
   // 归入 other 以免挤占 noise 类导致 1v1 配对失败（审计 §2.2 修复的配套分类）。
   if (n.includes('noise') && n.includes('integrated')) return 'other';
   if (n.includes('noise')) return 'noise';
-  if (n.includes('ac')) return 'ac';
+  // 直流扫描必须先于 AC 判定：'DC transfer characteristic' 的 "characteristic" 含 "ac"。
+  if (n.includes('dc transfer') || n.includes('dc sweep') || n.includes('dc characteristic')) return 'dc';
   if (n.includes('transient')) return 'tran';
   if (n.includes('operating')) return 'op';
+  // AC 只认单词边界："characteristic"、"transient" 里的字母组合不是交流分析。
+  if (/(^|[^a-z])ac([^a-z]|$)/.test(n)) return 'ac';
   return 'other';
 }
 
@@ -40,7 +60,7 @@ export interface AcVarMetrics {
 }
 
 export interface RealVarMetrics {
-  kind: 'tran' | 'op';
+  kind: 'tran' | 'op' | 'dc';
   min: number;
   max: number;
   final: number;
@@ -98,11 +118,18 @@ export function extractMetrics(raw: RawFile): SolverMetrics {
         continue;
       }
       const key = rawName.toLowerCase();
-      variables[key] = kind === 'ac' ? acMetricsOf(plot, v) : realMetricsOf(plot, v, kind === 'op' ? 'op' : 'tran');
+      variables[key] = kind === 'ac' ? acMetricsOf(plot, v) : realMetricsOf(plot, v, realKindOf(kind));
     }
     plots.push({ plotname: plot.plotname, kind, variables });
   }
   return { plots };
+}
+
+/** 非 AC/噪声图一律按实数波形处理；op/dc 只影响指标语义（riseTime 等）。 */
+function realKindOf(kind: PlotKind): 'tran' | 'op' | 'dc' {
+  if (kind === 'op') return 'op';
+  if (kind === 'dc') return 'dc';
+  return 'tran';
 }
 
 /** 噪声谱：spot 密度 + 积分（输入归算噪声仅积 0.1..10Hz，避免发散）。 */
@@ -182,7 +209,7 @@ function acMetricsOf(plot: RawPlot, varIndex: number): AcVarMetrics {
   };
 }
 
-function realMetricsOf(plot: RawPlot, varIndex: number, kind: 'tran' | 'op'): RealVarMetrics {
+function realMetricsOf(plot: RawPlot, varIndex: number, kind: 'tran' | 'op' | 'dc'): RealVarMetrics {
   const m = measureTran(plot, varIndex);
   if (!m) {
     return { kind, min: NaN, max: NaN, final: NaN, mean: NaN, rms: NaN, riseTime1090: null };
@@ -194,6 +221,7 @@ function realMetricsOf(plot: RawPlot, varIndex: number, kind: 'tran' | 'op'): Re
     final: m.final,
     mean: m.mean,
     rms: m.rms,
-    riseTime1090: m.riseTime1090,
+    // 直流扫描/工作点没有"上升时间"语义（横轴是扫描变量，不是时间）。
+    riseTime1090: kind === 'dc' ? null : m.riseTime1090,
   };
 }

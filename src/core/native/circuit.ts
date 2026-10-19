@@ -129,6 +129,8 @@ export interface TranResult {
   /** node name → samples (length = times.length) */
   voltages: Record<string, Float64Array>;
   branchCurrents: Record<string, Float64Array>;
+  /** Non-fatal notes (e.g. UIC initial state had to fall back to a short-step limit). */
+  warnings: string[];
 }
 
 export interface AcResult {
@@ -192,9 +194,19 @@ export class NativeCircuit {
     this.complexCache = undefined;
   }
 
-  private branchList(mode: 'dc' | 'tran' | 'ac'): NativeElement[] {
+  /**
+   * Branch rows for one assembly mode.
+   *
+   * - `dc` / `tran`: voltage sources, VCVS/CCVS and inductors (L is a 0 V branch
+   *   in DC, an integrator branch in transient).
+   * - `ac`: complex MNA — inductors are stamped as admittances, no branch.
+   * - `init`: UIC initial-condition solve — capacitors become ideal voltage
+   *   sources pinned at their initial voltage (0 V), inductors are open (0 A).
+   */
+  private branchList(mode: 'dc' | 'tran' | 'ac' | 'init'): NativeElement[] {
     return this.elements.filter((e) => {
       if (e.kind === 'V' || e.kind === 'E' || e.kind === 'H') return true;
+      if (mode === 'init') return e.kind === 'C';
       return e.kind === 'L' && mode !== 'ac';
     });
   }
@@ -256,7 +268,7 @@ export class NativeCircuit {
   // ---- real assembly (DC / transient) -------------------------------------
 
   private assembleReal(
-    mode: 'dc' | 'tran',
+    mode: 'dc' | 'tran' | 'init',
     o: {
       dt?: number;
       method?: 'be' | 'trap';
@@ -340,12 +352,17 @@ export class NativeCircuit {
         case 'I':
           cur(i, j, o.sourceOverride?.name === e.name
             ? o.sourceOverride.value
-            : mode === 'tran'
-              ? this.sourceAt(e, o.time ?? 0)
-              : e.value);
+            : mode === 'dc'
+              ? e.value
+              : this.sourceAt(e, o.time ?? 0));
           break;
         case 'C':
-          if (mode === 'tran') {
+          if (mode === 'init') {
+            // UIC 一致性初值：电容 = 按其初值（0 V）钉住的理想电压源。
+            const k = bidx.get(e.name);
+            if (k === undefined) throw new Error(`capacitor ${e.name} has no initial-condition row`);
+            branch(i, j, k, 0);
+          } else if (mode === 'tran') {
             if (!(dt > 0)) throw new Error('transient step dt must be positive');
             const y = (method === 'trap' ? 2 : 1) * e.value / dt;
             const vprev = (stateV ? this.nodeVoltage(stateV, i) : 0) - (stateV ? this.nodeVoltage(stateV, j) : 0);
@@ -355,6 +372,8 @@ export class NativeCircuit {
           }
           break;
         case 'L': {
+          // UIC：电感初电流 0 A → t=0 等效开路（无支路行）。
+          if (mode === 'init') break;
           const k = bidx.get(e.name);
           if (k === undefined) throw new Error(`inductor ${e.name} has no branch row`);
           if (mode === 'dc') {
@@ -375,9 +394,9 @@ export class NativeCircuit {
           const k = bidx.get(e.name)!;
           const value = o.sourceOverride?.name === e.name
             ? o.sourceOverride.value
-            : mode === 'tran'
-              ? this.sourceAt(e, o.time ?? 0)
-              : e.value;
+            : mode === 'dc'
+              ? e.value
+              : this.sourceAt(e, o.time ?? 0);
           branch(i, j, k, value);
           break;
         }
@@ -417,7 +436,7 @@ export class NativeCircuit {
     }
 
     // Nonlinear devices (linearized around the state passed in).
-    if (mode === 'dc' || mode === 'tran') {
+    if (mode === 'dc' || mode === 'tran' || mode === 'init') {
       for (let d = 0; d < this.diodes.length; d++) {
         const e = this.diodes[d]!;
         const [i, j] = e.nodes as [string, string];
@@ -769,6 +788,15 @@ export class NativeCircuit {
   // ---- analyses -----------------------------------------------------------
 
   solveDc(override?: { name: string; value: number }): DcResult {
+    return this.solveOperatingPoint('dc', override);
+  }
+
+  /**
+   * DC operating point (`mode: 'dc'`, sources use their DC value) or the
+   * consistent UIC initial state (`mode: 'init'`, capacitors pinned to their
+   * 0 V initial condition, inductors open, sources evaluated at t=0).
+   */
+  private solveOperatingPoint(mode: 'dc' | 'init', override?: { name: string; value: number }): DcResult {
     const n = this.nodes.length;
     let vd = new Float64Array(this.diodes.length);
     let vb = new Float64Array(this.bjts.length * 2);
@@ -777,7 +805,7 @@ export class NativeCircuit {
 
     let converged = false;
     for (let iter = 0; iter < this.maxNewton; iter++) {
-      const { A, z } = this.assembleReal('dc', { vd, vb, vm, ...(override ? { sourceOverride: override } : {}) });
+      const { A, z } = this.assembleReal(mode, { vd, vb, vm, ...(override ? { sourceOverride: override } : {}) });
       x = this.solveReal(A, z);
       const v = x.subarray(0, n);
       const nvd = new Float64Array(vd.length);
@@ -812,8 +840,56 @@ export class NativeCircuit {
         break;
       }
     }
-    if (!converged) throw new Error('DC Newton did not converge');
+    if (!converged) throw new Error(`${mode === 'init' ? 'UIC initial-condition' : 'DC'} Newton did not converge`);
 
+    const voltages: Record<string, number> = {};
+    this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
+    const branchCurrents: Record<string, number> = {};
+    this.lastBranches.forEach((e, i) => (branchCurrents[e.name] = x[n + i]!));
+    return { voltages, branchCurrents, nodeOrder: [...this.nodes] };
+  }
+
+  /**
+   * 一致性 UIC 初值（t=0 采样）。
+   *
+   * 电容按其初值（0 V）钉成理想电压源、电感开路（0 A），独立源按 t=0 求值，
+   * 其余器件按 DC 求解——这是真实 SPICE 在 UIC 瞬态起点给出的状态：初值生效，
+   * 但网络的代数约束（KCL/源约束）依然成立。直接输出全零状态会让 5 V 源节点的
+   * `v(in)=0`，污染 min/mean/rise-time 并让跨求解器比较误判（审计 P1-2）。
+   *
+   * 钉住方程可能奇异：电容与理想源矛盾（如电源两端直接并去耦电容）、或电容约束
+   * 冗余（同节点并联电容）。这类电路的 t=0+ 由脉冲电荷转移决定，退化为"极短步长
+   * BE 首步的极限"（源值胜出、电容保持初值附近），并记录 warning。
+   */
+  private solveInitialStateUic(dt: number, warnings: string[]): DcResult {
+    try {
+      return this.solveOperatingPoint('init');
+    } catch (err) {
+      warnings.push(
+        `UIC initial state is singular (${(err as Error).message}); t=0 sample uses the limit of a short backward-Euler step instead`,
+      );
+      return this.shortStepLimitUic(dt);
+    }
+  }
+
+  /** One backward-Euler step with a tiny step: the t→0+ limit for conflicting cap ICs. */
+  private shortStepLimitUic(dt: number): DcResult {
+    const n = this.nodes.length;
+    const branches = this.branchList('tran');
+    const dtLimit = Math.max(dt * 1e-6, 1e-15);
+    const { A, z } = this.assembleReal('tran', {
+      dt: dtLimit,
+      method: 'be',
+      stateV: new Float64Array(n),
+      stateI: new Float64Array(branches.length),
+      stateIc: new Float64Array(this.caps.length),
+      stateVl: new Float64Array(this.inds.length),
+      vd: new Float64Array(this.diodes.length),
+      vb: new Float64Array(this.bjts.length * 2),
+      vm: new Float64Array(this.mosfets.length * 2),
+      time: 0,
+    });
+    const x = this.solveReal(A, z);
     const voltages: Record<string, number> = {};
     this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
     const branchCurrents: Record<string, number> = {};
@@ -830,6 +906,7 @@ export class NativeCircuit {
     const branches = this.branchList('tran');
     const nb = branches.length;
 
+    const warnings: string[] = [];
     let stateV = new Float64Array(n);
     let stateI = new Float64Array(nb);
     if (!opts.uic) {
@@ -838,6 +915,10 @@ export class NativeCircuit {
       const dc = this.solveDc();
       this.nodes.forEach((name, i) => (stateV[i] = dc.voltages[name]!));
       branches.forEach((e, i) => (stateI[i] = dc.branchCurrents[e.name] ?? 0));
+    } else {
+      const initial = this.solveInitialStateUic(dt, warnings);
+      this.nodes.forEach((name, i) => (stateV[i] = initial.voltages[name] ?? 0));
+      branches.forEach((e, i) => (stateI[i] = initial.branchCurrents[e.name] ?? 0));
     }
     let stateIc = new Float64Array(this.caps.length);
     let stateVl = new Float64Array(this.inds.length);
@@ -848,7 +929,9 @@ export class NativeCircuit {
     const times = new Float64Array(steps + 1);
     const nodeSamples = this.nodes.map(() => new Float64Array(steps + 1));
     const branchSamples = branches.map(() => new Float64Array(steps + 1));
-    nodeSamples.forEach((arr) => arr.set(stateV));
+    // 第 0 个采样点 = t=0 状态，逐节点填充（不能 arr.set(stateV)：那是把
+    // stateV 当作"按时间排列的样本"，只有全节点等电位时才会凑巧正确）。
+    nodeSamples.forEach((arr, i) => arr.fill(stateV[i]!));
     branchSamples.forEach((arr, i) => (arr[0] = stateI[i]!));
 
     const nonlinear = this.diodes.length + this.bjts.length + this.mosfets.length > 0;
@@ -976,7 +1059,7 @@ export class NativeCircuit {
     this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
     const branchCurrents: Record<string, Float64Array> = {};
     branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
-    return { times, voltages, branchCurrents };
+    return { times, voltages, branchCurrents, warnings };
   }
 
   solveAc(freqs: ArrayLike<number>): AcResult {
