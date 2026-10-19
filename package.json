@@ -20,6 +20,7 @@
     "examples",
     "README.md",
     "HANDOVER.md",
+    "CHANGELOG.md",
     "spicehappy.example.json"
   ],
   "scripts": {
