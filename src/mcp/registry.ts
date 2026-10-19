@@ -19,8 +19,9 @@ import { buildSimRequest, inspectTool, simCompareTool, simRunTool, simSweepTool,
 import { jobs } from './jobs.js';
 import { measureRawFile, type MeasureArgs } from './measure.js';
 import { modelsDecrypt, modelsExtract, modelsFind, modelsInventory, type ModelsDecryptArgs, type ModelsExtractArgs, type ModelsFindArgs, type ModelsInventoryArgs } from './models.js';
+import { schematicImport, tscExport, type SchematicImportArgs, type TscExportArgs } from './schematic.js';
 
-export type CatalogCategory = 'sim' | 'models' | 'measure' | 'jobs';
+export type CatalogCategory = 'sim' | 'schematic' | 'models' | 'measure' | 'jobs';
 
 /** 内部能力条目：`inputShape` 是唯一参数权威（zod → JSON Schema → 运行时校验）。 */
 export interface CatalogEntry {
@@ -90,15 +91,21 @@ const jobIdField = {
   jobId: z.string().describe('Job handle returned by jobs_run (job_<hex>)'),
 } satisfies z.ZodRawShape;
 
-/** catalog 全量：4 sim + 4 models + 1 measure + 5 jobs = 14 项内部能力。 */
+/** catalog 全量：4 sim + 2 schematic + 4 models + 1 measure + 5 jobs = 16 项内部能力。 */
 export const CATALOG: readonly CatalogEntry[] = [
   {
     name: 'sim_run',
     title: 'Run a SPICE simulation',
     description: 'Run one circuit on one or more solvers; analyses are split per card and measurements are returned inline.',
     category: 'sim',
+    details:
+      '`circuit.path` may be a SPICE netlist OR an LTspice `.asc` schematic (imported headlessly; result.circuit.importedFrom="asc"). ' +
+      'Recommended: call `schematic_import` first to validate symbols/connectivity and read the ImportReport, then run the same `.asc` path here.',
     inputShape: simRunShape,
-    examples: ['{"circuit":{"text":"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 1u\\n.ac dec 10 10 1meg"},"analyses":[".ac dec 10 10 1meg"]}'],
+    examples: [
+      '{"circuit":{"text":"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 1u\\n.ac dec 10 10 1meg"},"analyses":[".ac dec 10 10 1meg"]}',
+      '{"circuit":{"path":"tests/fixtures/asc/rc_sim.asc"},"solvers":["native"]}',
+    ],
     handler: (args) => simRunTool(args as SimRunArgs),
   },
   {
@@ -131,6 +138,43 @@ export const CATALOG: readonly CatalogEntry[] = [
       kind: z.enum(['solvers', 'limits', 'metrics', 'models']),
     },
     handler: (args) => inspectTool(args as InspectArgs),
+  },
+  {
+    name: 'schematic_import',
+    title: 'Import an LTspice schematic (.asc)',
+    description: 'Convert an LTspice .asc schematic to a SPICE netlist and return the structured ImportReport (components, nets, directives, symbol sources, warnings, netlist sha256).',
+    category: 'schematic',
+    details:
+      'Fail-closed: unknown symbols, hierarchy, buses, multi-page and unconnected pins raise an AscImportError; upstream errors are reported instead of a partial netlist. ' +
+      'Pass allowUnconnected:true to downgrade unconnected pins to warnings. Use this before sim_run to inspect connectivity; sim_run also accepts a `.asc` path directly.',
+    inputShape: {
+      file: z.string().describe('Path to an LTspice .asc schematic'),
+      out: z.string().optional().describe('Write the imported netlist to this path (recommended, then pass the same path to sim_run)'),
+      symbolDirs: z.array(z.string()).optional().describe('Extra .asy symbol directories (highest priority)'),
+      ltspiceDir: z.string().optional().describe('LTspice install root (lib/sym + lib/cmp); default: auto-detect'),
+      builtinSymbolsOnly: z.boolean().optional().describe('Use only built-in pin maps, skip installed .asy files (headless/deterministic; same as CLI --no-installed-syms)'),
+      allowUnconnected: z.boolean().optional().describe('Downgrade unconnected-pin errors to warnings (default false = fail-closed)'),
+    } satisfies z.ZodRawShape,
+    examples: ['{"file":"tests/fixtures/asc/rc_sim.asc","builtinSymbolsOnly":true,"out":"out/rc_sim.net"}'],
+    handler: (args) => schematicImport(args as SchematicImportArgs),
+  },
+  {
+    name: 'tsc_export',
+    title: 'Export a TINA schematic (.tsc) to netlists',
+    description: 'Pure-static .TSC → SPICE export (no TINA/Frida): one netlist per analysis plus a manifest with components, model libraries, warnings and per-analysis files.',
+    category: 'schematic',
+    details:
+      'Fail-closed: unsupported component records or missing external model libraries reject the export unless allowMissingModels:true (the manifest then records a warning). ' +
+      'No TINA process or GUI window is started; the same code path as CLI `tsc-export`.',
+    inputShape: {
+      file: z.string().describe('Path to a TINA .TSC schematic'),
+      out: z.string().describe('Output directory (one .cir per analysis + <stem>.manifest.json)'),
+      analyses: z.array(z.string()).optional().describe('Extra raw analysis cards appended to every exported netlist'),
+      measures: z.array(z.string()).optional().describe('Extra raw .meas cards appended to every exported netlist'),
+      allowMissingModels: z.boolean().optional().describe('Export even when external model libraries are missing (manifest records a warning); default false = fail-closed'),
+    } satisfies z.ZodRawShape,
+    examples: ['{"file":"tests/fixtures/tps40140.tsc","out":"out/tps40140"}'],
+    handler: (args) => tscExport(args as TscExportArgs),
   },
   {
     name: 'models_inventory',

@@ -8,17 +8,19 @@
 > `action=search/describe/call` 按需发现。设计与清单见 §2.10；原 7 工具面（§2.1）
 > 作为历史决策保留。
 
-**状态**：v0.3.0 已实现 5 个暴露工具：
+**状态**：v0.6.1 已实现 5 个暴露工具：
 `sim_run` / `sim_compare` / `sim_sweep` / `inspect` / `spicehappy`（网关）；
-catalog 内部 14 项能力，覆盖原设计的 `models`（inventory/decrypt/extract/find）、
-`measure`、`jobs`（run/status/wait/cancel/list）。
+catalog 内部 16 项能力，覆盖原设计的 `models`（inventory/decrypt/extract/find）、
+`measure`、`jobs`（run/status/wait/cancel/list），以及 v0.6.1 新增的
+`schematic`（`schematic_import` / `tsc_export`）。
 
 > 实现位置：`src/mcp/registry.ts`（catalog + 网关协议）、`src/mcp/tools.ts`（sim 实现）、
-> `src/mcp/models.ts`、`src/mcp/measure.ts`、`src/mcp/jobs.ts`、`src/mcp/server.ts`
-> （stdio 注册，只注册 5 个工具）+ CLI `spicehappy mcp`。工具返回结构化 JSON，
-> `sim_*` 直接复用 `SimRequest/SimResult` 契约（`docs/sim-api-design.md`），
-> `models_*` 复用 CLI `decrypt` 路由与 `core/tina`，`measure` 复用
-> `core/raw` + `core/validate/metrics`，不另维护一套参数语义。
+> `src/mcp/schematic.ts`（asc/tsc 导入导出）、`src/mcp/models.ts`、`src/mcp/measure.ts`、
+> `src/mcp/jobs.ts`、`src/mcp/server.ts`（stdio 注册，只注册 5 个工具）+ CLI `spicehappy mcp`。
+> 工具返回结构化 JSON，`sim_*` 直接复用 `SimRequest/SimResult` 契约
+> （`docs/sim-api-design.md`），`schematic_import`/`tsc_export` 复用
+> `core/import/ltspice-asc` 与 TSC 静态导出，`models_*` 复用 CLI `decrypt` 路由与
+> `core/tina`，`measure` 复用 `core/raw` + `core/validate/metrics`，不另维护一套参数语义。
 
 > **2026-10-08 接入前置说明**：MCP 实现后置，先完成 core+CLI 的可靠性修复
 > （2026-10-03 外部审计，台账见 `docs/audit-20261003.md`）。本轮已就位的前置依赖：
@@ -258,11 +260,13 @@ measure(run_id, ...)  = post-hoc measurement（对已有 artifact 反复做不�
 | `inspect` | 能力/边界/指标/模型来源查询（`kind` = solvers \| limits \| metrics \| models） |
 | `spicehappy` | **网关**：`action` = `search` \| `describe` \| `call` |
 
-**内部 catalog：14 项**（每项一个 zod object schema，是参数的唯一权威）
+**内部 catalog：16 项**（每项一个 zod object schema，是参数的唯一权威）
 
 | name | category | 一句话 |
 |---|---|---|
 | `sim_run` / `sim_compare` / `sim_sweep` / `inspect` | sim | 同暴露工具（网关也可 call，保持单一实现） |
+| `schematic_import` | schematic | `.asc` → 网表 + 结构化 `ImportReport`（器件/网络/指令/符号来源/warnings/sha256），fail-closed |
+| `tsc_export` | schematic | `.tsc` → 每分析一个网表 + manifest（纯静态，无 TINA/Frida；缺模型可显式放行） |
 | `models_inventory` | models | 扫描模型目录：格式统计 + TINA `.tld` 索引（型号/引脚/加密标记） |
 | `models_decrypt` | models | 按文件头路由解密（TINA 静态 / `.TSM` / PSpice/LTspice / 明文），可带结构校验 |
 | `models_extract` | models | 提取 `.TSC` 内嵌 PSpice 文本，或 `.TSM` 宏容器里的 `.SUBCKT` 网表 |
@@ -270,10 +274,25 @@ measure(run_id, ...)  = post-hoc measurement（对已有 artifact 反复做不�
 | `measure` | measure | 对已有 `.raw` 后处理，指标与 `sim_run` 同源（`core/validate/metrics`） |
 | `jobs_run` / `jobs_status` / `jobs_wait` / `jobs_cancel` / `jobs_list` | jobs | 异步执行控制面（进程内任务表） |
 
+**原理图导入/导出（v0.6.1 新增，回应 agent 化交付）**：
+
+- `schematic_import`：与 CLI `schematic` 同一入口（`core/import/ltspice-asc.ts`），
+  返回 `{source, netlist, netlistPath, report}`；`out` 给出时落盘，便于随后把同一路径
+  交给 `sim_run`（`circuit.path` 支持 `.asc`，结果带 `circuit.importedFrom="asc"`）。
+  失败语义与 CLI 一致：未知符号 / 层次 / 总线 / 多页 / 未连接引脚 → 报错（fail-closed），
+  仅 `allowUnconnected:true` 才把未连接引脚降级为 warning。
+- `tsc_export`：与 CLI `tsc-export` 同一套静态导出（不启动 TINA/Frida），
+  返回 `{manifest, manifestPath, netlistFiles}`；未支持记录 / 0 组件 / 外部模型缺失
+  （未显式 `allowMissingModels:true`）一律拒绝写出网表。
+- 推荐 agent 用法：**先 import 检查，再仿真**——`schematic_import` 拿 `ImportReport`
+  核对器件/网络/悬空引脚，再把同一 `.asc` 路径交给 `sim_run`；`.tsc` 先 `tsc_export`
+  看 manifest 的 `modelsMissing`/warnings，再仿真导出的 `.cir`。这两个条目仍只通过网关
+  发现/调用，`tools/list` 保持 5 个不变。
+
 **三个动作的契约**（实现：`src/mcp/registry.ts`）：
 
 1. `search`：`{query?}` → `{entries:[{name,title,description,category}], total, hint}`。
-   **不返回 schema**——这是省 context 的关键；无 query 时返回全部 14 个名字。
+   **不返回 schema**——这是省 context 的关键；无 query 时返回全部 16 个名字。
 2. `describe`：`{name}` → `{name,title,description,category,details?,inputSchema,examples?}`。
    `inputSchema` 由同一份 zod 定义生成 JSON Schema（draft 2020-12、input 口径，含
    `required` 与字段 description）——模型不需要猜字段名/类型。
@@ -293,7 +312,7 @@ measure(run_id, ...)  = post-hoc measurement（对已有 artifact 反复做不�
 **代价与边界（如实记录）**：
 
 - 发现多一次往返（search→describe→call）；高频 4 工具不受影响。
-- `search` 只省 schema，不省"能力存在性"——无 query 时仍会列出全部 14 个名字。
+- `search` 只省 schema，不省"能力存在性"——无 query 时仍会列出全部 16 个名字。
 - `measure` 目前返回固定指标集（AC 增益/带宽/相位、瞬态统计/上升沿、噪声 spot/积分），
   尚未实现 §2.5 的 `MeasurementSpec` 语义指标分发层。
 - `jobs` 是进程内任务表：不跨 MCP 进程重启持久化；`list` 不内联结果。
@@ -309,6 +328,8 @@ measure(run_id, ...)  = post-hoc measurement（对已有 artifact 反复做不�
 | `sim_compare` | 同文件 `crossValidateByRun()` + `compare.ts` | 报告结构需补 spread/tolerance/status（现为 pass/warn/fail） |
 | `sim_sweep` | `core/sweep/run-sweep.ts` 的 `runSweep()` | 已支持直方图/统计；需接 `measurements` 规格 |
 | `models` | `cli/decrypt.ts` 路由 + `core/tina/tsc.ts`/`tsm.ts` | ✅ v0.3.0 已实现（catalog `models_*`）；后续可把 `decryptModel` 下沉到 `core/decrypt/`（见 DEVELOPMENT.md §2 反例） |
+| `schematic_import` | `core/import/ltspice-asc.ts` + `cli/schematic.ts` | ✅ v0.6.1 已实现（catalog `schematic_import`）；与 CLI 同一导入入口、同一 fail-closed 语义 |
+| `tsc_export` | `cli/tsc-export.ts` 的静态导出核心 | ✅ v0.6.1 已实现（catalog `tsc_export`）；纯静态、无 TINA/Frida |
 | `measure` | `core/raw/parse.ts` + `core/validate/metrics.ts` | ✅ 已实现固定指标集；`MeasurementSpec` 语义指标分发层待做 |
 | `jobs` | 无 | ✅ 已实现 `src/mcp/jobs.ts`（内存任务表，见 §2.10）；持久化/结果 out-of-band 待做 |
 | `inspect(kind=solvers)` | `solvers/detect()` | ✅ 直接可用 |

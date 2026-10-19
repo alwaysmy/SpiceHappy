@@ -3,6 +3,8 @@
  *  - 暴露面：tools/list 用的 EXPOSED_TOOL_NAMES ≤5（4 核心 + 网关）
  *  - catalog：search 只给短描述、describe 才给完整 JSON Schema、call 用 zod 校验
  *  - models：inventory / extract / find / decrypt（真实 DAC882X + --check）
+ *  - schematic：schematic_import（.asc → 网表 + ImportReport）/ tsc_export（.tsc → 网表 + manifest），
+ *    含 fail-closed 与"先 import 再 sim_run"的 e2e
  *  - measure：raw 后处理与 sim 同源指标
  *  - jobs：状态机 / wait 超时 / cancel（注入 runner）+ catalog 端到端
  */
@@ -23,6 +25,7 @@ import {
 import { JobManager } from '../src/mcp/jobs.js';
 import type { DecryptModelResult } from '../src/cli/decrypt.js';
 import type { ModelsExtractResult, ModelsFindResult, ModelsInventoryResult } from '../src/mcp/models.js';
+import type { SchematicImportResult, TscExportResult } from '../src/mcp/schematic.js';
 import type { MeasureResult } from '../src/mcp/measure.js';
 import type { SimRequest, SimResult } from '../src/core/sim/contract.js';
 import { tinaPath } from './support/tina-env.js';
@@ -47,13 +50,15 @@ describe('MCP 渐进式发现：暴露面与 catalog', () => {
     expect(EXPOSED_TOOL_NAMES).toEqual(['sim_run', 'sim_compare', 'sim_sweep', 'inspect', 'spicehappy']);
   });
 
-  it('catalog 覆盖 models / measure / jobs 的全部动作', () => {
+  it('catalog 覆盖 models / schematic / measure / jobs 的全部动作', () => {
     const names = CATALOG.map((e) => e.name);
     expect(names).toEqual([
       'sim_run',
       'sim_compare',
       'sim_sweep',
       'inspect',
+      'schematic_import',
+      'tsc_export',
       'models_inventory',
       'models_decrypt',
       'models_extract',
@@ -204,6 +209,168 @@ describe('MCP catalog：models_*', () => {
     expect(r.ok).toBe(false);
     expect(r.output).toBeNull();
     expect(r.log).toMatch(/unrecognized format/i);
+  });
+});
+
+describe('MCP catalog：schematic_import / tsc_export（原理图导入导出）', () => {
+  const ASC = path.join(ROOT, 'tests', 'fixtures', 'asc', 'rc_sim.asc');
+  const ASC_UNCONNECTED = path.join(ROOT, 'tests', 'fixtures', 'asc', 'unconnected.asc');
+  const ASC_UNKNOWN = path.join(ROOT, 'tests', 'fixtures', 'asc', 'unknown_symbol.asc');
+  const TSC = path.join(ROOT, 'tests', 'fixtures', 'tps40140.tsc');
+
+  it('catalog 暴露两个 schematic 条目，search 可按关键词发现', () => {
+    const schematicEntries = CATALOG.filter((e) => e.category === 'schematic').map((e) => e.name);
+    expect(schematicEntries).toEqual(['schematic_import', 'tsc_export']);
+    expect(searchCatalog('schematic').entries.map((e) => e.name)).toEqual(
+      expect.arrayContaining(['schematic_import', 'tsc_export']),
+    );
+    expect(searchCatalog('asc import').entries.map((e) => e.name)).toContain('schematic_import');
+    expect(searchCatalog('tsc export').entries.map((e) => e.name)).toContain('tsc_export');
+  });
+
+  it('describe：schematic_import / tsc_export 的 schema 与必填字段', async () => {
+    const imp = describeCatalog('schematic_import').inputSchema as {
+      type?: string;
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+    expect(imp.type).toBe('object');
+    expect(Object.keys(imp.properties ?? {}).sort()).toEqual([
+      'allowUnconnected',
+      'builtinSymbolsOnly',
+      'file',
+      'ltspiceDir',
+      'out',
+      'symbolDirs',
+    ]);
+    expect(imp.required).toContain('file');
+
+    const exp = describeCatalog('tsc_export').inputSchema as {
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+    expect(Object.keys(exp.properties ?? {}).sort()).toEqual([
+      'allowMissingModels',
+      'analyses',
+      'file',
+      'measures',
+      'out',
+    ]);
+    expect(exp.required).toEqual(expect.arrayContaining(['file', 'out']));
+
+    // 网关 describe 与直接 describe 同源
+    const viaGateway = (await runGateway({ action: 'describe', name: 'tsc_export' })) as {
+      inputSchema: { required?: string[] };
+      examples?: string[];
+    };
+    expect(viaGateway.inputSchema.required).toContain('out');
+    expect(viaGateway.examples?.length).toBeGreaterThan(0);
+  });
+
+  it('schematic_import：真实 .asc → 网表 + ImportReport（并把网表写到 out）', async () => {
+    const out = path.join(tmpDir('sh-mcp-asc-'), 'rc_sim.net');
+    const r = (await callCatalog('schematic_import', {
+      file: ASC,
+      builtinSymbolsOnly: true,
+      out,
+    })) as SchematicImportResult;
+
+    expect(r.source).toBe(ASC);
+    expect(r.report.componentCount).toBe(3);
+    expect(r.report.netCount).toBe(3);
+    expect(r.report.deviceCounts).toEqual({ V: 1, R: 1, C: 1 });
+    expect(r.report.directives).toEqual(['.tran 10u 10m']);
+    expect(r.report.netlistSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(r.report.warnings).toEqual([]);
+    expect(r.netlist).toContain('R1 IN OUT 1k');
+    expect(r.netlist).toContain('.tran 10u 10m');
+
+    expect(r.netlistPath).toBe(out);
+    expect(existsSync(out)).toBe(true);
+    expect(readFileSync(out, 'utf8')).toBe(r.netlist);
+  });
+
+  it('schematic_import fail-closed：未知符号 / 未连接引脚 → 明确错误码', async () => {
+    await expect(
+      callCatalog('schematic_import', { file: ASC_UNKNOWN, builtinSymbolsOnly: true }),
+    ).rejects.toMatchObject({ code: 'UNKNOWN_SYMBOL' });
+    await expect(
+      callCatalog('schematic_import', { file: ASC_UNCONNECTED, builtinSymbolsOnly: true }),
+    ).rejects.toMatchObject({ code: 'UNCONNECTED_PIN' });
+    // 显式 allowUnconnected 才降级为 warning（与 CLI --allow-unconnected 一致）
+    const relaxed = (await callCatalog('schematic_import', {
+      file: ASC_UNCONNECTED,
+      builtinSymbolsOnly: true,
+      allowUnconnected: true,
+    })) as SchematicImportResult;
+    expect(relaxed.report.unconnectedPins.length).toBeGreaterThan(0);
+  });
+
+  it('tsc_export：真实 .tsc → 网表 + manifest（静态，无 TINA）', async () => {
+    const outDir = tmpDir('sh-mcp-tsc-');
+    const r = (await callCatalog('tsc_export', { file: TSC, out: outDir })) as TscExportResult;
+
+    expect(r.manifest.static).toBe(true);
+    expect(r.manifest.tsc).toBe(TSC);
+    expect(r.manifest.components).toBeGreaterThan(50);
+    expect(r.manifest.analyses.length).toBeGreaterThan(0);
+    expect(r.manifest.warnings.join('\n')).toMatch(/no analysis directive/i);
+    expect(r.netlistFiles).toEqual(r.manifest.analyses.map((a) => a.file));
+    for (const file of r.netlistFiles) expect(existsSync(file)).toBe(true);
+    expect(r.manifestPath).toBe(path.join(path.resolve(outDir), 'tps40140.manifest.json'));
+    expect(existsSync(r.manifestPath)).toBe(true);
+    expect((JSON.parse(readFileSync(r.manifestPath, 'utf8')) as { components: number }).components).toBe(
+      r.manifest.components,
+    );
+  });
+
+  it('tsc_export fail-closed：非 TSC 文件 / 缺 out → 明确错误', async () => {
+    const junk = path.join(tmpDir('sh-mcp-tsc-junk-'), 'junk.tsc');
+    writeFileSync(junk, Buffer.from('not a tina design'));
+    await expect(
+      callCatalog('tsc_export', { file: junk, out: tmpDir('sh-mcp-tsc-out-') }),
+    ).rejects.toThrow(/no components decoded|no TINA version header/i);
+    await expect(callCatalog('tsc_export', { file: TSC })).rejects.toMatchObject({
+      name: 'CatalogCallError',
+    });
+  });
+
+  it('推荐工作流：先 schematic_import 检查，再 sim_run 同一 .asc（native 实跑）', async () => {
+    const imported = (await callCatalog('schematic_import', {
+      file: ASC,
+      builtinSymbolsOnly: true,
+    })) as SchematicImportResult;
+    expect(imported.report.componentCount).toBe(3);
+
+    const sim = (await callCatalog('sim_run', {
+      circuit: { path: ASC },
+      solvers: ['native'],
+    })) as SimResult;
+    expect(sim.status).toBe('ok');
+    expect(sim.circuit.importedFrom).toBe('asc');
+    expect(sim.circuit.name.endsWith('.asc')).toBe(true);
+    expect(sim.runs.length).toBeGreaterThan(0);
+    expect(sim.runs.every((r) => r.ok)).toBe(true);
+  });
+
+  it('参数错误 → CatalogCallError + issues（网关 call 同路径）', async () => {
+    const err = await callCatalog('schematic_import', {}).then(
+      () => null,
+      (e: CatalogCallError) => e,
+    );
+    expect(err).toBeInstanceOf(CatalogCallError);
+    expect(err!.issues.map((i) => i.path)).toContain('file');
+
+    const gatewayErr = await runGateway({
+      action: 'call',
+      name: 'tsc_export',
+      arguments: { file: TSC },
+    }).then(
+      () => null,
+      (e: CatalogCallError) => e,
+    );
+    expect(gatewayErr).toBeInstanceOf(CatalogCallError);
+    expect(gatewayErr!.issues.map((i) => i.path)).toContain('out');
   });
 });
 
