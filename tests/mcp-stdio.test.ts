@@ -95,6 +95,43 @@ describe('MCP stdio e2e：渐进式发现', () => {
     });
     expect(invalid.isError).toBe(true);
     expect(JSON.stringify(invalid.json)).toContain('file');
+
+    // 新增 catalog 条目同样走 zod 校验：缺 file → isError + issues（机读、可自我纠正）
+    const invalidSchematic = await client.callTool('spicehappy', {
+      action: 'call',
+      name: 'schematic_import',
+      arguments: {},
+    });
+    expect(invalidSchematic.isError).toBe(true);
+    const body = invalidSchematic.json as { error?: string; issues?: Array<{ path: string }> };
+    expect(body.error).toMatch(/invalid arguments/i);
+    expect(body.issues?.map((i) => i.path)).toContain('file');
+  }, TEST_TIMEOUT);
+
+  it('schematic_import（catalog call）：真实 .asc → 网表 + ImportReport', async () => {
+    const result = await client.callTool('spicehappy', {
+      action: 'call',
+      name: 'schematic_import',
+      arguments: {
+        file: path.join(ROOT, 'tests', 'fixtures', 'asc', 'rc_sim.asc'),
+        builtinSymbolsOnly: true,
+      },
+    });
+    expect(result.isError).toBe(false);
+    const payload = result.json as {
+      name: string;
+      result: {
+        netlist: string;
+        netlistPath: string | null;
+        report: { componentCount: number; netCount: number; netlistSha256: string };
+      };
+    };
+    expect(payload.name).toBe('schematic_import');
+    expect(payload.result.netlistPath).toBeNull();
+    expect(payload.result.report.componentCount).toBe(3);
+    expect(payload.result.report.netCount).toBe(3);
+    expect(payload.result.report.netlistSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(payload.result.netlist).toContain('R1 IN OUT 1k');
   }, TEST_TIMEOUT);
 
   it('核心工具 sim_run 仍可直接调用（不经过网关）', async () => {

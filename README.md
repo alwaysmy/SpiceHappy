@@ -98,7 +98,7 @@ npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比�
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）
 #   HTTP 参数校验与 CLI 同源：非法参数 → 400 {code:'invalid_request', details:[{field,message}]}；
 #   disabled solver 显式报错（不静默过滤）；v0.3.0 没有 /sweep HTTP 路由（扫描走 CLI/MCP）
-npm run spicehappy -- mcp                           # MCP server（stdio：5 暴露 = sim_run/sim_compare/sim_sweep/inspect + spicehappy 网关；catalog 14 项按需 search/describe/call）
+npm run spicehappy -- mcp                           # MCP server（stdio：5 暴露 = sim_run/sim_compare/sim_sweep/inspect + spicehappy 网关；catalog 16 项按需 search/describe/call）
 # 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 # solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
@@ -135,9 +135,9 @@ npm test
 | `inspect` | 求解器可用性、原生引擎边界、可比指标、模型来源路径 |
 | `spicehappy` | **网关**：`action` = `search` / `describe` / `call` |
 
-其余 10 项能力收在内部 catalog（`models_inventory` / `models_decrypt` / `models_extract` /
-`models_find` / `measure` / `jobs_run` / `jobs_status` / `jobs_wait` / `jobs_cancel` /
-`jobs_list`），按需发现：
+其余 12 项能力收在内部 catalog（`schematic_import` / `tsc_export` / `models_inventory` /
+`models_decrypt` / `models_extract` / `models_find` / `measure` / `jobs_run` / `jobs_status` /
+`jobs_wait` / `jobs_cancel` / `jobs_list`），按需发现：
 
 1. `spicehappy` `action=search`（可带 `query`）→ 名字 + 一行描述（**不给 schema**）；
 2. `action=describe` `name=models_decrypt` → 完整 JSON Schema（参数唯一权威）；
@@ -145,6 +145,19 @@ npm test
 
 `measure` 对已有 `.raw` 做后处理（不重跑仿真）；`jobs_*` 提供异步执行/状态/等待/取消/列表；
 `models_*` 复用 CLI `decrypt` 路由与 TINA `.tsc/.tsm` 解析。
+
+**原理图导入/导出（v0.6.1）**：`schematic_import` 把 LTspice `.asc` 转成网表并返回结构化
+`ImportReport`（器件/网络/指令/符号来源/warnings/sha256，未知符号等 fail-closed）；
+`tsc_export` 纯静态导出 `.tsc` 网表 + manifest（不启动 TINA/Frida）。两者都不暴露为独立工具，
+仍走网关发现。推荐 agent 流程：**先 import 检查，再 sim_run**——
+
+```jsonc
+// 1) 发现并检查 .asc（可选：out 落盘同一份网表）
+{ "name": "spicehappy", "arguments": { "action": "call", "name": "schematic_import",
+  "arguments": { "file": "design.asc", "builtinSymbolsOnly": true, "out": "out/design.net" } } }
+// 2) 同一 .asc 路径直接仿真（结果带 circuit.importedFrom="asc" 与 import warnings）
+{ "name": "sim_run", "arguments": { "circuit": { "path": "design.asc" }, "solvers": ["native"] } }
+```
 
 配置示例（OpenCode / Claude Desktop 等使用 `mcpServers` 的客户端）：
 
@@ -186,5 +199,5 @@ npm test
 - [x] **原生引擎 v0.1**：TS MNA + WASM Eigen SparseLU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、PULSE/SIN/PWL；`sim -s native`，可与外部求解器同表对拍
 - [x] **TSC 纯静态导出（beta）**：`.TSC → 网表`（不依赖 TINA/Frida）；未覆盖项 fail-closed；Divider 全流程 LTspice/ngspice 一致
 - [x] **v0.3.0 集成**：多工作区成果合并 + 2026-10-19 审计 P0/P1 修复（TSC fail-closed、路径可移植、spice-crypt 分块边界、`.dc`/UIC、LTspice 24 哨兵、`--check` 强信号、QSPICE 探针）
-- [x] **M4 MCP server**：渐进式发现表面（5 个暴露工具 = 4 核心 + 网关；内部 catalog 14 项，含 `models_*` / `measure` / `jobs_*`）
+- [x] **M4 MCP server**：渐进式发现表面（5 个暴露工具 = 4 核心 + 网关；内部 catalog 16 项，含 `schematic_import` / `tsc_export` / `models_*` / `measure` / `jobs_*`）
 - [x] **2026-10-20 硬化**：解密 `--baseline` 可信产物校验（`scripts/gen-tina-baseline.mjs`）、WASM 构建 pin（`wasm/PINS.json`）、HSPICE 路由（`sim -s hspice` → ngspice，fail-closed + `routedFrom`）

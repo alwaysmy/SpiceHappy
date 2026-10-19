@@ -4,7 +4,7 @@
  * tools/list 只暴露 5 个工具（客户端启动时拿到的 context 成本上限）：
  *   sim_run / sim_compare / sim_sweep / inspect + `spicehappy` 网关
  *
- * 其余内部能力（models_* / measure / jobs_*）收在 catalog 里，通过网关
+ * 其余内部能力（schematic_* / models_* / measure / jobs_*）收在 catalog 里，通过网关
  * action=search/describe/call 按需发现与调用（见 `src/mcp/registry.ts`）。
  *
  * stdout 是 JSON-RPC 通道——诊断只写 stderr。

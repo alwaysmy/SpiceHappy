@@ -19,21 +19,28 @@
 ## 1. 设计检查（先看结构，再仿真）
 
 1. `inspect`（kind=`models`）确认模型目录/TINA 安装/解密目录；
-2. 对原理图 `.asc`：`spicehappy schematic <file.asc> -o out.net --json`，检查 `ImportReport` 的器件数、
-   悬空网络、未支持符号（fail-closed 会给出符号名）；
-3. 对 `.tsc`：`tsc-export` 看 manifest 的 `modelsMissing`/warnings；缺少外部模型时先解密/补库，
+2. 对原理图 `.asc`：走 MCP catalog `schematic_import`（与 CLI `spicehappy schematic` 同一入口），
+   检查返回的 `ImportReport`：器件数、网络、未支持符号（fail-closed 会给出符号名/错误码）、
+   `unconnectedPins`、warnings；需要落盘时传 `out`。
+3. 对 `.tsc`：走 MCP catalog `tsc_export`（纯静态，无 TINA/Frida），看 `manifest` 的
+   `modelsMissing`/warnings/每个分析的文件；缺少外部模型时先解密/补库，
    不要忽略 warning 直接仿真。
+4. 2/3 都通过后，把同一 `.asc` 路径或导出的 `.cir` 交给 `sim_run`。
 
 ## 2. 仿真与可信度（准确度核心）
 
 ```jsonc
-// sim_run：多引擎 + 交叉验证
-{ "circuit": { "kind": "netlist", "path": "rc.net" },
+// 1) 原理图先 import 检查（catalog：search → describe → call；不仿真、token 更省）
+{ "name": "spicehappy", "arguments": { "action": "call", "name": "schematic_import",
+  "arguments": { "file": "rc_sim.asc", "builtinSymbolsOnly": true } } }
+// 2) sim_run：多引擎 + 交叉验证（.asc 可直接作为 circuit.path）
+{ "circuit": { "path": "rc_sim.asc" },
   "analyses": [".ac dec 20 1 1meg"],
-  "solvers": ["ltspice", "ngspice", "native"],
-  "reference": "ltspice" }
+  "solvers": ["ltspice", "ngspice"] }
 ```
 
+- `.asc`/`.tsc` 也可以直接进仿真：`circuit.path` 传 `.asc` 时 core 无头导入（结果带
+  `circuit.importedFrom="asc"`）；`.tsc` 先用 `tsc_export` 导出 `.cir` 再仿真。
 - 看 `comparisons.verdict`：`pass` 才作为设计结论；`fail` 要读 `details`（哪个指标/差多少）。
 - 单引擎结果不作为最终结论（外部引擎也可能"收敛但错"）。
 - 已知护栏：LTspice 24 `.meas` 的 `999999` 哨兵会被剔除并 warning；native `.meas` 不支持语法
@@ -67,7 +74,7 @@
 ## 6. 推荐工作流（一次设计迭代）
 
 ```
-读需求 → inspect/models → schematic/tsc/netlist 导入检查
+读需求 → inspect/models → schematic_import / tsc_export 导入检查
   → sim（多引擎 + 交叉验证）→ 若不满足指标：sweep/MC 找敏感参数
   → 修改电路/模型 → 再 sim 对比（同 seed/同 analyses）
   → 输出：DesignResult JSON + 关键指标表 + 结论与风险（warnings）
