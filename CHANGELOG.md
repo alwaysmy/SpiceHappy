@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 — 2026-10-20
+
+### Fixed
+
+- CLI `mcp` command description and the README quick-start comment said 4 tools; the
+  gateway (`spicehappy`, `search`/`describe`/`call`) is the 5th exposed tool. Documentation
+  only — the runtime behaviour is unchanged from 0.4.0.
+- `HANDOVER.md` quick-start path now points at the current repository location.
+
 ## 0.4.0 — 2026-10-20
 
 ### Added
