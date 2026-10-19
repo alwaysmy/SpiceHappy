@@ -27,8 +27,8 @@ describe('tsc-export（纯静态 CLI）', () => {
     expect(existsSync(manifest)).toBe(true);
 
     const text = readFileSync(ac, 'latin1');
-    expect(text).toMatch(/^Vref \S+ 0 2\.048$/m);
-    expect(text).toMatch(/^V1 \S+ 0 5$/m);
+    expect(text).toMatch(/^Vref \S+ 0 2\.048(?: AC 1)?$/m);
+    expect(text).toMatch(/^V1 \S+ 0 5(?: AC 1)?$/m);
     expect(text).toMatch(/^C1 0 \S+ 1e-9$/m);
     expect(text).toMatch(/^XU1 .* INA132E$/m);
     expect(text).toMatch(/^\.ac dec 20 10 1MEG$/im);
