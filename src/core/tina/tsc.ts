@@ -31,6 +31,97 @@ export function readTscTinaVersion(buf: Buffer): string | null {
   return m ? m[1]! : null;
 }
 
+// ---------------------------------------------------------------------------
+// 分析参数解码（2026-10-20，task-24）
+//
+// TSC 尾部有一组 `u8 tag(0x80..) | 0xf2 | u16 n | u32 len | payload` 记录，
+// 存的是分析/仿真设置。用 tina-export oracle 对 10 个真实样例做字段拟合得到：
+//   0x82f2 +8  : AC 起始频率（double），+40 : AC 终止频率（double），
+//                +0 : AC 总点数（u16，TINA 默认 100）
+//   0x83f2 +14 : TRAN 终止时间（double）；TINA 导出的步长 = stop/500
+//   0x81f2 +4  : DC 扫描起点（double），+20 : DC 扫描终点（double）
+// AC 的 DEC 点数由“总点数 / 十倍频程数”反推（10 个 oracle 样例全部吻合：
+// 100 点 / 5 个十倍频程 = 20，100/6 → 16，100/4 → 25，100/8 → 12）。
+//
+// 尚未解码：DC 扫描源名与“分析是否启用”标志——因此 DC 只解出 start/stop，
+// 不自动生成 .DC 卡（避免把未启用的扫描写进网表）；TRAN 的 tstart/tmax/UIC 亦然。
+// ---------------------------------------------------------------------------
+
+export interface TscDecodedAnalysis {
+  ac?: { points: number; start: number; stop: number; card: string };
+  tran?: { step: number; stop: number; card: string };
+  /** 只解出数值，未确认扫描源/启用状态；不生成卡片。 */
+  dc?: { start: number; stop: number };
+  warnings: string[];
+}
+
+/** 收集 TSC 尾部分析记录（tag 0x80..0xbf + 0xf2 标记）。 */
+function collectAnalysisRecords(buf: Buffer): Map<number, { count: number; payload: Buffer }> {
+  const out = new Map<number, { count: number; payload: Buffer }>();
+  for (let i = 0; i + 9 <= buf.length; i++) {
+    const tag = buf[i]!;
+    if (tag < 0x80 || tag > 0xbf) continue;
+    if (buf[i + 1] !== 0xf2) continue;
+    const count = buf.readUInt16LE(i + 2);
+    const len = buf.readUInt32LE(i + 4);
+    if (count === 0 || count > 512 || len < 2 || len > 4096 || i + 8 + len > buf.length) continue;
+    const next = i + 8 + len;
+    const nextOk = next + 2 > buf.length || (buf[next]! >= 0x80 && buf[next]! <= 0xbf && buf[next + 1] === 0xf2);
+    if (!nextOk) continue;
+    if (!out.has(tag)) out.set(tag, { count, payload: buf.subarray(i + 8, i + 8 + len) });
+  }
+  return out;
+}
+
+function spiceNumber(v: number): string {
+  const rounded = Number(v.toPrecision(12));
+  if (Math.abs(rounded) >= 1e3 || (Math.abs(rounded) < 1e-3 && rounded !== 0)) return rounded.toExponential().replace('e+', 'e');
+  return String(rounded);
+}
+
+export function readTscAnalysis(buf: Buffer): TscDecodedAnalysis {
+  const records = collectAnalysisRecords(buf);
+  const warnings: string[] = [];
+  const decoded: TscDecodedAnalysis = { warnings };
+
+  const ac = records.get(0x82);
+  if (ac && ac.payload.length >= 48) {
+    const start = ac.payload.readDoubleLE(8);
+    const stop = ac.payload.readDoubleLE(40);
+    const totalPoints = ac.payload.readUInt16LE(0);
+    const decades = Math.log10(stop / start);
+    if (
+      Number.isFinite(start) && Number.isFinite(stop) && start > 0 && stop > start &&
+      totalPoints > 0 && Number.isFinite(decades) && decades > 0 && decades <= 12
+    ) {
+      const points = Math.max(1, Math.min(10_000, Math.floor(totalPoints / decades + 1e-9)));
+      decoded.ac = { points, start, stop, card: `.AC DEC ${points} ${spiceNumber(start)} ${spiceNumber(stop)}` };
+    } else {
+      warnings.push('AC 分析记录存在但字段非法，未生成 .AC 卡');
+    }
+  }
+
+  const tran = records.get(0x83);
+  if (tran && tran.payload.length >= 22) {
+    const stop = tran.payload.readDoubleLE(14);
+    if (Number.isFinite(stop) && stop > 0) {
+      const step = stop / 500;
+      decoded.tran = { step, stop, card: `.TRAN ${spiceNumber(step)} ${spiceNumber(stop)}` };
+    } else {
+      warnings.push('TRAN 分析记录布局未识别（不同 TSC 版本），未生成 .TRAN 卡');
+    }
+  }
+
+  const dc = records.get(0x81);
+  if (dc && dc.payload.length >= 28) {
+    const start = dc.payload.readDoubleLE(4);
+    const stop = dc.payload.readDoubleLE(20);
+    if (Number.isFinite(start) && Number.isFinite(stop) && stop > start) decoded.dc = { start, stop };
+  }
+
+  return decoded;
+}
+
 /**
  * Heuristic extraction of text from a .TSC buffer: pull every run of printable
  * characters (>= 4 chars; .ENDS is only 5) out of the length-prefixed record
