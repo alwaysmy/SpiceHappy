@@ -897,11 +897,38 @@ export class NativeCircuit {
     return { voltages, branchCurrents, nodeOrder: [...this.nodes] };
   }
 
-  solveTran(tstop: number, dt: number, method: 'be' | 'trap' = 'be', opts: { uic?: boolean } = {}): TranResult {
+  /**
+   * Fixed-step transient.
+   *
+   * SPICE `.tran tstep tstop [tstart [tmax]]` semantics on a fixed grid:
+   *  - `tmax` caps the internal step (`dt = min(tstep, tmax)`); SPICE uses it to
+   *    bound adaptive steps, and a fixed-step engine has nothing else to adapt.
+   *  - `tstart` is the output window start: integration still runs from 0 (the
+   *    state cannot be skipped), but only samples with `t >= tstart` are emitted.
+   *    This matches SPICE, where `tstart` filters saved results, not the math.
+   */
+  solveTran(
+    tstop: number,
+    dt: number,
+    method: 'be' | 'trap' = 'be',
+    opts: { uic?: boolean; tstart?: number; tmax?: number } = {},
+  ): TranResult {
     if (!(tstop > 0)) throw new Error('transient stop time must be positive');
     if (!(dt > 0)) throw new Error('transient step must be positive');
-    const steps = Math.max(1, Math.round(tstop / dt));
+    if (opts.tstart !== undefined && !(opts.tstart >= 0)) throw new Error('transient tstart must be >= 0');
+    if (opts.tmax !== undefined && !(opts.tmax > 0)) throw new Error('transient tmax must be positive');
+    const tstart = opts.tstart ?? 0;
+    if (tstart >= tstop) throw new Error(`transient tstart (${tstart}) must be smaller than tstop (${tstop})`);
+    // 固定步长：tmax 钳制步长（min(tstep, tmax)），与 SPICE "最大内部步长" 一致。
+    const dtEff = opts.tmax !== undefined ? Math.min(dt, opts.tmax) : dt;
+    const steps = Math.max(1, Math.round(tstop / dtEff));
     if (steps > 5_000_000) throw new Error(`transient needs ${steps} steps; increase dt`);
+    // 输出窗口起点（以内部步为单位；向上取整保证首个采样 >= tstart）。
+    // 1e-6 的斜率宽容差把 1e-3/1e-5 = 100.00000000000001 这类浮点商当作整除；
+    // tstart 比一个步长还小时首个网格点 dt 才是 >= tstart 的采样（t=0 不能算）。
+    const firstIndex = tstart > 0
+      ? Math.max(1, Math.min(steps, Math.ceil(tstart / dtEff - 1e-6)))
+      : 0;
     const n = this.nodes.length;
     const branches = this.branchList('tran');
     const nb = branches.length;
@@ -916,7 +943,7 @@ export class NativeCircuit {
       this.nodes.forEach((name, i) => (stateV[i] = dc.voltages[name]!));
       branches.forEach((e, i) => (stateI[i] = dc.branchCurrents[e.name] ?? 0));
     } else {
-      const initial = this.solveInitialStateUic(dt, warnings);
+      const initial = this.solveInitialStateUic(dtEff, warnings);
       this.nodes.forEach((name, i) => (stateV[i] = initial.voltages[name] ?? 0));
       branches.forEach((e, i) => (stateI[i] = initial.branchCurrents[e.name] ?? 0));
     }
@@ -926,13 +953,16 @@ export class NativeCircuit {
     let stateVb = new Float64Array(this.bjts.length * 2);
     let stateVm = new Float64Array(this.mosfets.length * 2);
 
-    const times = new Float64Array(steps + 1);
-    const nodeSamples = this.nodes.map(() => new Float64Array(steps + 1));
-    const branchSamples = branches.map(() => new Float64Array(steps + 1));
-    // 第 0 个采样点 = t=0 状态，逐节点填充（不能 arr.set(stateV)：那是把
-    // stateV 当作"按时间排列的样本"，只有全节点等电位时才会凑巧正确）。
-    nodeSamples.forEach((arr, i) => arr.fill(stateV[i]!));
-    branchSamples.forEach((arr, i) => (arr[0] = stateI[i]!));
+    const outLen = steps + 1 - firstIndex;
+    const times = new Float64Array(outLen);
+    const nodeSamples = this.nodes.map(() => new Float64Array(outLen));
+    const branchSamples = branches.map(() => new Float64Array(outLen));
+    if (firstIndex === 0) {
+      // t=0 采样：逐节点填充（不能 arr.set(stateV)：那是把 stateV 当作
+      // "按时间排列的样本"，只有全节点等电位时才会凑巧正确）。
+      nodeSamples.forEach((arr, i) => arr.fill(stateV[i]!));
+      branchSamples.forEach((arr, i) => (arr[0] = stateI[i]!));
+    }
 
     const nonlinear = this.diodes.length + this.bjts.length + this.mosfets.length > 0;
     let linearCsc: { indptr: Int32Array; indices: Int32Array; data: Float64Array } | undefined;
@@ -957,26 +987,26 @@ export class NativeCircuit {
         const needMatrix = step === 0 || (method === 'trap' && step === 1);
         if (needMatrix) {
           const { A, z } = this.assembleReal('tran', {
-            dt,
+            dt: dtEff,
             method: stepMethod,
             stateV,
             stateI,
             stateIc,
             stateVl,
-            time: (step + 1) * dt,
+            time: (step + 1) * dtEff,
           });
           linearCsc = A.build();
           x = this.solveRealCsc(linearCsc, z);
           luReady = true;
         } else {
           const z = this.assembleRhsReal({
-            dt,
+            dt: dtEff,
             method: stepMethod,
             stateV,
             stateI,
             stateIc,
             stateVl,
-            time: (step + 1) * dt,
+            time: (step + 1) * dtEff,
             nodeIdx: flatNodeIdx,
             bidx: tranBidx,
             branches,
@@ -990,7 +1020,7 @@ export class NativeCircuit {
         let converged = false;
         x = new Float64Array(n + nb);
         for (let iter = 0; iter < 100; iter++) {
-          const { A, z } = this.assembleReal('tran', { dt, method: stepMethod, stateV, stateI, stateIc, stateVl, vd, vb, vm, time: (step + 1) * dt });
+          const { A, z } = this.assembleReal('tran', { dt: dtEff, method: stepMethod, stateV, stateI, stateIc, stateVl, vd, vb, vm, time: (step + 1) * dtEff });
           x = this.solveReal(A, z);
           const v = x.subarray(0, n);
           const nvd = new Float64Array(vd.length);
@@ -1024,7 +1054,7 @@ export class NativeCircuit {
             break;
           }
         }
-        if (!converged) throw new Error(`transient Newton did not converge at t=${(step + 1) * dt}`);
+        if (!converged) throw new Error(`transient Newton did not converge at t=${(step + 1) * dtEff}`);
         stateVd = vd;
         stateVb = vb;
         stateVm = vm;
@@ -1039,7 +1069,7 @@ export class NativeCircuit {
           const [i, j] = e.nodes as [string, string];
           const dv = this.nodeVoltage(stateV, i) - this.nodeVoltage(stateV, j)
             - (this.nodeVoltage(prevV, i) - this.nodeVoltage(prevV, j));
-          nIc[c] = step === 0 ? (e.value / dt) * dv : (2 * e.value / dt) * dv - stateIc[c]!;
+          nIc[c] = step === 0 ? (e.value / dtEff) * dv : (2 * e.value / dtEff) * dv - stateIc[c]!;
         }
         stateIc = nIc;
         const nVl = new Float64Array(this.inds.length);
@@ -1050,9 +1080,13 @@ export class NativeCircuit {
         stateVl = nVl;
       }
 
-      times[step + 1] = times[step]! + dt;
-      for (let i = 0; i < n; i++) nodeSamples[i]![step + 1] = stateV[i]!;
-      for (let b = 0; b < nb; b++) branchSamples[b]![step + 1] = stateI[b]!;
+      // 只保存 tstart 之后的采样（内部积分不跳过：固定步长引擎没有稳态捷径）。
+      const outIdx = step + 1 - firstIndex;
+      if (outIdx >= 0) {
+        times[outIdx] = (step + 1) * dtEff;
+        for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
+        for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
+      }
     }
 
     const voltages: Record<string, Float64Array> = {};
