@@ -37,6 +37,10 @@
 
 [`sim-api-design.md`](sim-api-design.md) —— 统一 `SimRequest/SimResult`、多分析并行、`.meas` 透传的设计稿（讨论中）
 
+## 我要做 TSC 纯静态导出
+
+[`tsc-static-design.md`](tsc-static-design.md) —— `.TSC` 记录结构、组件/导线扫描、静态重建网表的阶段计划（进行中）
+
 ## 我要了解为什么这么设计
 
 [`architecture.md`](architecture.md) —— 每个选型都有实测依据（含失败方案的对比数据）
