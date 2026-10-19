@@ -1,8 +1,8 @@
-# WASM 稀疏求解器设计（v0.1）
+# WASM 稀疏求解器（v1，已构建）
 
 > 目标：给 TS 前端提供**原生级**稀疏 LU，替代纯 JS 稠密/稀疏求解；
 > 运行时零 TINA、零 Python、零 GUI。
-> 状态：接口/ABI/构建方案定稿；WASM 原型构建中。
+> 状态：已构建并通过基准；实数 + 复数（AC）两套 ABI 均已接入 `sim -s native`。
 
 ## 1. 解耦判断（结论：可以并行做）
 
@@ -40,6 +40,15 @@ int32_t slu_factorize(int32_t n, int32_t nnz,
 int32_t slu_solve(const double* b, double* x);
 void    slu_dispose(void);
 int32_t slu_last_error(void);
+
+/* AC：复数矩阵，实部/虚部分开传入 */
+int32_t slu_factorize_c(int32_t n, int32_t nnz,
+                        const int32_t* indptr, const int32_t* indices,
+                        const double* re, const double* im);
+int32_t slu_solve_c(const double* b_re, const double* b_im,
+                    double* x_re, double* x_im);
+void    slu_dispose_c(void);
+int32_t slu_last_error_c(void);
 ```
 
 - 返回码：0=成功，1=奇异/分解失败，2=参数错误，3=内存不足；
@@ -69,7 +78,7 @@ int32_t slu_last_error(void);
 - `-O3 -std=c++17`；
 - `-sMODULARIZE=1 -sEXPORT_ES6=1`（Node ESM 直接 import）；
 - `-sALLOW_MEMORY_GROWTH=1`（大电路）；
-- `-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error`；
+- `-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c`；
 - `-sENVIRONMENT=node`（如要浏览器再开 web）。
 
 ## 6. 性能预期与验收
@@ -80,6 +89,20 @@ int32_t slu_last_error(void);
   1. 正确性：3×3、ladder n=100/400/1000 与 SciPy 对拍（相对误差 <1e-10）；
   2. 性能：n=400/1000 分解+求解时间，对比 SciPy 与纯 JS；
   3. 复用：线性瞬态 500 步，`factorize` 一次 vs 每步分解的时间差。
+
+### 6.1 实测结果（2026-10-19）
+
+环境：Windows / Node 24 / emsdk 6.0.12 / Eigen 3.4（git）。
+
+| n | factorize | solve |
+|---|---|---|
+| 100 | 0.10 ms | 0.01 ms |
+| 400 | 0.30 ms | 0.01 ms |
+| 1000 | 1.09 ms | 0.04 ms |
+
+同规模对比：纯 JS 稠密 LU n=400 为 23.7 ms → WASM 约 **76×** 更快；
+SciPy 稀疏 n=1000 约 10.6 ms（含装配）→ WASM 分解+求解约 **9×** 更快。
+线性瞬态复用分解后，1000 节点 1000 步的求解部分约 23 ms（0.023 ms/步）。
 
 ## 7. 与仿真 API / 调度的关系
 

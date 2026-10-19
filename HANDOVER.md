@@ -12,7 +12,8 @@
 **SpiceHappy** —— 多求解器 SPICE agent 工具链。驱动外部求解器（LTspice / ngspice /
 QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处理加密模型的解密。
 
-**不做什么**：不自研求解内核；不做 GUI。
+**不做什么**：不做 GUI；TINA 不做运行时依赖。v1 内置一个**可选**的原生引擎
+（TS MNA + WASM 稀疏 LU），但不是唯一后端——复杂模型仍走外部求解器。
 
 **核心价值**（与同类项目的差异）：
 1. **模型解密闭环** —— TI/LTspice/PSpice 加密模型 → 明文 → 喂给任意开源求解器
@@ -35,6 +36,8 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | M3 模型解密（统一入口 + TINA 无头） | ✅ | `22065f4` |
 | 适配性（分层部署 + 路径配置） | ✅ | `6ac04a2` |
 | TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
+| 仿真 API 契约 + `sim`（分析拆分/并行） | ✅ | `docs/sim-api-design.md` |
+| 原生引擎（TS MNA + WASM LU） | ✅ | `docs/native-engine.md` |
 
 ### 未完成 / 已知问题
 
@@ -50,8 +53,8 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- 27 个测试文件 / 221 个测试（`npm test`；回归只增不减）
-- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离
+- 30 个测试文件 / 261 个测试（`npm test`；回归只增不减）
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）
 
 ---
 

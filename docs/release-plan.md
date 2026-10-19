@@ -11,11 +11,11 @@
 | TINA 加密库解密 | ✅ 完成 | 388/388；DAC882X 地面真值 0 差异；CFB8 尾部；TS 实现与 Python 485/485 逐字节一致 |
 | TSM 宏容器 | ✅ 完成 | 34 个样本；文本记录/网表提取；与 Python 解析一致 |
 | TSC 静态导出 | ⚠️ beta | Divider/All-Pass 仿真级一致（1.024004 / 2.501503 V）；批量回归 5 MATCH / 282 DIFF / 97 空网表；取值/符号/分析仍在补 |
-| 原生仿真引擎 | 🧪 原型 | Python；13 项自测；DC/TRAN(BE+Trap)/AC；R/L/C/V/I/E/G/F/H/D/Q/M；MC；LU 复用 17.9× |
-| WASM 求解器 | 🧪 接口完成 | TS 接口 + Eigen C ABI + 构建脚本 + Dense 回退；emsdk 构建待完成 |
+| 原生仿真引擎 | ✅ M2 | TS MNA + WASM LU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M；23 项自测；RC 脉冲终值与 ngspice 差 1e-6 V |
+| WASM 求解器 | ✅ 已构建 | Eigen SparseLU 实数+复数；n=1000 分解 1.09 ms / 求解 0.04 ms；产物 ~200 KB |
 | 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；ngspice 已安装 |
-| 仿真 API 契约 | 📄 设计稿 | `docs/sim-api-design.md`；未实现 |
-| CLI/HTTP/MCP | 🟡 部分 | 14 个 CLI 命令；`sim` 未实现；HTTP `/sim` 未实现 |
+| 仿真 API 契约 | ✅ 已实现 | `SimRequest/SimResult`、分析拆分、任务池、CLI `sim`、HTTP `POST /sim`；15 项测试 |
+| CLI/HTTP/MCP | 🟡 部分 | 15 个 CLI 命令；`sim` 已实现；HTTP `/sim` 已实现；MCP 未做 |
 | 质量/发布 | 🟡 部分 | 31 个测试文件；docs:check；CI 已有基础；npm 打包未验收 |
 
 ## 2. v1.0 范围
@@ -85,9 +85,9 @@
 | 里程碑 | 内容 | 验收 | 预估 |
 |---|---|---|---|
 | **M0 现状** | 原型/研究线 | 本文档 | — |
-| **M1 契约** | `SimRequest/SimResult` 类型、分析拆分、预检查、任务池、CLI `sim`（先接外部求解器） | 单测覆盖拆分/合并；`sim` 跑通 LTspice+ngspice 双分析；JSON 契约稳定 | 1–2 周 |
-| **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍；WASM 基准达标；`sim -s native` 可用 | 2–3 周 |
-| **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | 2 周 |
+| **M1 契约** | `SimRequest/SimResult` 类型、分析拆分、预检查、任务池、CLI `sim`（先接外部求解器） | 单测覆盖拆分/合并；`sim` 跑通 LTspice+ngspice 双分析；JSON 契约稳定 | ✅ 完成 |
+| **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍；WASM 基准达标；`sim -s native` 可用 | ✅ 完成（D/Q/M 提前到 M2） |
+| **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | 🟡 非线性完成；MC 仍走外部 `sweep` |
 | **M4 TSC beta 门禁** | 取值/符号/分析字段解码；model resolver；支持子集回归 | 支持子集 MATCH ≥95%；失败信息明确；文档更新 | 2–3 周（与 M2/M3 并行） |
 | **M5 发布硬化** | 打包、CI、性能、错误处理、许可、release notes | 第 3 节全部门槛通过；npm 安装验收 | 1–2 周 |
 
@@ -115,8 +115,9 @@
 
 ## 8. 当前差距（按优先级）
 
-1. **P0**：`sim` 契约与执行器未实现（设计已有）——M1。
-2. **P0**：原生引擎仍是 Python 原型，TS/WASM 未落地——M2。
-3. **P1**：TSC 批量 MATCH 5/382，离 beta 门禁远——M4。
+1. **P1**：TSC 批量 MATCH 5/382，离 beta 门禁远——M4。
+2. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）。
+3. **P1**：原生 MC/良率仍依赖外部 `sweep`；TS 侧尚无 MC 编排。
+4. **P2**：npm 打包（含 `wasm/dist`）、CI 产物校验、release notes。
 4. **P1**：WASM 构建未完成（emsdk 下载中）——M2 前置。
 5. **P2**：打包/CI/发布流程未验收——M5。

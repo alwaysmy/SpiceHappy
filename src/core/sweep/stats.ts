@@ -126,13 +126,15 @@ export function parseNgspiceMeasLog(logText: string): SweepReport {
   const failed = new Set<string>();
   for (const rawLine of logText.split(/\r?\n/)) {
     const line = rawLine.trim();
-    // 失败行：` meas ac <name> ... failed!` 或 `Error: measure <name> ...`
-    const fail = /^meas\s+\S+\s+(\S+).*failed!$/i.exec(line) ?? /^error:\s*measure\s+(\S+)/i.exec(line);
+    // 失败行：` meas [<type>] <name> ... failed!` 或 `Error: measure <name> ...`
+    const fail = /^meas\s+(?:(?:ac|tran|dc|noise|op|tf|pz)\s+)?(\S+).*failed!$/i.exec(line) ?? /^error:\s*measure\s+(\S+)/i.exec(line);
     if (fail) {
       failed.add(fail[1]!);
       continue;
     }
-    const m = /^([A-Za-z_][\w$.#]*)\s*=\s*(-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*$/.exec(line);
+    // 成功行可能带尾部限定：`vmax = 1.0 at= 5.0e-3`（MAX/MIN）、
+    // `avg = 0.5 from= 0 to= 1e-3`（AVG）。值仍取第一个数。
+    const m = /^([A-Za-z_][\w$.#]*)\s*=\s*(-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)(?:\s+(?:at|from|to)\s*=.*)?$/i.exec(line);
     if (m) {
       const v = Number.parseFloat(m[2]!);
       if (Number.isFinite(v)) measures[m[1]!] = v;

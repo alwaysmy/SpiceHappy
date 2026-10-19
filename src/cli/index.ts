@@ -14,6 +14,7 @@ import { tinaRunCommand } from './tina-run.js';
 import { tinaExportCommand } from './tina-export.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
+import { collectSimCard, simCommand } from './sim.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -164,6 +165,21 @@ program
   .option('--json', 'machine-readable report', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((netlist: string, opts: Parameters<typeof compareCommand>[1]) => compareCommand(netlist, opts));
+
+program
+  .command('sim <netlist>')
+  .description('Unified simulation contract: split analyses, run (solver × analysis) in parallel, inline measurements')
+  .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice or all', 'ltspice')
+  .option('--analysis <card>', 'raw analysis card appended to the netlist (repeatable)', collectSimCard, [])
+  .option('--meas <card>', 'raw .meas card appended to the netlist (repeatable)', collectSimCard, [])
+  .option('--jobs <n>', 'max concurrent runs (default: min(4, cpuCount))')
+  .option('--timeout <ms>', 'per-run timeout in milliseconds', '120000')
+  .option('-k, --keep', 'keep per-run artifacts and report their paths', false)
+  .option('--json', 'emit a SimResult JSON document', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action(async (netlist: string, opts: Parameters<typeof simCommand>[1]) => {
+    await simCommand(netlist, opts);
+  });
 
 program
   .command('compare-raw')

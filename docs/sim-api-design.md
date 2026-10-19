@@ -1,7 +1,8 @@
-# 仿真 API 设计稿（v0.1）
+# 仿真 API 契约（v1，已实现）
 
-> 状态：讨论稿，尚未实现。目标是把 core / CLI / HTTP / MCP 的仿真入口收敛成
-> 一个明确契约；本稿按 2026-10-19 的讨论结论编写。
+> 状态：已实现（M1）。`SimRequest/SimResult` 在 `src/core/sim/contract.ts`，
+> 拆分/执行在 `split.ts` / `execute.ts`；CLI `sim` 与 HTTP `POST /sim` 共用同一契约。
+> 原生后端（`solvers: ["native"]`）见 `docs/native-engine.md`。
 >
 > 核心决策：
 > - 输入仍以 **SPICE 网表文件路径**为主；不做 stdin。

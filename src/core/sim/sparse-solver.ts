@@ -10,6 +10,19 @@ export interface SparseSolver {
   dispose(): void;
 }
 
+/** Complex counterpart used by the AC analysis (A is complex, CSC 0-based). */
+export interface ComplexSparseSolver {
+  factorizeComplex(
+    n: number,
+    indptr: Int32Array,
+    indices: Int32Array,
+    re: Float64Array,
+    im: Float64Array,
+  ): void;
+  solveComplex(bRe: Float64Array, bIm: Float64Array): { re: Float64Array; im: Float64Array };
+  dispose(): void;
+}
+
 interface EmscriptenModule {
   _malloc(size: number): number;
   _free(ptr: number): void;
@@ -17,6 +30,10 @@ interface EmscriptenModule {
   _slu_solve(b: number, x: number): number;
   _slu_dispose(): void;
   _slu_last_error(): number;
+  _slu_factorize_c(n: number, nnz: number, indptr: number, indices: number, dataRe: number, dataIm: number): number;
+  _slu_solve_c(bRe: number, bIm: number, xRe: number, xIm: number): number;
+  _slu_dispose_c(): void;
+  _slu_last_error_c(): number;
   HEAP32: Int32Array;
   HEAPF64: Float64Array;
 }
@@ -28,8 +45,9 @@ function errName(code: number): string {
   return `error ${code}`;
 }
 
-export class WasmSparseSolver implements SparseSolver {
+export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private n = 0;
+  private nc = 0;
   private disposed = false;
 
   constructor(private readonly mod: EmscriptenModule) {}
@@ -75,9 +93,68 @@ export class WasmSparseSolver implements SparseSolver {
     }
   }
 
+  factorizeComplex(
+    n: number,
+    indptr: Int32Array,
+    indices: Int32Array,
+    reIn: Float64Array,
+    imIn: Float64Array,
+  ): void {
+    if (this.disposed) throw new Error('solver disposed');
+    if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
+    if (indices.length !== reIn.length || reIn.length !== imIn.length) throw new Error('indices/re/im length mismatch');
+
+    const nnz = reIn.length;
+    const pIndptr = this.mod._malloc((n + 1) * 4);
+    const pIndices = this.mod._malloc(Math.max(1, nnz) * 4);
+    const pRe = this.mod._malloc(Math.max(1, nnz) * 8);
+    const pIm = this.mod._malloc(Math.max(1, nnz) * 8);
+    try {
+      this.mod.HEAP32.set(indptr, pIndptr >> 2);
+      this.mod.HEAP32.set(indices, pIndices >> 2);
+      this.mod.HEAPF64.set(reIn, pRe >> 3);
+      this.mod.HEAPF64.set(imIn, pIm >> 3);
+      const rc = this.mod._slu_factorize_c(n, nnz, pIndptr, pIndices, pRe, pIm);
+      if (rc !== 0) throw new Error(`complex factorize failed: ${errName(rc)}`);
+      this.nc = n;
+    } finally {
+      this.mod._free(pIndptr);
+      this.mod._free(pIndices);
+      this.mod._free(pRe);
+      this.mod._free(pIm);
+    }
+  }
+
+  solveComplex(bRe: Float64Array, bIm: Float64Array): { re: Float64Array; im: Float64Array } {
+    if (this.disposed) throw new Error('solver disposed');
+    if (bRe.length !== this.nc || bIm.length !== this.nc) throw new Error(`rhs length mismatch (expected ${this.nc})`);
+    const n = this.nc;
+    const pbRe = this.mod._malloc(n * 8);
+    const pbIm = this.mod._malloc(n * 8);
+    const pxRe = this.mod._malloc(n * 8);
+    const pxIm = this.mod._malloc(n * 8);
+    try {
+      this.mod.HEAPF64.set(bRe, pbRe >> 3);
+      this.mod.HEAPF64.set(bIm, pbIm >> 3);
+      const rc = this.mod._slu_solve_c(pbRe, pbIm, pxRe, pxIm);
+      if (rc !== 0) throw new Error(`complex solve failed: ${errName(rc)}`);
+      const re = new Float64Array(n);
+      const im = new Float64Array(n);
+      re.set(this.mod.HEAPF64.subarray(pxRe >> 3, (pxRe >> 3) + n));
+      im.set(this.mod.HEAPF64.subarray(pxIm >> 3, (pxIm >> 3) + n));
+      return { re, im };
+    } finally {
+      this.mod._free(pbRe);
+      this.mod._free(pbIm);
+      this.mod._free(pxRe);
+      this.mod._free(pxIm);
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.mod._slu_dispose();
+    this.mod._slu_dispose_c();
     this.disposed = true;
   }
 }
@@ -167,6 +244,127 @@ export class DenseSolver implements SparseSolver {
 
   dispose(): void {
     this.lu = new Float64Array(0);
+    this.piv = new Int32Array(0);
+    this.n = 0;
+  }
+}
+
+/**
+ * Dense complex LU fallback for AC analysis. Same caveat as DenseSolver:
+ * unit tests and small circuits; the WASM backend is the production path.
+ */
+export class DenseComplexSolver implements ComplexSparseSolver {
+  private n = 0;
+  private re = new Float64Array(0);
+  private im = new Float64Array(0);
+  private piv = new Int32Array(0);
+
+  factorizeComplex(
+    n: number,
+    indptr: Int32Array,
+    indices: Int32Array,
+    reIn: Float64Array,
+    imIn: Float64Array,
+  ): void {
+    if (indptr.length !== n + 1) throw new Error('indptr length mismatch');
+    const re = new Float64Array(n * n);
+    const im = new Float64Array(n * n);
+    for (let j = 0; j < n; j++) {
+      for (let k = indptr[j]!; k < indptr[j + 1]!; k++) {
+        const idx = indices[k]! * n + j;
+        re[idx] = re[idx]! + reIn[k]!;
+        im[idx] = im[idx]! + imIn[k]!;
+      }
+    }
+    const piv = new Int32Array(n);
+    for (let i = 0; i < n; i++) piv[i] = i;
+
+    for (let k = 0; k < n; k++) {
+      let p = k;
+      let best = Math.hypot(re[k * n + k]!, im[k * n + k]!);
+      for (let i = k + 1; i < n; i++) {
+        const v = Math.hypot(re[i * n + k]!, im[i * n + k]!);
+        if (v > best) {
+          best = v;
+          p = i;
+        }
+      }
+      if (best < 1e-14) throw new Error('matrix is singular');
+      if (p !== k) {
+        for (let j = 0; j < n; j++) {
+          const tr = re[k * n + j]!; re[k * n + j] = re[p * n + j]!; re[p * n + j] = tr;
+          const ti = im[k * n + j]!; im[k * n + j] = im[p * n + j]!; im[p * n + j] = ti;
+        }
+        const t = piv[k]!; piv[k] = piv[p]!; piv[p] = t;
+      }
+      const dr = re[k * n + k]!;
+      const di = im[k * n + k]!;
+      const den = dr * dr + di * di;
+      for (let i = k + 1; i < n; i++) {
+        const ar = re[i * n + k]!;
+        const ai = im[i * n + k]!;
+        // f = a / d
+        const fr = (ar * dr + ai * di) / den;
+        const fi = (ai * dr - ar * di) / den;
+        re[i * n + k] = fr;
+        im[i * n + k] = fi;
+        if (fr === 0 && fi === 0) continue;
+        for (let j = k + 1; j < n; j++) {
+          const br = re[k * n + j]!;
+          const bi = im[k * n + j]!;
+          re[i * n + j]! -= fr * br - fi * bi;
+          im[i * n + j]! -= fr * bi + fi * br;
+        }
+      }
+    }
+    this.n = n;
+    this.re = re;
+    this.im = im;
+    this.piv = piv;
+  }
+
+  solveComplex(bRe: Float64Array, bIm: Float64Array): { re: Float64Array; im: Float64Array } {
+    const { n, re, im, piv } = this;
+    if (bRe.length !== n || bIm.length !== n) throw new Error('rhs length mismatch');
+    const yr = new Float64Array(n);
+    const yi = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      yr[i] = bRe[piv[i]!]!;
+      yi[i] = bIm[piv[i]!]!;
+    }
+    for (let i = 0; i < n; i++) {
+      let sr = yr[i]!;
+      let si = yi[i]!;
+      for (let j = 0; j < i; j++) {
+        const ar = re[i * n + j]!;
+        const ai = im[i * n + j]!;
+        sr -= ar * yr[j]! - ai * yi[j]!;
+        si -= ar * yi[j]! + ai * yr[j]!;
+      }
+      yr[i] = sr;
+      yi[i] = si;
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      let sr = yr[i]!;
+      let si = yi[i]!;
+      for (let j = i + 1; j < n; j++) {
+        const ar = re[i * n + j]!;
+        const ai = im[i * n + j]!;
+        sr -= ar * yr[j]! - ai * yi[j]!;
+        si -= ar * yi[j]! + ai * yr[j]!;
+      }
+      const dr = re[i * n + i]!;
+      const di = im[i * n + i]!;
+      const den = dr * dr + di * di;
+      yr[i] = (sr * dr + si * di) / den;
+      yi[i] = (si * dr - sr * di) / den;
+    }
+    return { re: yr, im: yi };
+  }
+
+  dispose(): void {
+    this.re = new Float64Array(0);
+    this.im = new Float64Array(0);
     this.piv = new Int32Array(0);
     this.n = 0;
   }
