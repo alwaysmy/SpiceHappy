@@ -93,18 +93,33 @@ def _split_block(block: bytes) -> tuple[bytes, bool]:
     if cr >= 0:
         return block[: cr + 1], True
 
-    # Sentinel truncated at the payload/byte-62 boundary on a line with no
-    # carriage return: only a prefix `` $jbs`` of the 6-byte sentinel survives
-    # at the tail of the payload (bytes 62-63 are overwritten).  Confirm it is
-    # genuine padding via the next sentinel byte, and require that this is not
-    # an overflow block (whose bytes 62-63 are the ``$+`` marker).
-    if block[62:64] != _OVERFLOW_MARKER:
-        for n in range(len(_PAD_SENTINEL) - 1, 1, -1):
-            if payload.endswith(_PAD_SENTINEL[:n]) and block[62] == _PAD_SENTINEL[n]:
-                return payload[:-n].rstrip(b"\x00"), True
+    # Overflow block: bytes 62-63 hold the ``$+`` marker and the line
+    # continues in the next block.
+    if block[62:64] == _OVERFLOW_MARKER:
+        return payload.rstrip(b"\x00"), False
 
-    # Overflow block: 62 bytes of content with more to come in the next block.
-    return payload.rstrip(b"\x00"), False
+    # Final block (no ``$+`` marker).  A clipped sentinel prefix sits at the
+    # tail of the payload; trim the longest such prefix (the sentinel characters
+    # never occur naturally at a line end).
+    for n in range(len(_PAD_SENTINEL) - 1, 0, -1):
+        # n=1 is the single padding space at byte 61; for longer prefixes the
+        # next sentinel byte in byte 62 confirms real padding (avoids trimming
+        # genuine content that merely ends with '$'/' $j'/... at a 62-byte line).
+        if payload.endswith(_PAD_SENTINEL[:n]) and (n == 1 or block[62] == _PAD_SENTINEL[n]):
+            return payload[:-n].rstrip(b"\x00"), True
+
+    # No sentinel prefix survived in the payload at all.  This happens either
+    # when padding starts at byte 62 (sentinel first byte ``\x20`` there), or
+    # when an LF-only source line of exactly 63/64 bytes fills the block with
+    # content and no padding (content byte(s) in 62/63, byte 63 null for f=63).
+    if block[63] != 0x00:
+        # byte 63 is padding-null in every padded block, so a non-null byte 63
+        # means a 64-byte content line (content bytes 62-63; no sentinel at all).
+        return block.rstrip(b"\x00"), True
+    if block[62] not in (0x00, 0x20):
+        # 63-byte content line: content byte in 62, byte 63 null padding.
+        return block.rstrip(b"\x00"), True
+    return payload.rstrip(b"\x00"), True
 
 
 class PSpiceFileParser:
