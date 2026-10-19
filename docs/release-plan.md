@@ -118,9 +118,9 @@
 
 ## 8. 当前差距（按优先级）
 
-1. **P1**：TSC 批量 MATCH 16/271（占可比较样本约 5.9%），离 beta 门禁（≥95%）远——M4；未覆盖项已 fail-closed。
+1. **P1**：TSC 覆盖率——原 389 oracle 缓存丢失，历史 16/271 不可复现；2026-10-20 全量 1482 静态 survey：build ok 1264 / error 206（PWL 多对修复后 319→206，PWL 类 117→0），含未支持 typeId 器件 241 文件（16.3%）；下一步优先「分析属性解码（116 文件）→ typeId 映射 → 模型名偏移」——M4；未覆盖项已 fail-closed。
 2. **P1（已闭环）**：MCP `models`/`measure`/`jobs` 已通过渐进式发现 catalog 补齐（5 暴露 / 14 catalog）；HTTP server 已接共享校验（4 个 POST 路由 + 结构化 400，见 architecture §5.6）。
 3. **P1**：原生引擎的非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.meas` 常用子集与 `.tran tstart/tmax` 已实现（见 native-engine.md）。
 4. **P2**：WASM 构建 pin 已落地（`wasm/PINS.json` + `verify-pins.mjs`），但真实 emsdk 重编与 Eigen commit 有网复核未做；CI 的 GitHub runner 首跑与 Linux 真实求解器验收未做。
 5. **P2**：npm 打包安装冒烟已通过（v0.4.1；397 文件、外部 cwd CLI/MCP/native/ngspice/doctor）；release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）仍待补。
-6. **P3**：TPS61376 长算力启动验证（10~30 小时）；TINA 私有模型转换原型已落地（TPS61020_AVG 完整 / TINA_SMPSM 子集；剩余 VCO/CNTN 无等效、TPS40055 文本损坏、PSpice 商业版回归）；TSC 覆盖率提升（M4，优先 PWL 多对解析/分析属性/比较器口径）。
+6. **P3**：TPS61376 长算力启动验证（10~30 小时）；TINA 私有模型转换原型已落地（TPS61020_AVG 完整 / TINA_SMPSM 子集；剩余 VCO/CNTN 无等效、TPS40055 文本损坏、PSpice 商业版回归）；TSC 覆盖率提升（M4，先分析属性解码，再 typeId 映射与模型名偏移）。
