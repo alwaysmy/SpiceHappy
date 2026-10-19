@@ -1,0 +1,42 @@
+# Changelog
+
+## 0.2.0 — 2026-10-19
+
+### Added
+
+- **Unified simulation contract** (`SimRequest` / `SimResult`, schema v1):
+  - analysis splitting (`.ac/.tran/.dc/.op/.noise/.tf/.pz`), `.meas` attribution by type
+  - `(solver × analysis)` task pool with per-run workDir, timeout and failure isolation
+  - `partial` status: one failed solver/analysis never hides the successful runs
+- **Native engine** (`solvers: ["native"]`):
+  - R/C/L/V/I/E/G/F/H/D/Q/M; `.model` params; PULSE/SIN/PWL sources
+  - DC operating point (damped Newton), fixed-step transient (BE/trapezoidal, optional `UIC`),
+    AC small-signal, linear `.dc` sweep
+  - SPICE transient semantics: starts at the DC operating point unless `UIC`
+- **WASM sparse solver**: Eigen SparseLU, real and complex (AC) ABI, ~200 KB artifact;
+  dense TS fallback when the artifact is missing.
+- **Monte Carlo**: per-element tolerance (uniform/normal), MC and LHS sampling,
+  mean/std/p1…p99, optional yield spec; CLI `mc`.
+- **CLI `sim`** and **HTTP `POST /sim`** over the same contract.
+- **MCP server** (`spicehappy mcp`, stdio): `sim_run`, `sim_compare`, `sim_sweep`, `inspect`.
+- **Packaging**: `npm pack` includes compiled `dist`, `wasm/dist`, bundled ngspice,
+  MCP deps; `prepack` builds automatically. Installed-package smoke verified.
+
+### Changed
+
+- `stats.ts` ngspice measurement parser now accepts `name = value at=…` /
+  `from=… to=…` suffixes (MAX/MIN/AVG).
+- Native `.tran` defaults to trapezoidal integration; `t0` uses the DC operating point.
+- TINA export title lines are ignored by the native parser instead of being treated as devices.
+
+### Known limits
+
+- Native backend: no subcircuits/`.include`, no `.meas` evaluation, no nonlinear AC,
+  no `.noise/.tf/.pz/.control`, fixed-step transient only.
+- TSC static export remains beta (see `docs/release-plan.md`).
+- MCP `models` / `measure` / `jobs` tools are still pending.
+
+## 0.1.0
+
+Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
+measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
