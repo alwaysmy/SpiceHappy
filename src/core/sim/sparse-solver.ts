@@ -99,3 +99,75 @@ export async function createWasmSolver(distDir?: string): Promise<WasmSparseSolv
     );
   }
 }
+
+/**
+ * Dense LU fallback (partial pivoting). For tiny circuits and unit tests only;
+ * O(n^3) time / O(n^2) memory. Production paths should use the WASM solver.
+ */
+export class DenseSolver implements SparseSolver {
+  private n = 0;
+  private lu: Float64Array = new Float64Array(0);
+  private piv: Int32Array = new Int32Array(0);
+
+  factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
+    if (indptr.length !== n + 1) throw new Error('indptr length mismatch');
+    const a = new Float64Array(n * n);
+    for (let j = 0; j < n; j++) {
+      for (let k = indptr[j]!; k < indptr[j + 1]!; k++) {
+        const idx = indices[k]! * n + j;
+        a[idx] = a[idx]! + data[k]!;
+      }
+    }
+    const piv = new Int32Array(n);
+    for (let i = 0; i < n; i++) piv[i] = i;
+    for (let k = 0; k < n; k++) {
+      let p = k;
+      let best = Math.abs(a[k * n + k]!);
+      for (let i = k + 1; i < n; i++) {
+        const v = Math.abs(a[i * n + k]!);
+        if (v > best) { best = v; p = i; }
+      }
+      if (best < 1e-14) throw new Error('matrix is singular');
+      if (p !== k) {
+        for (let j = 0; j < n; j++) {
+          const t = a[k * n + j]!; a[k * n + j] = a[p * n + j]!; a[p * n + j] = t;
+        }
+        const t = piv[k]!; piv[k] = piv[p]!; piv[p] = t;
+      }
+      const d = a[k * n + k]!;
+      for (let i = k + 1; i < n; i++) {
+        const f = a[i * n + k]! / d;
+        a[i * n + k] = f;
+        if (f === 0) continue;
+        for (let j = k + 1; j < n; j++) a[i * n + j]! -= f * a[k * n + j]!;
+      }
+    }
+    this.n = n;
+    this.lu = a;
+    this.piv = piv;
+  }
+
+  solve(b: Float64Array): Float64Array {
+    const { n, lu, piv } = this;
+    if (b.length !== n) throw new Error('rhs length mismatch');
+    const y = new Float64Array(n);
+    for (let i = 0; i < n; i++) y[i] = b[piv[i]!]!;
+    for (let i = 0; i < n; i++) {
+      let s = y[i]!;
+      for (let j = 0; j < i; j++) s -= lu[i * n + j]! * y[j]!;
+      y[i] = s;
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      let s = y[i]!;
+      for (let j = i + 1; j < n; j++) s -= lu[i * n + j]! * y[j]!;
+      y[i] = s / lu[i * n + i]!;
+    }
+    return y;
+  }
+
+  dispose(): void {
+    this.lu = new Float64Array(0);
+    this.piv = new Int32Array(0);
+    this.n = 0;
+  }
+}
