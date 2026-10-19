@@ -47,7 +47,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 | 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
-| TSC 纯静态导出 | ✅ **主流程已跑通（批量覆盖中）** | `spicehappy tsc-export <file.tsc>` 纯静态出网表（不调用 TINA）；本机 1494 个 TSC inventory 全通过。Divider 已全流程：静态导出 → 自动内联 A3_132E → AC 补 AC 1 → LTspice/ngspice，f3dB 465.9k 两求解器一致。`tina-run` 保留为维护/兜底。批量回归覆盖/器件扩展继续，见 `docs/tsc-static-design.md` |
+| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 批量覆盖有限 | `tsc-export` 纯静态出网表（不调用 TINA）；Divider 全流程 LTspice/ngspice f3dB 465.9k 一致。第一版 389 文件 oracle 回归：真 MATCH 5、DIFF 282、ONE_EMPTY 97（其中 88 个是 TINA 导出无顶层器件）、EMPTY 2、ERROR 3；符号几何/type16/meter/模型依赖仍需扩展。`tina-run` 保留为维护/兜底，见 `docs/tsc-static-design.md` |
 
 ### 代码规模
 

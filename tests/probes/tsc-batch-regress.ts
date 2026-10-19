@@ -45,6 +45,8 @@ console.log(`total=${files.length} done=${done.size} queue=${queue.length}`);
 
 let match = 0;
 let diff = 0;
+let empty = 0;
+let oneEmpty = 0;
 let error = 0;
 const start = Date.now();
 let index = 0;
@@ -83,9 +85,17 @@ for (const file of queue) {
       const oDev = parseDevices(readFileSync(oraclePath, 'latin1'));
       result.staticDevices = sDev.length;
       result.oracleDevices = oDev.length;
-      const same = signature(sDev) === signature(oDev);
-      result.status = same ? 'MATCH' : 'DIFF';
-      if (same) match++; else diff++;
+      if (sDev.length === 0 && oDev.length === 0) {
+        result.status = 'EMPTY';
+        empty++;
+      } else if (sDev.length === 0 || oDev.length === 0) {
+        result.status = 'ONE_EMPTY';
+        oneEmpty++;
+      } else {
+        const same = signature(sDev) === signature(oDev);
+        result.status = same ? 'MATCH' : 'DIFF';
+        if (same) match++; else diff++;
+      }
     }
   } catch (err) {
     result.status = 'ERROR';
@@ -96,7 +106,7 @@ for (const file of queue) {
   writeFileSync(resultsPath, `${JSON.stringify(result)}\n`, { flag: 'a' });
   if (index % 5 === 0 || index === queue.length) {
     const sec = ((Date.now() - start) / 1000).toFixed(0);
-    console.log(`[${index}/${queue.length}] match=${match} diff=${diff} error=${error} (${sec}s) ${path.basename(file)}`);
+    console.log(`[${index}/${queue.length}] match=${match} diff=${diff} empty=${empty} one_empty=${oneEmpty} error=${error} (${sec}s) ${path.basename(file)}`);
   }
 }
-console.log(`DONE match=${match} diff=${diff} error=${error} elapsed=${((Date.now() - start) / 1000).toFixed(0)}s`);
+console.log(`DONE match=${match} diff=${diff} empty=${empty} one_empty=${oneEmpty} error=${error} elapsed=${((Date.now() - start) / 1000).toFixed(0)}s`);

@@ -248,13 +248,24 @@ tsc-export（纯静态）
 - 纯静态 inventory：**1494/1494 无异常**，1482 个能扫出组件；
   组件类型分布（top）：R 6848、C 3986、power port 3041、subckt 2446、
   V source 2262、label 1556、voltage generator 1441、L 433。
-- 仅含“已支持类型”的文件：**389 个**。
-- oracle 抽样 15 个（TINA 导出 + 静态差分）：
-  - MATCH 4、DIFF 10、TINA 导出失败 1。
-  - 典型 DIFF 原因：type16 电压发生器波形、meter、符号 pin 长度/方向、
-    模型库依赖、数字/受控源器件。
+- 仅含“已支持类型”的文件：**389 个**（第一批）。
+- 389 个 oracle 批跑已补完，按“非空 + 拓扑签名”重新判定：
+  - **MATCH 5**
+  - DIFF 282
+  - ONE_EMPTY 97（静态/ oracle 一侧 0 器件）
+  - EMPTY 2（两侧都 0，不算 MATCH）
+  - ERROR 3（TINA 导出失败）
+- 其中 ONE_EMPTY：
+  - 88 个是 **oracle 导出的网表只有 .LIB/.AC 等，没有顶层器件**
+    （层级图/导出不完整，属于 oracle 侧问题，不是静态解析器可修）；
+  - 9 个是静态侧 0 器件（层级图/特殊文件，待查）。
+- 真 MATCH（有器件且拓扑/值一致）：
+  `All-Pass Filter 455kHz`、`Precise Active Voltage Divider`、
+  `TLV431_AC`、`TLVH431_AC`、`TLV342`。
 - 修复 C1 后，Divider 从 DIFF → MATCH；修复通用 record magic 后，
   DAC8831/All-Pass 等之前 0 组件的文件也能解析。
+- 注意：早期脚本把“两侧都 0 器件”误判成 MATCH；已修为 `EMPTY`，
+  `tsc-diff` 也会显式报 `EMPTY`/`ONE_EMPTY`。
 
 批量工具：
 
