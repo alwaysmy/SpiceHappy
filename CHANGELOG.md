@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.1 — 2026-10-20
+
+### Fixed
+
+- CLIs `spicehappy sim <file.asc>` now keeps the schematic import metadata:
+  `circuit.importedFrom === "asc"`, the original `.asc` name and the import warnings.
+  The CLI used to materialize `.asc` into a temporary `.cir` before calling the core,
+  so the core's schematic branch (and its metadata/warnings) never ran; `run` and the
+  core/HTTP/MCP `SimRequest` paths were already correct. Regression test added in
+  `tests/asc-sim.test.ts` (found by the v0.6.0 independent verification).
+
 ## 0.6.0 — 2026-10-20
 
 ### Added

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { simulate } from '../src/core/sim/execute.js';
 import { AscImportError } from '../src/core/import/ltspice-asc.js';
 import { startServer } from '../src/server/server.js';
+import { simCommand } from '../src/cli/sim.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(HERE, 'fixtures', 'asc');
@@ -48,5 +49,12 @@ describe('unified sim contract accepts LTspice .asc schematics', () => {
     } finally {
       await server.close();
     }
+  });
+
+  it('CLI sim keeps the .asc import metadata (regression: verifier v0.6.0 c)', async () => {
+    const result = await simCommand(path.join(FIXTURES, 'rc_sim.asc'), { solver: 'native', json: true });
+    expect(result.status).toBe('ok');
+    expect(result.circuit.importedFrom).toBe('asc');
+    expect(result.circuit.name.endsWith('.asc')).toBe(true);
   });
 });

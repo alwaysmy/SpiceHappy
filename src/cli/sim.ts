@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { loadConfig } from '../config.js';
 import { parseSolverList, parseTimeoutMs } from '../core/validate/request.js';
 import { simulate } from '../core/sim/execute.js';
@@ -94,12 +95,17 @@ export async function simCommand(netlist: string, opts: SimCliOptions): Promise<
     throw new Error(`--jobs must be a positive integer, got ${opts.jobs}`);
   }
 
-  const prepared = await prepareNetlistInput(netlist);
+  // `.asc` is imported by the core (`SimRequest`/execute) so the result keeps
+  // `circuit.importedFrom` and the import warnings. Pre-materializing it here
+  // would hide both. Other inputs still go through the shared CLI preparer
+  // (handles .tsc fail-closed hints and temp materialization).
+  const isAsc = /\.asc$/i.test(netlist);
+  const prepared = isAsc ? null : await prepareNetlistInput(netlist);
   let result: SimResult;
   try {
     result = await simulate(
       {
-        circuit: { kind: 'netlist-path', path: prepared.path },
+        circuit: { kind: 'netlist-path', path: isAsc ? path.resolve(netlist) : prepared!.path },
         solvers,
         analyses: opts.analysis ?? [],
         measures: opts.meas ?? [],
@@ -110,7 +116,7 @@ export async function simCommand(netlist: string, opts: SimCliOptions): Promise<
       { config },
     );
   } finally {
-    await prepared.cleanup();
+    await prepared?.cleanup();
   }
 
   if (opts.json) console.log(JSON.stringify(result, null, 2));
