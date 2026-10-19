@@ -33,6 +33,10 @@
 
 [`mcp-design.md`](mcp-design.md) —— 7 工具面设计决策（调研 + 外部评审 + 与 core 的对应关系）
 
+## 我要改仿真 API
+
+[`sim-api-design.md`](sim-api-design.md) —— 统一 `SimRequest/SimResult`、多分析并行、`.meas` 透传的设计稿（讨论中）
+
 ## 我要了解为什么这么设计
 
 [`architecture.md`](architecture.md) —— 每个选型都有实测依据（含失败方案的对比数据）
