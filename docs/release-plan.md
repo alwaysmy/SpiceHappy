@@ -9,15 +9,15 @@
 
 | 工作流 | 状态 | 证据/数字 |
 |---|---|---|
-| TINA 加密库解密 | ✅ 完成 | 388/388；DAC882X 地面真值 0 差异；CFB8 尾部；TS 实现与 Python 485/485 逐字节一致 |
+| TINA 加密库解密 | ✅ 完成 | 388/388；DAC882X 地面真值 0 差异；CFB8 尾部；TS 实现与 Python 485/485 逐字节一致；`--baseline` bytes+sha256 可信校验（可选） |
 | TSM 宏容器 | ✅ 完成 | 34 个样本；文本记录/网表提取；与 Python 解析一致 |
 | TSC 静态导出 | ⚠️ beta（已合入主线） | Divider 全流程一致（ngspice 465903.646 Hz / LTspice 465903.009 Hz）；389 oracle 基线 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR；0 组件/缺模型已 fail-closed（`--allow-missing-models` 显式放行） |
-| 原生仿真引擎 | ✅ M2 | TS MNA + WASM LU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M；23 项自测 + native↔ngspice 契约/容差测试；`.dc` 分类、UIC t=0 已修 |
-| WASM 求解器 | ✅ 已构建 + 已有自动化测试 | Eigen SparseLU 实数+复数；产物 ~200 KB；测试覆盖加载/求解/奇异/复数/回退；构建版本锁定仍待做 |
-| 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；LTspice 24.x 哨兵与 QSPICE 过期已显式处理 |
+| 原生仿真引擎 | ✅ M2 | TS MNA + WASM LU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M；23 项自测 + native↔ngspice 契约/容差测试；`.dc` 分类、UIC t=0、`.tran tstart/tmax` 已修 |
+| WASM 求解器 | ✅ 已构建 + 已有自动化测试/pin | Eigen SparseLU 实数+复数；产物 ~200 KB；测试覆盖加载/求解/奇异/复数/回退；`wasm/PINS.json`+`verify-pins.mjs` 固定构建工具链与产物（真实重编未在本机验证） |
+| 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；LTspice 24.x 哨兵与 QSPICE 过期已显式处理；HSPICE 方言经 `sim -s hspice` 路由到 ngspice（`routedFrom`，不支持语法 fail-closed） |
 | 仿真 API 契约 | ✅ 已实现 | `SimRequest/SimResult`、分析拆分、任务池、CLI `sim`、HTTP `POST /sim`；契约测试全过 |
-| CLI/HTTP/MCP | ✅ 已实现 | 17 个 CLI 命令；`sim`/`mc`/`mcp`；HTTP `/sim`；MCP 渐进式发现：`tools/list` 5 个工具（4 核心 + `spicehappy` 网关），内部 catalog 14 项（`models_*`/`measure`/`jobs_*` 全部可用） |
-| 质量/发布 | 🟡 部分 | 44 个测试文件 / 384 个测试（383 passed / 1 skipped：QSPICE beta 过期）；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟未复验 |
+| CLI/HTTP/MCP | ✅ 已实现 | 17 个 CLI 命令；`sim`/`mc`/`mcp`；HTTP 4 路由 + 共享校验/结构化 400；MCP 渐进式发现：`tools/list` 5 个工具（4 核心 + `spicehappy` 网关），内部 catalog 14 项（`models_*`/`measure`/`jobs_*` 全部可用） |
+| 质量/发布 | 🟡 部分 | **48 个测试文件 / 459 个测试（458 passed / 1 skipped：QSPICE beta 过期）**；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟未复验 |
 
 ## 2. v1.0 范围
 
@@ -120,5 +120,6 @@
 1. **P1**：TSC 批量 MATCH 16/271（占可比较样本约 5.9%），离 beta 门禁（≥95%）远——M4；未覆盖项已 fail-closed。
 2. **P1（已闭环）**：MCP `models`/`measure`/`jobs` 已通过渐进式发现 catalog 补齐（5 暴露 / 14 catalog）；HTTP server 已接共享校验（4 个 POST 路由 + 结构化 400，见 architecture §5.6）。
 3. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.tran tstart/tmax` 已实现（见 native-engine.md）。
-4. **P2**：WASM 构建可复现性（emsdk/Eigen 版本锁定）；CI 的 GitHub runner 首跑与 Linux 真实求解器验收。
+4. **P2**：WASM 构建 pin 已落地（`wasm/PINS.json` + `verify-pins.mjs`），但真实 emsdk 重编与 Eigen commit 有网复核未做；CI 的 GitHub runner 首跑与 Linux 真实求解器验收未做。
 5. **P2**：npm 打包安装冒烟复验、release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）。
+6. **P3**：TPS61376 长算力启动验证（10~30 小时）；TINA 私有模型（`Y` 器件/AMPLI/COMP 等）转 PSpice；TSC 覆盖率提升（M4）。
