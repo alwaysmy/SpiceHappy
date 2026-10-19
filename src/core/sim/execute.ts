@@ -200,6 +200,24 @@ function planWarningsForRun(plan: SimulationPlan): string[] {
   return [...plan.warnings];
 }
 
+/**
+ * 把比较失败汇总成顶层 warning。`status` 只表达"求解是否跑通"，跨求解器
+ * 数值不一致属于领域结果（comparisons 里有逐指标明细），但只看 status 会漏掉它。
+ */
+export function comparisonWarnings(comparisons: readonly SimComparison[]): string[] {
+  const warnings: string[] = [];
+  for (const cmp of comparisons) {
+    if (cmp.verdict !== 'fail') continue;
+    const failed = cmp.metrics.filter((m) => m.verdict === 'fail');
+    const sample = failed.slice(0, 3).map((m) => `${m.variable}.${m.metric}`).join(', ');
+    warnings.push(
+      `cross-solver comparison failed for ${cmp.analysisId} (${cmp.solver}): ${failed.length} metric(s) outside tolerance` +
+        (sample ? ` — ${sample}${failed.length > 3 ? ', …' : ''}` : ''),
+    );
+  }
+  return warnings;
+}
+
 function unavailableRun(
   solver: SimSolverId,
   version: string | null,
@@ -467,6 +485,9 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
   const okRuns = runResults.filter((r) => r.ok).length;
   const status: SimResult['status'] = okRuns === runResults.length ? 'ok' : okRuns === 0 ? 'fail' : 'partial';
+  // 比较失败不影响 status（status 说的是"求解是否跑成功"），但必须让它可见：
+  // 否则 CLI 打印 "compare → fail" 而 status 仍是 "ok"，用户会误读（审计 P1-3）。
+  globalWarnings.push(...comparisonWarnings(comparisons));
 
   const result: SimResult = {
     schemaVersion: SIM_SCHEMA_VERSION,

@@ -40,6 +40,24 @@ export const DEFAULT_TOLERANCES: Tolerances = {
   noiseRelPct: 5,
 };
 
+/**
+ * native 引擎（固定步长瞬态）专用绝对下限。外部求解器之间仍用
+ * DEFAULT_TOLERANCES.valueAbs：固定步长积分误差本来就在 1e-4 量级，
+ * 用 1e-6 会把"近零量在积分误差内"误判成 fail（审计 P1-3）。
+ */
+export const NATIVE_VALUE_ABS = 1e-4;
+
+export interface CompareOptions {
+  /**
+   * native 参与的比较启用专用容差档（默认 true）：
+   *  - valueAbs 下限抬到 NATIVE_VALUE_ABS；
+   *  - 近零指标改用该变量在同一 plot 内的幅度量级做相对尺度（series scale），
+   *    例如整流输出 `v(in).mean` 是 1.4e-6 vs 0 属于固定步长噪声，不应 fail。
+   * 外部求解器之间的比较不受影响（只有一边是 native 才生效）。
+   */
+  nativeTolerance?: boolean;
+}
+
 export type MetricVerdict = 'pass' | 'warn' | 'fail' | 'skip' | 'not_comparable';
 
 export interface MetricComparison {
@@ -120,19 +138,47 @@ function judgeFreq(plot: string, variable: string, metric: string, ref: number |
   return { plot, variable, metric, ref, other, diff, absDiff: Math.abs(other - ref), tolerance: `±${tol.freqRelPct}%`, verdict: diff <= tol.freqRelPct ? 'pass' : 'fail' };
 }
 
-function judgeValue(plot: string, variable: string, metric: string, ref: number, other: number, tol: Tolerances): MetricComparison {
+function judgeValue(
+  plot: string,
+  variable: string,
+  metric: string,
+  ref: number,
+  other: number,
+  tol: Tolerances,
+  /** 该变量的幅度量级（native 近零指标用；0 = 未启用尺度容差） */
+  seriesScale = 0,
+): MetricComparison {
   const absDiff = Math.abs(other - ref);
-  const limit = Math.max(tol.valueAbs, (tol.valueRelPct / 100) * Math.max(Math.abs(ref), Math.abs(other)));
-  const diff = Math.max(Math.abs(ref), Math.abs(other)) > tol.valueAbs ? relPct(ref, other) : absDiff;
+  // 近零量没有有意义的相对误差分母：用整段波形的幅度量级当尺度，
+  // 否则 |ref|、|other| 都趋零时只剩绝对下限（1e-6，对固定步长积分过紧）。
+  const magnitude = Math.max(Math.abs(ref), Math.abs(other), seriesScale);
+  const limit = Math.max(tol.valueAbs, (tol.valueRelPct / 100) * magnitude);
+  const diff = magnitude > tol.valueAbs ? relPct(ref, other) : absDiff;
   return {
     plot, variable, metric,
     ref, other, diff, absDiff,
-    tolerance: `±${tol.valueRelPct}% or ±${tol.valueAbs}`,
+    tolerance: seriesScale > Math.max(Math.abs(ref), Math.abs(other))
+      ? `±${tol.valueRelPct}% of series ${seriesScale.toPrecision(3)} or ±${tol.valueAbs}`
+      : `±${tol.valueRelPct}% or ±${tol.valueAbs}`,
     verdict: absDiff <= limit ? 'pass' : 'fail',
   };
 }
 
-function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, other: VarMetrics, tol: Tolerances): MetricComparison[] {
+/** 实数波形（tran/op/dc）的幅度量级：近零指标的比较尺度。 */
+function seriesScaleOf(v: VarMetrics): number {
+  if (v.kind !== 'tran' && v.kind !== 'op' && v.kind !== 'dc') return 0;
+  return Math.max(Math.abs(v.min), Math.abs(v.max), Math.abs(v.mean), Math.abs(v.rms), Math.abs(v.final));
+}
+
+function compareVarMetrics(
+  plot: string,
+  variable: string,
+  ref: VarMetrics,
+  other: VarMetrics,
+  tol: Tolerances,
+  /** native 参与比较时为 true：近零实数指标用 series scale 容差 */
+  scaleNearZero: boolean,
+): MetricComparison[] {
   const out: MetricComparison[] = [];
   if (ref.kind === 'ac' && other.kind === 'ac') {
     // 指标缺失/非有限值必须可见（skip/not_comparable 条目），不得静默丢弃——
@@ -204,10 +250,11 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
       out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, absDiff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
       return out;
     }
+    const scale = scaleNearZero ? Math.max(seriesScaleOf(ref), seriesScaleOf(other)) : 0;
     for (const key of ['final', 'mean', 'rms', 'max', 'min'] as const) {
       const a = ref[key];
       const b = other[key];
-      if (Number.isFinite(a) && Number.isFinite(b)) out.push(judgeValue(plot, variable, key, a, b, tol));
+      if (Number.isFinite(a) && Number.isFinite(b)) out.push(judgeValue(plot, variable, key, a, b, tol, scale));
       else out.push(notComparable(plot, variable, key, 'non-finite value', a, b));
     }
     if (ref.riseTime1090 !== null && other.riseTime1090 !== null) {
@@ -235,6 +282,8 @@ const INITIAL_VERDICT: MetricVerdict = 'skip';
  *  - 同 kind 多 plot（step/参数扫描产物）当前不支持按步号绑定 → 显式 not_comparable，
  *    不允许静默各取第一个 plot。
  *  - 单侧缺失变量（onlyInRef/onlyInOther）→ 至少 warn，保证可见。
+ *  - native（固定步长）参与时启用专用容差档（`CompareOptions.nativeTolerance`），
+ *    外部求解器之间的比较保持 DEFAULT_TOLERANCES 不变。
  */
 export function compareSolverMetrics(
   referenceSolver: string,
@@ -242,13 +291,19 @@ export function compareSolverMetrics(
   ref: SolverMetrics,
   other: SolverMetrics,
   tol: Tolerances = DEFAULT_TOLERANCES,
+  opts: CompareOptions = {},
 ): SolverComparison {
   const metrics: MetricComparison[] = [];
   const onlyInRef: string[] = [];
   const onlyInOther: string[] = [];
   let verdict: MetricVerdict = INITIAL_VERDICT;
 
-  void referenceSolver;
+  const nativePair = opts.nativeTolerance !== false
+    && (referenceSolver.trim().toLowerCase() === 'native' || otherSolver.trim().toLowerCase() === 'native');
+  const effectiveTol: Tolerances = nativePair
+    ? { ...tol, valueAbs: Math.max(tol.valueAbs, NATIVE_VALUE_ABS) }
+    : tol;
+
   const refKinds = new Set(ref.plots.map((p) => p.kind));
   const otherKinds = new Set(other.plots.map((p) => p.kind));
   const sharedKinds = [...refKinds].filter((k) => k !== 'other' && otherKinds.has(k));
@@ -276,7 +331,7 @@ export function compareSolverMetrics(
       const rv = rp.variables[v];
       const ov = op.variables[v];
       if (!rv || !ov) continue;
-      for (const mc of compareVarMetrics(rp.plotname || kind, v, rv, ov, tol)) {
+      for (const mc of compareVarMetrics(rp.plotname || kind, v, rv, ov, effectiveTol, nativePair)) {
         metrics.push(mc);
         verdict = worst(verdict, mc.verdict);
       }
