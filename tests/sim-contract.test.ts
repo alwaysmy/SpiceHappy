@@ -87,13 +87,15 @@ describe('sim plan: analysis splitting', () => {
 });
 
 describe('sim contract: input boundaries', () => {
-  it('rejects .asc and .tsc with actionable messages', async () => {
+  it('imports .asc, and rejects missing schematics / .tsc with actionable messages', async () => {
+    // .asc is now imported by the core (see tests/asc-sim.test.ts); a missing file
+    // still fails before planning.
     await expect(
-      simulate({ circuit: { kind: 'netlist-path', path: 'C:/tmp/foo.asc' }, solvers: ['ngspice'] }),
-    ).rejects.toThrow(/Export the netlist from LTspice/);
+      simulate({ circuit: { kind: 'netlist-path', path: 'C:/tmp/does-not-exist.asc' }, solvers: ['ngspice'] }),
+    ).rejects.toThrow(/ENOENT|no such file|not found/i);
     await expect(
       simulate({ circuit: { kind: 'netlist-path', path: 'C:/tmp/foo.tsc' }, solvers: ['ngspice'] }),
-    ).rejects.toThrow(/tina-export/);
+    ).rejects.toThrow(/tsc-export|tina-export/);
   });
 
   it('rejects relative includes in netlist-text', async () => {
