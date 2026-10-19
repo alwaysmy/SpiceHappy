@@ -105,14 +105,26 @@ npm test
 
 ## MCP
 
-`spicehappy mcp` 在 stdio 上暴露 4 个工具：
+`spicehappy mcp` 在 stdio 上只暴露 **5 个工具**（渐进式发现：客户端启动成本 ≤5 个 schema）：
 
 | 工具 | 作用 |
 |---|---|
 | `sim_run` | 跑一个电路（可多求解器）；默认 `native` |
 | `sim_compare` | 同一电路 ≥2 求解器，按分析对齐比较 |
 | `sim_sweep` | 外部求解器的参数扫描 / 蒙特卡洛 |
-| `inspect` | 求解器可用性、原生引擎边界、可比指标 |
+| `inspect` | 求解器可用性、原生引擎边界、可比指标、模型来源路径 |
+| `spicehappy` | **网关**：`action` = `search` / `describe` / `call` |
+
+其余 10 项能力收在内部 catalog（`models_inventory` / `models_decrypt` / `models_extract` /
+`models_find` / `measure` / `jobs_run` / `jobs_status` / `jobs_wait` / `jobs_cancel` /
+`jobs_list`），按需发现：
+
+1. `spicehappy` `action=search`（可带 `query`）→ 名字 + 一行描述（**不给 schema**）；
+2. `action=describe` `name=models_decrypt` → 完整 JSON Schema（参数唯一权威）；
+3. `action=call` `name=models_decrypt` `arguments={file, check}` → 用同一 zod schema 校验后执行。
+
+`measure` 对已有 `.raw` 做后处理（不重跑仿真）；`jobs_*` 提供异步执行/状态/等待/取消/列表；
+`models_*` 复用 CLI `decrypt` 路由与 TINA `.tsc/.tsm` 解析。
 
 配置示例（OpenCode / Claude Desktop 等使用 `mcpServers` 的客户端）：
 
@@ -154,4 +166,4 @@ npm test
 - [x] **原生引擎 v0.1**：TS MNA + WASM Eigen SparseLU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、PULSE/SIN/PWL；`sim -s native`，可与外部求解器同表对拍
 - [x] **TSC 纯静态导出（beta）**：`.TSC → 网表`（不依赖 TINA/Frida）；未覆盖项 fail-closed；Divider 全流程 LTspice/ngspice 一致
 - [x] **v0.3.0 集成**：多工作区成果合并 + 2026-10-19 审计 P0/P1 修复（TSC fail-closed、路径可移植、spice-crypt 分块边界、`.dc`/UIC、LTspice 24 哨兵、`--check` 强信号、QSPICE 探针）
-- [ ] M4 MCP server（🟡 4/7：`sim_run`/`sim_compare`/`sim_sweep`/`inspect` 已实现；`models`/`measure`/`jobs` 待做）
+- [x] **M4 MCP server**：渐进式发现表面（5 个暴露工具 = 4 核心 + 网关；内部 catalog 14 项，含 `models_*` / `measure` / `jobs_*`）

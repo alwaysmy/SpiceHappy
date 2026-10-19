@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **MCP progressive discovery** (`spicehappy mcp`): `tools/list` now exposes 5 tools
+  (`sim_run` / `sim_compare` / `sim_sweep` / `inspect` + the `spicehappy` gateway) instead
+  of one tool per capability. The gateway implements `action=search` (capability names +
+  one-line descriptions, **no schemas**), `action=describe` (full JSON Schema generated from
+  the same zod definition used at runtime) and `action=call` (zod-validated execution,
+  actionable `issues` on invalid arguments).
+- **MCP internal catalog (14 capabilities)**: the previously pending `models_*`
+  (`inventory` / `decrypt` / `extract` / `find`), `measure` (post-process existing `.raw`
+  files with the same metric layer as `sim_run`, no re-simulation) and `jobs_*`
+  (async run / status / wait / cancel / list) are implemented and reachable through the
+  gateway. `inspect(kind="models")` reports TINA install dir/source, decrypted dir and the
+  configured model dirs.
+
+### Changed
+
+- `spicehappy mcp` handshake reports version 0.3.0 (previously 0.2.0); CLI `--version`
+  matches the package version.
+- `src/cli/decrypt.ts` split into a pure `decryptModel()` result layer + thin
+  `decryptCommand()` CLI wrapper; MCP `models_decrypt` reuses the pure layer (no console or
+  `process.exitCode` coupling).
+
+### Known limits
+
+- MCP `measure` returns a fixed metric set (per-request `MeasurementSpec` layer is not implemented yet).
+- MCP `jobs` is an in-process task table: not persisted across server restarts, and
+  `jobs_list` omits inline results by design.
+- `models_find` performs a bounded scan (600 files by default); PSpice/LTspice encrypted
+  files are reported as skipped because they need the `spice-crypt` checkout.
+
 ## 0.3.0 — 2026-10-20
 
 ### Added

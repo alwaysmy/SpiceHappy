@@ -19,7 +19,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 1. **模型解密闭环** —— TI/LTspice/PSpice 加密模型 → 明文 → 喂给任意开源求解器
 2. **跨求解器交叉验证** —— 同一网表跑多个引擎，自动比对测量值（捕捉"收敛但结果错"）
 3. **求解器无关的扫描/MC** —— ngspice 没有 `.step`，工具层展开
-4. **多层外壳共享同一核心** —— CLI / HTTP API /（待做）MCP，都只是 core 的薄壳
+4. **多层外壳共享同一核心** —— CLI / HTTP API / MCP，都只是 core 的薄壳（MCP 为渐进式发现：5 暴露工具 + 14 项 catalog）
 
 ---
 
@@ -43,7 +43,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
 | 仿真 API 契约 + `sim`（分析拆分/并行） | ✅ | `docs/sim-api-design.md` |
 | 原生引擎（TS MNA + WASM LU） | ✅ | `docs/native-engine.md` |
-| MCP server（4/7 工具，stdio） | 🟡 | `docs/mcp-design.md` |
+| MCP server（渐进式发现：5 暴露 / 14 catalog，stdio） | ✅ | `docs/mcp-design.md` |
 | TSC 静态导出（beta，fail-closed） | ✅ 已合入主线 | `docs/tsc-static-*` |
 | 2026-10-19 审计 P0/P1 修复 | ✅ | `docs/audit-20261020.md` |
 
@@ -52,7 +52,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 项目 | 状态 | 说明 |
 |---|---|---|
 | **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① HTTP server 壳内校验接共享层（随 M4）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
-| **MCP server** | 🟡 4/7 工具 | `sim_run` / `sim_compare` / `sim_sweep` / `inspect` 已实现（`spicehappy mcp`）；`models` / `measure` / `jobs` 待做 |
+| **MCP server** | ✅ 渐进式发现 | `tools/list` 只暴露 5 个工具（`sim_run`/`sim_compare`/`sim_sweep`/`inspect`/`spicehappy` 网关）；内部 catalog 14 项：`models_inventory`/`models_decrypt`/`models_extract`/`models_find`/`measure`/`jobs_run|status|wait|cancel|list`，经网关 `action=search/describe/call` 按需发现与校验执行。设计见 `docs/mcp-design.md` §2.10 |
 | **TINA 遗留问题（18 项）** | ✅ **除 #16 外全部完成** | #5~#9、#11~#15、#17~#18 已收尾（静态解密 + 结构完整性校验 + 进程安全 + 版本门禁）；仅剩 #16 TPS61376 长算力验证，见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
@@ -62,8 +62,8 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **42 个测试文件 / 359 个测试**（`npm run check`：358 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
-- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）/ MCP 工具层
+- **44 个测试文件 / 384 个测试**（`npm run check`：383 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---
 
@@ -119,11 +119,16 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 2. 回归只统计“已支持子集”，目标 MATCH ≥95%；不支持项必须明确报错并回退 `tina-export`；
 3. 文档更新 `docs/tsc-static-design.md` 与 `docs/tsc-static-extraction.md`。
 
-### 其次：MCP 剩余工具
+### 其次：MCP 后续增强（渐进式发现已落地）
 
-`sim_run` / `sim_compare` / `sim_sweep` / `inspect` 已可用（`spicehappy mcp`）。
-`models`（decrypt/extract/inventory/find）、`measure`（对已有 raw 后处理）、
-`jobs`（长任务状态/取消）仍按 `docs/mcp-design.md` 待做。
+`spicehappy mcp` 已按 `docs/mcp-design.md` §2.10 收敛为 **5 个暴露工具 + 14 项内部 catalog**：
+`models_*`（inventory/decrypt/extract/find）、`measure`（已有 raw 后处理）、
+`jobs_*`（异步执行/status/wait/cancel/list）均已可用，经网关 `action=search/describe/call` 调用。
+
+后续可选增强：
+1. `measure` 接 §2.5 的 `MeasurementSpec` 语义指标分发层（当前是固定指标集）；
+2. `jobs` 持久化（跨 MCP 进程重启）与结果走 artifact handle（当前内存任务表、结果内联）；
+3. 把 `decryptModel` 从 `src/cli/decrypt.ts` 下沉到 `core/decrypt/`（MCP 直接依赖 core 的分层债）。
 
 ### 发布硬化
 
@@ -156,6 +161,7 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 | 模型不随工具分发 | 网表自带 `.include` 路径；模型量大用 Everything 检索 | `docs/architecture.md` |
 | sweep 用确定性 LCG | LTspice `rand()` 每次不同，无法复现 | `docs/measurement-playbook.md` |
 | TSC 静态导出 fail-closed | 不猜值/不猜波形；未覆盖记录/0 组件旧布局/外部模型缺失默认都非零退出（缺模型需显式 opt-in） | `docs/tsc-static-plan.md` |
+| MCP 渐进式发现（5 暴露 / 14 catalog） | 用户要求 tools/list ≤5；search 只给短描述省 context，describe 返回完整 schema + call 同 schema 校验，避免 KiCAD 式"猜 schema" | `docs/mcp-design.md` §2.10 |
 
 ### 硬性陷阱（都踩过，务必先读）
 

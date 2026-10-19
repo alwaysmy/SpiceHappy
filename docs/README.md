@@ -31,7 +31,7 @@
 
 ## 我要做 MCP
 
-[`mcp-design.md`](mcp-design.md) —— 7 工具面设计决策（调研 + 外部评审 + 与 core 的对应关系）
+[`mcp-design.md`](mcp-design.md) —— 渐进式发现设计（5 暴露工具 + 14 项内部 catalog、search/describe/call 契约、调研与外部评审、与 core 的对应关系）
 
 ## 我要改仿真 API
 
