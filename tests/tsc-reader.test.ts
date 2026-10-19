@@ -5,6 +5,7 @@ import { readTscInventoryFile } from '../src/core/tina/tsc-reader.js';
 const RTD3 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\RTD Simulator\\RTD3.TSC';
 const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
 const REF3312 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\REF3312.TSC';
+const TPS2490 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\HotSwap\\TPS2490\\TPS2490_TRANS_ILIM_PLIM.tsc';
 
 describe('TSC 静态记录扫描（本机有 TINA 样例时运行）', () => {
   it.skipIf(!existsSync(RTD3))('RTD3：组件/引脚数/导线', async () => {
@@ -41,5 +42,13 @@ describe('TSC 静态记录扫描（本机有 TINA 样例时运行）', () => {
     expect(values.R1).toBe(250);
     expect(values.VOUT).toBeUndefined();
     expect(values.U1).toBeUndefined();
+  });
+
+  it.skipIf(!existsSync(REF3312) || !existsSync(TPS2490))('模型名按类型固定字段解析', async () => {
+    const ref = await readTscInventoryFile(REF3312);
+    expect(ref.components.find((c) => c.name === 'U1')?.modelName).toBe('REF3312');
+
+    const tps = await readTscInventoryFile(TPS2490);
+    expect(tps.components.find((c) => c.name === 'D1')?.modelName).toBe('BAT46W');
   });
 });

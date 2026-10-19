@@ -52,6 +52,8 @@ export interface TscComponentRecord {
   endOffset: number;
   /** 记录属性块里的数值（R/C/L/V/I 等）；没有数值的器件为 undefined。 */
   value?: number;
+  /** 二极管/子电路的模型名（按类型固定字段读取）。 */
+  modelName?: string;
   /** 子电路/宏符号的引脚偏移（相对组件位置）；普通 2 引脚器件通常为空。 */
   pins?: TscPin[];
 }
@@ -136,6 +138,35 @@ function readComponentValue(buf: Buffer, c: TscComponentRecord): number | undefi
   return value;
 }
 
+function readModelNameAt(buf: Buffer, offset: number): string | undefined {
+  if (offset < 0 || offset >= buf.length) return undefined;
+  const len = buf[offset]!;
+  if (len < 1 || len > 80 || offset + 1 + len > buf.length) return undefined;
+  const raw = buf.subarray(offset + 1, offset + 1 + len).toString('latin1');
+  if (!printableAscii(raw) || raw.charCodeAt(raw.length - 1) !== 0) return undefined;
+  const name = raw.slice(0, -1).trim();
+  return /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name) ? name : undefined;
+}
+
+/**
+ * 模型名字段按类型固定：
+ *   type=57 子电路：属性块 +0x05；
+ *   type=23 二极管：属性块里 value 的同一位置，是长度前缀字符串。
+ */
+function readComponentModelName(buf: Buffer, c: TscComponentRecord): string | undefined {
+  const idEnd = c.endOffset + c.symbolIdLength;
+  if (idEnd + 1 > buf.length) return undefined;
+  const descLen = buf[idEnd]!;
+  if (descLen < 1 || descLen > 80 || idEnd + 1 + descLen > buf.length) return undefined;
+  const blockStart = idEnd + 1 + descLen;
+  if (c.typeId === 57) return readModelNameAt(buf, blockStart + 0x05);
+  if (c.typeId === 23) {
+    const base = TSC_VALUE_FIELD_OFFSET[buf[c.offset + 1]!];
+    return base === undefined ? undefined : readModelNameAt(buf, blockStart + base);
+  }
+  return undefined;
+}
+
 function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | null {
   if (offset < 1) return null;
   const tag = buf[offset - 1]!;
@@ -181,6 +212,8 @@ function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | 
     };
     const value = readComponentValue(buf, component);
     if (value !== undefined) component.value = value;
+    const modelName = readComponentModelName(buf, component);
+    if (modelName !== undefined) component.modelName = modelName;
     return component;
   }
 
