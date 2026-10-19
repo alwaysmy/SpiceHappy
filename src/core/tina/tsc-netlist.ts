@@ -26,13 +26,20 @@ export interface TscNetlistResult {
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
 }
 
-const PIN_LENGTH: Record<number, number> = {
-  5: 40,
-  6: 40,
-  9: 40,
-  10: 56,
-  67: 40,
-};
+const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 67]);
+const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
+
+function twoPinCandidates(): Pt[][] {
+  const out: Pt[][] = [];
+  for (const len of PIN_LENGTHS) {
+    for (const axis of [{ x: 0, y: 1 }, { x: 1, y: 0 }]) {
+      for (const sign of [1, -1]) {
+        out.push([{ x: 0, y: 0 }, { x: axis.x * len * sign, y: axis.y * len * sign }]);
+      }
+    }
+  }
+  return out;
+}
 
 function key(p: Pt): string {
   return `${p.x},${p.y}`;
@@ -40,19 +47,9 @@ function key(p: Pt): string {
 
 function baseOffsets(c: TscComponentRecord): Pt[] {
   if (c.typeId === 57) return (c.pins ?? []).map((p) => ({ x: p.dx, y: p.dy }));
-  if (c.typeId === 2 || c.typeId === 4) return [{ x: 0, y: 0 }];
-  const len = PIN_LENGTH[c.typeId];
-  if (!len) return [];
-  // type 9 的 0 点在上方，其余在下方；旋转候选会覆盖方向。
-  return [{ x: 0, y: 0 }, { x: 0, y: c.typeId === 9 ? -len : len }];
-}
-
-function rotate(p: Pt, quarterTurns: number): Pt {
-  const a = (quarterTurns * Math.PI) / 2;
-  return {
-    x: Math.round(p.x * Math.cos(a) - p.y * Math.sin(a)),
-    y: Math.round(p.x * Math.sin(a) + p.y * Math.cos(a)),
-  };
+  if (c.typeId === 2 || c.typeId === 3 || c.typeId === 4 || c.typeId === 58) return [{ x: 0, y: 0 }];
+  if (TWO_PIN_TYPES.has(c.typeId)) return [{ x: 0, y: 0 }, { x: 0, y: 40 }];
+  return [];
 }
 
 function onSegment(p: Pt, a: Pt, b: Pt): boolean {
@@ -143,14 +140,26 @@ export function buildTscNetlist(
     }
   }
 
-  // 3) 组件引脚：方向候选取“接触导线/地/其它引脚”最多的一组
+  // 当前导线/地网络在某个坐标上的根集合（不修改并查集；用于候选短路检测）。
+  const rootsAt = (p: Pt): Set<string> => {
+    const roots = new Set<string>();
+    for (const w of inv.polylines) {
+      for (let i = 1; i < w.points.length; i++) {
+        if (onSegment(p, w.points[i - 1]!, w.points[i]!)) roots.add(find(key(w.points[i - 1]!)));
+      }
+    }
+    for (const g of groundPoints) if (g.x === p.x && g.y === p.y) roots.add(find(key(g)));
+    return roots;
+  };
+
+  // 3) 组件引脚：方向/长度候选取“接触导线/地/其它引脚”最多且不短路的一组
   const pinMap = new Map<string, Pt[]>();
   for (const c of inv.components) {
     const pos = { x: c.y, y: c.w };
     const base = baseOffsets(c);
     if (base.length === 0) {
       pinMap.set(c.name, []);
-      if (![2, 4, 57, 67, 9, 10, 5, 6].includes(c.typeId)) {
+      if (![2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 57, 58, 67].includes(c.typeId)) {
         warnings.push(`unsupported component typeId=${c.typeId} (${c.name})`);
       }
       continue;
@@ -158,7 +167,11 @@ export function buildTscNetlist(
 
     let best = base;
     let bestScore = -1;
-    const candidates = c.typeId === 57 ? [base] : [0, 1, 2, 3].map((r) => base.map((p) => rotate(p, r)));
+    const candidates = c.typeId === 57 || base.length <= 1
+      ? [base]
+      : TWO_PIN_TYPES.has(c.typeId)
+        ? twoPinCandidates()
+        : [base];
     for (const cand of candidates) {
       let score = 0;
       const hits: Array<{ p: Pt; poly: number | null }> = [];
@@ -171,12 +184,23 @@ export function buildTscNetlist(
             if (onSegment(p, w.points[i - 1]!, w.points[i]!)) { score++; hitPoly = wi; }
           }
         }
-        for (const g of groundPoints) if (g.x === p.x && g.y === p.y) score++;
+        // 电阻通常一端接信号、一端接另一个器件/地；地接触不应压过更近的导线连接。
+        const groundWeight = c.typeId === 9 ? 0 : 5;
+        for (const g of groundPoints) if (g.x === p.x && g.y === p.y) score += groundWeight;
         hits.push({ p, poly: hitPoly });
       }
       // 2 引脚器件的两个引脚落在同一条导线上 = 短路，直接重罚。
       if (hits.length >= 2 && hits[0]!.poly !== null && hits[0]!.poly === hits[1]!.poly) score -= 100;
+      // 更一般的短路：两个引脚接触的导线/地根集合有交集。
+      if (c.typeId !== 57 && hits.length >= 2) {
+        const r1 = rootsAt(hits[0]!.p);
+        const r2 = rootsAt(hits[1]!.p);
+        if ([...r1].some((r) => r2.has(r))) score -= 1000;
+      }
       if (score > bestScore) { bestScore = score; best = cand; }
+    }
+    if (process.env.TSC_DEBUG_PINS === c.name) {
+      console.log(`[tsc] ${c.name} pos=${pos.x},${pos.y} score=${bestScore} best=${JSON.stringify(best)}`);
     }
     pinMap.set(c.name, best.map((off) => ({ x: pos.x + off.x, y: pos.y + off.y })));
   }
@@ -224,15 +248,30 @@ export function buildTscNetlist(
     const nodes = pts.map(netName);
     componentPins.push({ name: c.name, typeId: c.typeId, nodes });
 
-    if (c.typeId === 67) {
+    if (c.typeId === 67 || c.typeId === 14 || c.typeId === 33) {
       if (nodes.length < 2) { warnings.push(`source ${c.name} has <2 pins`); continue; }
       lines.push(`${deviceName(c, 'V')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
+    } else if (c.typeId === 16) {
+      // TINA 的电压发生器导出为 Vin(PWL) + Vin_DC(DC) 两个串联源。
+      if (nodes.length < 2) { warnings.push(`generator ${c.name} has <2 pins`); continue; }
+      const mid = `${c.name}_mid`;
+      lines.push(`${deviceName(c, 'V')} ${nodes[0]} ${mid} 0`);
+      lines.push(`${deviceName(c, 'V')}_DC ${mid} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
     } else if (c.typeId === 9) {
       if (nodes.length < 2) { warnings.push(`resistor ${c.name} has <2 pins`); continue; }
       lines.push(`${deviceName(c, 'R')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
     } else if (c.typeId === 10) {
       if (nodes.length < 2) { warnings.push(`capacitor ${c.name} has <2 pins`); continue; }
       lines.push(`${deviceName(c, 'C')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
+    } else if (c.typeId === 11) {
+      if (nodes.length < 2) { warnings.push(`inductor ${c.name} has <2 pins`); continue; }
+      lines.push(`${deviceName(c, 'L')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
+    } else if (c.typeId === 13 || c.typeId === 15 || c.typeId === 34) {
+      if (nodes.length < 2) { warnings.push(`current source ${c.name} has <2 pins`); continue; }
+      lines.push(`${deviceName(c, 'I')} ${nodes[0]} ${nodes[1]} ${scanValue(buf, c) ?? 0}`);
+    } else if (c.typeId === 23) {
+      if (nodes.length < 2) { warnings.push(`diode ${c.name} has <2 pins`); continue; }
+      lines.push(`${deviceName(c, 'D')} ${nodes[0]} ${nodes[1]} ${scanModelName(buf, c)}`);
     } else if (c.typeId === 57) {
       if (nodes.length < c.pinCount) warnings.push(`subckt ${c.name}: ${nodes.length}/${c.pinCount} pins resolved`);
       lines.push(`${deviceName(c, 'X')} ${nodes.join(' ')} ${scanModelName(buf, c)}`);
@@ -241,8 +280,8 @@ export function buildTscNetlist(
       if (c.flags2 !== 0 && nodes.length >= 2) {
         lines.push(`${deviceName(c, 'V')} ${nodes[0]} ${nodes[1]} 0 ; meter ${c.name}`);
       }
-    } else if (c.typeId === 4 || c.typeId === 2) {
-      // label / ground：只参与网络命名
+    } else if (c.typeId === 4 || c.typeId === 2 || c.typeId === 3 || c.typeId === 58) {
+      // label / ground / power port：只参与网络命名
     } else if (pts.length === 0) {
       // warning already emitted
     }

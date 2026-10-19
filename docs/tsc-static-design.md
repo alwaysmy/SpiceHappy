@@ -217,7 +217,32 @@ XML 只在开发期用于学习/对账，不进入运行时。
 当前差分结果：
 
 - `Precise Active Voltage Divider`：**MATCH**（4 器件，拓扑+值）
+- `All-Pass Filter 455kHz`：**MATCH**（9 器件）
 - `RTD3`：DIFF（meter VM1 的网名/方向；核心 V/R/C/U1 已对账）
+
+### 4.2 全盘 inventory 与批量抽样（2026-10-19）
+
+本机共找到 **1494 个 .TSC**（TINA 安装 1482 + WorkDesigns 12）。
+
+- 纯静态 inventory：**1494/1494 无异常**，1482 个能扫出组件；
+  组件类型分布（top）：R 6848、C 3986、power port 3041、subckt 2446、
+  V source 2262、label 1556、voltage generator 1441、L 433。
+- 仅含“已支持类型”的文件：**389 个**。
+- oracle 抽样 15 个（TINA 导出 + 静态差分）：
+  - MATCH 4、DIFF 10、TINA 导出失败 1。
+  - 典型 DIFF 原因：type16 电压发生器波形、meter、符号 pin 长度/方向、
+    模型库依赖、数字/受控源器件。
+- 修复 C1 后，Divider 从 DIFF → MATCH；修复通用 record magic 后，
+  DAC8831/All-Pass 等之前 0 组件的文件也能解析。
+
+批量工具：
+
+```bash
+npx tsx tests/probes/tsc-inventory-all.ts <list.txt> <out.json>
+npx tsx tests/probes/tsc-batch-regress.ts <list.txt> <workdir> [--limit N]
+```
+
+`tsc-batch-regress` 可断点续跑（`results.jsonl`），oracle 已存在时直接复用。
 
 对每个样例比较：
 
