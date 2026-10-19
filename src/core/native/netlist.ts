@@ -59,6 +59,8 @@ export interface NativeNetlist {
   elements: NativeElement[];
   models: Map<string, NativeModel>;
   warnings: string[];
+  /** Raw `.meas` cards (evaluated after the analysis by native/meas.ts). */
+  meas: string[];
 }
 
 const SCALE: Record<string, number> = {
@@ -162,6 +164,7 @@ export function parseNativeNetlist(text: string): NativeNetlist {
   const warnings: string[] = [];
   const models = new Map<string, NativeModel>();
   const elements: NativeElement[] = [];
+  const meas: string[] = [];
 
   // Join continuation lines before scanning.
   const joined: string[] = [];
@@ -196,7 +199,9 @@ export function parseNativeNetlist(text: string): NativeNetlist {
     if (line.startsWith('.')) {
       if (/^\.(options|option|temp|title)\b/i.test(line)) continue;
       if (/^\.meas(?:ure)?\b/i.test(line)) {
-        warnings.push('native backend does not evaluate .meas yet — use metrics or an external solver');
+        // Kept for post-analysis evaluation (native/meas.ts); unsupported
+        // constructs fail closed there instead of being silently dropped.
+        meas.push(line);
         continue;
       }
       if (/^\.(ic|nodeset|param)\b/i.test(line)) {
@@ -349,5 +354,5 @@ export function parseNativeNetlist(text: string): NativeNetlist {
   }
 
   if (elements.length === 0) throw new Error('native backend found no supported elements in the netlist');
-  return { elements, models, warnings };
+  return { elements, models, warnings, meas };
 }
