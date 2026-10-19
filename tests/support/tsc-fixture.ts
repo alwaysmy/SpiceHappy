@@ -34,6 +34,8 @@ export interface FixtureComponent {
   value?: number;
   /** type57 子电路的模型名。 */
   modelName?: string;
+  /** type16 波形 payload。 */
+  waveform?: FixtureWaveform;
   /** 属性块额外补零字节。 */
   blockPad?: number;
 }
@@ -42,6 +44,33 @@ export interface FixturePin {
   text: string;
   dx: number;
   dy: number;
+}
+
+/**
+ * type16 波形 payload（写在 value 之后：`valueOffset+9` 是波形类型字节，
+ * `valueOffset+10` 起是变体 payload）。
+ */
+export interface FixtureWaveform {
+  /** 波形类型：2 PULSE / 3 六段 / 4 SIN / 5 方波 / 6 三角波 / 9 PWL */
+  code: number;
+  /** type9 PWL：每条记录内的点对（一条记录可含多对，TINA 两种打包变体都支持） */
+  pwlRecords?: Array<string | string[]>;
+  /** 其它类型的显式 payload（从 valueOffset+10 开始写） */
+  payload?: Buffer;
+}
+
+/** 构造 PWL(type9) payload：u32 记录数 + 每条（u8 len + "t v ..." + NUL + 4B 尾）。 */
+export function pwlPayload(records: Array<string | string[]>): Buffer {
+  if (records.length === 0) throw new Error('pwlPayload needs at least one record');
+  const parts: Buffer[] = [u32(records.length)];
+  for (const record of records) {
+    const pairs = Array.isArray(record) ? record : [record];
+    if (pairs.length === 0) throw new Error('pwlPayload record must not be empty');
+    const body = Buffer.concat([Buffer.from(`${pairs.join(' ')}\0`, 'latin1')]);
+    if (body.length > 250) throw new Error(`PWL record too long: ${body.length} bytes`);
+    parts.push(Buffer.from([body.length]), body, Buffer.alloc(4, 0));
+  }
+  return Buffer.concat(parts);
 }
 
 export interface TscFixtureOptions {
@@ -92,9 +121,18 @@ function componentRecord(c: FixtureComponent): Buffer {
 
   const hasValue = c.value !== undefined;
   const hasModel = c.modelName !== undefined;
+  const waveformPayload = c.waveform
+    ? (c.waveform.code === 9
+      ? pwlPayload(c.waveform.pwlRecords ?? [])
+      : (c.waveform.payload ?? Buffer.alloc(0)))
+    : null;
+  // type9 的 payload 从 valueOffset+14 开始（+10..+13 是 4B 保留/计数字段），
+  // 其它波形的变体参数字段从 valueOffset+10 开始（见 readGeneratorWaveform）。
+  const waveformOffset = c.waveform?.code === 9 ? 14 : 10;
   let blockLen = 0;
   if (hasValue) blockLen = Math.max(blockLen, VALUE_BLOCK_OFFSET + 8);
   if (hasModel) blockLen = Math.max(blockLen, 5 + 1 + Buffer.byteLength(c.modelName!, 'latin1') + 1);
+  if (waveformPayload) blockLen = Math.max(blockLen, VALUE_BLOCK_OFFSET + waveformOffset + waveformPayload.length);
   blockLen += c.blockPad ?? 0;
   const block = Buffer.alloc(blockLen, 0);
   if (hasValue) block.writeDoubleLE(c.value!, VALUE_BLOCK_OFFSET);
@@ -102,6 +140,10 @@ function componentRecord(c: FixtureComponent): Buffer {
     const model = Buffer.from(`${c.modelName!}\0`, 'latin1');
     block[5] = model.length;
     model.copy(block, 6);
+  }
+  if (c.waveform) {
+    block[VALUE_BLOCK_OFFSET + 9] = c.waveform.code;
+    if (waveformPayload) waveformPayload.copy(block, VALUE_BLOCK_OFFSET + waveformOffset);
   }
 
   return Buffer.concat([

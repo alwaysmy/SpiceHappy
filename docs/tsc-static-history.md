@@ -82,3 +82,25 @@ tsc-export（纯静态）
 - 测试路径：TSC 测试改用 `tests/support/tina-env.ts`（env → C:/D: known-path），本机
   15 项从全 skip 变为真实运行；`KNOWN_TINA_PATHS` 增加 D: 盘安装路径，`doctor` 与
   `tina-decrypt all` 不再需要 `-c` 配置即可找到 D: 安装。
+
+## 6. PWL(type9) 打包变体 + oracle 比较器归一（2026-10-20，`fix/tsc-pwl-comparator`）
+
+来自 task-16 覆盖率归因研究（`audit/exec/research-tsc-coverage.md`，仓库外）的 TOP1 + TOP3：
+
+- **PWL 多对打包**：TINA 9 部分文件的 type9 点表把多个 "time value" 对塞进同一条记录
+  （`count=1`, text=`"0 0 10u 5 1.00001 5 …"`），旧解析只认单对 → 117 个文件报
+  `未支持的波形类型 9`。现在支持：单记录多对、多记录单对、逗号分隔、PSpice 括号
+  `(time,value)`、末尾空记录（len=1/2）；奇数 token / 非数值仍 fail-closed。
+- 全量 1482 个 EXAMPLE 静态构建（统一补 `.TRAN 1U 1M`）：build error **319 → 206**
+  （-113），build ok **1151 → 1264**（+113），PWL 类错误 **117 → 0**。
+  剩余 error 主因不变：周期波形展开 116、方波 type5 32、二极管/子电路模型名 19+31。
+- **比较器归一**（`tests/probes/tsc-coverage/signature.ts`）：合并 `+` 续行（旧口径把
+  TPS40007 的 12 条续行当 10 个假器件）、数值归一（1K/1000、1u/1e-6、10M=0.01）、
+  V/I 源无显式值按 0（TINA ammeter 导出形态）。抽样 11 例 A/B：
+  - 只换修正比较器（缓存静态网表）：MATCH 6 / DIFF 3 不变——2 个 DIFF 在比较器修复后
+    暴露出**真实静态缺陷**：RTD3 表头（typeId 5/6）引脚几何错（VM1 跨两个网络，
+    oracle 是 ammeter 5→0）；TPS40007 的 X 子电路引脚解析 10/12；
+  - 修正比较器 + 新静态导出（PWL 修复后）：**DIFF 3→2 / MATCH 6→7**
+    （TLV70218 由 PWL 解析失败转为 MATCH）。
+- 结论：比较器归一不改变本样本 MATCH 数，但消除续行/数值/表头三类假差异机制；
+  剩余 DIFF 是真实引脚几何/引脚解析缺陷（对应研究报告 TOP4 与"2 引脚几何"开放项）。
