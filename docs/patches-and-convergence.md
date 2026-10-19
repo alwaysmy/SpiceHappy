@@ -121,3 +121,14 @@ dbreak 是第一个完成此流程的案例。
   和多数 HSPICE 构造
 - 策略：兼容层加 HSPICE 方言探测器（发现 .LIB corner 语法/AGAUSS/.ALTER →
   标记 hspice 方言）→ 路由 ngspice + 自动生成角选择包装（默认 tt）
+
+### 实现记录（2026-10-20，`sim -s hspice`）
+
+- 入口：`sim`/HTTP/MCP 的 `solvers` 接受 `hspice` 伪 id；编排在 `core/sim/execute.ts::simulate()`。
+- 预处理：`.OPTION`→`.OPTIONS`、剔除 `.PROBE`/`.WIDTH`、整行 `$`→`*`；`.lib 'file' corner` 保留并提示
+  ngspice 需要库里有同名 `.lib <corner>` 段。
+- **fail-closed**：`.ALTER`（ngspice 实测 "unimplemented dot command"）、`.PROT/.UNPROT`（保护段无法展开）、
+  `.TRAN ... SWEEP`（无等价语义）；未检测到 HSPICE 方言却请求 hspice 也直接失败，不静默换后端。
+- 结果标注：`run.solver='ngspice'` + `run.routedFrom='hspice'`；路由 warning 进顶层/run warnings。
+- 实测：ngspice-46 对含 `.option`/`.probe`/`$` 的 HSPICE 风格网表自动选 "Compatibility modes selected: hs"，
+  最小 RC 网表 + `.meas` 经路由正常出波形/测量（`tests/sim-hspice-route.test.ts`，8 项）。

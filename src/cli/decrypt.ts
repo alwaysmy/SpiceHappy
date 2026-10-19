@@ -4,6 +4,7 @@ import { copyFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { loadConfig, resolveDecryptedDir, resolveSpiceCryptDir, type SpiceHappyConfig } from '../config.js';
+import { baselineNote, compareToBaseline, loadTinaBaseline, modelKeyFromPath, type BaselineComparison } from '../core/tina/baseline.js';
 import { decryptTinaLib } from '../core/tina/static-decrypt.js';
 import { parseTsm, tsmNetlistText } from '../core/tina/tsm.js';
 import { verifyTinaLib } from '../core/tina/verify.js';
@@ -79,6 +80,11 @@ export interface DecryptModelOptions {
   format?: string;
   /** TINA 解密后做结构校验（长度 + .SUBCKT/.ENDS 配平 + 文本纯度） */
   check?: boolean;
+  /**
+   * 可信产物基线 JSON（{model:{bytes,sha256}}，见 scripts/gen-tina-baseline.mjs）。
+   * 命中的模型把 bytes/sha256 作为硬校验；未命中不影响任何现有行为。
+   */
+  baseline?: string;
 }
 
 /** 一次解密的结果（纯数据；失败时 output 为 null，不虚构路径）。 */
@@ -91,6 +97,8 @@ export interface DecryptModelResult {
   output: string | null;
   ok: boolean;
   log: string;
+  /** 仅当命中 --baseline 时出现（bytes/sha256 硬校验结果） */
+  baseline?: BaselineComparison;
 }
 
 async function runSpiceCrypt(cryptDir: string, input: string, output: string): Promise<{ ok: boolean; log: string }> {
@@ -122,6 +130,8 @@ export async function decryptModel(file: string, opts: DecryptModelOptions = {})
   const outPath = opts.out
     ? path.resolve(opts.out)
     : path.join(outDir.path, `${base}${outExt}`);
+  const baseline = opts.baseline ? await loadTinaBaseline(opts.baseline) : null;
+  const baselineModel = modelKeyFromPath(file);
 
   const report: DecryptModelResult = {
     input: path.resolve(file),
@@ -194,6 +204,19 @@ export async function decryptModel(file: string, opts: DecryptModelOptions = {})
     report.log = `unrecognized format (${detection.evidence}). Use --format tina|pspice|ltspice to force.`;
   }
 
+  // 可信基线：对任何已产出的明文做 bytes+sha256 硬校验（命中模型才生效）。
+  // 放在所有格式分支之后，因此 TINA / TSM / PSpice / LTspice / 明文一视同仁；
+  // 未命中基线的模型保持现有强信号行为，不产生失败（明文库不误杀）。
+  if (baseline && existsSync(outPath)) {
+    const cmp = compareToBaseline(baselineModel, await readFile(outPath), baseline);
+    if (cmp.matched) {
+      report.baseline = cmp;
+      if (!cmp.ok) report.ok = false;
+      const note = baselineNote(cmp);
+      report.log += report.log ? `; ${note}` : note;
+    }
+  }
+
   report.output = report.ok ? outPath : null;
   return report;
 }
@@ -209,6 +232,7 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     ...(opts.out !== undefined ? { out: opts.out } : {}),
     ...(opts.format !== undefined ? { format: opts.format } : {}),
     ...(opts.check !== undefined ? { check: opts.check } : {}),
+    ...(opts.baseline !== undefined ? { baseline: opts.baseline } : {}),
   });
 
   if (opts.json) {

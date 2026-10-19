@@ -16,13 +16,22 @@ export const SIM_SCHEMA_VERSION = 1 as const;
 /** External solver ids plus the bundled native engine. */
 export type SimSolverId = SolverId | 'native';
 
+/**
+ * Solver id accepted in a request. `hspice` is a *routing request*, not a
+ * backend: when the netlist is detected as HSPICE dialect it is preprocessed
+ * and executed by ngspice (see core/compat/hspice.ts), and the run is annotated
+ * with `routedFrom: 'hspice'`. Non-HSPICE netlists requested as hspice fail
+ * closed instead of silently running another solver.
+ */
+export type SimRequestedSolverId = SimSolverId | 'hspice';
+
 export type CircuitSource =
   | { kind: 'netlist-path'; path: string }
   | { kind: 'netlist-text'; text: string; name?: string };
 
 export interface SimRequest {
   circuit: CircuitSource;
-  solvers: SimSolverId[];
+  solvers: SimRequestedSolverId[];
   /** Raw analysis cards appended to the netlist; inline analyses are untouched. */
   analyses?: string[];
   /** Raw `.meas` cards appended to the netlist and attributed by analysis type. */
@@ -41,6 +50,12 @@ export interface SimArtifactPaths {
 
 export interface SimRunResult {
   solver: SimSolverId;
+  /**
+   * Set when the run was requested with a routed pseudo-solver: currently only
+   * `'hspice'` (executed by ngspice after HSPICE dialect preprocessing).
+   * `solver` always names the backend that actually executed the netlist.
+   */
+  routedFrom?: 'hspice';
   solverVersion: string | null;
   analysisId: string;
   analysisType: AnalysisType | 'none' | 'control';
