@@ -111,7 +111,7 @@ function printableAscii(s: string): boolean {
  * 字段偏移由记录版本决定，不扫描“像数字的 double”。已用 REF3312 /
  * Divider / TLV431 / TPS40007 / TPS40055 等与 TINA oracle 对账。
  */
-const VALUE_TYPE_IDS = new Set([9, 10, 11, 13, 14, 15, 16, 67]);
+const VALUE_TYPE_IDS = new Set([9, 10, 11, 13, 14, 15, 16, 20, 67]);
 /** 记录版本 → 属性块内 value double 的固定偏移。 */
 export const TSC_VALUE_FIELD_OFFSET: Record<number, number> = {
   0x36: 0x34,
@@ -359,3 +359,4 @@ export function readTscPolylines(buf: Buffer): TscPolyline[] {
 export async function readTscInventoryFile(file: string): Promise<TscInventory> {
   return readTscInventory(await readFile(file));
 }
+
