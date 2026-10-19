@@ -181,6 +181,10 @@ git status                        # 确认没有误提交大文件/密钥
 ### 求解器调用
 
 - 统一走 `core/sim/run.ts` 的 `runNetlist()`（超时、临时目录、产物定位都封装好了）
+- **ngspice 只能用控制台版**：`tools/ngspice/Spice64/bin/ngspice_con.exe` 加 `-b`（批处理）；
+  **禁止**直接执行 `ngspice.exe`（GUI 程序，`--version` 也会弹窗；`-b` 遇错时仍可能弹
+  "Ngspice Info"）。查版本用 `ngspice_con.exe --version`；手动调试也走 console 二进制。
+- **LTspice 只能无头**：`-Run` / `-b`，不得留下 GUI 窗口。
 - workDir 生命周期：默认临时目录由消费方在产物消费完后 `cleanupWorkDir(result)` 清理
   （CLI/编排层已接线；直接调用 `runNetlist()` 的库代码要自己清理）——语义见
   `docs/architecture.md` §5.5
