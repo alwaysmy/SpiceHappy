@@ -63,7 +63,7 @@ v1 只实现这两种。`.asc` / `.tsc` 不进入 core 的电路输入，理由�
 | `netlist-text`（HTTP/MCP） | ✅（P1） | 写入本次 workDir 的临时网表，hash 原文 |
 | stdin | ❌ | 明确不做 |
 | LTspice `.asc` | ❌ | 原理图不是网表；需先在 LTspice 导出网表 |
-| TINA `.tsc` | ❌（core） | 整图/分析需 TINA 编译导出；见 §2.3 |
+| TINA `.tsc` | ⚠️ 先 `tina-export` | 整图需 TINA 导出；产出每分析一份可跑网表，见 §2.3 |
 | TINA `.tsm` | ❌（电路） | 宏容器，`decrypt` 只提取 `.SUBCKT..ENDS` |
 | 加密/明文 `.lib` | ✅ | 通过网表内 `.include/.lib`；相对依赖随行复制 |
 | `.raw` | ❌（仿真） | 只用于 `compare-raw` 离线比对 |
@@ -84,8 +84,19 @@ workDir；绝对路径原样保留。
 - 完整 `.TSC → 网表` 目前走 TINA 的编译/导出路径；`tina-run` 已验证用 GUI
   自动化完成（Frida 辅助导出）。没有证据表明可以纯静态恢复整图。
 
-结论：**v1 不把 `.tsc` 作为 `sim` 的输入**。需要时先
-`spicehappy tina-run <file.tsc> -e circuit.cir` 导出，再 `sim circuit.cir`。
+补充实测（2026-10-19）：TINA 9.3.150 的 PSpice 导出**会带出电路的分析卡**。
+`Cload Compensation_3.TSC` 导出得到 `.AC DEC 16 10 10MEG`、`.TRAN 80U 40M`、
+`.DC LIN Vin 0 2.5 25M` 三条。因此“TSC 是否存分析指令”不影响导出契约——
+导出后的网表才是准绳；这些分析还要按 §3 拆分（LTspice 拒绝一份网表多个分析）。
+
+结论：**v1 不把 `.tsc` 直接作为 `sim` 的输入**，而是两步：
+
+```bash
+spicehappy tina-export circuit.tsc -o outdir   # -> outdir/circuit.ac1.cir ...
+spicehappy sim outdir/circuit.tran1.cir ...
+```
+
+`tina-export` 已实现：原始导出 + 规范化 + 每分析一份网表 + manifest。
 如果以后做 `.tsc` 静态解析，必须先证明顶层连接/分析可恢复，不能只靠模型文本。
 
 ### 2.4 为什么 `.asc` 不做解析
@@ -366,8 +377,8 @@ MCP 的 `sim_run` / `sim_compare` 直接接 `SimRequest/SimResult`：
    保持可用。
 4. **`.meas` 解析**：复用/抽取现有 log 解析，填 `measurements[].source`。
 5. **HTTP `/sim`**：与 CLI 共用契约。
-6. **源适配（可选）**：`.tsc` 走 `tina-run` 导出；`.asc` 只做明确报错，
-   不写 parser。
+6. **源适配**：`.tsc` 已有 `tina-export`（每分析一份网表）；后续可让
+   `sim` 直接接 `tina-export`。`.asc` 只做明确报错，不写 parser。
 7. **抽象层（最后）**：类型化 AnalysisSpec / MeasureSpec，若确实需要再做。
 
 ---
@@ -400,7 +411,7 @@ MCP 的 `sim_run` / `sim_compare` 直接接 `SimRequest/SimResult`：
 ## 附录 B：`.tsc` / `.asc` 的明确边界
 
 - `.tsc`：`tina-extract` 只提取内嵌模型文本；完整电路/分析需 TINA 导出。
-  `sim` v1 不接受 `.tsc`，错误信息指向 `tina-run -e circuit.cir`。
+  `sim` v1 不接受 `.tsc`，先 `tina-export` 生成每分析一份网表。
 - `.asc`：`sim` v1 不接受；错误信息指向 LTspice 导出网表。
 - `.tsm`：不是电路，`decrypt`/`tina-inventory` 处理。
 - `.raw`：`compare-raw` 处理，不进入 `sim`。

@@ -21,9 +21,19 @@ export interface TinaRunOptions {
   json?: boolean;
 }
 
+export interface TinaRunExecution {
+  code: number;
+  log: string;
+  exportPath: string;
+}
+
 const RUNNER = path.resolve(import.meta.dirname, '..', '..', 'tools', 'tina-run', 'tina_run.py');
 
-export async function tinaRunCommand(tsc: string, opts: TinaRunOptions): Promise<void> {
+/**
+ * 启动 TINA GUI 自动化并等待导出完成（不打印、不设置 exitCode）。
+ * `tina-run` 命令与 `tina-export` 共用这一层。
+ */
+export async function runTinaRunner(tsc: string, opts: TinaRunOptions): Promise<TinaRunExecution> {
   if (!existsSync(RUNNER)) {
     throw new Error(`tina runner not found: ${RUNNER}`);
   }
@@ -40,10 +50,11 @@ export async function tinaRunCommand(tsc: string, opts: TinaRunOptions): Promise
     throw new Error('tina.exe not found. Install TINA-TI or set decrypt.tina.exe / SPICEHAPPY_TINA.');
   }
 
+  const exportPath = path.resolve(opts.export);
   const args = [
     RUNNER,
     '--tsc', path.resolve(tsc),
-    '--export', path.resolve(opts.export),
+    '--export', exportPath,
     '--tina', tina,
     ...(opts.analysis ? ['--analysis', opts.analysis] : []),
     ...(opts.exportCmd ? ['--export-cmd', opts.exportCmd] : []),
@@ -52,29 +63,32 @@ export async function tinaRunCommand(tsc: string, opts: TinaRunOptions): Promise
     ...(opts.timeout ? ['--timeout', opts.timeout] : []),
   ];
 
-  const result = await new Promise<{ code: number; out: string }>((resolve) => {
+  const result = await new Promise<{ code: number; log: string }>((resolve) => {
     const child = spawn(frida, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    child.stdout.on('data', (d) => {
-      out += d.toString();
-      if (!opts.json) process.stdout.write(d);
-    });
-    child.stderr.on('data', (d) => {
-      out += d.toString();
-      if (!opts.json) process.stderr.write(d);
-    });
-    child.on('close', (code) => resolve({ code: code ?? 1, out }));
+    let log = '';
+    child.stdout.on('data', (d) => (log += d.toString()));
+    child.stderr.on('data', (d) => (log += d.toString()));
+    child.on('close', (code) => resolve({ code: code ?? 1, log }));
   });
 
+  return { ...result, exportPath };
+}
+
+export async function tinaRunCommand(tsc: string, opts: TinaRunOptions): Promise<void> {
+  const result = await runTinaRunner(tsc, opts);
+  const exportPath = path.resolve(opts.export);
+
   if (opts.json) {
-    const ok = existsSync(path.resolve(opts.export));
+    const ok = existsSync(exportPath);
     console.log(JSON.stringify({
       tsc: path.resolve(tsc),
-      export: path.resolve(opts.export),
+      export: exportPath,
       ok,
       exitCode: result.code,
-      log: result.out.split('\n').slice(-8),
+      log: result.log.split('\n').slice(-8),
     }, null, 2));
+  } else {
+    process.stdout.write(result.log);
   }
   if (result.code !== 0) process.exitCode = result.code;
 }

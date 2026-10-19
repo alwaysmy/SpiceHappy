@@ -11,6 +11,7 @@ import { tinaDecrypt } from './tina-decrypt.js';
 import { serveCommand } from '../server/server.js';
 import { setupCommand } from './setup.js';
 import { tinaRunCommand } from './tina-run.js';
+import { tinaExportCommand } from './tina-export.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
 
@@ -216,6 +217,16 @@ program
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((tsc: string, opts: Parameters<typeof tinaRunCommand>[1]) => tinaRunCommand(tsc, opts));
+
+program
+  .command('tina-export <file.tsc>')
+  .description('Export a TINA .TSC schematic to solver-ready SPICE netlists (one per analysis; no simulation run)')
+  .requiredOption('-o, --out <dir>', 'output directory')
+  .option('--keep-libs', 'keep non-empty .LIB references (default: remove TINA .LIB lines)', false)
+  .option('--timeout <sec>', 'TINA export timeout in seconds', '90')
+  .option('--json', 'machine-readable manifest', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action((tsc: string, opts: Parameters<typeof tinaExportCommand>[1]) => tinaExportCommand(tsc, opts));
 
 program
   .command('serve')

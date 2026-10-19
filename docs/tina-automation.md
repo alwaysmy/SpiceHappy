@@ -82,6 +82,23 @@ save_dlg['保存(&S)'].click()
 
 实测：DAC8820 参考设计 → PSpice 网表（6234B，52 器件，含 .AC/.TRAN 指令与 .LIB 引用）。
 
+### 只导出（不跑分析）
+
+```bash
+spicehappy tina-export circuit.tsc -o outdir
+```
+
+内部用 `tina-run --analysis none --export-cmd 0x19`，然后：
+
+- `circuit.tina.cir`：TINA 原始 PSpice 导出（保留全部 `.LIB`/`.PROBE`）
+- `circuit.normalized.cir`：注释标题、去 `.PROBE`、去 TINA `.LIB`
+- `circuit.<analysis>.cir`：每个 `.AC/.TRAN/.DC/...` 一份单分析网表
+  （LTspice 不接受一份网表里多个分析）
+- `circuit.manifest.json`：分析列表、移除行、warning
+
+实测 `Cload Compensation_3.TSC`：导出得到 `.AC/.TRAN/.DC` 三份，
+`tran1.cir` 在 LTspice 26 上直接跑通（1125 点）。
+
 ### 关键实现要点（三个坑，都踩过）
 
 1. **跨进程 SendMessage 对 Delphi 对话框无效** —— `SetWindowText` + `BM_CLICK` 从外部进程
