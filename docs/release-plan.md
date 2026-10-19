@@ -1,8 +1,9 @@
-# SpiceHappy v1.0 发布规划（2026-10-19）
+# SpiceHappy v1.0 发布规划（2026-10-20 更新）
 
 > 目标：把当前的原型/研究线收敛成一个**可发布**的工具链：
 > 解密 → 模型/网表 → 多求解器仿真（外部 + 原生 WASM）→ 对比/扫描/MC → CLI/HTTP/MCP。
 > 运行时零 TINA（TSC 静态导出为 beta，未覆盖时明确回退）。
+> 2026-10-20 集成 checkpoint 已合入 `feat/tsc-static` 与 2026-10-19 审计的 P0/P1 修复，见 `docs/audit-20261020.md`。
 
 ## 1. 现状盘点
 
@@ -10,13 +11,13 @@
 |---|---|---|
 | TINA 加密库解密 | ✅ 完成 | 388/388；DAC882X 地面真值 0 差异；CFB8 尾部；TS 实现与 Python 485/485 逐字节一致 |
 | TSM 宏容器 | ✅ 完成 | 34 个样本；文本记录/网表提取；与 Python 解析一致 |
-| TSC 静态导出 | ⚠️ beta | Divider/All-Pass 仿真级一致（1.024004 / 2.501503 V）；批量回归 5 MATCH / 282 DIFF / 97 空网表；取值/符号/分析仍在补 |
-| 原生仿真引擎 | ✅ M2 | TS MNA + WASM LU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M；23 项自测；RC 脉冲终值与 ngspice 差 1e-6 V |
-| WASM 求解器 | ✅ 已构建 | Eigen SparseLU 实数+复数；n=1000 分解 1.09 ms / 求解 0.04 ms；产物 ~200 KB |
-| 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；ngspice 已安装 |
-| 仿真 API 契约 | ✅ 已实现 | `SimRequest/SimResult`、分析拆分、任务池、CLI `sim`、HTTP `POST /sim`；15 项测试 |
-| CLI/HTTP/MCP | 🟡 部分 | 15 个 CLI 命令；`sim` 已实现；HTTP `/sim` 已实现；MCP 未做 |
-| 质量/发布 | 🟡 部分 | 31 个测试文件；docs:check；CI 已有基础；npm 打包未验收 |
+| TSC 静态导出 | ⚠️ beta（已合入主线） | Divider 全流程一致（ngspice 465903.646 Hz / LTspice 465903.009 Hz）；389 oracle 基线 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR；0 组件/缺模型已 fail-closed（`--allow-missing-models` 显式放行） |
+| 原生仿真引擎 | ✅ M2 | TS MNA + WASM LU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M；23 项自测 + native↔ngspice 契约/容差测试；`.dc` 分类、UIC t=0 已修 |
+| WASM 求解器 | ✅ 已构建 + 已有自动化测试 | Eigen SparseLU 实数+复数；产物 ~200 KB；测试覆盖加载/求解/奇异/复数/回退；构建版本锁定仍待做 |
+| 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；LTspice 24.x 哨兵与 QSPICE 过期已显式处理 |
+| 仿真 API 契约 | ✅ 已实现 | `SimRequest/SimResult`、分析拆分、任务池、CLI `sim`、HTTP `POST /sim`；契约测试全过 |
+| CLI/HTTP/MCP | 🟡 部分 | 17 个 CLI 命令；`sim`/`mc`/`mcp` 已实现；HTTP `/sim` 已实现；MCP 4/7 工具（缺 `models`/`measure`/`jobs`） |
+| 质量/发布 | 🟡 部分 | 42 个测试文件 / 359 个测试（358 passed / 1 skipped：QSPICE beta 过期）；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟未复验 |
 
 ## 2. v1.0 范围
 
@@ -86,8 +87,8 @@
 |---|---|---|---|
 | **M0 现状** | 原型/研究线 | 本文档 | — |
 | **M1 契约** | `SimRequest/SimResult` 类型、分析拆分、预检查、任务池、CLI `sim`（先接外部求解器） | 单测覆盖拆分/合并；`sim` 跑通 LTspice+ngspice 双分析；JSON 契约稳定 | ✅ 完成 |
-| **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍；WASM 基准达标；`sim -s native` 可用 | ✅ 完成（D/Q/M 提前到 M2） |
-| **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | ✅ 完成（DC 分压器 4000 样本 std 0.01830 vs 解析 0.0182） |
+| **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍门禁**未单独建**；当前覆盖 = 23 项解析/自测 + native↔ngspice 契约与容差测试 + `.dc`/UIC 回归；`sim -s native` 可用 | 🟡 实现完成，门禁未达 |
+| **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | ✅ 完成（DC 分压器 4000 样本：本引擎 seed=7 std=0.018214 / yield 80.65%；独立解析 σ=0.018144 / yield 80.71%） |
 | **M4 TSC beta 门禁** | 取值/符号/分析字段解码；model resolver；支持子集回归 | 支持子集 MATCH ≥95%；失败信息明确；文档更新 | 2–3 周（与 M2/M3 并行） |
 | **M4b MCP** | stdio server：`sim_run` / `sim_compare` / `sim_sweep` / `inspect` | ✅ 4 工具已实现；`models/measure/jobs` 待做 |
 | **M5 发布硬化** | 打包、CI、性能、错误处理、许可、release notes | 🟡 npm pack 安装冒烟通过；CI 产物校验已加 |
@@ -116,8 +117,8 @@
 
 ## 8. 当前差距（按优先级）
 
-1. **P1**：TSC 批量 MATCH 5/382，离 beta 门禁远——M4。
-2. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）。
-3. **P2**：npm 打包（含 `wasm/dist`）、CI 产物校验、release notes。
-4. **P1**：WASM 构建未完成（emsdk 下载中）——M2 前置。
-5. **P2**：打包/CI/发布流程未验收——M5。
+1. **P1**：TSC 批量 MATCH 16/271（占可比较样本约 5.9%），离 beta 门禁（≥95%）远——M4；未覆盖项已 fail-closed。
+2. **P1**：MCP 缺 `models`/`measure`/`jobs`（4/7）；HTTP server 壳内校验未接共享层。
+3. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.tran tstart` 仍被忽略。
+4. **P2**：WASM 构建可复现性（emsdk/Eigen 版本锁定）；CI 的 GitHub runner 首跑与 Linux 真实求解器验收。
+5. **P2**：npm 打包安装冒烟复验、release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）。

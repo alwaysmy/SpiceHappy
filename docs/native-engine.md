@@ -107,7 +107,7 @@ plot 内的幅度量级（series scale）做相对尺度——例如整流电路
 native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解器之间的比较保持
 默认容差不变；比较失败即使 `status=ok` 也会汇总进顶层 `warnings`。
 
-已固化的样本（`tests/native-engine.test.ts` + `tests/sim-contract.test.ts`）：
+已固化的样本（`tests/native-engine.test.ts` + `tests/sim-contract.test.ts` + `tests/compare-native-tolerance.test.ts`）：
 
 | 电路 | 结果 |
 |---|---|
@@ -117,8 +117,11 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 | MOS 共源饱和 | Vd = 4.5 V（解析） |
 | RC 充电（BE/梯形） | 与解析解误差 0.02 / 1e-3 |
 | RC 低通 AC | 截止频率处 \|H\|=1/√2 |
-| RC 脉冲（trap, 0.1 µs 步长） | 终值 4.750941 vs ngspice 4.750940 V |
+| RC UIC 瞬态（native↔ngspice） | 同一次 `sim_compare` 实测：DC/AC/UIC 均 verdict=pass，瞬态终值差 ~2e-6 V |
+| `.dc` 扫频 | native↔ngspice 逐位一致、kind=dc |
 | 零对角系统 | 可解（TINA 无主元路径会返回 102） |
+
+> 说明：M2 计划里的"≥30 电路 ngspice 对拍门禁"**尚未单独建立**；当前覆盖为 23 项解析/自测 + native↔ngspice 契约/容差测试 + `.dc`/UIC 回归。外部求解器对拍场景见 `tests/compare-native-tolerance.test.ts`（真实 ngspice）。
 
 ## 5. 性能
 
@@ -155,8 +158,9 @@ spicehappy mc rc.cir \
 - 统计：mean/std(ddof=1)/min/max/p1/p5/p50/p95/p99；给了 `--spec` 就输出 yield；
 - 失败的样本计入 `failed` 并给出首个错误，不会静默变成 0。
 
-实测（DC 分压器 4000 样本，R1/R2 ±1%）：std=0.01830，解析线性化 0.0182；
-yield 80.1%（规范 6.64–6.69 V）。
+实测（DC 分压器 4000 样本，R1/R2 ±1%，seed=7）：本引擎 mean=6.66674、std=0.018214、yield=80.65%（规范 6.64–6.69 V）；独立解析（二维偏差积分）σ=0.018145、yield=80.71%，抽样误差内一致。
+
+> 口径注记：v0.2.0 文档曾引用 tina-re Python 原型的 `std=0.01830 / yield 80.1%`，那不是本引擎实测；两者差异在抽样噪声内，但引用时应使用上面本引擎/解析的数字。
 
 ## 7. 明确不做（v0.1）
 

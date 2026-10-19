@@ -23,7 +23,12 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ---
 
-## 2. 当前状态（2026-10-19）
+## 2. 当前状态（2026-10-20）
+
+> **2026-10-20 集成 checkpoint（v0.3.0）**：`feat/tsc-static`（TSC 纯静态导出 beta）已合入主线；
+> 按 2026-10-19 外部审计修复 P0/P1：TSC fail-closed、TINA 路径可移植、spice-crypt 分块边界、
+> `.dc` 分类、UIC t=0、native 容差、LTspice 24 哨兵、解密 `--check` 强信号、QSPICE 可用性探针。
+> 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)。
 
 ### 已完成的里程碑
 
@@ -38,7 +43,9 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
 | 仿真 API 契约 + `sim`（分析拆分/并行） | ✅ | `docs/sim-api-design.md` |
 | 原生引擎（TS MNA + WASM LU） | ✅ | `docs/native-engine.md` |
-| MCP server（4 工具，stdio） | ✅ | `docs/mcp-design.md` |
+| MCP server（4/7 工具，stdio） | 🟡 | `docs/mcp-design.md` |
+| TSC 静态导出（beta，fail-closed） | ✅ 已合入主线 | `docs/tsc-static-*` |
+| 2026-10-19 审计 P0/P1 修复 | ✅ | `docs/audit-20261020.md` |
 
 ### 未完成 / 已知问题
 
@@ -46,7 +53,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 |---|---|---|
 | **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① HTTP server 壳内校验接共享层（随 M4）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
 | **MCP server** | 🟡 4/7 工具 | `sim_run` / `sim_compare` / `sim_sweep` / `inspect` 已实现（`spicehappy mcp`）；`models` / `measure` / `jobs` 待做 |
-| **TINA 遗留问题（18 项）** | ✅ **除 #16 外全部完成** | #5~#9、#11~#15、#17~#18 已收尾（静态解密 + `--check` 验证 + 进程安全 + 版本门禁）；仅剩 #16 TPS61376 长算力验证，见 `docs/tina-issues.md` |
+| **TINA 遗留问题（18 项）** | ✅ **除 #16 外全部完成** | #5~#9、#11~#15、#17~#18 已收尾（静态解密 + 结构完整性校验 + 进程安全 + 版本门禁）；仅剩 #16 TPS61376 长算力验证，见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
@@ -55,7 +62,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- 测试文件与用例数以 `npm test` 为准（回归只增不减；合并后基线见本次 checkpoint 提交说明）
+- **42 个测试文件 / 359 个测试**（`npm run check`：358 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）/ MCP 工具层
 
 ---
@@ -93,6 +100,9 @@ npm run spicehappy -- decrypt <file>
 
 # TINA .TSC → 可跑网表（每个分析一份 + manifest）
 npm run spicehappy -- tina-export <file.tsc> -o <dir>
+
+# TSC 纯静态导出（不依赖 TINA/Frida；beta，未覆盖项 fail-closed）
+npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1meg"]
 ```
 
 ---

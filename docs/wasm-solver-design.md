@@ -100,8 +100,8 @@ int32_t slu_last_error_c(void);
 | 400 | 0.30 ms | 0.01 ms |
 | 1000 | 1.09 ms | 0.04 ms |
 
-同规模对比：纯 JS 稠密 LU n=400 为 23.7 ms → WASM 约 **76×** 更快；
-SciPy 稀疏 n=1000 约 10.6 ms（含装配）→ WASM 分解+求解约 **9×** 更快。
+同规模对比（2026-10-20 审计独立复测）：纯 JS `DenseSolver` n=400 factorize+solve ≈1.31 ms → WASM ≈0.303 ms，约 **4.3×**；AC n=1000（61 点）dense ≈1421 ms → WASM ≈161 ms，约 **8.8×**。
+旧稿的"纯 JS 稠密 n=400 23.7 ms → 76×"与"SciPy n=1000 10.6 ms → 9×"来自 tina-re 原型的另一个 dense 替身，**本机不可复现**，不应作为性能宣传口径。
 线性瞬态复用分解后，1000 节点 1000 步的求解部分约 23 ms（0.023 ms/步）。
 
 ## 7. 与仿真 API / 调度的关系
@@ -116,4 +116,4 @@ SciPy 稀疏 n=1000 约 10.6 ms（含装配）→ WASM 分解+求解约 **9×** 
 1. Eigen SparseLU 在极端病态矩阵上不如 SuperLU 稳（可换后端）；
 2. WASM 内存增长策略需要压测（`ALLOW_MEMORY_GROWTH` 有重分配成本）；
 3. 异常/abort 跨边界：C++ 侧不抛异常，统一返回码；
-4. 构建可复现性：emsdk/Eigen 版本需锁定（记录在 build.ps1）。
+4. 构建可复现性：emsdk/Eigen 版本需锁定（记录在 build.ps1）。当前 `build.ps1` 仍 clone Eigen HEAD、emsdk 路径硬编码；已用 CI 固定产物 size+sha256（重建换版本必须更新哈希）作为过渡。
