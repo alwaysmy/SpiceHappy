@@ -199,6 +199,26 @@ spicehappy tina-export circuit.tsc -o oracle/
 
 XML 只在开发期用于学习/对账，不进入运行时。
 
+### 4.1 回归流程（已落地）
+
+1. **静态导出**：`spicehappy tsc-export <file.tsc> -o outdir`
+   （纯静态，不调用 TINA；可 `--analysis/--meas` 追加原始卡）
+2. **oracle**：`spicehappy tina-export <file.tsc> -o oracle`
+   （仅开发期；TINA GUI + XML/网表导出）
+3. **拓扑/值差分**：`npx tsx tests/probes/tsc-diff.ts <static.cir> <oracle.cir>`
+   - 忽略节点名/器件名/注释
+   - 对器件类型+值+模型做颜色细化（WL）签名
+   - 输出 `MATCH` 或 `DIFF`
+4. **golden 回归测试**：`tests/tsc-reader.test.ts` / `tests/tsc-netlist.test.ts`
+   / `tests/tsc-export-cli.test.ts`（真实 TSC 存在时跑，否则 skip）
+5. **仿真验收（可选）**：静态网表喂 LTspice/ngspice，和 oracle 测量值对比；
+   目前受模型库内联/AC 源语义影响，尚未作为门禁。
+
+当前差分结果：
+
+- `Precise Active Voltage Divider`：**MATCH**（4 器件，拓扑+值）
+- `RTD3`：DIFF（meter VM1 的网名/方向；核心 V/R/C/U1 已对账）
+
 对每个样例比较：
 
 1. 组件集合（名称/类型/值/引脚数）
@@ -273,16 +293,25 @@ XML 只在开发期用于学习/对账，不进入运行时。
   - Divider：`Vref 2.048`、`V1 5`、`XU1 ... INA132E`；
     Vref/U1 pin1、V1/U1 pin3、Vout 对账通过
 
+修复记录：
+
+- **C1 归属已修**：电容符号长度是 56（不是 64）；orientation 270 后
+  C1 接到 `368,288`（V1/U1 pin3）与地，输出 `C1 0 n1`，与 TINA `C1 0 3` 一致。
+- 纯静态 CLI 已落地：`spicehappy tsc-export <file.tsc> -o <dir>`，
+  可 `--analysis` / `--meas` 追加原始卡，按分析拆分；不调用 TINA/Frida。
+- Divider 静态网表现在与 TINA oracle 的节点拓扑一致（仅节点名不同）。
+- RTD3 核心 V/R/C/U1 拓扑一致；meter（VM1）方向/网名仍不一致。
+
 已知未闭环：
 
-1. **C1 归属**：Divider 原型把 C1 接到 `Vout`，TINA 导出是 `C1 0 3`；
-   需要继续核对 C1 的 symbol pin 长度/方向（疑似 64 vs 40 或 pin 偏移）。
-2. **meter 方向/命名**：VM1 的 0V 源两脚网名仍与 TINA 不一致
+1. **meter 方向/命名**：VM1 的 0V 源两脚仍与 TINA 不一致
    （TINA 是 net5/0；原型是 U1 pin6/pin7 之间）。
-3. **分析设置**：尚未从 TSC 二进制属性解码；当前用 oracle/手工卡。
+2. **分析设置**：尚未从 TSC 二进制属性解码；当前用 `--analysis` 外部卡。
+3. **模型库依赖**：Divider 的 INA132E 内部引用 A3_132E，后者在外部
+   `Difference Amplifiers.LIB`；TSC 只带 INA132E 文本。需要库解析/内联，
+   否则 LTspice 会报 `A3_132E not defined`。
 4. **器件覆盖**：只覆盖 V/R/C/子电路/地/标签；L、二极管、晶体管、
    受控源、数字器件未做。
 5. **层次图/多页/总线**：未做。
 
-下一步：先修 C1 + meter 方向，再把 5 个样例纳入差分回归；
-分析设置解码放在器件覆盖稳定之后。
+下一步：meter、模型库内联、分析设置解码，然后把 5 个样例纳入差分回归。

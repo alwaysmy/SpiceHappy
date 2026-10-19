@@ -47,12 +47,12 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 | 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
-| TSC 纯静态导出 | 🔬 **进行中（原型可出网表）** | 目标：不调用 TINA/Frida，直接 `.TSC → 网表`；`tina-export` 仅作差分 oracle。已实现 reader（组件/导线/引脚/文本记录）+ netlist 原型（V/R/C/子电路/地/标签，RTD3/Divider 核心拓扑对账）；待修 C1/meter 方向、分析设置、器件覆盖，见 `docs/tsc-static-design.md` |
+| TSC 纯静态导出 | 🔬 **进行中（CLI 可用）** | `spicehappy tsc-export <file.tsc>` 已可纯静态出网表（不调用 TINA），`--analysis/--meas` 追加并拆分；Divider 拓扑与 oracle 一致，RTD3 核心 V/R/C/U1 一致。待修 meter、模型库内联、分析设置、器件覆盖，见 `docs/tsc-static-design.md` |
 
 ### 代码规模
 
-- 29 个测试文件 / 225 个测试（`npm test`；回归只增不减）
-- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离
+- 30 个测试文件 / 226 个测试（`npm test`；回归只增不减）
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离
 
 ---
 

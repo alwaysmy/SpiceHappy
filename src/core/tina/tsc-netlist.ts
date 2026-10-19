@@ -30,7 +30,7 @@ const PIN_LENGTH: Record<number, number> = {
   5: 40,
   6: 40,
   9: 40,
-  10: 64,
+  10: 56,
   67: 40,
 };
 
