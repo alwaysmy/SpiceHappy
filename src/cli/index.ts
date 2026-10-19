@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { Command } from 'commander';
 import { isSolverEnabled, loadConfig, resolveFridaPythonDetailed, resolveSolverExeDetailed, resolveSpiceCryptDirDetailed, resolveTinaExeDetailed } from '../config.js';
 import { detectAll } from '../solvers/registry.js';
+import { probeQspiceRunnable } from '../solvers/qspice.js';
 import { runCommand } from './run.js';
 import { compareCommand, compareRawCommand } from './compare.js';
 import { tinaExtract, tinaInventory } from './tina.js';
@@ -65,15 +66,24 @@ program
     console.log('SpiceHappy environment check');
     console.log('='.repeat(70));
     console.log('Simulation backends:');
+    let anyUnusable = false;
     for (const info of detected.values()) {
       const enabled = isSolverEnabled(info.id, config);
       const resolved = resolveSolverExeDetailed(info.id, config);
-      const status = !enabled ? 'DISA' : info.available ? 'OK  ' : 'MISS';
+      // 可用性除"可执行"外再做一次真跑探针（QSPICE beta 到期时 exe 仍在但任何
+      // 仿真都失败；只判存在的探测会给出假阳性，见 src/solvers/qspice.ts）。
+      const probe =
+        enabled && info.available && info.id === 'qspice' && info.exePath
+          ? await probeQspiceRunnable(info.exePath, { timeoutMs: 30_000 })
+          : null;
+      if (probe && !probe.ok) anyUnusable = true;
+      const status = !enabled ? 'DISA' : info.available && (probe?.ok ?? true) ? 'OK  ' : 'MISS';
       console.log(`  [${status}] ${info.name.padEnd(10)} ${info.exePath ?? '-'}`);
       if (info.exePath) console.log(`             source: ${resolved.source}`);
       if (info.version) console.log(`             version: ${info.version}`);
       if (!enabled) console.log('             disabled in config (solvers.*.enabled)');
       for (const p of info.problems) console.log(`             ! ${p}`);
+      if (probe && !probe.ok) console.log(`             ! probe: ${probe.reason}`);
       if (!info.available && resolved.hint) console.log(`             -> ${resolved.hint}`);
     }
     console.log('-'.repeat(70));
@@ -119,6 +129,9 @@ program
     const anyMissing = [...detected.entries()].some(([id, s]) => isSolverEnabled(id, config) && !s.available);
     if (anyMissing) {
       console.log('hint: run `spicehappy setup` to prepare bundled tooling and see install guidance');
+      process.exitCode = 1;
+    } else if (anyUnusable) {
+      console.log('hint: backend(s) present but not runnable — see the "! probe" line above (e.g. an expired QSPICE beta must be upgraded)');
       process.exitCode = 1;
     }
   });
