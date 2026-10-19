@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveFridaPython, resolveTinaExe, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
+import { baselineNote, compareToBaseline, loadTinaBaseline, type BaselineComparison, type TinaBaseline } from '../core/tina/baseline.js';
 import { decryptTinaLib, isTinaEncrypted } from '../core/tina/static-decrypt.js';
 import { isKnownTinaAnomaly, verifyTinaLib } from '../core/tina/verify.js';
 
@@ -26,6 +27,12 @@ export interface DecryptOptions {
   check?: boolean;
   /** 把 TINA 9.3.150 自带的已知文件本体异常降级为 warning */
   allowKnown?: boolean;
+  /**
+   * 可信产物基线 JSON（{model:{bytes,sha256}}，见 scripts/gen-tina-baseline.mjs）。
+   * 命中的模型把 bytes/sha256 作为硬校验（即使 --allow-known 也不放行）；
+   * 未命中不影响现有行为。
+   */
+  baseline?: string;
 }
 
 interface ModelMap {
@@ -37,6 +44,8 @@ interface ItemResult {
   status: 'ok' | 'warn' | 'fail' | 'skip';
   out?: string;
   note?: string;
+  /** 基线命中的比对结果（未命中基线时不出现）。 */
+  baseline?: BaselineComparison;
 }
 
 const WORKER = path.resolve(import.meta.dirname, '..', '..', 'tools', 'tina-decrypt', 'tina_worker.py');
@@ -75,12 +84,13 @@ function findLibFile(spicelib: string, model: string): string | null {
   return null;
 }
 
-/** 纯静态解密单个 .lib；明文输入原样复制；可选结构校验。 */
+/** 纯静态解密单个 .lib；明文输入原样复制；可选结构校验 + 可信基线校验。 */
 async function decryptOneStatic(
   lib: string,
   outDir: string,
   check = false,
   allowKnown = false,
+  baseline: TinaBaseline | null = null,
 ): Promise<ItemResult> {
   const model = path.basename(lib, path.extname(lib));
   const outPath = path.join(outDir, path.basename(lib));
@@ -93,6 +103,18 @@ async function decryptOneStatic(
 
     const notes: string[] = [];
     if (!encrypted) notes.push('plaintext (copied as-is)');
+    const baselineCmp = baseline ? compareToBaseline(model, plain, baseline) : null;
+    const baselineMatched = baselineCmp?.matched === true;
+    // 基线是"可信产物"的硬约束：命中即比较 bytes+sha256，不允许被 --allow-known 放行。
+    if (baselineCmp && baselineMatched && !baselineCmp.ok) {
+      return {
+        model,
+        status: 'fail',
+        out: outPath,
+        note: `baseline check failed: ${baselineCmp.reasons.join('; ')}`,
+        baseline: baselineCmp,
+      };
+    }
     if (check) {
       const v = verifyTinaLib(input, plain);
       if (!v.ok) {
@@ -101,22 +123,37 @@ async function decryptOneStatic(
             model,
             status: 'warn',
             out: outPath,
-            note: `known TINA file anomaly (allowed): ${v.reasons.join('; ')}`,
+            note: `known TINA file anomaly (allowed): ${v.reasons.join('; ')}${baselineMatched ? `; ${baselineNote(baselineCmp!)}` : ''}`,
+            ...(baselineMatched ? { baseline: baselineCmp! } : {}),
           };
         }
-        return { model, status: 'fail', out: outPath, note: `check failed: ${v.reasons.join('; ')}` };
+        return {
+          model,
+          status: 'fail',
+          out: outPath,
+          note: `check failed: ${v.reasons.join('; ')}${baselineMatched ? `; ${baselineNote(baselineCmp!)}` : ''}`,
+          ...(baselineMatched ? { baseline: baselineCmp! } : {}),
+        };
       }
       if (v.warnings.length > 0) {
-        return { model, status: 'warn', out: outPath, note: `check warning: ${v.warnings.join('; ')}` };
+        return {
+          model,
+          status: 'warn',
+          out: outPath,
+          note: `check warning: ${v.warnings.join('; ')}${baselineMatched ? `; ${baselineNote(baselineCmp!)}` : ''}`,
+          ...(baselineMatched ? { baseline: baselineCmp! } : {}),
+        };
       }
       notes.push(`check ok: ${v.subckts} subckt(s), ${v.bytes} bytes`);
     }
+    if (baselineMatched && baselineCmp) notes.push(baselineNote(baselineCmp));
 
     return {
       model,
       status: 'ok',
       out: outPath,
       ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
+      ...(baselineMatched ? { baseline: baselineCmp! } : {}),
     };
   } catch (err) {
     return { model, status: 'fail', note: (err as Error).message };
@@ -148,11 +185,12 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   const cfg: SpiceHappyConfig = await loadConfig(opts.config);
   const outDir = opts.out ?? path.resolve('decrypted-tina');
   await mkdir(outDir, { recursive: true });
+  const baseline = opts.baseline ? await loadTinaBaseline(opts.baseline) : null;
 
   // ---------- 1) 直接文件路径：不依赖 TINA 安装 ----------
   const targetAbs = path.resolve(target);
   if (existsSync(targetAbs) && statSync(targetAbs).isFile()) {
-    const result = await decryptOneStatic(targetAbs, outDir, opts.check === true, opts.allowKnown === true);
+    const result = await decryptOneStatic(targetAbs, outDir, opts.check === true, opts.allowKnown === true, baseline);
     emit([result], opts);
     return;
   }
@@ -168,7 +206,7 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
       if (libs.length === 0) throw new Error(`no .lib files found in ${spicelib}`);
       const results: ItemResult[] = [];
       for (const lib of libs) {
-        results.push(await decryptOneStatic(lib, outDir, opts.check === true, opts.allowKnown === true));
+        results.push(await decryptOneStatic(lib, outDir, opts.check === true, opts.allowKnown === true, baseline));
       }
       const failed = results.filter((r) => r.status === 'fail').length;
       const warned = results.filter((r) => r.status === 'warn').length;
@@ -182,7 +220,7 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
 
     const lib = findLibFile(spicelib, target);
     if (lib) {
-      const result = await decryptOneStatic(lib, outDir, opts.check === true, opts.allowKnown === true);
+      const result = await decryptOneStatic(lib, outDir, opts.check === true, opts.allowKnown === true, baseline);
       emit([result], opts);
       return;
     }
@@ -232,11 +270,23 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
     }
     const pattern = `SUBCKT ${model}`;
     const r = await runWorker(frida, tinaExe, tscAbs, pattern, outPath, timeoutS);
-    const ok = r.code === 0 && existsSync(outPath);
+    let ok = r.code === 0 && existsSync(outPath);
+    let baselineCmp: BaselineComparison | undefined;
+    if (ok && baseline) {
+      baselineCmp = compareToBaseline(model, await readFile(outPath), baseline);
+      if (baselineCmp.matched && !baselineCmp.ok) ok = false;
+    }
     results.push(
       ok
-        ? { model, status: 'ok', out: outPath }
-        : { model, status: 'fail', note: r.output.split('\n').slice(-3).join(' | ') },
+        ? { model, status: 'ok', out: outPath, ...(baselineCmp?.matched ? { baseline: baselineCmp } : {}) }
+        : {
+            model,
+            status: 'fail',
+            note: baselineCmp?.matched
+              ? `baseline check failed: ${baselineCmp.reasons.join('; ')}`
+              : r.output.split('\n').slice(-3).join(' | '),
+            ...(baselineCmp?.matched ? { baseline: baselineCmp } : {}),
+          },
     );
     if (!opts.json) {
       console.log(`[${ok ? 'OK  ' : 'FAIL'}] ${model} -> ${ok ? outPath : (results[results.length - 1]!.note ?? '')}`);

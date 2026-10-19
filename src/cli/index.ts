@@ -164,9 +164,10 @@ program
   .option('--timeout <sec>', 'per-library timeout in seconds', '60')
   .option('--check', 'verify .SUBCKT/.ENDS balance and text purity after decrypt', false)
   .option('--allow-known', 'treat known TINA 9.3.150 file-body anomalies as warnings', false)
+  .option('--baseline <json>', 'trusted-artifact baseline {model:{bytes,sha256}}; matched models are hard-checked (see scripts/gen-tina-baseline.mjs)')
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json (tinaExe / fridaPython)')
-  .action((target: string, opts: { out: string; timeout: string; check?: boolean; allowKnown?: boolean; json?: boolean; config?: string }) =>
+  .action((target: string, opts: { out: string; timeout: string; check?: boolean; allowKnown?: boolean; baseline?: string; json?: boolean; config?: string }) =>
     tinaDecrypt(target, opts),
   );
 
@@ -185,7 +186,7 @@ program
 program
   .command('sim <netlist>')
   .description('Unified simulation contract: split analyses, run (solver × analysis) in parallel, inline measurements')
-  .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice or all', 'ltspice')
+  .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice, native, hspice (HSPICE dialect → ngspice) or all', 'ltspice')
   .option('--analysis <card>', 'raw analysis card appended to the netlist (repeatable)', collectSimCard, [])
   .option('--meas <card>', 'raw .meas card appended to the netlist (repeatable)', collectSimCard, [])
   .option('--jobs <n>', 'max concurrent runs (default: min(4, cpuCount))')
@@ -247,6 +248,7 @@ program
   .option('--format <f>', 'force format: tina | tsm | pspice | ltspice | auto', 'auto')
   .option('--timeout <sec>', 'per-step timeout in seconds')
   .option('--check', 'verify TINA output (.SUBCKT/.ENDS balance + text purity)', false)
+  .option('--baseline <json>', 'trusted-artifact baseline {model:{bytes,sha256}}; matched models are hard-checked (see scripts/gen-tina-baseline.mjs)')
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((file: string, opts: Parameters<typeof decryptCommand>[1]) => decryptCommand(file, opts));
