@@ -41,6 +41,8 @@
 已知边界：
 
 - type1 波形未映射
+- 未支持器件 **typeId** 目前 warning + 跳过（导出仍 exit 0；如 TPS2041B `typeId=32 (S10)`），
+  不是非零退出；严格 fail-closed 需改为"有引脚但 typeId 无映射 → 拒绝"，见 `tsc-static-design.md` §1
 - 2 引脚器件引脚几何仍有候选评分误判
 - 分析属性未解码，缺省无分析卡（周期波形依赖外部 `--analysis` 的 stop 展开）
 - TINA 6/7 旧布局静态扫描得到 0 组件，导出时 fail-closed 拒绝（支持旧布局仍是开放项）
