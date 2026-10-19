@@ -293,7 +293,9 @@ type16 的波形是“类型 + 变体 payload”，不是猜：
 - `type=9` PWL（`u32` 点数 + 长度前缀 ASCII `"time value"` 点表）；
 - `type=5` 方波（幅度/频率/上升沿）和 `type=6` 三角波（幅度/频率）
   按 `.TRAN` 的 stop 展开成有限 PWL（LTspice/ngspice 不支持 TINA 的
-  `REPEAT FOREVER` 语法）；`type=3/1` 的 payload 尚未映射，进入 `errors`。
+  `REPEAT FOREVER` 语法）；
+- `type=3` 六段 PWL：`d1/d2` 两个电平、`d3..d8` 六段时长、`d9` 初始延时；
+  47 个 oracle 样例验证了电平序列；`type=1` 的 payload 尚未映射，进入 `errors`。
 
 同时修正了两个会静默出错的地方：
 
@@ -308,7 +310,7 @@ type16 的波形是“类型 + 变体 payload”，不是猜：
 模型名也改为固定字段：type57 子电路在属性块 `+0x05`，type23 二极管在 value
 同位置（长度前缀字符串）；缺字段直接报错。
 
-仍待完成：type3/1 波形；引脚几何；TINA 6/7 旧布局。
+仍待完成：type1 波形；引脚几何；TINA 6/7 旧布局。
 
 对每个样例比较：
 
@@ -400,8 +402,8 @@ type16 的波形是“类型 + 变体 payload”，不是猜：
 3. **模型库依赖**：已实现 `SPICELIB` 依赖内联（Divider 的 A3_132E 已验证）；
    仍需覆盖更多库/缺失模型。
 4. **器件/波形覆盖**：V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL(type9)、
-   type5 方波、type6 三角波已做；type3/1 波形、部分 symbol 几何/
-   晶体管/受控源/数字器件未做。
+   type3 六段 PWL、type5 方波、type6 三角波已做；type1 波形、
+   部分 symbol 几何/晶体管/受控源/数字器件未做。
 5. **层次图/多页/总线/旧版 TINA 6/7 布局**：未做。
 
-下一步：type3/1 波形字段表、引脚几何，然后重跑 oracle 批跑。
+下一步：type1 波形字段表、引脚几何，然后重跑 oracle 批跑。

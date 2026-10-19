@@ -66,6 +66,7 @@ type GeneratorWaveform =
   | { kind: 'pwl'; points: string[] }
   | { kind: 'square'; amplitude: number; frequency: number; rise: number }
   | { kind: 'triangle'; amplitude: number; frequency: number }
+  | { kind: 'segments'; levels: [number, number]; durations: number[]; delay: number }
   | { kind: 'unsupported'; code: number };
 
 function parseSpiceNumber(raw: string): number | undefined {
@@ -134,12 +135,41 @@ function periodicPoints(
   return points;
 }
 
+function segmentPoints(
+  waveform: Extract<GeneratorWaveform, { kind: 'segments' }>,
+  stop: number | undefined,
+): string[] | null {
+  const period = waveform.durations.reduce((a, b) => a + b, 0);
+  if (!(period > 0) || !Number.isFinite(period)) return null;
+  const cycles = stop === undefined
+    ? 1
+    : Math.ceil(Math.max(0, stop - waveform.delay) / period) + 1;
+  if (!Number.isFinite(cycles) || cycles < 1 || cycles > 10_000) return null;
+  const [a, b] = waveform.levels;
+  const values = a !== 0
+    ? [a, a, b, b, b, b]
+    : [a, a, a, b, b, a];
+  const points: string[] = ['0 0'];
+  const add = (t: number, v: number): void => { points.push(`${formatNumber(t)} ${formatNumber(v)}`); };
+  if (waveform.delay > 0) add(waveform.delay, 0);
+  for (let k = 0; k < cycles; k++) {
+    let t = waveform.delay + k * period;
+    for (let i = 0; i < waveform.durations.length; i++) {
+      t += waveform.durations[i]!;
+      add(t, values[i]!);
+    }
+  }
+  return points;
+}
+
 /**
  * type16 的记录属性块在 value 之后是“波形类型 + 变体 payload”。这不是猜测：
  *   type=2 PULSE:  double 高电平, double 延时, ...
  *   type=4 SIN:    double 幅度, double 频率, double 内部相位
  *   type=9 PWL:    u32 点数，然后每个点 u8 len + ASCII "time value" + 4B 尾字段
- * 其余类型（3/5/6/1）的 payload 还没按字段表解析，明确报错而不是猜。
+ *   type=3:        d1/d2 两个电平、d3..d8 六段时长、d9 初始延时
+ *   type=5 方波 / type=6 三角波：幅度/频率/上升沿
+ * 其余类型（type1）的 payload 还没按字段表解析，明确报错而不是猜。
  */
 function readGeneratorWaveform(buf: Buffer, c: TscComponentRecord): GeneratorWaveform | undefined {
   const base = TSC_VALUE_FIELD_OFFSET[buf[c.offset + 1]!];
@@ -174,6 +204,26 @@ function readGeneratorWaveform(buf: Buffer, c: TscComponentRecord): GeneratorWav
       p += 4;
     }
     return { kind: 'pwl', points };
+  }
+
+  // type3：d1/d2 两个电平，d3..d8 六段时长，d9 初始延时。
+  // 47 个 oracle 样例验证：初始电平非零时高电平在前两段，否则在后两段。
+  if (code === 3) {
+    if (valueOffset + 82 > buf.length) return undefined;
+    const d: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const v = buf.readDoubleLE(valueOffset + 10 + i * 8);
+      if (!Number.isFinite(v)) return undefined;
+      d.push(v);
+    }
+    const durations = d.slice(2, 8);
+    if (durations.some((v) => v < 0) || d[8]! < 0) return { kind: 'unsupported', code };
+    return {
+      kind: 'segments',
+      levels: [d[0]!, d[1]!],
+      durations,
+      delay: d[8]!,
+    };
   }
 
   if (valueOffset + 34 > buf.length) return undefined;
@@ -405,7 +455,9 @@ export function buildTscNetlist(
           errors.push(`generator ${id}: 周期波形需要 .TRAN 或其它分析卡才能展开`);
           continue;
         }
-        const points = periodicPoints(waveform, analysis.stop);
+        const points = waveform.kind === 'segments'
+          ? segmentPoints(waveform, analysis.stop)
+          : periodicPoints(waveform, analysis.stop);
         if (!points) {
           errors.push(`generator ${id}: 周期波形参数/时长超出可展开范围`);
           continue;

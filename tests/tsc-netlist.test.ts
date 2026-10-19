@@ -13,6 +13,7 @@ const TLV431_TRANS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES
 const TLV342 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\TLV342.TSC';
 const TPS61020 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TPS6102X\\TPS61020_TINA_TRANS\\TPS61020_TRANS_STEADY.TSC';
 const OPA830 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\OPA830_Reference_Circuit.TSC';
+const TPS40007 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TPS40007\\TPS40007_START.TSC';
 
 async function build(file: string, extraLines: string[] = []) {
   const buf = await readFile(file);
@@ -103,5 +104,11 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     const r = await build(OPA830, ['.TRAN 10U 1M']);
     expect(r.errors).toEqual([]);
     expect(r.text).toMatch(/^VG1 \S+ \S+ DC 0 AC 1 PWL\(0 0 2\.5e-7 2\.5 /m);
+  });
+
+  it.skipIf(!existsSync(TPS40007))('TPS40007：type3 六段 PWL 按 .TRAN 展开', async () => {
+    const r = await build(TPS40007, ['.TRAN 1U 1M']);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^Vin \S+ \S+ DC 0 AC 1 PWL\(0 0 0\.000001 0 0\.000002 0 0\.000102 0 0\.000112 5 1\.000112 5 1\.000113 0 /m);
   });
 });
