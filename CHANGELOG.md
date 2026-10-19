@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.7.0 — 2026-10-20
+
+### Added
+
+- **TSC analysis-attribute decoding**: the static `.TSC` exporter now decodes the trailing
+  `0x81f2`/`0x82f2`/`0x83f2` records (DC start/stop, AC start/stop + total points, TRAN
+  stop) and writes the corresponding `.AC`/`.TRAN` cards (explicit `--analysis` cards win;
+  `--no-analysis-from-tsc` disables). AC DEC points = floor(points / decades); periodic
+  waveforms are expanded from the decoded TRAN stop instead of a caller-supplied card.
+  Compared against 20 TINA-export oracle files: AC 20/20 and TRAN 19/20 match (one
+  different-build layout variant stays undecoded with a warning). Full 1482-file static
+  survey: build errors **206 → 90**, ok **1264 → 1380**, periodic-waveform failures
+  **116 → 0**; analysis-card decode coverage 1482/1482.
+- **TSC typeId mapping**: TINA instrument/virtual symbols (`32/61/64/83/87/88`) are
+  recognized and skipped with a warning (matching `tina-export` output) instead of
+  reporting "unsupported component"; `typeId 20` is identified as VCVS(E) but stays
+  fail-closed because mirrored instances do not yield a reliable pin order
+  (`TSC_E_EXPERIMENTAL=1` emits experimental E rows). Files with unsupported typeIds:
+  **241 → 87**.
+- **MCP catalog schematic tooling**: catalog 14 → **16** entries with `schematic_import`
+  (`.asc` → netlist + structured ImportReport) and `tsc_export` (`.tsc` → netlists +
+  manifest), reachable through the existing progressive-discovery gateway;
+  `tools/list` still exposes **5** tools. `sim_run`'s describe/examples document the
+  recommended "import/validate, then simulate" flow.
+- **`spicehappy schema [sim-request|sim-result]`**: prints the machine-readable
+  draft-2020-12 JSON Schemas for the unified sim contract (with no argument it lists
+  the available schemas), so agents can validate requests/results without reading code.
+
+### Changed
+
+- Native AC assembly fast path: the first frequency builds the CSC pattern, then caches
+  key→data positions and reuses them; frequency-independent stamps (R, branches, E/G/F/H
+  gains, V/I source RHS) are precomputed, so each extra frequency only copies the base
+  matrix, writes C/L entries and solves. 5k-node AC engine **199.8 → 115.2 ms (1.73×)**,
+  analyze 216.2 → 149.2 ms, end-to-end simulate 222.8 → 161.1 ms; 11 circuits × 61 points
+  compared bit-for-bit (5k ladder: 610,244/610,244 samples, max abs diff 0) with a
+  first-frequency validation fallback to the original builder.
+- MCP tool implementations are loaded lazily by the catalog handlers: registry load
+  27.8 → 2.2 ms, spawn→`initialize` **297.4 → 275.6 ms**; `tools/list` unchanged (5 tools,
+  ~1.0 ms round-trip).
+
+### Fixed
+
+- CI: pinned `wasm/dist/**` as non-text in `.gitattributes` so the Windows checkout keeps
+  the generated glue byte-exact (`sparse_solver.mjs` 11093 B, previously CRLF-converted to
+  11095 B and rejected by `wasm/verify-pins.mjs`).
+- Server test: the "omitted solvers defaults to all enabled solvers" case now has a
+  15 s timeout (real-solver latency under the full 56-file suite), and the MCP `tsc_export`
+  regression accepts the new decoded-analysis warning.
+
 ## 0.6.1 — 2026-10-20
 
 ### Fixed

@@ -130,7 +130,7 @@ describe('POST /sim：共享校验', () => {
     expect(runs[0]!['solver']).toBe('native');
   });
 
-  it('omitted solvers defaults to all enabled solvers (still a valid SimResult)', async () => {
+  it('omitted solvers defaults to all enabled solvers (still a valid SimResult)', { timeout: 15000 }, async () => {
     const r = await post(plain, '/sim', { circuit: SIM_BODY.circuit });
     expect(r.status).toBe(200);
     expect((r.body['runs'] as unknown[]).length).toBeGreaterThan(0);

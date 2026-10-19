@@ -25,7 +25,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ## 2. 当前状态（2026-10-20）
 
-> **2026-10-20 集成 checkpoint（v0.3.0 → v0.6.0）**：
+> **2026-10-20 集成 checkpoint（v0.3.0 → v0.7.0）**：
 > v0.3.0 合入 `feat/tsc-static`（TSC 纯静态导出 beta）并按 2026-10-19 审计修复 P0/P1
 > （TSC fail-closed、TINA 路径可移植、spice-crypt 分块边界、`.dc` 分类、UIC t=0、native 容差、
 > LTspice 24 哨兵、解密 `--check` 强信号、QSPICE 可用性探针）。
@@ -37,6 +37,9 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > v0.6.0：**LTspice `.asc` 原理图导入 v1**（CLI/core/HTTP/MCP 均可直接吃 `.asc`，e2e 指标差 0）、
 > 性能基线套件 `bench/` 与低风险优化（CLI 冷启动 307→116ms、native 5k AC/TRAN 2.3–3.4x）、
 > 可交付设计 `docs/deliverable-design.md` + Agent playbook/示例。
+> v0.7.0：**TSC 分析属性解码**（1482 静态 survey error 206→90、periodic 116→0）与 typeId 映射
+> （未覆盖文件 241→87）；native AC 装配二阶段（5k AC 199.8→115.2ms，1.73x）与 MCP 冷启动 -22ms；
+> MCP catalog 新增 `schematic_import`/`tsc_export`（14→16 项，暴露仍 5）；`spicehappy schema` 输出契约 JSON Schema。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -81,7 +84,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **测试规模以合并后 `npm run check` 为准**（v0.7.0：约 56 个测试文件 / 555 个测试，其中 1 skip 为 QSPICE beta 过期；`tsc` + `vitest` + 文档一致性全绿）
+- **56 个测试文件 / 555 个测试**（`npm run check`：554 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---
@@ -128,37 +131,40 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 
 ## 4. 下一步做什么（推荐顺序）
 
-### 首选：ASC 导入深化 + TSC 分析属性/typeId（覆盖率）
+### 首选：ASC 导入深化 + TSC 覆盖率收尾
 
 `.asc` 导入 v1 已交付（平面图；CLI/core/HTTP/MCP 入口都通），e2e 与 LTspice 直接跑指标差 0。
+TSC 分析属性解码与 typeId 映射已在 v0.7.0 落地（静态 survey error 206→90、未覆盖 typeId 文件 241→87）。
 下一步：
 1. ASC 层次图/多页/总线与 `Prefix X` 子电路符号支持（当前 fail-closed）；
-2. TSC 分析属性解码（116 文件周期波形展开失败）与未支持 typeId 映射（16.3% 文件），
-   目标把 1482 静态 survey 的 build error 206 继续压低；
+2. TSC 剩余：87 文件未覆盖 typeId（Top 47/161/59/43/81…）、`.DC` 扫描源/启用标志、TRAN tstart/tmax/UIC、
+   1 例 83f2 版本变体；typeId20(VCVS) 引脚顺序待更多镜像 oracle；
 3. 每个新增能力补"与 LTspice 直接跑"的 e2e 对照（ASC 已有 0 差基线）。
 
-### 其次：性能继续挖（v0.6 已有基线）
+### 其次：性能继续挖（v0.7 已有二阶段基线）
 
-- native 5k AC 仍 221ms（WASM 复数 LU ~22%、矩阵装配 ~37%）：可做"位置表"直写装配、
-  扩 C ABI 复用 symbolic factorization；
-- MCP 冷启动 ~300–370ms（Node 地板 ~105 + MCP SDK ~165）：可考虑按需加载 catalog；
+- native 5k AC 已降至 115ms（v0.7 位置表；剩余 WASM 复数 LU ~68%——需扩 C ABI 复用 symbolic
+  factorization + EMSDK 重编，属高风险/单独项）；
+- MCP 冷启动 ~276ms（Node 地板 ~100 + MCP SDK ~86 + zod ~63）：已惰性加载 catalog，进一步需自研轻量
+  JSON-RPC 层（收益有限）；
 - 外部求解器启动地板：LTspice ~630ms、ngspice ~57ms（100 点外部扫描 6–14s，native MC 100 样本 2–3ms）。
-- 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`）。
+- 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`、`perf-phase2.md`）。
 
-### 发布硬化（v0.6.0 后）
+### 发布硬化（v0.7.0 后）
 
-- `npm pack` 安装冒烟已过；需要补：GitHub Actions runner 首跑（需 push）、release notes、
-  版本 tag 同步到远端（待傅师傅确认 push）。
-- `docs/deliverable-design.md` 的 v0.6 验收项已达成；v0.7 目标：模型转换集成 CLI +
-  TSC 分析属性提升；v1.0：打包/CI/文档完整。
+- `npm pack` 安装冒烟已过；GitHub Actions 已首跑并修复（Windows wasm CRLF→.gitattributes；
+  两平台矩阵绿）。
+- 剩余：release notes、npm registry 发布（需确认）、tag 同步（已 push v0.3.0–v0.7.0 待本轮 push）。
+- `docs/deliverable-design.md` v0.6/v0.7 验收项大部分达成；v1.0：打包/CI/文档完整。
 
 ### TSC 静态导出（beta）覆盖率（M4 延续）
 
 **为什么**：`.tsc` 是 TINA 线的入口；原 389 oracle 缓存已丢失，历史 16/271 不可复现。
-当前以 1482 文件静态 survey + 分层抽样归因为基线（build ok 1264 / error 206；PWL 类已清零）。
+当前以 1482 文件静态 survey 为基线：分析属性解码后 **build ok 1380 / error 90 / periodic 0**
+（旧口径 error 206；PWL 类已清零），分析卡解码覆盖 1482/1482。
 
-**下一步**：分析属性解码（周期波形 116 文件）→ 未支持 typeId 映射（241 文件）→
-二极管/子电路模型名偏移；不支持项继续 fail-closed 并回退 `tina-export`/`tina-run`。
+**下一步**：剩余 typeId（87 文件）→ `.DC`/TRAN 参数解码 → 二极管/子电路模型名偏移；
+不支持项继续 fail-closed 并回退 `tina-export`/`tina-run`。
 
 ### MCP 后续增强（渐进式发现已落地）
 

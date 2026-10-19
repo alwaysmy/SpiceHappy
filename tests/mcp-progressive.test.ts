@@ -314,7 +314,7 @@ describe('MCP catalog：schematic_import / tsc_export（原理图导入导出）
     expect(r.manifest.tsc).toBe(TSC);
     expect(r.manifest.components).toBeGreaterThan(50);
     expect(r.manifest.analyses.length).toBeGreaterThan(0);
-    expect(r.manifest.warnings.join('\n')).toMatch(/no analysis directive/i);
+    expect(r.manifest.warnings.join('\n')).toMatch(/DC 扫描参数已从 TSC 解码|no analysis directive/i);
     expect(r.netlistFiles).toEqual(r.manifest.analyses.map((a) => a.file));
     for (const file of r.netlistFiles) expect(existsSync(file)).toBe(true);
     expect(r.manifestPath).toBe(path.join(path.resolve(outDir), 'tps40140.manifest.json'));
