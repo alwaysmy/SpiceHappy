@@ -199,8 +199,8 @@ function compareVarMetrics(plot: string, variable: string, ref: VarMetrics, othe
     }
     return out;
   }
-  if (ref.kind === 'tran' || ref.kind === 'op') {
-    if (other.kind !== 'tran' && other.kind !== 'op') {
+  if (ref.kind === 'tran' || ref.kind === 'op' || ref.kind === 'dc') {
+    if (other.kind !== 'tran' && other.kind !== 'op' && other.kind !== 'dc') {
       out.push({ plot, variable, metric: '(kind mismatch)', ref: null, other: null, diff: null, absDiff: null, tolerance: '-', verdict: 'warn', note: `${ref.kind} vs ${other.kind}` });
       return out;
     }
