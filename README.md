@@ -21,7 +21,17 @@
   **模型不随工具分发**：解密产物与厂商模型都是本地资产，输出目录可配置
   （`decryptedDir` / `SPICEHAPPY_DECRYPTED_DIR`，默认 `./decrypted-tina`）；
   仿真网表自带 `.include`/`.LIB` 路径，工具不接管模型解析——模型量大时用 Everything 之类检索即可。
+
+  **可信基线（可选，防局部损坏）**：`--check` 的强信号能拦错误密钥/整段乱码，但少数密文块被翻时
+  仍可能结构完整。对已确认正确的产物生成基线后，`decrypt`/`tina-decrypt` 加 `--baseline` 会对命中
+  模型做 bytes+sha256 硬校验（未命中的模型不受影响，明文库不会误杀）：
+
+  ```powershell
+  node scripts/gen-tina-baseline.mjs --dir decrypted-tina --out tina-baseline.json
+  npm run spicehappy -- decrypt DAC882X.LIB --check --baseline tina-baseline.json
+  ```
 - **TI 模型**：未加密 PSpice 方言 `.lib` 在 LTspice/ngspice 约 7~8 成可用（运放类），电源类 3~5 成且常无解；加密 PSpice 模型由 spice-crypt 解开。ngspice 喂 TI 模型需 `set ngbehavior=ps`。
+- **HSPICE 模型**：不做 LTspice 兼容层。`sim -s hspice` 会检测 HSPICE 方言（`.lib` 角选择/`.ALTER`/`.PROT`/单数 `.OPTION`/`$` 注释等）并路由 ngspice；可安全映射的指令做预处理，`.ALTER`/`.PROT`/`.TRAN ... SWEEP` 等无等价语义的 fail-closed，结果 run 标 `routedFrom: "hspice"`、`solver: "ngspice"`。
 - **统一后端**：**LTspice 主力**（收敛/速度实测最优），ngspice 交叉验证，QSPICE 备选。
 - **交叉验证有真实价值**：两引擎失败集合不重叠，且 ngspice 存在"翻译通过但结果错误"案例（如 LM4562）。
 
@@ -32,7 +42,7 @@
 | 组件 | 体积 | 许可 | 部署方式 |
 |---|---|---|---|
 | **ngspice** | 24MB | Modified BSD（允许二进制再分发） | **内置**（`tools/ngspice/`，精简版 bin+lib+share，保留 COPYING） |
-| **WASM 稀疏求解器** | ~200KB | Eigen MPL-2.0 | **内置**（`wasm/dist/`；`wasm/build.ps1` 可重建，未构建时回退稠密求解器） |
+| **WASM 稀疏求解器** | ~200KB | Eigen MPL-2.0 | **内置**（`wasm/dist/`；`wasm/PINS.json` 锁定 emsdk/Eigen/产物哈希，`wasm/build.ps1` 可复现重建，未构建时回退稠密求解器） |
 | **spice-crypt** | 49MB | AGPL-3.0 | **内置**（源码 checkout） |
 | Frida venv | 152MB | MIT 等 | **`spicehappy setup` 自动创建**（`.venv-frida/`，不入 git） |
 | LTspice | 145MB | ADI 专有 | 用户安装（自动探测常见路径） |
@@ -74,6 +84,7 @@ npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida
 npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
 npm run spicehappy -- sim circuit.cir -s "native,ngspice" --json   # 统一契约：按分析拆分并行
 npm run spicehappy -- sim circuit.cir -s native --analysis ".ac dec 20 1 1meg" --meas ".meas ac f3db WHEN mag(v(out))=0.7079"
+npm run spicehappy -- sim hspice_circuit.cir -s hspice   # HSPICE 方言 → 自动预处理 → ngspice（结果标 routedFrom=hspice；不支持的指令 fail-closed）
 npm run spicehappy -- mc circuit.cir --mc "R1:0.01,C1:0.05" --runs 1000 --seed 7 --measure "v(out):final" --spec "4.8:5"
 npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
 npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
@@ -96,8 +107,8 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不�
 # 非零退出且不写网表；缺模型只有显式 --allow-missing-models 才放行（manifest 记 warning）
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
-npm run spicehappy -- decrypt <file> [--format auto] [--check]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物
-npm run spicehappy -- tina-decrypt <model|all|file.lib> [--check] [--allow-known]  # 静态优先；--check 验证配平/文本
+npm run spicehappy -- decrypt <file> [--format auto] [--check] [--baseline tina-baseline.json]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物，--baseline 对命中模型做 bytes+sha256 硬校验
+npm run spicehappy -- tina-decrypt <model|all|file.lib> [--check] [--allow-known] [--baseline tina-baseline.json]  # 静态优先；--check 验证配平/文本
 
 # 测试
 npm test
@@ -154,4 +165,5 @@ npm test
 - [x] **原生引擎 v0.1**：TS MNA + WASM Eigen SparseLU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、PULSE/SIN/PWL；`sim -s native`，可与外部求解器同表对拍
 - [x] **TSC 纯静态导出（beta）**：`.TSC → 网表`（不依赖 TINA/Frida）；未覆盖项 fail-closed；Divider 全流程 LTspice/ngspice 一致
 - [x] **v0.3.0 集成**：多工作区成果合并 + 2026-10-19 审计 P0/P1 修复（TSC fail-closed、路径可移植、spice-crypt 分块边界、`.dc`/UIC、LTspice 24 哨兵、`--check` 强信号、QSPICE 探针）
+- [x] **2026-10-20 硬化**：解密 `--baseline` 可信产物校验（`scripts/gen-tina-baseline.mjs`）、WASM 构建 pin（`wasm/PINS.json`）、HSPICE 路由（`sim -s hspice` → ngspice，fail-closed + `routedFrom`）
 - [ ] M4 MCP server（🟡 4/7：`sim_run`/`sim_compare`/`sim_sweep`/`inspect` 已实现；`models`/`measure`/`jobs` 待做）

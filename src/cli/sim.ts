@@ -1,7 +1,7 @@
 import { loadConfig } from '../config.js';
 import { parseSolverList, parseTimeoutMs } from '../core/validate/request.js';
 import { simulate } from '../core/sim/execute.js';
-import type { SimResult, SimSolverId } from '../core/sim/contract.js';
+import type { SimRequestedSolverId, SimResult } from '../core/sim/contract.js';
 
 export interface SimCliOptions {
   solver: string;
@@ -23,21 +23,24 @@ export { collect as collectSimCard };
 /**
  * `native` is a bundled backend, not an external solver, so it is accepted
  * here alongside the external ids. `all` keeps its old meaning (all enabled
- * external solvers); native must be requested explicitly.
+ * external solvers); native must be requested explicitly. `hspice` is a routed
+ * request id (detect HSPICE dialect -> preprocess -> run on ngspice).
  */
-function parseSimSolvers(spec: string, config: Awaited<ReturnType<typeof loadConfig>>): SimSolverId[] {
+function parseSimSolvers(spec: string, config: Awaited<ReturnType<typeof loadConfig>>): SimRequestedSolverId[] {
   const parts = spec.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const ids: SimSolverId[] = [];
+  const ids: SimRequestedSolverId[] = [];
   for (const part of parts) {
     if (part === 'native') {
       if (!ids.includes('native')) ids.push('native');
+    } else if (part === 'hspice') {
+      if (!ids.includes('hspice')) ids.push('hspice');
     } else if (part === 'all') {
       for (const id of parseSolverList('all', config, { context: 'sim' })) if (!ids.includes(id)) ids.push(id);
     } else {
       for (const id of parseSolverList(part, config, { context: 'sim' })) if (!ids.includes(id)) ids.push(id);
     }
   }
-  if (ids.length === 0) throw new Error(`sim: no solvers requested (use ${'ltspice,ngspice,qspice,native,all'})`);
+  if (ids.length === 0) throw new Error(`sim: no solvers requested (use ${'ltspice,ngspice,qspice,native,hspice,all'})`);
   return ids;
 }
 
@@ -52,7 +55,8 @@ function printHuman(result: SimResult): void {
   for (const run of result.runs) {
     const tag = run.ok ? 'ok  ' : 'FAIL';
     const analysis = run.analysis || `(${run.analysisType})`;
-    console.log(`[${tag}] ${run.solver.padEnd(8)} ${run.analysisId.padEnd(10)} ${String(run.durationMs).padStart(6)} ms  ${analysis}`);
+    const routed = run.routedFrom ? ` [routed from ${run.routedFrom}]` : '';
+    console.log(`[${tag}] ${run.solver.padEnd(8)} ${run.analysisId.padEnd(10)} ${String(run.durationMs).padStart(6)} ms  ${analysis}${routed}`);
     if (run.error) console.log(`         ${run.error}`);
     const measures = result.measurements.filter((m) => m.solver === run.solver && m.analysisId === run.analysisId);
     if (measures.length > 0) {

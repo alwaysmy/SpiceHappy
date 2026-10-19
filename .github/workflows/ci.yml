@@ -29,11 +29,11 @@ jobs:
         run: npm run build
 
       # 产物已入库，但"存在"不足以证明它是可用的 Eigen SparseLU 构建：
-      # 固定字节数与 sha256（与 tests/wasm-solver.test.ts 的加载/求解用例配套）。
-      # 重新构建（不同 Emscripten/Eigen 版本）后需同步更新这里的哈希。
-      - name: WASM artifacts pinned (size + sha256)
-        run: |
-          node -e "const fs=require('fs'),c=require('crypto');const want={'wasm/dist/sparse_solver.mjs':{size:11093,sha256:'197a80791810739696392309ee922b776e676055ea13376f3b12dacf6efcedaf'},'wasm/dist/sparse_solver.wasm':{size:196622,sha256:'3da8263e77751987dd55f6d155136749c91724b0ce5392de1f2919045ed74173'}};for(const [f,w] of Object.entries(want)){if(!fs.existsSync(f))throw new Error('missing '+f);const buf=fs.readFileSync(f);if(buf.length!==w.size)throw new Error(f+' size '+buf.length+' != '+w.size);const h=c.createHash('sha256').update(buf).digest('hex');if(h!==w.sha256)throw new Error(f+' sha256 '+h+' != '+w.sha256);}console.log('wasm artifacts ok (size + sha256)')"
+      # wasm/PINS.json 是唯一事实来源（emsdk/Eigen 版本 + 产物 bytes/sha256，
+      # 与 tests/wasm-solver.test.ts、tests/wasm-pins.test.ts 配套）。
+      # 重新构建（不同 Emscripten/Eigen 版本）后需同步更新 PINS.json。
+      - name: WASM artifacts pinned (wasm/PINS.json)
+        run: node wasm/verify-pins.mjs
 
       - name: Tests (real solvers auto-skip when absent)
         run: npx vitest run

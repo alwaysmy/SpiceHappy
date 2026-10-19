@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "description": "Reproducible build pins for wasm/dist/sparse_solver.* (Eigen SparseLU, emsdk). Consumed by wasm/build.ps1 and wasm/verify-pins.mjs; CI verifies the committed artifacts against this file.",
+  "toolchain": {
+    "emsdk": {
+      "version": "6.0.12",
+      "install": "emsdk install 6.0.12 && emsdk activate 6.0.12",
+      "env": "EMSDK (or install to D:\\MyPrograms\\emsdk)"
+    }
+  },
+  "eigen": {
+    "version": "3.4.0",
+    "source": "https://gitlab.com/libeigen/eigen.git",
+    "mirror": "https://github.com/eigenteam/eigen-git-mirror.git",
+    "commit": "3147391d946bb4b6c68edd901f2add6ac1f31f8c",
+    "checkoutDir": "wasm/third_party/eigen"
+  },
+  "build": {
+    "source": "wasm/sparse_solver.cpp",
+    "compiler": "em++",
+    "flags": [
+      "-O3",
+      "-std=c++17",
+      "-sMODULARIZE=1",
+      "-sEXPORT_ES6=1",
+      "-sALLOW_MEMORY_GROWTH=1",
+      "-sENVIRONMENT=node",
+      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c",
+      "-sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32"
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "wasm/dist/sparse_solver.mjs",
+      "bytes": 11093,
+      "sha256": "197a80791810739696392309ee922b776e676055ea13376f3b12dacf6efcedaf"
+    },
+    {
+      "path": "wasm/dist/sparse_solver.wasm",
+      "bytes": 196622,
+      "sha256": "3da8263e77751987dd55f6d155136749c91724b0ce5392de1f2919045ed74173"
+    }
+  ]
+}

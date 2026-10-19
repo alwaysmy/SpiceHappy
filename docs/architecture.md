@@ -71,7 +71,7 @@ src/
 │   │   ├── sweep.ts        expandSweep / expandMonteCarlo / parseSpiceValue / 注入器
 │   │   ├── run-sweep.ts    runSweep()：双模式编排（native-step / external）
 │   │   └── stats.ts        parseSweepLog() / statsOf()：双格式日志解析 + 统计量
-│   ├── compat/hspice.ts    HSPICE 方言探测器（已实现未接入编排）
+│   ├── compat/hspice.ts    HSPICE 方言探测 + 路由预处理（simulate() 接入；§5.6.1）
 │   └── tina/
 │       ├── tsc.ts          .TSC 二进制里提取内嵌 SPICE 文本
 │       └── (tld 索引)       .tld 库索引
@@ -300,6 +300,19 @@ qspice,ltspice` 报同一函数产出的同形错误；`sweep --timeout abc` 入
 - LTspice AC 频率轴以复数形式存储（虚部 0），测量层已归一化。
 - QSPICE .qraw：文本头 + 二进制（AC: freq f64 + complex128 值）。
 - `.options plotwinsize=0` 必须写，否则默认有损压缩导致解析错位。
+
+### 5.6.1 HSPICE 路由（2026-10-20，task-14）
+
+`sim`/HTTP/MCP 的 `solvers` 接受伪 id `hspice`（`SimRequestedSolverId`）。`simulate()` 的编排：
+
+1. 读网表后调 `routeHspiceToNgspice()`（`core/compat/hspice.ts`）做方言检测；
+2. 可安全映射的差异预处理：`.OPTION`→`.OPTIONS`、剔除 `.PROBE`/`.WIDTH`（raw 波形覆盖）、整行 `$`→`*`；
+3. `.ALTER` / `.PROT`/`.UNPROT` / `.TRAN ... SWEEP` 无 ngspice 等价语义 → **fail-closed**（不静默剔除/换后端）；
+4. 交给 **ngspice** 执行（ngspice-46 实测会自动进入 "Compatibility modes selected: hs"）；`SimRunResult.solver='ngspice'`，并带 `routedFrom:'hspice'`；路由 warning 进 `warnings`；
+5. 未检测到 HSPICE 方言却请求 `hspice` → 全部 run fail-closed，`status='fail'`。
+
+实测：最小 HSPICE 网表（`.option post`/`.probe`/`$` 注释/PULSE/`.tran`）经路由后 ngspice 正常出 raw + `.meas`；
+`.ALTER` 在 ngspice 报 "unimplemented dot command"，故必须前置拦截。回归见 `tests/sim-hspice-route.test.ts`。
 
 ## 7. 里程碑设计与实测（M2/M3）
 
