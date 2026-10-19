@@ -29,90 +29,133 @@ export interface NativeEngineOptions {
   ownsSolvers?: boolean;
 }
 
+/**
+ * Real MNA matrix accumulator (COO → CSC on build).
+ *
+ * `add()` is the hottest routine of the engine (every matrix entry of every
+ * Newton iteration / frequency point), so entries are accumulated in a
+ * slot-indexed Map + flat number arrays instead of a `Map<key, ([i,j],v)>`
+ * structure: no per-entry tuple allocation, one hash lookup per add, and
+ * `build()` uses a counting sort (no per-column arrays of tuples). Output is
+ * the same CSC matrix as before (columns ordered by column index, rows
+ * ascending inside a column).
+ */
 class RealCscBuilder {
-  private readonly map = new Map<number, number>();
+  private readonly slotOf = new Map<number, number>();
+  private readonly keys: number[] = [];
+  private readonly values: number[] = [];
 
   constructor(readonly n: number) {}
 
   add(i: number, j: number, v: number): void {
     if (v === 0 || !Number.isFinite(v)) return;
     const key = i * this.n + j;
-    this.map.set(key, (this.map.get(key) ?? 0) + v);
+    const slot = this.slotOf.get(key);
+    if (slot === undefined) {
+      this.slotOf.set(key, this.keys.length);
+      this.keys.push(key);
+      this.values.push(v);
+    } else {
+      this.values[slot]! += v;
+    }
   }
 
   build(): { indptr: Int32Array; indices: Int32Array; data: Float64Array } {
-    const cols: Array<Array<[number, number]>> = Array.from({ length: this.n }, () => []);
-    for (const [key, value] of this.map) {
-      if (value === 0) continue;
-      const i = Math.floor(key / this.n);
-      const j = key - i * this.n;
-      cols[j]!.push([i, value]);
+    const n = this.n;
+    const count = this.keys.length;
+    const indptr = new Int32Array(n + 1);
+    for (let s = 0; s < count; s++) indptr[(this.keys[s]! % n) + 1]!++;
+    for (let j = 0; j < n; j++) indptr[j + 1]! += indptr[j]!;
+    const nnz = indptr[n]!;
+    const order = new Int32Array(count);
+    const pos = indptr.slice(0, n);
+    for (let s = 0; s < count; s++) {
+      const j = this.keys[s]! % n;
+      order[pos[j]!++] = s;
     }
-    const indptr = new Int32Array(this.n + 1);
-    let nnz = 0;
-    for (let j = 0; j < this.n; j++) {
-      cols[j]!.sort((a, b) => a[0] - b[0]);
-      indptr[j] = nnz;
-      nnz += cols[j]!.length;
+    // insertion sort inside each column (columns are tiny: a handful of nodes)
+    for (let j = 0; j < n; j++) {
+      for (let a = indptr[j]! + 1; a < indptr[j + 1]!; a++) {
+        const slot = order[a]!;
+        const key = this.keys[slot]!;
+        let b = a - 1;
+        while (b >= indptr[j]! && this.keys[order[b]!]! > key) {
+          order[b + 1] = order[b]!;
+          b--;
+        }
+        order[b + 1] = slot;
+      }
     }
-    indptr[this.n] = nnz;
     const indices = new Int32Array(nnz);
     const data = new Float64Array(nnz);
-    let k = 0;
-    for (let j = 0; j < this.n; j++) {
-      for (const [i, v] of cols[j]!) {
-        indices[k] = i;
-        data[k] = v;
-        k++;
-      }
+    for (let k = 0; k < nnz; k++) {
+      const slot = order[k]!;
+      const key = this.keys[slot]!;
+      indices[k] = Math.floor(key / n);
+      data[k] = this.values[slot]!;
     }
     return { indptr, indices, data };
   }
 }
 
+/** Complex counterpart of `RealCscBuilder` (AC matrices). */
 class ComplexCscBuilder {
-  private readonly reMap = new Map<number, number>();
-  private readonly imMap = new Map<number, number>();
+  private readonly slotOf = new Map<number, number>();
+  private readonly keys: number[] = [];
+  private readonly reValues: number[] = [];
+  private readonly imValues: number[] = [];
 
   constructor(readonly n: number) {}
 
   add(i: number, j: number, re: number, im: number): void {
     if ((re === 0 && im === 0) || !Number.isFinite(re) || !Number.isFinite(im)) return;
     const key = i * this.n + j;
-    this.reMap.set(key, (this.reMap.get(key) ?? 0) + re);
-    this.imMap.set(key, (this.imMap.get(key) ?? 0) + im);
+    const slot = this.slotOf.get(key);
+    if (slot === undefined) {
+      this.slotOf.set(key, this.keys.length);
+      this.keys.push(key);
+      this.reValues.push(re);
+      this.imValues.push(im);
+    } else {
+      this.reValues[slot]! += re;
+      this.imValues[slot]! += im;
+    }
   }
 
   build(): { indptr: Int32Array; indices: Int32Array; re: Float64Array; im: Float64Array } {
-    const cols: Array<Array<[number, number, number]>> = Array.from({ length: this.n }, () => []);
-    const keys = new Set<number>([...this.reMap.keys(), ...this.imMap.keys()]);
-    for (const key of keys) {
-      const re = this.reMap.get(key) ?? 0;
-      const im = this.imMap.get(key) ?? 0;
-      if (re === 0 && im === 0) continue;
-      const i = Math.floor(key / this.n);
-      const j = key - i * this.n;
-      cols[j]!.push([i, re, im]);
+    const n = this.n;
+    const count = this.keys.length;
+    const indptr = new Int32Array(n + 1);
+    for (let s = 0; s < count; s++) indptr[(this.keys[s]! % n) + 1]!++;
+    for (let j = 0; j < n; j++) indptr[j + 1]! += indptr[j]!;
+    const nnz = indptr[n]!;
+    const order = new Int32Array(count);
+    const pos = indptr.slice(0, n);
+    for (let s = 0; s < count; s++) {
+      const j = this.keys[s]! % n;
+      order[pos[j]!++] = s;
     }
-    const indptr = new Int32Array(this.n + 1);
-    let nnz = 0;
-    for (let j = 0; j < this.n; j++) {
-      cols[j]!.sort((a, b) => a[0] - b[0]);
-      indptr[j] = nnz;
-      nnz += cols[j]!.length;
+    for (let j = 0; j < n; j++) {
+      for (let a = indptr[j]! + 1; a < indptr[j + 1]!; a++) {
+        const slot = order[a]!;
+        const key = this.keys[slot]!;
+        let b = a - 1;
+        while (b >= indptr[j]! && this.keys[order[b]!]! > key) {
+          order[b + 1] = order[b]!;
+          b--;
+        }
+        order[b + 1] = slot;
+      }
     }
-    indptr[this.n] = nnz;
     const indices = new Int32Array(nnz);
     const re = new Float64Array(nnz);
     const im = new Float64Array(nnz);
-    let k = 0;
-    for (let j = 0; j < this.n; j++) {
-      for (const [i, r, m] of cols[j]!) {
-        indices[k] = i;
-        re[k] = r;
-        im[k] = m;
-        k++;
-      }
+    for (let k = 0; k < nnz; k++) {
+      const slot = order[k]!;
+      const key = this.keys[slot]!;
+      indices[k] = Math.floor(key / n);
+      re[k] = this.reValues[slot]!;
+      im[k] = this.imValues[slot]!;
     }
     return { indptr, indices, re, im };
   }
@@ -140,6 +183,23 @@ export interface AcResult {
   branchCurrents: Record<string, { re: Float64Array; im: Float64Array }>;
 }
 
+/**
+ * One element pre-resolved for AC assembly: node/branch indices are looked up
+ * once per circuit instead of once per element per frequency point (the AC sweep
+ * reassembles the same pattern at every frequency). `-1` means "ground / absent".
+ */
+interface AcPlanEntry {
+  e: NativeElement;
+  ii: number;
+  jj: number;
+  ci: number;
+  cmi: number;
+  /** own branch row (V/E/H), -1 when the element has none */
+  k: number;
+  /** controlling branch row (F/H), -1 otherwise */
+  kv: number;
+}
+
 export class NativeCircuit {
   readonly nodes: string[];
   private readonly index = new Map<string, number>();
@@ -159,6 +219,8 @@ export class NativeCircuit {
 
   private realCache: { indptr: Int32Array; indices: Int32Array; data: Float64Array; solver: SparseSolver } | undefined;
   private complexCache: ComplexSparseSolver | undefined;
+  /** AC assembly pattern (node/branch indices), resolved once and reused per frequency. */
+  private acPlan: { branches: NativeElement[]; entries: AcPlanEntry[] } | undefined;
 
   /** Branch order of the most recent solve (for current reporting). */
   private lastBranches: NativeElement[] = [];
@@ -166,13 +228,27 @@ export class NativeCircuit {
   constructor(netlist: NativeNetlist, opts: NativeEngineOptions = {}) {
     this.elements = netlist.elements;
     this.models = netlist.models;
+    // Node numbers follow first-appearance order (part of the result contract:
+    // raw plot variable order, DC result `nodeOrder`). A Set keeps dedupe O(1) —
+    // `Array.includes` here made construction O(nodes²) and dominated 5k-node runs.
     const nodes: string[] = [];
+    const seen = new Set<string>();
     for (const e of this.elements) {
-      for (const n of e.nodes) if (n !== '' && !nodes.includes(n)) nodes.push(n);
-      for (const n of e.ctrlNodes ?? []) if (n !== '' && !nodes.includes(n)) nodes.push(n);
+      for (const n of e.nodes) {
+        if (n !== '' && !seen.has(n)) {
+          seen.add(n);
+          nodes.push(n);
+        }
+      }
+      for (const n of e.ctrlNodes ?? []) {
+        if (n !== '' && !seen.has(n)) {
+          seen.add(n);
+          nodes.push(n);
+        }
+      }
     }
     this.nodes = nodes;
-    nodes.forEach((n, i) => this.index.set(n, i));
+    for (let i = 0; i < nodes.length; i++) this.index.set(nodes[i]!, i);
     this.diodes = this.elements.filter((e) => e.kind === 'D');
     this.bjts = this.elements.filter((e) => e.kind === 'Q');
     this.mosfets = this.elements.filter((e) => e.kind === 'M');
@@ -585,51 +661,82 @@ export class NativeCircuit {
 
   // ---- complex assembly (AC) ---------------------------------------------
 
+  /**
+   * Resolve the AC assembly pattern once: node rows, branch rows and control
+   * rows. The pattern is invariant for a given circuit — only element values
+   * change with frequency — so the per-frequency loop no longer does a Map
+   * lookup per element (and no longer rebuilds the branch index map).
+   */
+  private acAssemblyPlan(): { branches: NativeElement[]; entries: AcPlanEntry[] } {
+    if (this.acPlan) return this.acPlan;
+    const branches = this.branchList('ac');
+    const bidx = new Map<string, number>();
+    branches.forEach((e, i) => bidx.set(e.name, this.nodes.length + i));
+    const resolve = (name: string): number => {
+      if (name === '') return -1;
+      const i = this.index.get(name);
+      return i === undefined ? -1 : i;
+    };
+    const entries: AcPlanEntry[] = [];
+    for (const e of this.elements) {
+      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') {
+        throw new Error(`AC analysis with nonlinear device ${e.name} is not supported by the native backend yet (M3) — use an external solver`);
+      }
+      const entry: AcPlanEntry = { e, ii: resolve(e.nodes[0]!), jj: resolve(e.nodes[1]!), ci: -1, cmi: -1, k: -1, kv: -1 };
+      if (e.kind === 'E' || e.kind === 'G') {
+        const [cp, cm] = e.ctrlNodes!;
+        entry.ci = resolve(cp);
+        entry.cmi = resolve(cm);
+      }
+      if (e.kind === 'V' || e.kind === 'E' || e.kind === 'H') entry.k = bidx.get(e.name)!;
+      if (e.kind === 'F' || e.kind === 'H') {
+        const kv = bidx.get(e.ctrlSrc!);
+        if (kv === undefined) throw new Error(`${e.kind} source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+        entry.kv = kv;
+      }
+      entries.push(entry);
+    }
+    this.acPlan = { branches, entries };
+    return this.acPlan;
+  }
+
   private assembleAc(s: { re: number; im: number }): {
     A: ComplexCscBuilder;
     zRe: Float64Array;
     zIm: Float64Array;
   } {
-    const n = this.nodes.length;
-    const branches = this.branchList('ac');
+    const { branches, entries } = this.acAssemblyPlan();
     this.lastBranches = branches;
-    const bidx = new Map<string, number>();
-    branches.forEach((e, i) => bidx.set(e.name, n + i));
-    const size = n + branches.length;
+    const size = this.nodes.length + branches.length;
     const A = new ComplexCscBuilder(size);
     const zRe = new Float64Array(size);
     const zIm = new Float64Array(size);
 
-    const g = (i: string, j: string, re: number, im: number): void => {
-      const ii = this.nodeIndex(i);
-      const jj = this.nodeIndex(j);
-      if (ii !== null) A.add(ii, ii, re, im);
-      if (jj !== null) A.add(jj, jj, re, im);
-      if (ii !== null && jj !== null) {
+    // Numeric-index stamping helpers — the same MNA pattern as the real assembly.
+    const g = (ii: number, jj: number, re: number, im: number): void => {
+      if (ii >= 0) A.add(ii, ii, re, im);
+      if (jj >= 0) A.add(jj, jj, re, im);
+      if (ii >= 0 && jj >= 0) {
         A.add(ii, jj, -re, -im);
         A.add(jj, ii, -re, -im);
       }
     };
-    const cur = (i: string, j: string, re: number, im: number): void => {
-      const ii = this.nodeIndex(i);
-      const jj = this.nodeIndex(j);
-      if (ii !== null) {
+    const cur = (ii: number, jj: number, re: number, im: number): void => {
+      if (ii >= 0) {
         zRe[ii]! -= re;
         zIm[ii]! -= im;
       }
-      if (jj !== null) {
+      if (jj >= 0) {
         zRe[jj]! += re;
         zIm[jj]! += im;
       }
     };
-    const branch = (p: string, m: string, k: number, re: number, im: number): void => {
-      const pi = this.nodeIndex(p);
-      const mi = this.nodeIndex(m);
-      if (pi !== null) {
+    const branch = (pi: number, mi: number, k: number, re: number, im: number): void => {
+      if (pi >= 0) {
         A.add(pi, k, 1, 0);
         A.add(k, pi, 1, 0);
       }
-      if (mi !== null) {
+      if (mi >= 0) {
         A.add(mi, k, -1, 0);
         A.add(k, mi, -1, 0);
       }
@@ -637,24 +744,20 @@ export class NativeCircuit {
       zIm[k]! += im;
     };
 
-    for (const e of this.elements) {
-      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') {
-        throw new Error(`AC analysis with nonlinear device ${e.name} is not supported by the native backend yet (M3) — use an external solver`);
-      }
-      const [i, j] = e.nodes as [string, string];
+    for (const { e, ii, jj, ci, cmi, k, kv } of entries) {
       switch (e.kind) {
         case 'R':
           if (e.value === 0) throw new Error(`resistor ${e.name} has zero resistance`);
-          g(i, j, 1 / e.value, 0);
+          g(ii, jj, 1 / e.value, 0);
           break;
         case 'I': {
           const mag = e.acMag;
           const ph = e.acPhase * Math.PI / 180;
-          cur(i, j, mag * Math.cos(ph), mag * Math.sin(ph));
+          cur(ii, jj, mag * Math.cos(ph), mag * Math.sin(ph));
           break;
         }
         case 'C':
-          g(i, j, s.re * e.value, s.im * e.value);
+          g(ii, jj, s.re * e.value, s.im * e.value);
           break;
         case 'L': {
           // y = 1 / (sL) = (re - j im) / |sL|^2
@@ -662,64 +765,42 @@ export class NativeCircuit {
           const ai = s.im * e.value;
           const den = ar * ar + ai * ai;
           if (den === 0) throw new Error(`inductor ${e.name} cannot be evaluated at DC in AC analysis`);
-          g(i, j, ar / den, -ai / den);
+          g(ii, jj, ar / den, -ai / den);
           break;
         }
         case 'V': {
-          const k = bidx.get(e.name)!;
           const mag = e.acMag;
           const ph = e.acPhase * Math.PI / 180;
-          branch(i, j, k, mag * Math.cos(ph), mag * Math.sin(ph));
+          branch(ii, jj, k, mag * Math.cos(ph), mag * Math.sin(ph));
           break;
         }
-        case 'E': {
-          const k = bidx.get(e.name)!;
-          branch(i, j, k, 0, 0);
-          const [cp, cm] = e.ctrlNodes!;
-          const ci = this.nodeIndex(cp);
-          const cmi = this.nodeIndex(cm);
-          if (ci !== null) A.add(k, ci, -e.value, 0);
-          if (cmi !== null) A.add(k, cmi, e.value, 0);
+        case 'E':
+          branch(ii, jj, k, 0, 0);
+          if (ci >= 0) A.add(k, ci, -e.value, 0);
+          if (cmi >= 0) A.add(k, cmi, e.value, 0);
           break;
-        }
-        case 'G': {
-          const [cp, cm] = e.ctrlNodes!;
-          const oi = this.nodeIndex(i);
-          const omi = this.nodeIndex(j);
-          const ci = this.nodeIndex(cp);
-          const cmi = this.nodeIndex(cm);
-          if (oi !== null) {
-            if (ci !== null) A.add(oi, ci, e.value, 0);
-            if (cmi !== null) A.add(oi, cmi, -e.value, 0);
+        case 'G':
+          if (ii >= 0) {
+            if (ci >= 0) A.add(ii, ci, e.value, 0);
+            if (cmi >= 0) A.add(ii, cmi, -e.value, 0);
           }
-          if (omi !== null) {
-            if (ci !== null) A.add(omi, ci, -e.value, 0);
-            if (cmi !== null) A.add(omi, cmi, e.value, 0);
+          if (jj >= 0) {
+            if (ci >= 0) A.add(jj, ci, -e.value, 0);
+            if (cmi >= 0) A.add(jj, cmi, e.value, 0);
           }
           break;
-        }
-        case 'F': {
-          const kv = bidx.get(e.ctrlSrc!);
-          if (kv === undefined) throw new Error(`F source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
-          const ii = this.nodeIndex(i);
-          const jj = this.nodeIndex(j);
-          if (ii !== null) A.add(ii, kv, e.value, 0);
-          if (jj !== null) A.add(jj, kv, -e.value, 0);
+        case 'F':
+          if (ii >= 0) A.add(ii, kv, e.value, 0);
+          if (jj >= 0) A.add(jj, kv, -e.value, 0);
           break;
-        }
-        case 'H': {
-          const k = bidx.get(e.name)!;
-          const kv = bidx.get(e.ctrlSrc!);
-          if (kv === undefined) throw new Error(`H source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
-          branch(i, j, k, 0, 0);
+        case 'H':
+          branch(ii, jj, k, 0, 0);
           A.add(k, kv, -e.value, 0);
           break;
-        }
       }
     }
     return { A, zRe, zIm };
   }
-
   // ---- solving ------------------------------------------------------------
 
   private solveReal(A: RealCscBuilder, z: Float64Array): Float64Array {
