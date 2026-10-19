@@ -62,3 +62,23 @@ tsc-export（纯静态）
 - LTspice：`-6.02 dB @ 10 Hz`，`f3dB = 465903 Hz`
 - ngspice：`-6.02 dB @ 10 Hz`，`f3dB = 465904 Hz`
 - 相对差 <0.01%
+
+## 5. fail-closed 补齐（2026-10-20，`fix/tsc-failclosed`）
+
+审计 §6 P1-3/P1-4、P2-7/P2-8 修复：
+
+- 0 组件（TINA 6/7 旧布局）不再 exit 0 写 42B 空网表：`tsc-export` 非零退出并报
+  `error: no components decoded (legacy TINA 6/7 layout not supported; header reports TINA <ver>)`。
+  全量 1482 个 EXAMPLES 中的 12 个 0 组件文件全部被拒绝（TINA 6.02 / 7.0 两种版本头）。
+- 外部模型缺失默认非零退出（列出缺失的 `.LIB`/子电路）；`--allow-missing-models`
+  放行时保留 manifest `modelsMissing`，并在 `warnings` 追加一条记录。
+- 全量 1482 个 EXAMPLES 复跑影响面：原本 exit 0 的 525 个导出中，452 个仍成功、
+  12 个 0 组件改判拒绝、61 个因缺模型改判拒绝（其中 51 个引用本机不存在的开发者路径/
+  TINA-TI 未随装的 `.LIB`，10 个是 TSC 文本里缺模型名的 X 行——网表本身不可运行，
+  fail-closed 方向正确，但诊断措辞会把最后节点名当作模型名）；0 个因构建错误误判。
+- model-resolver：X 行在 `PARAMS:` 处截断并跳过 `=` 参数，本机全量扫描 `=` 型假依赖 0 例
+  （修复前 TLV342 报 3 条 `R=1000000000`）。同时停用 `_0` 后缀剥离：全量 1482 例中该剥离
+  无任何收益、14 例把已内嵌的 `.SUBCKT xxx_0` 误判为缺失。
+- 测试路径：TSC 测试改用 `tests/support/tina-env.ts`（env → C:/D: known-path），本机
+  15 项从全 skip 变为真实运行；`KNOWN_TINA_PATHS` 增加 D: 盘安装路径，`doctor` 与
+  `tina-decrypt all` 不再需要 `-c` 配置即可找到 D: 安装。

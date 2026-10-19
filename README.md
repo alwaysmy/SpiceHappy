@@ -92,6 +92,8 @@ npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cm
                                                     # 跑现成 .TSC 并导出（网表/结果）
 npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出（TINA 参考 oracle）：每个分析一份可跑网表 + manifest.json
 npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不依赖 TINA/Frida），可 --analysis 追加分析卡
+# tsc-export 是 fail-closed 的：0 组件（TINA 6/7 旧布局）/未支持记录/外部模型缺失都会
+# 非零退出且不写网表；缺模型只有显式 --allow-missing-models 才放行（manifest 记 warning）
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto] [--check]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物
