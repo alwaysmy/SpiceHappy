@@ -12,7 +12,7 @@ import { serveCommand } from '../server/server.js';
 import { setupCommand } from './setup.js';
 import { tinaRunCommand } from './tina-run.js';
 import { tinaExportCommand } from './tina-export.js';
-import { tscExportCommand } from './tsc-export.js';
+import { TscExportError, tscExportCommand } from './tsc-export.js';
 import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
 import { collectSimCard, simCommand } from './sim.js';
@@ -275,8 +275,18 @@ program
   .option('--analysis <card>', 'append a raw analysis card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
   .option('--meas <card>', 'append a raw .meas card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
   .option('-c, --config <path>', 'path to spicehappy.json (TINA install dir for model libraries)')
+  .option('--allow-missing-models', 'export even when external model libraries are missing (manifest records a warning)', false)
   .option('--json', 'machine-readable manifest', false)
-  .action((tsc: string, opts: Parameters<typeof tscExportCommand>[1]) => tscExportCommand(tsc, opts));
+  .action(async (tsc: string, opts: Parameters<typeof tscExportCommand>[1]) => {
+    try {
+      await tscExportCommand(tsc, opts);
+    } catch (err) {
+      // fail-closed 是预期结果：单行 error + 非零退出，不打印 Node 堆栈。
+      if (!(err instanceof TscExportError)) throw err;
+      console.error(`error: ${err.message}`);
+      process.exitCode = 1;
+    }
+  });
 
 program
   .command('serve')
