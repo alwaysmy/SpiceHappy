@@ -53,6 +53,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 2026-10-19 审计 P0/P1 修复 | ✅ | `docs/audit-20261020.md` |
 | 解密可信基线（`--baseline`） | ✅ | `src/core/tina/baseline.ts`；生成脚本 `scripts/gen-tina-baseline.mjs` |
 | WASM 构建可复现（`wasm/PINS.json`） | ✅ | `wasm/PINS.json`、`wasm/verify-pins.mjs`、`docs/wasm-solver-design.md` §5 |
+| npm 打包安装冒烟（v0.4.1） | ✅ | `npm pack` 397 文件/11.46MB；干净目录安装后从外部 cwd 实测 CLI/MCP/native/ngspice/doctor；证据 `audit/exec/release-smoke-v041.md` |
 
 ### 未完成 / 已知问题
 

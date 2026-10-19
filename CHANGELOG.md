@@ -8,6 +8,9 @@
   gateway (`spicehappy`, `search`/`describe`/`call`) is the 5th exposed tool. Documentation
   only — the runtime behaviour is unchanged from 0.4.0.
 - `HANDOVER.md` quick-start path now points at the current repository location.
+- npm package now ships `scripts/gen-tina-baseline.mjs` and `wasm/PINS.json`, so the
+  README `--baseline` workflow and WASM artifact pinning work from an installed package
+  (397 files / 11.46 MB tarball; verified by pack + clean install + foreign-cwd smoke).
 
 ## 0.4.0 — 2026-10-20
 

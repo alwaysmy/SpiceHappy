@@ -17,7 +17,7 @@
 | 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；LTspice 24.x 哨兵与 QSPICE 过期已显式处理；HSPICE 方言经 `sim -s hspice` 路由到 ngspice（`routedFrom`，不支持语法 fail-closed） |
 | 仿真 API 契约 | ✅ 已实现 | `SimRequest/SimResult`、分析拆分、任务池、CLI `sim`、HTTP `POST /sim`；契约测试全过 |
 | CLI/HTTP/MCP | ✅ 已实现 | 17 个 CLI 命令；`sim`/`mc`/`mcp`；HTTP 4 路由 + 共享校验/结构化 400；MCP 渐进式发现：`tools/list` 5 个工具（4 核心 + `spicehappy` 网关），内部 catalog 14 项（`models_*`/`measure`/`jobs_*` 全部可用） |
-| 质量/发布 | 🟡 部分 | **48 个测试文件 / 459 个测试（458 passed / 1 skipped：QSPICE beta 过期）**；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟未复验 |
+| 质量/发布 | 🟡 部分 | **48 个测试文件 / 459 个测试（458 passed / 1 skipped：QSPICE beta 过期）**；`npm run check` 绿；CI 已有基础；npm 打包安装冒烟 ✅（v0.4.1：pack 397 文件 / 干净安装 / 外部 cwd CLI+MCP+native+ngspice+doctor）；GitHub runner 首跑待推送 |
 
 ## 2. v1.0 范围
 
