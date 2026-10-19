@@ -83,11 +83,11 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | HSPICE 路由 | ✅ 已接入编排 | `sim -s hspice`：检测 HSPICE 方言 → 兼容预处理 → ngspice，结果标 `routedFrom:'hspice'`；`.ALTER`/`.PROT`/`.TRAN ... SWEEP` fail-closed。见 `docs/architecture.md` §5.6.1、`tests/sim-hspice-route.test.ts` |
 | 模型兼容转换（PSpice/LTspice 方言补丁） | ✅ 已有流水线 | `docs/patches-and-convergence.md` #1–#10：`.SUBCKT` 补点/续行合并/装饰行注释、`.MODEL` 续行修复、跨库去重、PSpice `IF()`→ngspice 三元、**二极管 `Dbreak` 模型**（`IS=10f RS=.1 CJO=100f`，TI `Test.out` 溯源）、**感流源串 1mΩ**（TPS61376，C 类启发式）、HSPICE 探测。补丁有 A/B/C/D 分级与溯源流程；注意这是"模型文件预处理/兼容转换"，与下面的 TINA 私有引擎模型转换是两回事 |
 | 私有模型转换工具 | ✅ **CLI 产品化（v0.8）** | `spicehappy models convert <file.lib> [-o dir] [--dialect pspice|ngspice] [--smpsm TINA_SMPSM.lib] [--on-unsupported reject-file|warn] [--json]`：子进程调用 bundled 离线 Python 工具（无 TINA/Frida），输出 `<stem>.converted[.ngspice].lib` + JSON 报告（blocks/转换/拒绝/warnings）；Python 解析 `config.python` / env `SPICEHAPPY_PYTHON` / PATH。默认 **fail-closed**（不可转换 → 非零退出且不写网表）；`warn` 才写可转换子集并明确列 rejected。实测：`TPS61020_AVG.lib` 8/8 块（双方言）、`TINA_SMPSM.lib` pspice 16/21 / ngspice 7/21 子集；VCO/CNTN 家族与 `TPS40055_TRANS` 文本损坏区 fail-closed，不产假模型。回归 `tests/models-convert-cli.test.ts`；原型研究见 `audit/exec/research-private-model-conversion.md`，本次 `audit/exec/fix-models-convert.md` |
-| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 原 389 oracle 缓存已丢失，历史 MATCH/DIFF **不可复现**。2026-10-20 全量 1482 静态 survey：分析属性解码后 build error **90** / ok **1380**（旧口径 error 206；PWL type9 修复 319→206，分析解码 206→90；周期波形 error 116→0，分析卡覆盖 1482/1482）。20 个 tina-export 样本 oracle 对账：AC 20/20、TRAN 19/20。typeId：20=VCVS(E) 已识别但引脚顺序不可靠 fail-closed；32/61/64/83/87/88=仪器/虚拟符号按 TINA 行为跳过（125 文件）；剩余 87 文件含未覆盖 typeId（Top 47/161/59/43/81）。fail-closed：0 组件旧布局、未支持记录、外部模型缺失非零退出；缺模型需 `--allow-missing-models`。计划/决策见 `docs/tsc-static-plan.md`（§5 开放问题）/`tsc-static-design.md`/`tsc-static-history.md` §7；归因研究 `audit/exec/research-tsc-coverage.md`、`audit/exec/fix-tsc-analysis-typeid.md`。 |
+| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 原 389 oracle 缓存已丢失，历史 MATCH/DIFF **不可复现**。1482 文件静态 survey（v0.8）：build error **90** / ok **1380**；分析卡解码覆盖 1482/1482；`.TRAN` 支持 step/stop/tstart/tmax/UIC（26 个 oracle 样本 AC 24/24、TRAN 全参数 23/24），`.DC` 仅解 start/stop（扫描源/启用位无可信字段 → 不生成卡，warning）。typeId：跳过 14 个 TINA 不导出的仪器/虚拟/开关符号（190 文件）；含未覆盖 typeId 的文件 **87 → 21**（Top：36 电位器宏 6 文件）；typeId20(VCVS) 引脚顺序不可靠仍 fail-closed。fail-closed：0 组件旧布局、未支持记录、外部模型缺失非零退出。计划/决策见 `docs/tsc-static-plan.md`、设计/历史见 `docs/tsc-static-*`，报告 `audit/exec/fix-tsc-remaining.md`。 |
 
 ### 代码规模
 
-- **57 个测试文件 / 571 个测试**（`npm run check`：570 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **57 个测试文件 / 593 个测试**（`npm run check`：592 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---
@@ -266,6 +266,7 @@ SpiceHappy/
   - `spicehappy-tina-automation.md` —— TINA 自动化实证细节
   - `use-pwsh7-not-powershell5.md` —— PowerShell 版本要求
 - 用户是硬件/模拟电路工程师，重视：实测验证 > 声称、可复现性、不过度设计
+
 
 
 
