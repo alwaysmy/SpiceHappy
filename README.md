@@ -34,7 +34,7 @@
 - **TINA 私有模型转换（原型）**：`tools/tina-private-convert/` 把 TINA 引擎私有构造（`Y` 器件 + `COMP/COMP_GR/nINP`/`AMPLI` 模型）转换成标准 PSpice 行为源子电路（`E` 源 + R/C），并把 9 个 B 类跨库依赖名从 `TINA_SMPSM.lib` 内联；支持 `--dialect ngspice`（IF→三元、VSWITCH→SW）。实测 `TPS61020_AVG.lib` 完整转换并通过 ngspice，VCO/CNTN 家族与文本损坏文件 **fail-closed**（不产假模型）；详见 `tools/tina-private-convert/README.md`。
 - **HSPICE 模型**：不做 LTspice 兼容层。`sim -s hspice` 会检测 HSPICE 方言（`.lib` 角选择/`.ALTER`/`.PROT`/单数 `.OPTION`/`$` 注释等）并路由 ngspice；可安全映射的指令做预处理，`.ALTER`/`.PROT`/`.TRAN ... SWEEP` 等无等价语义的 fail-closed，结果 run 标 `routedFrom: "hspice"`、`solver: "ngspice"`。
 - **统一后端**：**LTspice 主力**（收敛/速度实测最优），ngspice 交叉验证，QSPICE 备选。
-- **LTspice `.asc` 原理图直接导入（v1，平面图）**：`run/sim/compare/sweep` 与 `schematic` 命令可直接吃 `.asc`——解析 SYMBOL/SYMATTR/WIRE/FLAG/TEXT，按坐标连线成网后输出标准 SPICE 网表。引脚优先读本机 LTspice `lib/sym/*.asy`（PIN+SpiceOrder），缺失时用内置 pin map（R/C/L/V/I/D/LED/NPN/PNP/NMOS/PMOS/E/G/F/H/GND）；未知符号/层次图/总线/多页/未连接引脚 fail-closed。实测：同一 `.asc` 用 LTspice `-Run -b` 直接跑 vs 转换后网表跑，FLAG 命名网络指标与 `.meas` 完全一致（见 `docs/architecture.md` §7c）。
+- **LTspice `.asc` 原理图直接导入（v1.1，平面图）**：`run/sim/compare/sweep` 与 `schematic` 命令可直接吃 `.asc`——解析 SYMBOL/SYMATTR/WIRE/FLAG/BUSTAP/TEXT，按坐标连线成网后输出标准 SPICE 网表。引脚优先读本机 LTspice `lib/sym`（递归按 basename 查找，PIN+SpiceOrder），缺失时用内置 pin map（R/C/L/V/I/D/LED/NPN/PNP/NMOS/PMOS/E/G/F/H/GND）；v1.1 支持 **Prefix X 子电路符号**（SpiceModel/Value/SpiceLine/ModelFile；SpiceOrder 空洞自动网络）、**总线**（`B[0:7]` + BUSTAP → 单比特成员网络 `B[i]`）、**同文件多页平面化**；跨文件层次图（IOPIN/`.asc` 子图）、未知符号、无法展开的总线、未连接引脚明确 fail-closed。实测：同一 `.asc` 用 LTspice `-Run -b` 直接跑 vs 转换后网表跑，FLAG 命名网络指标与 `.meas` 完全一致（X/总线/多页样例相对差 0；见 `docs/architecture.md` §7c）。
 - **交叉验证有真实价值**：两引擎失败集合不重叠，且 ngspice 存在"翻译通过但结果错误"案例（如 LM4562）。
 
 ## 环境与部署（分层策略）
@@ -88,9 +88,10 @@ npm run spicehappy -- run circuit.asc -s ltspice    # .asc 原理图自动转网
 npm run spicehappy -- schematic circuit.asc -o circuit.net [--json]   # 显式"原理图→网表"（结构化 manifest：器件/网络/warnings）
 npm run spicehappy -- schema                        # 列出可用的契约 JSON Schema（sim-request / sim-result）
 npm run spicehappy -- schema sim-request            # 打印机器可读 Schema（Agent 可据此校验请求/结果）
-#   .asc 导入 v1（平面图）：R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令；未知符号、层次图、总线、
-#   多页、未连接引脚非零退出。符号默认读本机 LTspice lib/sym，也可 --symbol-dir <dir> / --ltspice-dir <root>，
-#   --no-installed-syms 只用内置 pin map；--allow-unconnected 把未连接引脚降级为 warning
+#   .asc 导入 v1.1（平面图）：R/C/L/V/I/D/LED/Q/M/E/G/F/H + X 子电路 + GND/FLAG/总线/指令；
+#   同文件多页自动平面化；跨文件层次图（IOPIN/.asc 子图）、未知符号、无法展开的总线、
+#   未连接引脚非零退出。符号默认读本机 LTspice lib/sym（递归），也可 --symbol-dir <dir> /
+#   --ltspice-dir <root>，--no-installed-syms 只用内置 pin map；--allow-unconnected 把未连接引脚降级为 warning
 npm run spicehappy -- sim circuit.cir -s "native,ngspice" --json   # 统一契约：按分析拆分并行
 npm run spicehappy -- sim circuit.cir -s native --analysis ".ac dec 20 1 1meg" --meas ".meas ac f3db WHEN mag(v(out))=0.7079"
 npm run spicehappy -- sim hspice_circuit.cir -s hspice   # HSPICE 方言 → 自动预处理 → ngspice（结果标 routedFrom=hspice；不支持的指令 fail-closed）
@@ -153,8 +154,9 @@ npm test
 `measure` 对已有 `.raw` 做后处理（不重跑仿真）；`jobs_*` 提供异步执行/状态/等待/取消/列表；
 `models_*` 复用 CLI `decrypt` 路由与 TINA `.tsc/.tsm` 解析。
 
-**原理图导入/导出（v0.6.1）**：`schematic_import` 把 LTspice `.asc` 转成网表并返回结构化
-`ImportReport`（器件/网络/指令/符号来源/warnings/sha256，未知符号等 fail-closed）；
+**原理图导入/导出（v0.7 / `.asc` v1.1）**：`schematic_import` 把 LTspice `.asc` 转成网表并返回结构化
+`ImportReport`（器件/网络/总线/指令/符号来源/模型文件/warnings/sha256，未知符号等 fail-closed；
+v1.1 支持 Prefix X 子电路、总线、同文件多页，跨文件层次图仍 fail-closed）；
 `tsc_export` 纯静态导出 `.tsc` 网表 + manifest（不启动 TINA/Frida）。两者都不暴露为独立工具，
 仍走网关发现。推荐 agent 流程：**先 import 检查，再 sim_run**——
 
