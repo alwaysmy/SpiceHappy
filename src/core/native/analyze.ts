@@ -1,5 +1,6 @@
 /**
- * Analysis cards → native engine runs → solver-agnostic RawFile + metrics.
+ * Analysis cards → native engine runs → solver-agnostic RawFile + metrics
+ * (+ `.meas` evaluation, see native/meas.ts).
  *
  * Supported: .op, .tran, .ac (dec/oct/lin), .dc (single source sweep).
  * `.noise/.tf/.pz` and multi-dimensional `.dc` are rejected explicitly.
@@ -9,6 +10,7 @@ import type { RawFile, RawPlot, Series } from '../raw/types.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
+import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber } from './netlist.js';
 
 export type NativeAnalysis =
@@ -21,6 +23,8 @@ export interface NativeRunResult {
   analysis: NativeAnalysis;
   raw: RawFile;
   metrics: SolverMetrics;
+  /** Scalar `.meas` results evaluated on this analysis (tran/ac/dc/op subset). */
+  measurements: NativeMeasurement[];
   warnings: string[];
 }
 
@@ -155,6 +159,8 @@ export function runNativeAnalysisOn(
   const circuit = new NativeCircuit(parsed, opts);
   const warnings = [...new Set(parsed.warnings)];
   try {
+    let raw: RawFile;
+
     if (analysis.kind === 'op') {
       const dc = circuit.solveDc();
       const series: Array<{ name: string; data: Series }> = [
@@ -174,11 +180,8 @@ export function runNativeAnalysisOn(
         nPoints: 1,
         series: series.map((s) => s.data),
       };
-      const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
-      return { analysis, raw, metrics: extractMetrics(raw), warnings };
-    }
-
-    if (analysis.kind === 'tran') {
+      raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+    } else if (analysis.kind === 'tran') {
       // SPICE .tran 语义：tmax 钳制固定步长（min(tstep,tmax)）；tstart 之后才输出采样。
       // 内部仍从 0 积分（固定步长没有稳态捷径），因此指标/波形只覆盖 [tstart, tstop]。
       const result = circuit.solveTran(analysis.tstop, analysis.tstep, 'trap', {
@@ -195,11 +198,8 @@ export function runNativeAnalysisOn(
         result.times,
         [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents)],
       );
-      const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
-      return { analysis, raw, metrics: extractMetrics(raw), warnings };
-    }
-
-    if (analysis.kind === 'ac') {
+      raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+    } else if (analysis.kind === 'ac') {
       const result = circuit.acSweep(analysis.fstart, analysis.fstop, analysis.points, analysis.scale);
       const plot = rawPlot(
         'AC Analysis',
@@ -210,39 +210,44 @@ export function runNativeAnalysisOn(
         [...nodeSeriesComplex(circuit, result.voltages), ...branchSeriesComplex(result.branchCurrents)],
         'frequency',
       );
-      const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
-      return { analysis, raw, metrics: extractMetrics(raw), warnings };
+      raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+    } else {
+      // DC sweep
+      if (analysis.step === 0) throw new Error('.dc step must be non-zero');
+      const span = (analysis.stop - analysis.start) / analysis.step;
+      if (span < 0) throw new Error('.dc start/stop/step have inconsistent signs');
+      const points = Math.max(1, Math.floor(span + 1e-9) + 1);
+      if (points > 100_000) throw new Error(`.dc needs ${points} points; increase the step`);
+      const axis = new Float64Array(points);
+      const nodeData: Record<string, Float64Array> = {};
+      circuit.nodes.forEach((n) => (nodeData[n] = new Float64Array(points)));
+      const branchData: Record<string, Float64Array> = {};
+      for (let i = 0; i < points; i++) {
+        const value = analysis.start + analysis.step * i;
+        axis[i] = value;
+        const dc = circuit.solveDc({ name: analysis.source, value });
+        circuit.nodes.forEach((n) => (nodeData[n]![i] = dc.voltages[n]!));
+        for (const [name, v] of Object.entries(dc.branchCurrents)) {
+          (branchData[name] ??= new Float64Array(points))[i] = v;
+        }
+      }
+      const plot = rawPlot(
+        'DC transfer characteristic',
+        'DC transfer characteristic',
+        card,
+        analysis.source.toLowerCase(),
+        axis,
+        [...nodeSeries(circuit, nodeData), ...branchSeries(branchData)],
+      );
+      raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     }
 
-    // DC sweep
-    if (analysis.step === 0) throw new Error('.dc step must be non-zero');
-    const span = (analysis.stop - analysis.start) / analysis.step;
-    if (span < 0) throw new Error('.dc start/stop/step have inconsistent signs');
-    const points = Math.max(1, Math.floor(span + 1e-9) + 1);
-    if (points > 100_000) throw new Error(`.dc needs ${points} points; increase the step`);
-    const axis = new Float64Array(points);
-    const nodeData: Record<string, Float64Array> = {};
-    circuit.nodes.forEach((n) => (nodeData[n] = new Float64Array(points)));
-    const branchData: Record<string, Float64Array> = {};
-    for (let i = 0; i < points; i++) {
-      const value = analysis.start + analysis.step * i;
-      axis[i] = value;
-      const dc = circuit.solveDc({ name: analysis.source, value });
-      circuit.nodes.forEach((n) => (nodeData[n]![i] = dc.voltages[n]!));
-      for (const [name, v] of Object.entries(dc.branchCurrents)) {
-        (branchData[name] ??= new Float64Array(points))[i] = v;
-      }
-    }
-    const plot = rawPlot(
-      'DC transfer characteristic',
-      'DC transfer characteristic',
-      card,
-      analysis.source.toLowerCase(),
-      axis,
-      [...nodeSeries(circuit, nodeData), ...branchSeries(branchData)],
-    );
-    const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
-    return { analysis, raw, metrics: extractMetrics(raw), warnings };
+    const metrics = extractMetrics(raw);
+    // `.meas` cards are part of the netlist text; evaluate them on this plot.
+    // Unsupported syntax throws (fail-closed); a valid measure whose event is
+    // absent becomes a warning and is omitted (see native/meas.ts).
+    const measurements = evaluateNativeMeasCards(parsed.meas, raw.plots[0]!, analysis.kind, warnings);
+    return { analysis, raw, metrics, measurements, warnings };
   } finally {
     circuit.dispose();
   }

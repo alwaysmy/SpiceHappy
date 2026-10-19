@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — 2026-10-20
+
+### Added
+
+- **Native `.meas` evaluation**: the bundled engine now evaluates a common tran/ac/dc
+  subset — `MAX`/`MIN`/`AVG`/`RMS`/`FINAL`, `WHEN`, `FIND` (`AT=`/`WHEN`), `TRIG`/`TARG`
+  with `RISE`/`FALL`/`CROSS`/`LAST`, and `v()`/`i()`/`mag()`/`vdb()`/`vp()` expressions —
+  producing the same `SimResult.measurements` entries as the external solvers
+  (source `inline-meas`/`external-meas`). AVG/RMS reuse the time-weighted metric
+  semantics. Unsupported types/expressions/variables fail closed with an actionable
+  error; an event that never happens is a visible warning (measure omitted, never a
+  bogus value). Cross-checked against ngspice for `vmax`/`FIND AT`/`vavg`/`t10` and AC
+  `f3db`/`gain_dc`; see `docs/native-engine.md` §1.1 and `tests/native-meas.test.ts`.
+
 ## 0.4.1 — 2026-10-20
 
 ### Fixed

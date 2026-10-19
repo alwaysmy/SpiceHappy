@@ -34,7 +34,7 @@
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
-| `.meas` | ⚠️ | 引擎暂不求值；结果用 `metrics`（final/bw3dB/rms…） |
+| `.meas` | ✅ 常用子集 | tran/ac/dc 的 `MAX/MIN/AVG/RMS/FINAL/WHEN/FIND/TRIG-TARG`（含 `CROSS`/`LAST`），结果进 `SimResult.measurements`；不支持的类型 fail-closed，详见 §1.1 |
 | `.subckt/.include/.lib` | ❌ | 明确报错，先展平或用外部求解器 |
 
 **瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流）；
@@ -50,6 +50,52 @@
 `tmax` 是步长上限：固定步长引擎取 `dt = min(tstep, tmax)`（`tmax > tstep` 时无影响，
 `tmax < tstep` 时才真正变细）。两者的典型用法：`.tran 10u 5m 1m 100u`（跳过前 1 ms 的
 启动过程、输出步长 ≤100 µs）。`tstart >= tstop`、`tmax <= 0` 等非法值在解析期明确报错。
+
+### 1.1 `.meas` 求值（原型，2026-10-20）
+
+native 在分析完成后对 `RawFile` 求值网表里的 `.meas`/`.measure` 卡，产出与外部求解器
+日志解析同形的标量测量（`SimResult.measurements`，source=`inline-meas`/`external-meas`），
+CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、dB/相位、AC 对数频率插值），
+实现见 `src/core/native/meas.ts`。
+
+| 类型 | tran | ac | dc | op | 说明 |
+|---|---|---|---|---|---|
+| `MAX` / `MIN` / `AVG` / `RMS` / `FINAL` | ✅ | ✅ | ✅ | ✅ | 支持 `FROM=`/`TO=` 窗口；AVG/RMS 是轴上的加权梯形积分（与 `metrics.mean/rms` 同一算法） |
+| `WHEN <var>=<val>` | ✅ | ✅ | ✅ | ❌ | 返回轴上穿越位置；支持 `TD=`/`FROM=`/`TO=`/`RISE=n`/`FALL=n`/`CROSS=n`/`LAST` |
+| `FIND <var> AT=<axis>` | ✅ | ✅ | ✅ | ❌ | 轴上插值（AC 在 log 频率上插值；相位先 unwrap 再插值） |
+| `FIND <var> WHEN <var2>=<val>` | ✅ | ✅ | ✅ | ❌ | 先找 var2 的穿越，再取 var 在该轴位置的值 |
+| `TRIG … TARG …` | ✅ | ✅ | ✅ | ❌ | 返回"目标穿越 − 触发穿越"；上升/下降/任意 + 序号 + `LAST`；`VAL=` 与 `=value` 两种写法都接受 |
+
+表达式：`v(node)`、`i(source)`、差分 `v(a,b)`，以及 AC 包装 `mag()`/`abs()`、
+`vdb()`/`db()`、`vp()`/`phase()`、`real()`、`imag()`（`vdb(out)` 简写等价 `vdb(v(out))`）。
+
+示例（数值由 `tests/native-meas.test.ts` 固化；RC = 1 kΩ/1 µF，τ=1 ms）：
+
+```
+.meas tran vfinal FINAL v(out)                  # 4.966310 V (=5(1-e^-5))
+.meas tran vavg AVG v(out)                      # 4.006688 = metrics.mean（逐位相同）
+.meas tran t10 WHEN v(out)=0.5                  # 0.105422 ms（解析 τ·ln(5/4.5)=0.105361）
+.meas tran trise TRIG v(out)=0.5 RISE=1 TARG v(out)=4.5 RISE=1   # 2.197204 ms（解析 2.197225）
+.meas ac f3db WHEN mag(v(out))=0.7079           # 158.79 Hz（解析 159.155；dec-20 网格插值）
+.meas ac gain_dc FIND mag(v(out)) AT=1          # 0.99998
+```
+
+失败策略：
+
+- **不支持的类型/函数/变量、格式错误 → 直接报错（fail-closed）**：例如 `PP`/`INTEG`/
+  `DERIV`/`PARAM`/未知变量/缺 `=`；错误消息列出支持集合、可用变量与原始卡片。
+- 合法的测量但事件不存在（如 `WHEN v(out)=99`）→ 写 `warnings` 并省略该测量（与 ngspice
+  "measure … failed and were excluded" 同精神），不会给出假值。
+- 带类型前缀但与当前分析不符的 `.meas`（如 tran 运行里的 `.meas ac …`）由 `split.ts`
+  归属到对应分析运行，这里跳过而不报错（不会重复求值）。
+- 与真实 ngspice 对拍（`tests/native-meas.test.ts`）：tran 的 `vmax`/`vat`(`FIND AT=5m`)/
+  `vavg`/`t10`、AC 的 `f3db`/`gain_dc` 在 1% 内一致。
+
+**已知限制（对拍注意）**：ngspice 不支持 `FINAL`（其日志报 measure failed）；ngspice 的
+`TRIG v(out)=0.5`（无 `VAL=`）会被本仓库 `ngspice-control` 改写破坏（既有工具问题，用
+`VAL=` 形式可跑）；ngspice 的 TRIG/TARG 成功行形如 `trise = … targ= … trig= …`，
+`parseNgspiceMeasLog` 目前不解析该尾缀（外部测量会缺失）。以上不影响 native 求值，
+属外部日志解析/改写的既有边界，未在本次修改。
 
 ### 指标种类（`metrics.plots[].kind`）
 
@@ -126,6 +172,7 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 | RC 低通 AC | 截止频率处 \|H\|=1/√2 |
 | RC UIC 瞬态（native↔ngspice） | 同一次 `sim_compare` 实测：DC/AC/UIC 均 verdict=pass，瞬态终值差 ~2e-6 V |
 | `.dc` 扫频 | native↔ngspice 逐位一致、kind=dc |
+| `.meas`（native↔ngspice） | tran `vmax/vavg/t10/FIND AT`、ac `f3db/gain_dc` 1% 内一致（`tests/native-meas.test.ts`） |
 | 零对角系统 | 可解（TINA 无主元路径会返回 102） |
 
 > 说明：M2 计划里的"≥30 电路 ngspice 对拍门禁"**尚未单独建立**；当前覆盖为 23 项解析/自测 + native↔ngspice 契约/容差测试 + `.dc`/UIC 回归。外部求解器对拍场景见 `tests/compare-native-tolerance.test.ts`（真实 ngspice）。
@@ -173,7 +220,9 @@ spicehappy mc rc.cir \
 
 - 层次化子电路、`.include/.lib` 文件加载。
 - 非线性器件的 AC 小信号（需要先做工作点线性化）。
-- `.meas` 求值、`.noise/.tf/.pz`、`.control`。
+- `.meas` 只支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD` 等类型、
+  层次化/参数表达式、`.meas` 相互引用均 fail-closed（明确报错）。
+- `.noise/.tf/.pz`、`.control`。
 - 自适应步长/LTE 控制；瞬态是固定步长。
 - 传输线、开关、JFET、耦合电感、行为源。
 
@@ -183,14 +232,15 @@ spicehappy mc rc.cir \
 
 | 文件 | 作用 |
 |---|---|
-| `src/core/native/netlist.ts` | 网表/器件/模型/波形解析 |
+| `src/core/native/netlist.ts` | 网表/器件/模型/波形解析（保留 `.meas` 卡片） |
 | `src/core/native/circuit.ts` | MNA 装配、Newton、DC/TRAN/AC |
-| `src/core/native/analyze.ts` | 分析卡 → 引擎 → RawFile/metrics |
+| `src/core/native/analyze.ts` | 分析卡 → 引擎 → RawFile/metrics + `.meas` 求值接线 |
+| `src/core/native/meas.ts` | `.meas` 解析/求值（tran/ac/dc 常用子集，fail-closed） |
 | `src/core/native/montecarlo.ts` | MC/LHS 采样、统计、良率 |
 | `src/core/native/backend.ts` | WASM/稠密后端选择 |
 | `src/core/sim/sparse-solver.ts` | SparseSolver 接口、WASM 加载、稠密回退 |
 | `src/core/sim/contract.ts` | `SimRequest/SimResult` |
 | `src/core/sim/split.ts` | 分析拆分与 `.meas` 归属 |
-| `src/core/sim/execute.ts` | 任务矩阵、并行、结果合并 |
+| `src/core/sim/execute.ts` | 任务矩阵、并行、结果合并（native `.meas` → `measurements`） |
 | `wasm/sparse_solver.cpp` | Eigen SparseLU C ABI（实数 + 复数） |
 | `scripts/bench-native.ts` | 规模基准 |

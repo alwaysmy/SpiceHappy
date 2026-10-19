@@ -282,6 +282,10 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const nativeBackend: NativeBackend = solvers.includes(NATIVE_ID)
     ? await loadNativeBackend(opts.nativeOptions)
     : { options: opts.nativeOptions ?? {}, dispose: () => {} };
+  // `.meas` values are produced inside the native run (no log file to parse), so
+  // they travel through this side channel keyed by solver|analysisId.
+  const nativeMeasurements = new Map<string, ReadonlyArray<{ name: string; value: number }>>();
+  const nativeRunKey = (solver: string, analysisId: string): string => `${solver}|${analysisId}`;
   const globalWarnings = [
     ...plan.warnings,
     ...(nativeBackend.warning ? [nativeBackend.warning] : []),
@@ -383,6 +387,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       const started = Date.now();
       try {
         const native = runNativeAnalysis(task.analysis.text, task.analysis.card, nativeBackend.options);
+        nativeMeasurements.set(nativeRunKey(task.solver, task.analysis.id), native.measurements);
         return {
           solver: task.solver,
           solverVersion: task.version,
@@ -527,7 +532,23 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
   const measurements: SimMeasurement[] = [];
   for (const run of runResults) {
-    if (!run.ok || !run.artifacts?.logPath || run.solver === NATIVE_ID) continue;
+    if (!run.ok) continue;
+    if (run.solver === NATIVE_ID) {
+      // Native `.meas` results are computed in-process (no log to parse) and are
+      // reported with the same source classification as external measurements.
+      for (const m of nativeMeasurements.get(nativeRunKey(run.solver, run.analysisId)) ?? []) {
+        if (!Number.isFinite(m.value)) continue;
+        measurements.push({
+          solver: run.solver,
+          analysisId: run.analysisId,
+          name: m.name,
+          value: m.value,
+          source: externalNames.has(m.name.toLowerCase()) ? 'external-meas' : 'inline-meas',
+        });
+      }
+      continue;
+    }
+    if (!run.artifacts?.logPath) continue;
     try {
       const measures = measuresFromLog(run.solver, await readFile(run.artifacts.logPath, 'utf8'));
       for (const [name, value] of Object.entries(measures)) {
