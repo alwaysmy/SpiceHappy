@@ -20,5 +20,16 @@ const sa = signature(a);
 const sb = signature(b);
 console.log(`static: ${a.length} devices  ${sa}`);
 console.log(`oracle: ${b.length} devices  ${sb}`);
-console.log(sa === sb ? 'MATCH (topology + values modulo node/device names)' : 'DIFF');
-process.exitCode = sa === sb ? 0 : 1;
+if (a.length === 0 && b.length === 0) {
+  console.log('EMPTY (both sides have no parseable devices)');
+  process.exitCode = 2;
+} else if (a.length === 0 || b.length === 0) {
+  console.log('ONE_EMPTY (one side has no parseable devices)');
+  process.exitCode = 2;
+} else if (sa === sb) {
+  console.log('MATCH (topology + values modulo node/device names)');
+  process.exitCode = 0;
+} else {
+  console.log('DIFF');
+  process.exitCode = 1;
+}
