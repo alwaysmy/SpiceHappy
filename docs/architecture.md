@@ -82,7 +82,7 @@ src/
 │   ├── ngspice.ts          -b -r -o；nativeStep=false（我们外部展开）；.control 支持
 │   └── qspice.ts           -r -o；.qraw 格式
 ├── cli/                    12 个命令（见 README）
-└── server/server.ts        HTTP：GET /health / ，POST /run /compare /compare-raw
+└── server/server.ts        HTTP：GET /health / ，POST /sim /run /compare /compare-raw
 ```
 
 ## 4. 求解器后端选型（2026-09-28 定）
@@ -263,11 +263,13 @@ HTTP/MCP 共用同一函数（外壳层只做传输：CLI flag / JSON body）：
 
 | 函数 | 契约 |
 |---|---|
-| `parseSolverList(spec, config, {context})` | 逗号列表大小写/空白宽容；`all`=所有 enabled；未知 id 报错列全合法值；**显式 disabled 报错**；去重保序；结果为空报错 |
-| `parseSolverId(raw, {flag})` | 单值（`--ref`）：未知报错 |
-| `parseTimeoutMs(raw)` | 有限正数 ≤ 24h（`MAX_TIMEOUT_MS`）；接受 string（CLI）/number（JSON body） |
-| `parsePositiveInt(raw, {max})` / `parseSeed(raw)` | runs 正整数 ≤ 100k；seed ∈ [0, 2^32]（LCG 字宽） |
+| `parseSolverList(spec, config, {context})` | 逗号列表 **或 JSON 字符串数组**（HTTP body）大小写/空白宽容；`all`=所有 enabled；未知 id 报错列全合法值；**显式 disabled 报错**；去重保序；结果为空报错 |
+| `parseSimSolverList(spec, config, {context})` | `/sim` 专用：在上一行语义上加内置 `native`（不参与 enabled 配置）；`native` 只允许走 `/sim` |
+| `parseSolverId(raw, {flag})` | 单值（`--ref` / HTTP `reference`）：未知/非字符串报错 |
+| `parseTimeoutMs(raw)` | 有限正数 ≤ 24h（`MAX_TIMEOUT_MS`）；接受 string（CLI）/number（JSON body），其他类型报错 |
+| `parsePositiveInt(raw, {max})` / `parseSeed(raw)` | runs/maxConcurrency 正整数 ≤ 100k；seed ∈ [0, 2^32]（LCG 字宽） |
 | `parseTolerances(raw)` | JSON 字符串或对象 → `Partial<Tolerances>`；逐字段有限正数；未知字段报错 |
+| `parseStringArray(raw, {flag})` / `parseBooleanField(raw, {flag})` | HTTP body 的 `analyses`/`measures`/`keepArtifacts` 类型校验 |
 | `parseSweepSpec` / `parseMcSpec` / `parseDistribution` | 自 `cli/sweep.ts` 迁入（纯函数属 core）；tol ≥ 0、distribution 未知值报错 |
 
 **disabled solver 的统一语义**：点名要某个求解器（`-s qspice`）而它在
@@ -286,9 +288,22 @@ qspice,ltspice` 报同一函数产出的同形错误；`sweep --timeout abc` 入
 `--timeout must be a finite positive number of milliseconds`；正路径 run/doctor
 输出不变（LTspice version 26.0.2.1）。回归 178 项全绿（148→178）。
 
-**遗留**：HTTP server（`src/server/`）尚未接入本层（逐字段校验代码仍在壳里），
-属 M4 薄壳工作——接入后 `/run`、`/compare` 自动获得与 CLI 一致的 disabled/超时/
-容差语义，壳代码只删不加。
+**HTTP 接入（2026-10-20，审计 P2-2 修复）**：`src/server/server.ts` 的 4 个 POST
+路由（`/sim`、`/run`、`/compare`、`/compare-raw`）已全部改为调用本层——壳里只剩
+JSON 形状判定（`circuit`/`files`/`netlist` 结构、未知字段拒绝）与文件存在性检查；
+solver 列表、`reference`、`tolerances`、`timeoutMs`、`maxConcurrency`、`keepArtifacts`
+的语义与 CLI 同源。行为变化（均为审计要求）：
+
+- disabled solver 不再静默过滤（`/compare` 旧行为），统一报错并指路 `solvers.<id>.enabled`；
+- `reference` 必须是合法 solver id 且在本次比较的 solver 集合内；
+- `tolerances` 逐字段有限正数 + 未知字段报错；
+- `native` 只允许走 `/sim`（`/run`、`/compare` 明确指路，而不是 "unknown solver"）；
+- 校验失败 → **结构化 400**：`{ error, code:"invalid_request", details:[{field,message}] }`；
+  多个字段同时非法一次返回（不挤牙膏）；请求体非法 JSON/非对象 → `body` detail；
+  超 1 MB → 413 `payload_too_large`；未匹配路由 → 404 `not_found`；其他异常 → 500。
+- `startServer()` 导出（port `'0'` = 临时端口）供测试 in-process 起停，测试
+  `tests/server.test.ts` 32 例覆盖上述全部契约；**注**：v0.3.0 不存在 `/sweep`
+  HTTP 路由（扫描只在 CLI/MCP），本次未新增端点。
 
 
 ## 6. raw 解析注意事项（本机实测）
@@ -310,7 +325,7 @@ core/validate/metrics.ts      规范化指标提取（AC→增益/带宽/相位�
 core/validate/compare.ts      compareSolverMetrics()：四类容差判定（纯函数）
 core/validate/run-compare.ts  runOne() / crossValidateByRun()：编排
 cli/compare.ts                spicehappy compare / compare-raw
-server/server.ts              POST /compare /compare-raw
+server/server.ts              POST /sim /run /compare /compare-raw（全部走 request.ts 共享校验）
 ```
 
 **容差四类**：dB 绝对（±0.5dB）、相位绝对（±5°）、频率相对（±5%）、

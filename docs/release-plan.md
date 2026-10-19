@@ -118,7 +118,7 @@
 ## 8. 当前差距（按优先级）
 
 1. **P1**：TSC 批量 MATCH 16/271（占可比较样本约 5.9%），离 beta 门禁（≥95%）远——M4；未覆盖项已 fail-closed。
-2. **P1**：MCP 缺 `models`/`measure`/`jobs`（4/7）；HTTP server 壳内校验未接共享层。
-3. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.tran tstart` 仍被忽略。
+2. **P1**：MCP 缺 `models`/`measure`/`jobs`（4/7）；HTTP server 已接共享校验（4 个 POST 路由 + 结构化 400，见 architecture §5.6）。
+3. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.tran tstart/tmax` 已实现（见 native-engine.md）。
 4. **P2**：WASM 构建可复现性（emsdk/Eigen 版本锁定）；CI 的 GitHub runner 首跑与 Linux 真实求解器验收。
 5. **P2**：npm 打包安装冒烟复验、release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）。
