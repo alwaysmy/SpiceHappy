@@ -106,6 +106,18 @@ describe('MCP stdio e2e：渐进式发现', () => {
     const body = invalidSchematic.json as { error?: string; issues?: Array<{ path: string }> };
     expect(body.error).toMatch(/invalid arguments/i);
     expect(body.issues?.map((i) => i.path)).toContain('file');
+
+    // 失败 payload 透传机器可读 code（如 AscImportError.code），Agent 可据此分支
+    const badSchematic = await client.callTool('spicehappy', {
+      action: 'call',
+      name: 'schematic_import',
+      arguments: {
+        file: path.join(ROOT, 'tests', 'fixtures', 'asc', 'unknown_symbol.asc'),
+        builtinSymbolsOnly: true,
+      },
+    });
+    expect(badSchematic.isError).toBe(true);
+    expect((badSchematic.json as { code?: string }).code).toBe('UNKNOWN_SYMBOL');
   }, TEST_TIMEOUT);
 
   it('schematic_import（catalog call）：真实 .asc → 网表 + ImportReport', async () => {

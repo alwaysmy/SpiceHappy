@@ -16,6 +16,7 @@
     "tools/ngspice",
     "tools/tina-decrypt",
     "tools/tina-run",
+    "tools/tina-private-convert",
     "spice-crypt",
     "scripts/gen-tina-baseline.mjs",
     "docs",
