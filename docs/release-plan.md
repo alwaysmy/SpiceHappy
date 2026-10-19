@@ -1,0 +1,122 @@
+# SpiceHappy v1.0 发布规划（2026-10-19）
+
+> 目标：把当前的原型/研究线收敛成一个**可发布**的工具链：
+> 解密 → 模型/网表 → 多求解器仿真（外部 + 原生 WASM）→ 对比/扫描/MC → CLI/HTTP/MCP。
+> 运行时零 TINA（TSC 静态导出为 beta，未覆盖时明确回退）。
+
+## 1. 现状盘点
+
+| 工作流 | 状态 | 证据/数字 |
+|---|---|---|
+| TINA 加密库解密 | ✅ 完成 | 388/388；DAC882X 地面真值 0 差异；CFB8 尾部；TS 实现与 Python 485/485 逐字节一致 |
+| TSM 宏容器 | ✅ 完成 | 34 个样本；文本记录/网表提取；与 Python 解析一致 |
+| TSC 静态导出 | ⚠️ beta | Divider/All-Pass 仿真级一致（1.024004 / 2.501503 V）；批量回归 5 MATCH / 282 DIFF / 97 空网表；取值/符号/分析仍在补 |
+| 原生仿真引擎 | 🧪 原型 | Python；13 项自测；DC/TRAN(BE+Trap)/AC；R/L/C/V/I/E/G/F/H/D/Q/M；MC；LU 复用 17.9× |
+| WASM 求解器 | 🧪 接口完成 | TS 接口 + Eigen C ABI + 构建脚本 + Dense 回退；emsdk 构建待完成 |
+| 外部求解器适配 | ✅ 可用 | LTspice/ngspice/QSPICE；run/compare/sweep；ngspice 已安装 |
+| 仿真 API 契约 | 📄 设计稿 | `docs/sim-api-design.md`；未实现 |
+| CLI/HTTP/MCP | 🟡 部分 | 14 个 CLI 命令；`sim` 未实现；HTTP `/sim` 未实现 |
+| 质量/发布 | 🟡 部分 | 31 个测试文件；docs:check；CI 已有基础；npm 打包未验收 |
+
+## 2. v1.0 范围
+
+### 做
+- `decrypt`（TINA/PSpice/LTspice）、`tina-extract/inventory`、`tsc-export`（beta）
+- `sim` 统一契约：`SimRequest/SimResult`、分析拆分、并行任务池、结果内联
+- 外部求解器：LTspice / ngspice / QSPICE（现有能力收敛到 `sim`）
+- 原生引擎（feature flag）：DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、Monte Carlo
+- WASM 稀疏求解器随包分发
+- CLI + HTTP `/sim` + MCP `sim_run/sim_compare/sim_sweep`
+- 文档、CI、打包、发布流程
+
+### 不做（v1.0 明确排除）
+- 完整 `.TSC → 网表` 覆盖（只保证“已支持子集 + 失败明确”）
+- 数字/混合信号、层次图/多页、总线
+- LTspice `.asc` 解析
+- GUI 作为运行时依赖（`tina-run` 仅开发期 oracle/兜底）
+- 分发厂商模型/加密库
+- GPU 求解器
+
+## 3. 质量门槛（发布阻塞项）
+
+### 3.1 正确性
+| 组件 | 门槛 |
+|---|---|
+| 解密 | 388/388；DAC882X 0 差异；`SUBCKT/ENDS` 配平仅已知孤例 |
+| TSC 静态 | **已支持子集** oracle 拓扑 MATCH ≥95%；仿真级抽检通过；不支持项 fail-closed |
+| 原生引擎 | 与 ngspice 对拍 ≥30 个电路（DC/TRAN/AC），电压误差 ≤1 mV 或相对 1e-6；MC 统计与解析一致 |
+| 外部适配 | 现有 215+ 测试全绿；真实求解器 smoke（可跳过） |
+
+### 3.2 性能
+- 解密 485 库 <5 s（当前 1.82 s）
+- TSC 导出单文件 <1 s（已达标）
+- 原生引擎：1000 节点 DC <50 ms；线性瞬态 500 步 <20 ms（当前 3.5 ms）
+- WASM 求解器：n=400 分解+求解 <10 ms；对比纯 JS ≥10×
+
+### 3.3 可靠性
+- 不按进程名批量终止；只清理自己 spawn 的 PID
+- 每个任务独立 workDir、超时、失败隔离
+- 所有“不确定”路径 fail-closed（TSC/模型/分析）
+- 错误信息包含修复建议
+
+### 3.4 打包与文档
+- `npm pack` 内容完整（dist、wasm、tools、docs）；安装后 `doctor` 可运行
+- README quickstart、CLI reference、sim API、TSC beta 边界、已知问题
+- `docs:check` 通过；release notes
+
+### 3.5 CI
+- `tsc --noEmit` + `vitest` + `docs:check` + 构建（Windows）
+- 真实求解器测试：可执行性探测 + skip
+- WASM 构建产物校验（hash/大小）
+
+## 4. 架构分层
+
+```
+输入层      netlist / .tsc(beta) / .lib(decrypt) / .tsm / 外部模型
+契约层      SimRequest/SimResult、分析拆分、测量归属、预检查
+执行层      任务池（分析×求解器）、每任务 workDir、超时/隔离
+求解后端    外部适配（LTspice/ngspice/QSPICE）| 原生引擎（TS 装配 + WASM LU）
+表面层      CLI(sim/run/compare/sweep) / HTTP(/sim) / MCP(sim_*)
+基础设施    config/doctor/打包/CI/发布
+```
+
+## 5. 里程碑（可并行）
+
+| 里程碑 | 内容 | 验收 | 预估 |
+|---|---|---|---|
+| **M0 现状** | 原型/研究线 | 本文档 | — |
+| **M1 契约** | `SimRequest/SimResult` 类型、分析拆分、预检查、任务池、CLI `sim`（先接外部求解器） | 单测覆盖拆分/合并；`sim` 跑通 LTspice+ngspice 双分析；JSON 契约稳定 | 1–2 周 |
+| **M2 原生核心** | TS MNA 装配 + WASM 求解器；R/L/C/V/I/E/G/F/H；DC/TRAN/AC；feature flag | 30 电路 ngspice 对拍；WASM 基准达标；`sim -s native` 可用 | 2–3 周 |
+| **M3 非线性+MC** | D/Q/M + Newton/限幅；Monte Carlo/LHS、良率；TS 端口 | 整流/共射/共源对拍；MC 解析对拍；并行扩展 | 2 周 |
+| **M4 TSC beta 门禁** | 取值/符号/分析字段解码；model resolver；支持子集回归 | 支持子集 MATCH ≥95%；失败信息明确；文档更新 | 2–3 周（与 M2/M3 并行） |
+| **M5 发布硬化** | 打包、CI、性能、错误处理、许可、release notes | 第 3 节全部门槛通过；npm 安装验收 | 1–2 周 |
+
+总周期：**约 10–14 周**（单人 + 代理并行；TSC 线是关键路径）。
+
+## 6. 风险与对策
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| TSC 覆盖率低（当前 5/382） | `.tsc` 无法作为卖点 | 先限定“已支持子集”，fail-closed；继续符号表/字段解码；不承诺全量 |
+| WASM 构建/性能不达标 | 原生引擎性能受限 | Eigen 先跑通；不行换 SuperLU(BSD)；保留 Python 参考实现 |
+| 原生模型覆盖不足 | 不能跑复杂电路 | v1.0 明确器件子集；复杂模型走 TINA/外部求解器 |
+| 法律/许可 | 不能分发厂商模型 | 只分发工具；Eigen MPL2 / SuperLU BSD；用户自备 TINA |
+| Windows 依赖 | 跨平台受限 | 外部求解器跨平台；TINA 相关链路 Windows-only 并在文档标明 |
+
+## 7. 发布检查清单
+
+- [ ] 第 3 节质量门槛全部通过
+- [ ] `npm pack` 安装后 `doctor`/`sim` 冒烟通过
+- [ ] 文档：quickstart、CLI、sim API、TSC beta 边界、已知问题
+- [ ] CHANGELOG + 版本号 + git tag
+- [ ] CI 绿（Windows；可选 Linux）
+- [ ] 许可与第三方声明（Eigen/SuperLU/ngspice）
+- [ ] 已知问题清单（TPS40055、TSC 未支持项、Frida 兜底）
+
+## 8. 当前差距（按优先级）
+
+1. **P0**：`sim` 契约与执行器未实现（设计已有）——M1。
+2. **P0**：原生引擎仍是 Python 原型，TS/WASM 未落地——M2。
+3. **P1**：TSC 批量 MATCH 5/382，离 beta 门禁远——M4。
+4. **P1**：WASM 构建未完成（emsdk 下载中）——M2 前置。
+5. **P2**：打包/CI/发布流程未验收——M5。
