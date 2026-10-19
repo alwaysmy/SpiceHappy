@@ -13,6 +13,15 @@
   error; an event that never happens is a visible warning (measure omitted, never a
   bogus value). Cross-checked against ngspice for `vmax`/`FIND AT`/`vavg`/`t10` and AC
   `f3db`/`gain_dc`; see `docs/native-engine.md` §1.1 and `tests/native-meas.test.ts`.
+- **TINA private-model converter (prototype)**: `tools/tina-private-convert/` translates
+  TINA-engine-only constructs (`Y` devices with `COMP`/`COMP_GR`/`nINP`/`AMPLI` models)
+  into standard PSpice behavioural subcircuits (`E` sources + R/C), inlines the nine
+  B-class cross-library dependencies from `TINA_SMPSM.lib`, and offers a `--dialect
+  ngspice` mode (IF→ternary, VSWITCH→SW). `TPS61020_AVG.lib` converts completely (8/8
+  blocks, ngspice 15/15 checks); `TINA_SMPSM.lib` converts a subset; VCO/CNTN-family
+  and the damaged `TPS40055_TRANS` region **fail closed** instead of emitting fake
+  models. Scope/limits: `tools/tina-private-convert/README.md` and
+  `audit/exec/research-private-model-conversion.md`.
 
 ## 0.4.1 — 2026-10-20
 

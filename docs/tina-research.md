@@ -105,9 +105,11 @@
 
 - [x] 388/388 加密库纯静态解密（替代原“剩余 39 库触发电路”计划）
 - [x] `.TSM`（OBSS 宏容器）解析与网表导出
-- [ ] 私有模型转换：6 个 TINA 私有文件（`Y` 器件 + AMPLI/COMP，含
-      `TINA_SMPSM.lib`）与 9 个 B 类跨库依赖名尚未转 PSpice；先实测解密模型
-      在 ngspice/LTspice 的覆盖率再定优先级（模型来源分层见 TINA-RE findings §16）
+- [x] 私有模型转换原型：`tools/tina-private-convert/` 把 `Y`+COMP/COMP_GR/AMPLI 映射为
+      `E` 行为源子电路，B 类 9 个跨库名由 `TINA_SMPSM.lib` 内联；`TPS61020_AVG.lib`
+      完整转换并通过 ngspice，`TINA_SMPSM.lib` 子集可用；VCO/CNTN 与
+      `TPS40055_TRANS` 损坏区 fail-closed（报告 `audit/exec/research-private-model-conversion.md`）。
+      剩余：VCO 行为模型或原厂 PSpice 替代、PSpice 商业版回归。
 - [ ] M3 兼容层：PSpice 数字 IO 小模型（IO_HCT/lld 等）补齐——这些是 TINA
       仿真时运行时注入的，解密库里没有；对公开 PSpice 模型同样是需求
 - [ ] TPS61376 完整启动验证（长算力后台任务）
