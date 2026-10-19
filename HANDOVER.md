@@ -38,13 +38,14 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
 | 仿真 API 契约 + `sim`（分析拆分/并行） | ✅ | `docs/sim-api-design.md` |
 | 原生引擎（TS MNA + WASM LU） | ✅ | `docs/native-engine.md` |
+| MCP server（4 工具，stdio） | ✅ | `docs/mcp-design.md` |
 
 ### 未完成 / 已知问题
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
 | **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① HTTP server 壳内校验接共享层（随 M4）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
-| **M4 MCP server** | ⏳ 接续审计修复之后 | 7 工具面设计已定稿（`docs/mcp-design.md`）；审计结论：先修完上表剩余项再接薄层 |
+| **MCP server** | 🟡 4/7 工具 | `sim_run` / `sim_compare` / `sim_sweep` / `inspect` 已实现（`spicehappy mcp`）；`models` / `measure` / `jobs` 待做 |
 | **TINA 遗留问题（18 项）** | ✅ **除 #16 外全部完成** | #5~#9、#11~#15、#17~#18 已收尾（静态解密 + `--check` 验证 + 进程安全 + 版本门禁）；仅剩 #16 TPS61376 长算力验证，见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
@@ -53,8 +54,8 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- 31 个测试文件 / 269 个测试（`npm test`；回归只增不减）
-- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）
+- 32 个测试文件 / 274 个测试（`npm test`；回归只增不减）
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）/ MCP 工具层
 
 ---
 
@@ -97,37 +98,26 @@ npm run spicehappy -- tina-export <file.tsc> -o <dir>
 
 ## 4. 下一步做什么（推荐顺序）
 
-### 首选：M4 MCP server
+### 首选：TSC 静态导出 beta 门禁（M4）
 
-**为什么**：整条链路的出口。做完后可以在对话里直接说"扫一下这个 R 从 1k 到 100k
-看带宽怎么变"，而不是手敲 CLI。
+**为什么**：`.tsc` 是 TINA 线的入口；当前批量回归只有 5/382 MATCH，不能宣称全量支持。
+先把“已支持子集 + fail-closed”做扎实，再谈覆盖率。
 
-**工具面已定稿**（7 个，见 `docs/mcp-design.md`）：
-`sim_run` / `sim_compare` / `sim_sweep` / `models` / `measure` / `jobs` / `inspect`
-——run/compare/sweep 保持独立（参数拓扑不同，合并会让模型同时解两个问题）；
-models 用判别式合并 decrypt/extract/inventory/find。
+**下一步**：
+1. 在 `feat/tsc-static` 上补符号引脚表、字段级取值、分析卡解码与 model resolver；
+2. 回归只统计“已支持子集”，目标 MATCH ≥95%；不支持项必须明确报错并回退 `tina-export`；
+3. 文档更新 `docs/tsc-static-design.md` 与 `docs/tsc-static-extraction.md`。
 
-**怎么做**：
-1. 装 MCP SDK：`npm i @modelcontextprotocol/sdk`
-2. 新建 `src/mcp/server.ts`，把现有 core 函数映射成工具：
-   | MCP 工具 | 底层调用 |
-   |---|---|
-   | `sim_run` | `core/validate/run-compare.ts` 的 `runOne()` |
-   | `sim_compare` | 同文件的 `crossValidateByRun()` |
-   | `sweep` | `core/sweep/run-sweep.ts` 的 `runSweep()` |
-   | `decrypt` | `cli/decrypt.ts` 的 `detectModelFormat()` + 路由逻辑 |
-   | `tina_extract` | `core/tina/tsc.ts` 的 `extractSpiceFromTsc()` |
-   | `measure` | `core/measure/measure.ts`（对已有 raw 做后处理） |
+### 其次：MCP 剩余工具
 
-3. 工具设计要点（来自同类项目 `Cognitohazard/ltspice-mcp` 的经验）：
-   - **工具面收敛为 6 个左右**，不要做成 49 个（那个项目从 49 收敛到 6）
-   - **服务端算好结构化测量值再返回**，不要让 LLM 解析 raw 文件
-   - **warning 作为结构化 observation 返回**（ngspice/LTspice 的收敛警告很有价值）
-4. 在 `package.json` 加 `bin` 入口，注册到 ZCode/Claude 的 MCP 配置验证
+`sim_run` / `sim_compare` / `sim_sweep` / `inspect` 已可用（`spicehappy mcp`）。
+`models`（decrypt/extract/inventory/find）、`measure`（对已有 raw 后处理）、
+`jobs`（长任务状态/取消）仍按 `docs/mcp-design.md` 待做。
 
-**验收标准**：
-- 在 ZCode 里能让 agent 完成"跑仿真 → 看结果 → 改参数 → 再跑"的完整循环
-- 工具返回的测量值与 CLI 一致
+### 发布硬化
+
+- `npm pack` 安装冒烟已通过（bundled ngspice + native WASM 均可用）；
+- 需要补：release notes / CHANGELOG、版本 tag、CI 实跑验证。
 
 ### 次选：TPS61376 完整启动验证
 

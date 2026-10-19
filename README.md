@@ -78,6 +78,7 @@ npm run spicehappy -- mc circuit.cir --mc "R1:0.01,C1:0.05" --runs 1000 --seed 7
 npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
 npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）
+npm run spicehappy -- mcp                           # MCP server（stdio：sim_run/sim_compare/sim_sweep/inspect）
 # 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 # solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
@@ -98,6 +99,32 @@ npm run spicehappy -- tina-decrypt <model|all|file.lib> [--check] [--allow-known
 # 测试
 npm test
 ```
+
+## MCP
+
+`spicehappy mcp` 在 stdio 上暴露 4 个工具：
+
+| 工具 | 作用 |
+|---|---|
+| `sim_run` | 跑一个电路（可多求解器）；默认 `native` |
+| `sim_compare` | 同一电路 ≥2 求解器，按分析对齐比较 |
+| `sim_sweep` | 外部求解器的参数扫描 / 蒙特卡洛 |
+| `inspect` | 求解器可用性、原生引擎边界、可比指标 |
+
+配置示例（OpenCode / Claude Desktop 等使用 `mcpServers` 的客户端）：
+
+```json
+{
+  "mcpServers": {
+    "spicehappy": {
+      "command": "npx",
+      "args": ["-y", "spicehappy", "mcp"]
+    }
+  }
+}
+```
+
+工具返回结构化 JSON（`SimResult` / 扫描统计），测量值内联；不需要先读 raw 文件。
 
 ## 文档
 

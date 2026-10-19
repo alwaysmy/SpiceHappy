@@ -3,7 +3,12 @@
 > SpiceHappy 的 MCP server 设计文档。**调研与设计决策均已定稿**（2026-09-29）。
 > 外部评审记录见 `gpt_qa/spicehappy-mcp-design.md`。
 
-**状态**：调研完成｜决策定稿｜实现未开始
+**状态**：v0.2 已实现 4 个工具（`sim_run` / `sim_compare` / `sim_sweep` / `inspect`）；
+`models` / `measure` / `jobs` 仍按本设计待做。
+
+> 实现位置：`src/mcp/tools.ts`（纯逻辑）+ `src/mcp/server.ts`（stdio 注册）+
+> CLI `spicehappy mcp`。工具返回结构化 JSON，`sim_*` 直接复用
+> `SimRequest/SimResult` 契约（`docs/sim-api-design.md`），不再单独维护一套参数语义。
 
 > **2026-10-08 接入前置说明**：MCP 实现后置，先完成 core+CLI 的可靠性修复
 > （2026-10-03 外部审计，台账见 `docs/audit-20261003.md`）。本轮已就位的前置依赖：

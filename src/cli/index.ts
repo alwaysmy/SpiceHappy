@@ -16,6 +16,7 @@ import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
 import { collectSimCard, simCommand } from './sim.js';
 import { mcCommand } from './mc.js';
+import { serveMcp } from '../mcp/server.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,7 +36,7 @@ async function fileVersion(exe: string): Promise<string | null> {
 
 const program = new Command();
 
-program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE)').version('0.1.0');
+program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE / native)').version('0.2.0');
 
 program
   .command('run <netlist>')
@@ -260,9 +261,15 @@ program
   .action((tsc: string, opts: Parameters<typeof tinaExportCommand>[1]) => tinaExportCommand(tsc, opts));
 
 program
+  .command('mcp')
+  .description('Run the MCP server over stdio (tools: sim_run / sim_compare / sim_sweep / inspect)')
+  .action(async () => {
+    await serveMcp();
+  });
+
+program
   .command('serve')
-  .description('Start the SpiceHappy HTTP API (thin shell over the core; MCP later wraps the same core)')
-  .option('-p, --port <port>', 'listen port', '8787')
+  .description('Start the SpiceHappy HTTP API (thin shell over the core)')  .option('-p, --port <port>', 'listen port', '8787')
   .option('--host <host>', 'bind address', '127.0.0.1')
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action((opts: { port: string; host?: string; config?: string }) => serveCommand(opts));
