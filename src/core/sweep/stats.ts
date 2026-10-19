@@ -38,33 +38,106 @@ export interface SweepStats {
 export interface SweepReport {
   samples: SweepSample[];
   stats: Record<string, SweepStats>;
+  /**
+   * 解析期发现、不应静默丢弃的日志事实（失败/哨兵测量被剔除、未知表形态等）。
+   * 顶层调用方（runSweep/CLI）负责上抛，样本里不得出现这些无效值。
+   */
+  warnings: string[];
+}
+
+/**
+ * LTspice 24.x 对 AC `.meas ... WHEN` 失败时的**回退哨兵值**：返回扫描窗口
+ * 上界 - 1（默认窗口 1..1e6 → 999999）而不是报错/省略该行。LTspice XVII
+ * 17.0.36 没有该行为（成功返回横轴值，失败打印 `Measurement "x" FAIL'ed`）。
+ *
+ * 该值与任何真实测量都无法区分，因此解析层必须把它当作**无效测量**剔除，
+ * 见 parseSweepLog 的 sentinel 处理与 tests/sweep.test.ts 回归。
+ */
+export const LTSPICE_MEASURE_FAILED_SENTINEL = 999999;
+
+function isLtspiceSentinel(value: number): boolean {
+  return value === LTSPICE_MEASURE_FAILED_SENTINEL;
+}
+
+function parseFinite(token: string | undefined): number | null {
+  if (token === undefined) return null;
+  const v = Number.parseFloat(token);
+  return Number.isFinite(v) ? v : null;
 }
 
 /**
  * 解析 LTspice log 里的 .step + .meas 表格（LTspice 方言专用，勿用于其它引擎）。
  * 一个 .meas 名称对应一张表；返回按 step 对齐的样本列表。
  *
+ * 兼容三种表形态（LTspice XVII 与 24.x 实测）：
+ *   1. WHEN 成功（XVII）:  `step <expr>=<阈值>` + 单值列 → 值 = 横轴位置
+ *   2. WHEN 失败（24.x）:  `step <name> FROM TO` + `N 999999 from to`
+ *      → 校验失败：哨兵/窗口回退不得进样本，记 warning
+ *   3. FIND 形态（两版）:  `step <expr> at` + `<值列> <横轴位置>`
+ *      → 值 = 最后一列（横轴位置；`.meas ac ... FIND ... WHEN` 是取频率的
+ *        唯一跨版本可用写法，详见 docs/measurement-playbook.md）
+ *
  * 同时兼容**单次运行**的 .meas 输出格式（外部展开时每个 run 一份 log）：
- *   f3db: mag(v(out))=0.7079 AT 177.445446255
- *   gain_dc: mag(v(out)) =(-0.000137dB,0°) at 1
+ *   WHEN 类型:  f3db: mag(v(out))=0.7079 AT 177.445446255   → 取 AT 后的横轴值
+ *   FIND 类型:  gain_dc: mag(v(out)) =(-0.000137dB,0°) at 1 → 取值列（dB/表达式值）
+ *   24.x 失败:  f3db=999999 FROM 1 TO 1000000               → 剔除 + warning
  */
 export function parseSweepLog(logText: string): SweepReport {
   const samples: SweepSample[] = [];
   const byStep = new Map<number, Record<string, number>>();
+  const warnings: string[] = [];
+
+  // ---- 失败测量行（LTspice XVII 形态）: Measurement "x" FAIL'ed ----
+  for (const m of logText.matchAll(/Measurement\s+"([^"]+)"\s+FAIL'ed/gi)) {
+    warnings.push(`LTspice measurement "${m[1]}" FAIL'ed (no value in log; excluded from samples)`);
+  }
 
   // ---- 格式 A: .step + .meas 表格 ----
   const blocks = [...logText.matchAll(/Measurement:\s*(\S+)\s*\r?\n([\s\S]*?)(?=\r?\n\s*\r?\n|\r?\nMeasurement:|\s*$)/g)];
   for (const b of blocks) {
     const name = b[1]!;
     const body = b[2]!;
-    for (const line of body.split(/\r?\n/)) {
+    const bodyLines = body.split(/\r?\n/);
+    // 表头行：`step <表达式>` / `step <表达式> at` / `step <name|表达式> FROM TO`
+    const headerLine = bodyLines.find((l) => /\bstep\b/i.test(l))?.trim() ?? '';
+    const headerTokens = headerLine.split(/\s+/).filter(Boolean);
+    const hasAtColumn = headerTokens.length >= 2 && headerTokens[headerTokens.length - 1]!.toLowerCase() === 'at';
+    const hasFromTo = headerTokens.some((t) => t.toUpperCase() === 'FROM') && headerTokens.some((t) => t.toUpperCase() === 'TO');
+    // 24.x 的失败回退表头形如 `step f3db FROM TO`：第 2 列直接就是 meas 名（不是表达式）。
+    const failedRangeTable = hasFromTo && headerTokens.length === 4 && headerTokens[1]!.toLowerCase() === name.toLowerCase();
+
+    for (const line of bodyLines) {
       const t = line.trim();
       if (!t || /^step\b/i.test(t) || /^[-=]+$/.test(t)) continue;
       const parts = t.split(/\s+/);
       if (parts.length < 2) continue;
       const step = Number.parseInt(parts[0]!, 10);
-      const value = Number.parseFloat(parts[1]!);
-      if (!Number.isFinite(step) || !Number.isFinite(value)) continue;
+      if (!Number.isFinite(step)) continue;
+
+      let value: number | null;
+      if (hasAtColumn) {
+        // FIND 形态：最后一列是横轴位置（频率/时间）；中间列可能是 `(dB,相位)` 文本。
+        value = parseFinite(parts[parts.length - 1]);
+      } else if (failedRangeTable) {
+        // 失败回退：值 = 扫描窗口上界-1；只有确认为回退形态时才按 TO-1 判定。
+        const raw = parseFinite(parts[1]);
+        const to = parts.length >= 4 ? parseFinite(parts[3]) : null;
+        const isFallback = raw !== null && (isLtspiceSentinel(raw) || (to !== null && raw === to - 1));
+        if (isFallback) {
+          warnings.push(
+            `LTspice measurement "${name}" returned range fallback ${raw} (FROM/TO window) — invalid, excluded from samples`,
+          );
+          continue;
+        }
+        value = raw;
+      } else {
+        value = parseFinite(parts[1]);
+        if (value !== null && isLtspiceSentinel(value)) {
+          warnings.push(`LTspice measurement "${name}" returned sentinel 999999 — invalid, excluded from samples`);
+          continue;
+        }
+      }
+      if (value === null || !Number.isFinite(value)) continue;
       const rec = byStep.get(step) ?? {};
       rec[name] = value;
       byStep.set(step, rec);
@@ -74,14 +147,25 @@ export function parseSweepLog(logText: string): SweepReport {
   // ---- 格式 B: 单次运行的 .meas 输出 ----
   //   WHEN 类型:  name: <expr>=<阈值> AT <频率>        → 值取 AT 后的数（即横轴位置）
   //   FIND 类型:  name: <expr> =(<值>dB,0°) at <频率>  → 值取括号内第一个数
-  if (byStep.size === 0) {
+  // 只有日志里**完全没有** `Measurement:` 表时才使用（外部展开的逐 run 日志）；
+  // 否则会把 `Options: plotwinsize=0` 这类 `Word: key=0` 行误当测量（哨兵被剔除后
+  // 表为空 → 曾产生 phantom "Options" 样本，2026-10-20 回归）。
+  if (byStep.size === 0 && blocks.length === 0) {
     const single: Record<string, number> = {};
     for (const raw of logText.split(/\r?\n/)) {
       const line = raw.trim();
+      // 24.x 单次运行失败形态：`f3db=999999 FROM 1 TO 1000000`（无冒号）
+      const fallback = /^(\w+)\s*=\s*(-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s+FROM\s+/i.exec(line);
+      if (fallback && isLtspiceSentinel(Number.parseFloat(fallback[2]!))) {
+        warnings.push(`LTspice measurement "${fallback[1]}" returned sentinel 999999 — invalid, excluded from samples`);
+        continue;
+      }
       const nameMatch = /^(\w+):\s+(.*)$/.exec(line);
       if (!nameMatch) continue;
       const name = nameMatch[1]!;
       const rest = nameMatch[2]!;
+      // 测量行必须带表达式（括号）或 AT 限定；排除 `Word: key=0` 形式的配置/日志行。
+      if (!/[()]/.test(rest) && !/\bAT\s+[-+]?[\d.]/i.test(rest)) continue;
       // WHEN 型：优先取 " AT <number>"
       const atMatch = /\bAT\s+(-?[\d.eE+-]+)\s*$/.exec(rest);
       if (atMatch) {
@@ -102,9 +186,10 @@ export function parseSweepLog(logText: string): SweepReport {
   }
 
   for (const [step, measures] of [...byStep.entries()].sort((a, b) => a[0] - b[0])) {
+    if (Object.keys(measures).length === 0) continue;
     samples.push({ step, measures });
   }
-  return { samples, stats: buildStats(samples) };
+  return { samples, stats: buildStats(samples), warnings: [...new Set(warnings)] };
 }
 
 /**
@@ -143,7 +228,8 @@ export function parseNgspiceMeasLog(logText: string): SweepReport {
   for (const name of failed) delete measures[name];
 
   const samples: SweepSample[] = Object.keys(measures).length > 0 ? [{ step: 1, measures }] : [];
-  return { samples, stats: buildStats(samples) };
+  const warnings = failed.size > 0 ? [`ngspice measurement(s) failed and were excluded: ${[...failed].join(', ')}`] : [];
+  return { samples, stats: buildStats(samples), warnings };
 }
 
 
@@ -168,6 +254,7 @@ export function parseNgspiceMeasLog(logText: string): SweepReport {
 export function parseQspiceMeasLog(logText: string): SweepReport {
   const samples: SweepSample[] = [];
   const lines = logText.split(/\r?\n/);
+  const failed = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
     // 语句回显行：`.meas <analysis> <name> ...:`（取 name）
     const head = /^\.meas\s+\S+\s+([A-Za-z_][\w$.#]*)[\s\S]*:\s*$/.exec(lines[i]!.trim());
@@ -179,7 +266,10 @@ export function parseQspiceMeasLog(logText: string): SweepReport {
       const line = lines[j]!.trim();
       const m = /^(?:(\d+)\s+)?\(\s*(-?[\d.eE+-]+|nan)\s*,/.exec(line);
       if (!m) break; // 非结果行：本条 meas 结束
-      if (/^nan$/i.test(m[2]!)) continue; // 失败步：缺失，不进样本
+      if (/^nan$/i.test(m[2]!)) {
+        failed.add(name);
+        continue; // 失败步：缺失，不进样本
+      }
       const v = Number.parseFloat(m[2]!);
       if (Number.isFinite(v)) steps.push({ step: m[1] ? Number.parseInt(m[1], 10) : 1, value: v });
     }
@@ -193,7 +283,8 @@ export function parseQspiceMeasLog(logText: string): SweepReport {
     }
   }
   const out = samples.filter((x) => Object.keys(x.measures).length > 0);
-  return { samples: out, stats: buildStats(out) };
+  const warnings = failed.size > 0 ? [`QSPICE measurement(s) returned nan and were excluded: ${[...failed].join(', ')}`] : [];
+  return { samples: out, stats: buildStats(out), warnings };
 }
 
 function buildStats(samples: SweepSample[]): Record<string, SweepStats> {
