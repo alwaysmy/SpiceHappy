@@ -1,0 +1,54 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { describe, expect, it } from 'vitest';
+import { buildTscNetlist } from '../src/core/tina/tsc-netlist.js';
+import { readTscInventory } from '../src/core/tina/tsc-reader.js';
+import { extractSpiceFromTsc } from '../src/core/tina/tsc.js';
+
+const RTD3 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\RTD Simulator\\RTD3.TSC';
+const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
+
+async function build(file: string) {
+  const buf = await readFile(file);
+  const inv = readTscInventory(buf);
+  const models = (await extractSpiceFromTsc(file)).lines;
+  return buildTscNetlist(inv, buf, { modelLines: models });
+}
+
+describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => {
+  it.skipIf(!existsSync(RTD3))('RTD3：核心器件值/拓扑/模型块', async () => {
+    const r = await build(RTD3);
+    expect(r.warnings).toEqual([]);
+    expect(r.text).toMatch(/^VT \S+ 0 25$/m);
+    expect(r.text).toMatch(/^V2 \S+ 0 5$/m);
+    expect(r.text).toMatch(/^Rbias \S+ \S+ 1000$/m);
+    expect(r.text).toMatch(/^XU1 .* RTD3$/m);
+    expect(r.text).toMatch(/^\.subckt RTD3\b/im);
+    expect(r.text).toMatch(/^\.ends RTD3\b/im);
+
+    const pins = new Map(r.componentPins.map((c) => [c.name, c.nodes]));
+    expect(pins.get('VT')![1]).toBe('0');
+    expect(pins.get('V2')![1]).toBe('0');
+    expect(pins.get('Rbias')![0]).toBe(pins.get('V2')![0]);
+    expect(pins.get('U1')![0]).toBe(pins.get('VT')![0]);
+    expect(pins.get('U1')![1]).toBe('0');
+    expect(pins.get('U1')![4]).toBe(pins.get('Rbias')![1]);
+  });
+
+  it.skipIf(!existsSync(DIVIDER))('Divider：Vref/V1/U1 节点与模型名', async () => {
+    const r = await build(DIVIDER);
+    expect(r.warnings).toEqual([]);
+    expect(r.text).toMatch(/^Vref \S+ 0 2\.048$/m);
+    expect(r.text).toMatch(/^V1 \S+ 0 5$/m);
+    expect(r.text).toMatch(/^XU1 .* INA132E$/m);
+    expect(r.text).toMatch(/^\.SUBCKT INA132E\b/im);
+
+    const pins = new Map(r.componentPins.map((c) => [c.name, c.nodes]));
+    expect(pins.get('Vref')![1]).toBe('0');
+    expect(pins.get('V1')![1]).toBe('0');
+    expect(pins.get('U1')![0]).toBe(pins.get('Vref')![0]);
+    expect(pins.get('U1')![1]).toBe('Vout');
+    expect(pins.get('U1')![2]).toBe(pins.get('V1')![0]);
+    expect(pins.get('U1')![3]).toBe('0');
+  });
+});
