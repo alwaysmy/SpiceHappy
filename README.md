@@ -103,6 +103,8 @@ npm test
 | [docs/architecture.md](docs/architecture.md) | 项目定位、后端选型与实测依据、组件现状、M2 交叉验证引擎 |
 | [docs/measurement-playbook.md](docs/measurement-playbook.md) | 测量闭环经验：带宽/噪声（含等效输入噪声）/MC/FFT 四类 + 17 条实测踩坑 |
 | [docs/tina-research.md](docs/tina-research.md) | TINA-TI 逆向与自动化（能力边界、消息自动化、加密库解密、触发电路） |
+| [docs/tsc-static-plan.md](docs/tsc-static-plan.md) | TSC 纯静态导出：目标、阶段、决策、当前状态 |
+| [docs/tsc-static-design.md](docs/tsc-static-design.md) | TSC `.TSC` 格式、实现架构、边界与验收 |
 | [docs/patches-and-convergence.md](docs/patches-and-convergence.md) | 补丁账本（A/B/C/D 分级 + 溯源流程）与收敛技巧手册 |
 | [examples/tia-ada4530-composite/](examples/tia-ada4530-composite/) | 复合 TIA 案例（ADA4530 + 高压输出级，自包含） |
 

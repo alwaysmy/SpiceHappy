@@ -1,0 +1,87 @@
+# TSC 纯静态导出：计划与决策
+
+> 目标、阶段、状态、决策、开放问题都放这里。
+> 格式事实与架构见 [`tsc-static-design.md`](tsc-static-design.md)；
+> 历史批跑与修复记录见 [`tsc-static-history.md`](tsc-static-history.md)。
+>
+> 当前日期：2026-10-19。
+
+## 1. 目标与范围
+
+做一个不依赖 TINA/Frida 的 `.TSC` → SPICE 网表导出器：
+
+- 正式入口：`spicehappy tsc-export`
+- 输出：按分析拆分的网表 + manifest
+- oracle：`tina-export` / TINA XML，仅开发期使用
+- `tina-run`：维护/兜底，不删除
+- 覆盖范围：可验证子集；未支持记录必须失败，不能静默生成错误网表
+
+## 2. 当前状态
+
+已落地：
+
+- 组件/导线/引脚扫描，数值按记录版本固定字段读取
+- R/C/L/V/I/D、子电路、地、标签、测点/箭头
+- type16：SIN / PULSE / PWL(type9) / 六段 PWL(type3) / 方波(type5) / 三角波(type6)
+- 模型名按类型固定字段读取；`SPICELIB` 依赖内联
+- 重复 designator 生成 `_2/_3`
+- 未映射波形/缺失字段由 `tsc-export` 非零退出
+
+验证结果：
+
+- `npm run check`：31 个测试文件 / 236 个测试
+- 复用已有 oracle 静态重建：MATCH 16 / DIFF 271 / ONE_EMPTY 97 / EMPTY 2 / ERROR 3
+- Divider 全流程：LTspice f3dB 465903 Hz，ngspice 465904 Hz，相对差 <0.01%
+
+已知边界：
+
+- type1 波形未映射
+- 2 引脚器件引脚几何仍有候选评分误判
+- 分析属性未解码，缺省无分析卡
+- TINA 6/7 旧布局会 0 器件
+- 层次图/多页/总线、晶体管/受控源/数字器件未完整覆盖
+- 比较器只解析 R/C/L/V/I/D/X，且不比较 X 引脚顺序
+
+## 3. 阶段
+
+| 阶段 | 状态 | 内容 |
+|---|---|---|
+| P0 语料与 oracle | ✅（首批） | 1494 个 TSC inventory；389 个第一批文件批跑；1251 个类型白名单文件尚未全部跑 oracle |
+| P1 记录与组件 | ✅（当前版本） | 记录扫描、组件/值/模型字段；TINA 6/7 旧布局未做 |
+| P2 连接关系 | 🚧 | 导线并查集、标签、地、子电路引脚；2 引脚几何仍不完整 |
+| P3 分析与模型 | 🚧 | 模型内联完成；波形 type1、分析属性未完成 |
+| P4 接入 sim | ⏳ | `CircuitSource { kind: 'tina-tsc' }` 未实现 |
+
+## 4. 决策记录
+
+| 决策 | 依据 |
+|---|---|
+| 运行时零 TINA/Frida，静态读取 `.TSC` | 生产环境不依赖 GUI；TINA 仅作 oracle |
+| `tina-run` 保留 | 维护、导出对照、静态路径失败时兜底 |
+| 组件值按记录版本固定字段读取，禁止 `scanValue()` | 扫描“附近像数字的 double”会把 10k 读成 10000、把 2.1e9 读成电容 |
+| `tsc-export` fail-closed | 未映射波形/缺失字段/模型名缺失必须非零退出 |
+| 重复 designator 生成 `_2/_3` | 同名器件不能互相覆盖 `pinMap`，SPICE 也不允许重复 designator |
+| type33 是测点/标签，type34 是电流箭头 | TINA oracle：type33 不生成源；type34 导出 0V 测点 |
+| type16 的 `_DC` 源写 `AC 0` | 否则 `ensureAcSources()` 会给主源和 DC 源同时加 AC 1 |
+| type3/5/6 按 `.TRAN` 展开有限 PWL | LTspice/ngspice 不支持 TINA 的 `PWL REPEAT FOREVER` |
+| 模型名按类型固定字段 | type57 在 `+0x05`，type23 在 value 同位置；不再扫描字符串 |
+| 电阻接地候选权重 0.5 | 权重 0 会让 REF3312 的 R1 地端悬空 |
+
+## 5. 开放问题
+
+1. **type1 波形**：4 个样例，payload 未映射。
+2. **2 引脚符号几何**：不同符号的长度/方向不同，当前候选评分会选错。
+3. **比较器**：需要补 E/M/Q/S/F/H/U/K 等顶层器件；X 需要比较引脚顺序。
+4. **分析属性**：需要从二进制记录解码 `.AC/.TRAN/.DC/...`。
+5. **TINA 6/7 旧布局**：当前 12 个 0 组件文件，主要是旧记录格式。
+6. **1251 个类型白名单文件**：尚未全部跑 oracle，现有 16 MATCH 只基于 389 个缓存 oracle。
+7. **层次图/多页/总线/数字器件**：未支持。
+
+## 6. 下一步
+
+1. type1 波形字段表。
+2. 2 引脚符号几何：从符号定义或更多 oracle 反推固定引脚表。
+3. 比较器补器件类型与 X 引脚顺序。
+4. 解码分析属性。
+5. 支持 TINA 6/7 旧布局。
+6. 重跑 1251 个文件的 oracle 批跑，更新 MATCH/DIFF 基线。
