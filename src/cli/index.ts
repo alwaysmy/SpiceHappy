@@ -38,7 +38,7 @@ async function fileVersion(exe: string): Promise<string | null> {
 
 const program = new Command();
 
-program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE / native)').version('0.2.0');
+program.name('spicehappy').description('Multi-solver SPICE agent toolkit (LTspice / ngspice / QSPICE / native)').version('0.3.0');
 
 program
   .command('run <netlist>')
