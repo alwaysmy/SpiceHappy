@@ -341,6 +341,10 @@ server/server.ts              POST /compare /compare-raw
 - 统计量：mean / σ / CV / min / max / range / 3σ 区间 / 离群点步骤号。
 - `.meas` 日志有两种格式（`.step` 表格 / 单次逐行），解析器同时支持；
   `WHEN` 型取 `AT <x>` 的值（横轴位置），`FIND` 型取表达式值。
+  **2026-10-20 修正**：LTspice 24.x 的 `WHEN` 型失败时打印窗口回退哨兵 `999999`
+  （exit 0 且无 warning）；带 `at` 列的 FIND 表取最后一列（横轴）。解析层把
+  `999999`/FROM-TO 回退表/`FAIL'ed`/QSPICE `nan` 统一视为无效测量，不写入 samples
+  并上抛 `SweepReport.warnings`（`docs/measurement-playbook.md` §`.meas` 的坑 5）。
 - 实测精度：RC 扫 R 7 点与理论误差 **<0.3%**（AC 网格分辨率限制）。
 
 ### 7.3 模型解密（M3）

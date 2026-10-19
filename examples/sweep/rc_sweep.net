@@ -1,10 +1,14 @@
-* RC lowpass sweep/MC demo — 扫 R 值 / MC 容差对 -3dB 截止频率的影响
+* RC lowpass sweep/MC demo（LTspice 原生 .step 方言）— 扫 R 值对 -3dB 截止频率的影响
 * 注意: .meas ac 不支持 vdb()，用幅值比 0.7079 表示 -3dB
+* 注意: LTspice 24.x 对 `.meas ac ... WHEN mag(...)` 返回 999999 回退哨兵（XVII 17.0.36 正常），
+*       `FIND <expr> WHEN ...` 是两版都正确的写法；横轴值（频率）在步进表的 at 列。
+*       ngspice 的 FIND 返回值而非横轴，ngspice 请用同目录 rc_sweep_ngspice.net。
 .param Rval=1k Cval=1u
 Vin in 0 DC 0 AC 1
 R1 in out {Rval}
 C1 out 0 {Cval}
 .ac dec 20 1 1Meg
-.meas ac f3db WHEN mag(v(out))=0.7079
-.meas ac gain_dc FIND mag(v(out)) AT=1
+.meas ac f3db FIND mag(v(out)) WHEN mag(v(out))=0.7079
+* 幅度类测量用 AVG/MAX ... FROM..TO 形式：值列是普通数字，两版一致。
+.meas ac gain_avg AVG mag(v(out)) FROM 1 TO 10
 .end

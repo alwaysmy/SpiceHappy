@@ -170,6 +170,67 @@ describe('sweep log parsing', () => {
     expect(rep.samples[0]!.measures['f3db']).toBeCloseTo(177.445, 3);
     expect(rep.samples[0]!.measures['gain_dc']).toBeCloseTo(-0.0001373, 6);
   });
+
+  it('parses LTspice FIND 步进表：取 at 列横轴值（24.x 唯一可用写法）', () => {
+    // 双版本实测日志样本（LTspice 24.1.3 / XVII 17.0.36，RC 1k/1u dec 20）
+    const log = [
+      'Measurement: f3db',
+      '  step\tmag(v(out))\tat',
+      '     1\t(-3.00056175342dB,0°) \t158.799939395',
+      '     2\t(-3.00056175342dB,0°) \t15.8799939395',
+    ].join('\n');
+    const rep = parseSweepLog(log);
+    expect(rep.samples.length).toBe(2);
+    expect(rep.samples[0]!.measures['f3db']).toBeCloseTo(158.799939395, 6);
+    expect(rep.samples[1]!.measures['f3db']).toBeCloseTo(15.8799939395, 6);
+    expect(rep.warnings).toEqual([]);
+  });
+
+  it('LTspice 24 的 999999 回退表：整表剔除 + warning，样本不出现哨兵', () => {
+    // 24.1.3 实测：`.meas ac ... WHEN` 失败时打印窗口上界-1（默认 1..1e6 → 999999）
+    const log = [
+      'Measurement: f3db',
+      '  step\tf3db\tFROM\tTO',
+      '     1\t999999\t1\t1000000',
+      '     2\t999999\t1\t1000000',
+    ].join('\n');
+    const rep = parseSweepLog(log);
+    expect(rep.samples).toEqual([]);
+    expect(rep.stats).toEqual({});
+    expect(rep.warnings.some((w) => /999999/.test(w))).toBe(true);
+    expect(rep.warnings.some((w) => /excluded/.test(w))).toBe(true);
+  });
+
+  it('LTspice 24 回退哨兵混在有效 FIND 表中：只剔除哨兵块，保留有效测量', () => {
+    const log = [
+      'Measurement: f3db',
+      '  step\tmag(v(out))\tat',
+      '     1\t(-3.0dB,0°) \t158.8',
+      '     2\t(-3.0dB,0°) \t15.88',
+      'Measurement: unreach',
+      '  step\tunreach\tFROM\tTO',
+      '     1\t999999\t1\t1000000',
+      '     2\t999999\t1\t1000000',
+    ].join('\n');
+    const rep = parseSweepLog(log);
+    expect(rep.samples.length).toBe(2);
+    expect(rep.samples[0]!.measures['f3db']).toBeCloseTo(158.8, 6);
+    expect(rep.samples[0]!.measures['unreach']).toBeUndefined();
+    expect(rep.warnings.some((w) => /unreach/.test(w) && /999999/.test(w))).toBe(true);
+  });
+
+  it('LTspice XVII 的 FAIL\'ed 行与 24 单次运行回退行都记 warning、不进样本', () => {
+    const failedLog = 'Measurement "unreach" FAIL\'ed\nf3db: mag(v(out))=0.7079 AT 158.808';
+    const rep1 = parseSweepLog(failedLog);
+    expect(rep1.samples[0]!.measures['unreach']).toBeUndefined();
+    expect(rep1.samples[0]!.measures['f3db']).toBeCloseTo(158.808, 6);
+    expect(rep1.warnings.some((w) => /FAIL'ed/.test(w) && /unreach/.test(w))).toBe(true);
+
+    const singleFallback = 'f3db=999999 FROM 1 TO 1000000';
+    const rep2 = parseSweepLog(singleFallback);
+    expect(rep2.samples).toEqual([]);
+    expect(rep2.warnings.some((w) => /999999/.test(w))).toBe(true);
+  });
 });
 
 describe('statistics', () => {

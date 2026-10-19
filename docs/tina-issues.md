@@ -74,7 +74,7 @@
 |---|---|---|
 | 无头解密 TINA 加密库（单库/按型号/单文件） | ✓ | 纯静态 Blowfish-CBC + CFB8 尾；零 TINA/Frida/窗口 |
 | 批量解密 SPICELIB | ✓ | `tina-decrypt all`；485 个 `.lib` 约 2s（本机实测 1.82s，含明文直通） |
-| 解密产物验证 | ✓ | `--check` 长度/配平/文本；`--allow-known` 放行 4 个已知文件本体异常 |
+| 解密产物验证 | ✓ | `--check` 长度/配平 + **强信号**（加密解出 0 个 `.SUBCKT`、可打印率 <95% → fail；2026-10-20，388 加密库实测最低 0.9943）；`--allow-known` 放行 4 个已知文件本体异常 |
 | 不误杀用户 TINA | ✓ | 只 `taskkill /F /T /PID <本次 spawn>`；启动不再全局清场 |
 | 版本门禁 | ✓ | setup 锁 Frida 17.x；doctor 报告 TINA/Frida 版本，非 9.3.150 告警 |
 | .TSM 宏容器解析 | ✓ | `decrypt` 自动识别 OBSS 并导出 `.SUBCKT..ENDS` 网表 |
