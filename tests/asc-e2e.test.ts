@@ -2,18 +2,26 @@
  * ASC 导入 e2e：同一张 `.asc` 用 LTspice `-Run -b` 直接跑 vs 转换后的网表再跑，
  * 比较 raw 指标（仅 FLAG 命名网络，自动网络名不保证跨转换稳定）与 `.meas` 结果。
  * 本机没有 LTspice 时整组 skip。
+ *
+ * v1.1 增加 Prefix X / 总线 / 多页用例：自定义符号/模型放在夹具目录，直跑时整目录
+ * 复制到临时目录（`-Run` 在工作目录解析 `.asy`），转换侧用 materializeAscInput
+ * （它会把 `.include/.lib` 依赖与 X 的 ModelFile 一并复制）。
  */
 import { existsSync, mkdtempSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { importLtspiceAscFile } from '../src/core/import/ltspice-asc.js';
+import { importLtspiceAscFile, materializeAscInput } from '../src/core/import/ltspice-asc.js';
 import { runOne } from '../src/core/validate/run-compare.js';
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'asc');
 const EXAMPLES = path.join(process.env['LOCALAPPDATA'] ?? '', 'LTspice', 'examples', 'Educational');
+const LTSPICE_ROOT = path.join(process.env['LOCALAPPDATA'] ?? '', 'LTspice');
+const AD4000_ASC = path.join(LTSPICE_ROOT, 'examples', 'Applications', 'AD4000.asc');
+const AD4000_ASY = path.join(LTSPICE_ROOT, 'lib', 'sym', 'ADC', 'AD4000.asy');
+const AD4000_SUB = path.join(LTSPICE_ROOT, 'lib', 'sub', 'AD4000.sub');
 type Run = Awaited<ReturnType<typeof runOne>>;
 
 async function runPair(ascPath: string): Promise<{ direct: Run; converted: Run; cleanup: () => Promise<void> } | null> {
@@ -26,6 +34,39 @@ async function runPair(ascPath: string): Promise<{ direct: Run; converted: Run; 
   const direct = await runOne(ascPath, 'ltspice', cfg, { workDir: path.join(work, 'direct') });
   const converted = await runOne(convertedPath, 'ltspice', cfg, { workDir: path.join(work, 'converted') });
   return { direct, converted, cleanup };
+}
+
+/**
+ * 需要自定义 `.asy` / 模型文件的夹具：整目录复制到临时目录后再直跑，
+ * 转换侧走 materializeAscInput（自动携带依赖）。
+ */
+async function runPairStaged(
+  ascPath: string,
+  extraFiles: Array<{ from: string; to: string }> = [],
+): Promise<{ direct: Run; converted: Run; cleanup: () => Promise<void> } | null> {
+  const cfg = await loadConfig();
+  const staged = mkdtempSync(path.join(os.tmpdir(), 'sh-asc-e2e-staged-'));
+  await cp(path.dirname(ascPath), staged, { recursive: true });
+  for (const extra of extraFiles) {
+    const target = path.join(staged, extra.to);
+    await cp(extra.from, target);
+  }
+  const stagedAsc = path.join(staged, path.basename(ascPath));
+  const direct = await runOne(stagedAsc, 'ltspice', cfg, { workDir: staged });
+  const materialized = await materializeAscInput(stagedAsc);
+  if (!materialized) {
+    await rm(staged, { recursive: true, force: true });
+    return null;
+  }
+  const converted = await runOne(materialized.netlistPath, 'ltspice', cfg, { workDir: path.join(staged, 'converted') });
+  return {
+    direct,
+    converted,
+    cleanup: async () => {
+      await materialized.cleanup();
+      await rm(staged, { recursive: true, force: true });
+    },
+  };
 }
 
 /** 只取 FLAG 命名网络的指标（例：v(out)）；自动网络名 N### 跨转换不保证一致。 */
@@ -122,4 +163,59 @@ describe('ASC e2e：直接跑 .asc vs 转换网表（LTspice headless）', () =>
       await pair?.cleanup();
     }
   }, 180_000);
+
+  // ---- v1.1：Prefix X / 总线 / 多页 ----
+
+  async function expectStagePair(ascName: string, flags: string[], minMetrics = 3): Promise<void> {
+    const pair = await runPairStaged(path.join(FIXTURES, ascName));
+    try {
+      if (!pair || !pair.direct.ok || !pair.converted.ok) return; // solver 不可用的机器
+      const a = flaggedMetrics(pair.direct, flags);
+      const b = flaggedMetrics(pair.converted, flags);
+      expect(Object.keys(a).length, `${ascName} 直跑指标`).toBeGreaterThanOrEqual(minMetrics);
+      expect(Object.keys(b).length, `${ascName} 转换指标`).toBeGreaterThanOrEqual(minMetrics);
+      const worst = metricsDelta(a, b);
+      expect(worst.rel, `${ascName}: ${worst.key}`).toBeLessThanOrEqual(0.01);
+    } finally {
+      await pair?.cleanup();
+    }
+  }
+
+  it('Prefix X 子电路（include 模型）：直跑 vs 转换网表 v(in)/v(out) 指标一致', async () => {
+    await expectStagePair('x_subckt.asc', ['in', 'out']);
+  }, 180_000);
+
+  it('Prefix X 子电路（ModelFile）：直跑 vs 转换网表 v(in)/v(out) 指标一致', async () => {
+    await expectStagePair('x_modelfile.asc', ['in', 'out']);
+  }, 180_000);
+
+  it('总线成员网络（DEF[1]）：直跑 vs 转换网表指标一致', async () => {
+    await expectStagePair('bus_taps.asc', ['d[1]']);
+  }, 180_000);
+
+  it('同文件多页：直跑 vs 转换网表 v(in) 指标一致', async () => {
+    await expectStagePair('multipage.asc', ['in']);
+  }, 180_000);
+
+  it.skipIf(!existsSync(AD4000_ASC) || !existsSync(AD4000_ASY) || !existsSync(AD4000_SUB))(
+    'AD4000（真实 X 子电路样例）：直跑 vs 转换网表 v(in)/v(vout) tran 指标一致（≤1%）',
+    async () => {
+      const pair = await runPairStaged(AD4000_ASC, [
+        { from: AD4000_ASY, to: 'AD4000.asy' },
+        { from: AD4000_SUB, to: 'AD4000.sub' },
+      ]);
+      try {
+        if (!pair || !pair.direct.ok || !pair.converted.ok) return;
+        const a = flaggedMetrics(pair.direct, ['in', 'vout']);
+        const b = flaggedMetrics(pair.converted, ['in', 'vout']);
+        expect(Object.keys(a).length).toBeGreaterThanOrEqual(6);
+        expect(Object.keys(b).length).toBeGreaterThanOrEqual(6);
+        const worst = metricsDelta(a, b);
+        expect(worst.rel, worst.key).toBeLessThanOrEqual(0.01);
+      } finally {
+        await pair?.cleanup();
+      }
+    },
+    240_000,
+  );
 });

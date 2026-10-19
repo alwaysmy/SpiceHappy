@@ -1,0 +1,14 @@
+Version 4
+SymbolType CELL
+PIN 0 0 NONE 0
+PINATTR PinName A
+PINATTR SpiceOrder 1
+PIN 0 64 NONE 0
+PINATTR PinName B
+PINATTR SpiceOrder 2
+PIN 0 128 NONE 0
+PINATTR PinName C
+PINATTR SpiceOrder 3
+SYMATTR Prefix X
+SYMATTR Value DIVX
+SYMATTR ModelFile x_modelfile.sub

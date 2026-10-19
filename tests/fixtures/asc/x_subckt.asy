@@ -1,0 +1,14 @@
+Version 4
+SymbolType CELL
+PIN 0 0 NONE 0
+PINATTR PinName IN
+PINATTR SpiceOrder 1
+PIN 0 64 NONE 0
+PINATTR PinName OUT
+PINATTR SpiceOrder 2
+PIN 0 128 NONE 0
+PINATTR PinName GND
+PINATTR SpiceOrder 3
+SYMATTR Prefix X
+SYMATTR SpiceModel RCX
+SYMATTR SpiceLine RVAL=1k

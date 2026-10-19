@@ -1,13 +1,16 @@
 /**
- * LTspice .asc 原理图导入 v1 的单元回归：
+ * LTspice `.asc` 原理图导入 v1.1 的单元回归：
  *  - 合成夹具：R/C/L/V/I/D/LED/Q/M/E/G/F/H、导线/FLAG/ junction、8 种朝向、
  *    Value2 续行与 AC、SpiceLine、µ 编码、GND 符号、指令；
- *  - fail-closed：未知符号 / 层次（IOPIN、Prefix X）/ 总线 / 多页 / 未连接引脚；
+ *  - v1.1：Prefix X 子电路符号（SpiceModel/Value/SpiceLine/ModelFile/SpiceOrder 空洞）、
+ *    总线（BUSTAP + 单比特成员）、同文件多页平面化；
+ *  - fail-closed：未知符号 / 层次（IOPIN、.asc 子图）/ 无法展开的总线 / 未连接引脚；
  *  - 文件级 API：materializeAscInput、schematicCommand、确定性哈希；
- *  - 真实 LTspice 样例（本机有安装时）：与 `-netlist` oracle 已知器件行对账。
+ *  - 真实 LTspice 样例（本机有安装时）：与 `-netlist` oracle 结构对账。
  */
 import { existsSync, mkdtempSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -124,8 +127,27 @@ describe('LTspice .asc 导入：合成夹具', () => {
     await expect(importFixture('hierarchy.asc')).rejects.toMatchObject({ code: 'HIERARCHY' });
   });
 
-  it('fail-closed：总线网络名', async () => {
-    await expect(importFixture('bus.asc')).rejects.toMatchObject({ code: 'BUS' });
+  it('fail-closed：总线范围标签不在导线上（v1.1 BUS_AMBIGUOUS）', async () => {
+    await expect(importFixture('bus.asc')).rejects.toMatchObject({ code: 'BUS_AMBIGUOUS' });
+  });
+
+  it('总线：BUSTAP + 单比特成员标签 → 成员网络名（LTspice 原样 B[i]）', async () => {
+    const r = await importFixture('bus_taps.asc');
+    expect(deviceLines(r.netlist)).toEqual(['R1 D[1] 0 1k', 'V1 D[1] 0 5']);
+    expect(r.report.buses).toEqual([
+      { name: 'D[0:3]', base: 'D', from: 0, to: 3, members: ['D[0]', 'D[1]', 'D[2]', 'D[3]'], usedMembers: ['D[1]'] },
+    ]);
+    expect(r.report.warnings).toEqual([]);
+  });
+
+  it('总线：成员标签越界 / 引脚直接落在总线 / 分支无成员标签 → fail-closed', async () => {
+    const bus = 'Version 4\nSHEET 1 880 680\nWIRE 0 0 400 0\nFLAG 0 0 B[0:3]\n';
+    // 成员标签越界
+    await expect(importLtspiceAscText(`${bus}BUSTAP 200 0 200 80\nWIRE 200 80 216 80\nFLAG 200 80 B[9]\nSYMBOL res 200 64 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\nWIRE 216 160 216 200\nFLAG 216 200 0\n`, BUILTIN_ONLY)).rejects.toMatchObject({ code: 'BUS_MEMBER' });
+    // 引脚直接落在总线上（缺少 BUSTAP）
+    await expect(importLtspiceAscText(`${bus}WIRE 200 0 216 80\nFLAG 216 80 B[2]\nSYMBOL res 200 64 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\n`, BUILTIN_ONLY)).rejects.toMatchObject({ code: 'BUS_AMBIGUOUS' });
+    // BUSTAP 分支没有单比特标签
+    await expect(importLtspiceAscText(`${bus}BUSTAP 200 0 200 80\nWIRE 200 80 216 80\nSYMBOL res 200 64 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\nWIRE 216 160 216 200\nFLAG 216 200 0\n`, BUILTIN_ONLY)).rejects.toMatchObject({ code: 'BUS_AMBIGUOUS' });
   });
 
   it('fail-closed：未连接引脚（可显式降级为 warning）', async () => {
@@ -135,22 +157,65 @@ describe('LTspice .asc 导入：合成夹具', () => {
     expect(deviceLines(relaxed.netlist)).toEqual(['R1 RA N001 1k']);
   });
 
-  it('fail-closed：多页原理图（多个 SHEET）', async () => {
-    const text = ['Version 4', 'SHEET 1 880 680', 'SHEET 2 880 680', 'SYMBOL res 0 0 R0', 'SYMATTR InstName R1', 'SYMATTR Value 1k'].join('\n');
-    await expect(importLtspiceAscText(text, BUILTIN_ONLY)).rejects.toMatchObject({ code: 'MULTI_PAGE' });
+  it('多页：同一 .asc 的多个 SHEET 平面化合并，跨页 FLAG 同名连接', async () => {
+    const r = await importFixture('multipage.asc');
+    expect(deviceLines(r.netlist)).toEqual(['V1 IN 0 5', 'R1 IN 0 1k']);
+    expect(r.report.pages).toBe(2);
+    expect(r.report.sheet?.page).toBe(1);
+    expect(r.report.nets.map((n) => n.name).sort()).toEqual(['0', 'IN']);
   });
 
-  it('fail-closed：.asy Prefix X（层次）/ Prefix S（未支持器件）', async () => {
-    const pins = 'PIN 0 0 NONE 0\nPINATTR PinName A\nPINATTR SpiceOrder 1\nPIN 0 64 NONE 0\nPINATTR PinName B\nPINATTR SpiceOrder 2\n';
-    const asc = ['Version 4', 'SHEET 1 880 680', 'FLAG 0 0 A', 'FLAG 0 64 B', 'SYMBOL hier1 0 0 R0', 'SYMATTR InstName U1'].join('\n');
-    await expect(importLtspiceAscText(asc, {
-      disableInstalledSymbols: true,
-      predefinedSymbols: new Map([['hier1', `Version 4\nSYMATTR Prefix X\n${pins}`]]),
-    })).rejects.toMatchObject({ code: 'HIERARCHY' });
-    await expect(importLtspiceAscText(asc.replace('hier1', 'swx'), {
-      disableInstalledSymbols: true,
-      predefinedSymbols: new Map([['swx', `Version 4\nSYMATTR Prefix S\n${pins}`]]),
-    })).rejects.toMatchObject({ code: 'UNSUPPORTED_DEVICE' });
+  it('Prefix X：.asy 的 SpiceModel/Value/SpiceLine → `XU1 <nodes> <model> <params>`', async () => {
+    const r = await importFixture('x_subckt.asc');
+    expect(deviceLines(r.netlist)).toEqual(['V1 IN 0 5', 'XU1 IN OUT 0 RCX RVAL=1k']);
+    expect(r.report.deviceCounts).toEqual({ V: 1, X: 1 });
+    expect(r.report.modelFiles).toEqual([]);
+    expect(r.report.warnings).toEqual([]);
+  });
+
+  it('Prefix X：ModelFile → `.lib <ModelFile>`，模型文件路径可解析', async () => {
+    const r = await importFixture('x_modelfile.asc');
+    expect(deviceLines(r.netlist)).toEqual(['V1 IN 0 5', 'XU1 IN OUT 0 DIVX']);
+    expect(r.report.libraryDirectives).toEqual(['.lib x_modelfile.sub']);
+    expect(r.report.modelFiles).toHaveLength(1);
+    expect(r.report.modelFiles[0]!.raw).toBe('x_modelfile.sub');
+    expect(r.report.modelFiles[0]!.resolved?.endsWith(path.join('fixtures', 'asc', 'x_modelfile.sub'))).toBe(true);
+    expect(r.report.warnings).toEqual([]);
+  });
+
+  it('Prefix X：SpiceModel/Value 优先级、实例覆盖、SpiceOrder 空洞自动网络、缺少 SpiceOrder fail-closed', async () => {
+    const pins = (orders: number[]) => orders.map((order, index) => `PIN 0 ${index * 64} NONE 0\nPINATTR PinName P${index + 1}\nPINATTR SpiceOrder ${order}\n`).join('');
+    const asy = `Version 4\nSYMATTR Prefix X\nSYMATTR Value DISPLAY\nSYMATTR SpiceModel REALSUB\nSYMATTR SpiceLine P=1\n${pins([1, 2])}`;
+    const asc = [
+      'Version 4', 'SHEET 1 880 680',
+      'FLAG 0 0 A', 'FLAG 0 64 B',
+      'SYMBOL dual 0 0 R0', 'SYMATTR InstName U1',
+      'TEXT 0 200 Left 2 !.subckt REALSUB A B\\nR1 A B 1k\\n.ends',
+      'TEXT 0 300 Left 2 !.op',
+    ].join('\n');
+    const base = { disableInstalledSymbols: true, predefinedSymbols: new Map([['dual', asy]]) };
+    // SpiceModel 优先于 Value；Value 不再作为额外 token（LTspice -netlist 的 Value token 会让网表无法回读）
+    const plain = await importLtspiceAscText(asc, base);
+    expect(deviceLines(plain.netlist)).toEqual(['XU1 A B REALSUB P=1']);
+    // 实例 SpiceLine 覆盖符号 SpiceLine；实例 SpiceModel 覆盖符号 SpiceModel
+    const overridden = await importLtspiceAscText(asc.replace('SYMATTR InstName U1', 'SYMATTR InstName U1\nSYMATTR SpiceLine Q=7\nSYMATTR SpiceModel OTHERSYM').replace('REALSUB A B', 'OTHERSYM A B').replace('.subckt REALSUB', '.subckt OTHERSYM'), base);
+    expect(deviceLines(overridden.netlist)).toEqual(['XU1 A B OTHERSYM Q=7']);
+    // SpiceOrder 空洞：节点列表按 max(order) 保留位置，空洞生成自动网络
+    const gapAsy = `Version 4\nSYMATTR Prefix X\nSYMATTR SpiceModel GAPSUB\n${pins([1, 3])}`;
+    const gapAsc = ['Version 4', 'SHEET 1 880 680', 'FLAG 0 0 A', 'FLAG 0 64 B', 'SYMBOL gap 0 0 R0', 'SYMATTR InstName U1', 'TEXT 0 200 Left 2 !.subckt GAPSUB A MID B\\nR1 A MID 1k\\nR2 MID B 1k\\n.ends'].join('\n');
+    const gap = await importLtspiceAscText(gapAsc, { disableInstalledSymbols: true, predefinedSymbols: new Map([['gap', gapAsy]]) });
+    const xLine = deviceLines(gap.netlist).find((l) => l.startsWith('XU1'))!;
+    expect(xLine.split(' ')).toHaveLength(5); // XU1 A N001 C GAPSUB
+    expect(xLine).toContain('GAPSUB');
+    // 缺少 SpiceOrder → fail-closed
+    const missing = 'Version 4\nSYMATTR Prefix X\nSYMATTR Value SUB\nPIN 0 0 NONE 0\nPINATTR PinName A\n';
+    await expect(importLtspiceAscText(asc, { disableInstalledSymbols: true, predefinedSymbols: new Map([['dual', missing]]) })).rejects.toMatchObject({ code: 'X_PINS' });
+    // SpiceOrder 重复 → fail-closed
+    const dup = `Version 4\nSYMATTR Prefix X\nSYMATTR Value SUB\n${pins([1, 1])}`;
+    await expect(importLtspiceAscText(asc, { disableInstalledSymbols: true, predefinedSymbols: new Map([['dual', dup]]) })).rejects.toMatchObject({ code: 'X_PINS' });
+    // 没有模型定义来源 → fail-closed
+    const noEvidence = `Version 4\nSYMATTR Prefix X\nSYMATTR Value UNKNOWNSUB\n${pins([1, 2])}`;
+    await expect(importLtspiceAscText(asc.replace(/TEXT 0 200[^\n]*\n?/, ''), { disableInstalledSymbols: true, predefinedSymbols: new Map([['dual', noEvidence]]) })).rejects.toMatchObject({ code: 'X_MODEL' });
   });
 
   it('predefinedSymbols：从 .asy 文本读取引脚（自定义符号）', async () => {
@@ -208,13 +273,44 @@ describe('LTspice .asc 文件级 API / CLI', () => {
 });
 
 const EXAMPLES = path.join(process.env['LOCALAPPDATA'] ?? '', 'LTspice', 'examples', 'Educational');
+const APPLICATIONS = path.join(process.env['LOCALAPPDATA'] ?? '', 'LTspice', 'examples', 'Applications');
+const LTSPICE_EXE = path.join(process.env['LOCALAPPDATA'] ?? '', 'Programs', 'ADI', 'LTspice', 'LTspice.exe');
 const REAL = {
   TwoTau: path.join(EXAMPLES, 'TwoTau.asc'),
   stepAC: path.join(EXAMPLES, 'stepAC.asc'),
   MeasureBW: path.join(EXAMPLES, 'MeasureBW.asc'),
   astable: path.join(EXAMPLES, 'astable.asc'),
   SoftDiodeRecovery: path.join(EXAMPLES, 'SoftDiodeRecovery.asc'),
+  AD4000: path.join(APPLICATIONS, 'AD4000.asc'),
 };
+
+/** 用本机 LTspice `-netlist` 生成 oracle 网表（headless；超时/失败返回 null）。 */
+async function ltspiceNetlistOracle(ascPath: string): Promise<string | null> {
+  if (!existsSync(LTSPICE_EXE) || !existsSync(ascPath)) return null;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'sh-asc-oracle-'));
+  try {
+    const file = path.join(dir, path.basename(ascPath));
+    await cp(path.dirname(ascPath), dir, { recursive: true });
+    void file;
+    const child = spawn(LTSPICE_EXE, ['-netlist', path.basename(ascPath)], { cwd: dir, windowsHide: true, stdio: 'ignore' });
+    const code = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve(null);
+      }, 60_000);
+      child.on('close', (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+    });
+    if (code !== 0) return null;
+    return await readFile(path.join(dir, path.basename(ascPath, path.extname(ascPath)) + '.net'), 'utf8');
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 describe('LTspice .asc 导入：真实样例（本机 LTspice 安装时）', () => {
   it.skipIf(!existsSync(REAL.TwoTau))('TwoTau：E 源 Laplace + tran（与 -netlist oracle 一致）', async () => {
@@ -260,6 +356,48 @@ describe('LTspice .asc 导入：真实样例（本机 LTspice 安装时）', () 
     expect(r.report.directives).toContain('.model X D(Rs=0 Is=1e-10 tt=3u Vp={Vp} Cjo=10n)');
     expect(r.report.directives).toContain('.step param Vp list 0 .2 .4 .6 .8 1');
   });
+
+  it.skipIf(!existsSync(REAL.AD4000) || !existsSync(LTSPICE_EXE))(
+    'AD4000（真实样例 Applications）：Prefix X + ModelFile 与 -netlist oracle 结构对账',
+    async () => {
+      const r = await importLtspiceAscFile(REAL.AD4000);
+      const xLine = deviceLines(r.netlist).find((line) => /^X/i.test(line));
+      expect(xLine, 'X 子电路行').toBeDefined();
+      const tokens = xLine!.split(/\s+/);
+      // XU1 + 9 个 SpiceOrder 节点（含空洞自动网络）+ 模型 + SpiceLine 参数
+      expect(tokens).toHaveLength(12);
+      expect(tokens[0]).toBe('XU1');
+      expect(tokens[3]).toBe('IN'); // SpiceOrder 3 = IN（FLAG 命名）
+      expect(tokens[5]).toBe('0'); // SpiceOrder 5 = GND（FLAG 0）
+      expect(tokens[9]).toBe('Vout'); // SpiceOrder 9 = Vout（FLAG 命名）
+      expect(tokens[10]).toBe('AD4000');
+      expect(tokens[11]).toBe('EN_Hi_Z=1');
+      expect(r.report.modelFiles).toHaveLength(1);
+      expect(r.report.modelFiles[0]!.raw).toBe('AD4000.sub');
+      expect(r.report.modelFiles[0]!.symbols).toEqual(['U1']);
+      expect(r.report.modelFiles[0]!.resolved).toMatch(/AD4000\.sub$/);
+      expect(r.report.libraryDirectives).toEqual(['.lib AD4000.sub']);
+      expect(r.report.warnings.map((w) => w.code)).toContain('MODEL_NOT_VERIFIED');
+
+      // 结构对账 vs LTspice -netlist：X 行节点数/模型/参数一致；FLAG 命名节点逐位一致
+      const oracle = await ltspiceNetlistOracle(REAL.AD4000);
+      expect(oracle, 'LTspice -netlist 输出').not.toBeNull();
+      const oracleX = oracle!.split(/\r?\n/).map((line) => line.trim()).find((line) => /^X/i.test(line));
+      expect(oracleX).toBeDefined();
+      const oracleTokens = oracleX!.replace(/^X§/i, 'X').split(/\s+/);
+      expect(oracleTokens).toHaveLength(12);
+      for (const index of [3, 5, 9]) expect(tokens[index]).toBe(oracleTokens[index]);
+      expect(tokens[10]).toBe(oracleTokens[10]);
+      expect(tokens[11]).toBe(oracleTokens[11]);
+      // 其余器件行数量一致（LTspice 自动网络名不参与逐字比较）
+      const oracleDeviceLines = oracle!
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^[A-Za-z]/.test(line) && !/^X/.test(line));
+      expect(deviceLines(r.netlist).filter((line) => !/^X/i.test(line))).toHaveLength(oracleDeviceLines.length);
+    },
+    120_000,
+  );
 });
 
 describe('AscImportError 元信息', () => {
