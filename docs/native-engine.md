@@ -29,7 +29,7 @@
 | 卡片 | 支持 | 备注 |
 |---|---|---|
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
-| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`UIC` 时电容初值 0、电感初电流 0，t=0 采样取满足源/网络约束的一致性初值 |
+| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初值 0、电感初电流 0，t=0 采样取满足源/网络约束的一致性初值 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性电路；非线性器件的 AC 尚未实现 |
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
@@ -43,6 +43,13 @@
 若"电容初值钉住"的方程奇异（例如去耦电容直接并在理想电压源两端、或同节点并联电容
 造成冗余约束），t=0 采样退化为极短步长 BE 首步的极限（源值胜出、电容保持初值附近）
 并在 `warnings` 里说明。这是与早期 Python 原型（总是零状态）不同的地方。
+
+**`.tran` 输出窗口与步长**（与 SPICE 一致）：`tstart` 是**输出**起点——内部仍从 0 积分
+（固定步长没有稳态捷径），但只保存 `t >= tstart` 的采样，波形指标（mean/rms/riseTime 等）
+因此只覆盖 `[tstart, tstop]`；首个采样是第一个 ≥ tstart 的网格点。
+`tmax` 是步长上限：固定步长引擎取 `dt = min(tstep, tmax)`（`tmax > tstep` 时无影响，
+`tmax < tstep` 时才真正变细）。两者的典型用法：`.tran 10u 5m 1m 100u`（跳过前 1 ms 的
+启动过程、输出步长 ≤100 µs）。`tstart >= tstop`、`tmax <= 0` 等非法值在解析期明确报错。
 
 ### 指标种类（`metrics.plots[].kind`）
 
