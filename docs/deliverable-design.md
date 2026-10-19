@@ -1,6 +1,7 @@
 # SpiceHappy 可交付设计（v0.6 目标）
 
-> 状态：设计基线（2026-10-20）。目标是把 SpiceHappy 从"能力集合"收敛为**可交付工具**：
+> 状态：**v0.6 已交付**（2026-10-20）：ASC 导入 v1 + 结构化 I/O + 性能基线/优化 + Agent playbook。
+> 后续见 §7（v0.7/v1.0）。设计基线目标：把 SpiceHappy 从"能力集合"收敛为**可交付工具**：
 > 明确输入/输出的结构化契约、优秀性能、兼容 LTspice `.asc` 与 TINA `.tsc`、工程师易用、
 > Agent 可直接调用以提高电路设计效率与准确度。
 >
@@ -89,18 +90,18 @@
 | 测量 | `.meas` 外部解析 + native 求值 | 哨兵/非法测量剔除并 warning |
 | 比较 | 容差档（外部默认 / native 专用） | 失败可见（warnings/status） |
 
-## 4. 兼容性矩阵（目标 v0.6）
+## 4. 兼容性矩阵（v0.6 已达成）
 
-| 功能 | 现状 v0.5.0 | v0.6 目标 |
+| 功能 | v0.5.0 | v0.6（已交付） |
 |---|---|---|
 | LTspice 网表 | ✅ | ✅ |
-| LTspice `.asc` 原理图 | ⛔ 未支持 | ✅ 平面图 v1（R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令）；层次/总线 fail-closed |
-| TINA `.tsc` → 网表 | ✅ beta（`tsc-export`） | 覆盖率提升（分析属性/typeId） |
+| LTspice `.asc` 原理图 | ⛔ 未支持 | ✅ 平面图 v1（R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令）；CLI/core/HTTP/MCP 入口均可直接吃 `.asc`；层次/总线 fail-closed |
+| TINA `.tsc` → 网表 | ✅ beta（`tsc-export`） | 覆盖率提升（分析属性/typeId）列为 v0.7 |
 | TINA 加密库解密 | ✅ 485/485 | 保持 |
-| TINA 私有模型转换 | 🟡 原型 | 集成进 `spicehappy models convert`（可选 CLI），文档化能力矩阵 |
-| PSpice/LTspice 方言补丁 | ✅ 补丁流水线（文档化） | 自动应用 + manifest 记录（不静默） |
+| TINA 私有模型转换 | 🟡 原型 | 集成进 `spicehappy models convert`（v0.7） |
+| PSpice/LTspice 方言补丁 | ✅ 补丁流水线（文档化） | 保持（自动应用 + manifest 记录待 v0.7） |
 | HSPICE 路由 | ✅ → ngspice | 保持 |
-| 原生引擎 | ✅ DC/TRAN/AC/MC/`.meas` | 性能基准与热点优化 |
+| 原生引擎 | ✅ DC/TRAN/AC/MC/`.meas` | ✅ 性能基线 + 5k AC/TRAN 2.3–3.4× 优化 |
 
 ## 5. 性能目标与基准
 

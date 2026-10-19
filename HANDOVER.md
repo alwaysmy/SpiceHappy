@@ -25,13 +25,18 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ## 2. 当前状态（2026-10-20）
 
-> **2026-10-20 集成 checkpoint（v0.3.0 → v0.4.0）**：
+> **2026-10-20 集成 checkpoint（v0.3.0 → v0.6.0）**：
 > v0.3.0 合入 `feat/tsc-static`（TSC 纯静态导出 beta）并按 2026-10-19 审计修复 P0/P1
 > （TSC fail-closed、TINA 路径可移植、spice-crypt 分块边界、`.dc` 分类、UIC t=0、native 容差、
 > LTspice 24 哨兵、解密 `--check` 强信号、QSPICE 可用性探针）。
 > v0.4.0 完成剩余项：MCP 渐进式发现（5 暴露 / 14 catalog，实现 models/measure/jobs）、
 > HTTP server 共享校验、native `.tran tstart/tmax`、解密 `--baseline`、WASM 构建 pin、
 > HSPICE→ngspice 路由。
+> v0.5.0：native `.meas` 求值（tran/ac/dc 常用子集）、TINA 私有模型转换原型、TSC PWL 多对解析
+> （静态 survey error 319→206）与 oracle 比较器归一。
+> v0.6.0：**LTspice `.asc` 原理图导入 v1**（CLI/core/HTTP/MCP 均可直接吃 `.asc`，e2e 指标差 0）、
+> 性能基线套件 `bench/` 与低风险优化（CLI 冷启动 307→116ms、native 5k AC/TRAN 2.3–3.4x）、
+> 可交付设计 `docs/deliverable-design.md` + Agent playbook/示例。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -75,7 +80,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **52 个测试文件 / 520 个测试**（`npm run check`：519 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **53 个测试文件 / 523 个测试**（`npm run check`：522 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---
@@ -122,31 +127,44 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 
 ## 4. 下一步做什么（推荐顺序）
 
-### 首选：TSC 静态导出 beta 门禁（M4）
+### 首选：ASC 导入深化 + TSC 分析属性/typeId（覆盖率）
 
-**为什么**：`.tsc` 是 TINA 线的入口；当前批量回归只有 5/382 MATCH，不能宣称全量支持。
-先把“已支持子集 + fail-closed”做扎实，再谈覆盖率。
+`.asc` 导入 v1 已交付（平面图；CLI/core/HTTP/MCP 入口都通），e2e 与 LTspice 直接跑指标差 0。
+下一步：
+1. ASC 层次图/多页/总线与 `Prefix X` 子电路符号支持（当前 fail-closed）；
+2. TSC 分析属性解码（116 文件周期波形展开失败）与未支持 typeId 映射（16.3% 文件），
+   目标把 1482 静态 survey 的 build error 206 继续压低；
+3. 每个新增能力补"与 LTspice 直接跑"的 e2e 对照（ASC 已有 0 差基线）。
 
-**下一步**：
-1. 在 `feat/tsc-static` 上补符号引脚表、字段级取值、分析卡解码与 model resolver；
-2. 回归只统计“已支持子集”，目标 MATCH ≥95%；不支持项必须明确报错并回退 `tina-export`；
-3. 文档更新 `docs/tsc-static-design.md` 与 `docs/tsc-static-extraction.md`。
+### 其次：性能继续挖（v0.6 已有基线）
 
-### 其次：MCP 后续增强（渐进式发现已落地）
+- native 5k AC 仍 221ms（WASM 复数 LU ~22%、矩阵装配 ~37%）：可做"位置表"直写装配、
+  扩 C ABI 复用 symbolic factorization；
+- MCP 冷启动 ~300–370ms（Node 地板 ~105 + MCP SDK ~165）：可考虑按需加载 catalog；
+- 外部求解器启动地板：LTspice ~630ms、ngspice ~57ms（100 点外部扫描 6–14s，native MC 100 样本 2–3ms）。
+- 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`）。
+
+### 发布硬化（v0.6.0 后）
+
+- `npm pack` 安装冒烟已过；需要补：GitHub Actions runner 首跑（需 push）、release notes、
+  版本 tag 同步到远端（待傅师傅确认 push）。
+- `docs/deliverable-design.md` 的 v0.6 验收项已达成；v0.7 目标：模型转换集成 CLI +
+  TSC 分析属性提升；v1.0：打包/CI/文档完整。
+
+### TSC 静态导出（beta）覆盖率（M4 延续）
+
+**为什么**：`.tsc` 是 TINA 线的入口；原 389 oracle 缓存已丢失，历史 16/271 不可复现。
+当前以 1482 文件静态 survey + 分层抽样归因为基线（build ok 1264 / error 206；PWL 类已清零）。
+
+**下一步**：分析属性解码（周期波形 116 文件）→ 未支持 typeId 映射（241 文件）→
+二极管/子电路模型名偏移；不支持项继续 fail-closed 并回退 `tina-export`/`tina-run`。
+
+### MCP 后续增强（渐进式发现已落地）
 
 `spicehappy mcp` 已按 `docs/mcp-design.md` §2.10 收敛为 **5 个暴露工具 + 14 项内部 catalog**：
-`models_*`（inventory/decrypt/extract/find）、`measure`（已有 raw 后处理）、
-`jobs_*`（异步执行/status/wait/cancel/list）均已可用，经网关 `action=search/describe/call` 调用。
-
-后续可选增强：
-1. `measure` 接 §2.5 的 `MeasurementSpec` 语义指标分发层（当前是固定指标集）；
-2. `jobs` 持久化（跨 MCP 进程重启）与结果走 artifact handle（当前内存任务表、结果内联）；
-3. 把 `decryptModel` 从 `src/cli/decrypt.ts` 下沉到 `core/decrypt/`（MCP 直接依赖 core 的分层债）。
-
-### 发布硬化
-
-- `npm pack` 安装冒烟已通过（bundled ngspice + native WASM 均可用）；
-- 需要补：release notes / CHANGELOG、版本 tag、CI 实跑验证。
+`models_*`（inventory/decrypt/extract/find）、`measure`、`jobs_*` 均已可用，经网关
+`action=search/describe/call` 调用。后续可选：`MeasurementSpec` 分发层、jobs 持久化、
+`decryptModel` 下沉到 `core/decrypt/`（分层债）。
 
 ### 次选：TPS61376 完整启动验证
 
