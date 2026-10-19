@@ -90,7 +90,8 @@ npm run spicehappy -- tina-extract <file.tsc>       # 从 .TSC 提取内嵌 PSpi
 npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/引脚/加密状态）
 npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cmd 0x19
                                                     # 跑现成 .TSC 并导出（网表/结果）
-npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出：每个分析一份可跑网表 + manifest.json
+npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出（TINA 参考 oracle）：每个分析一份可跑网表 + manifest.json
+npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不依赖 TINA/Frida），可 --analysis 追加分析卡
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto] [--check]  # 统一入口：TINA 纯静态 / .TSM 网表 / PSpice|LTspice / 明文；--check 验证 TINA 产物
@@ -134,6 +135,8 @@ npm test
 | [docs/native-engine.md](docs/native-engine.md) | 原生引擎：器件/分析子集、WASM 求解器、对拍与性能、明确边界 |
 | [docs/measurement-playbook.md](docs/measurement-playbook.md) | 测量闭环经验：带宽/噪声（含等效输入噪声）/MC/FFT 四类 + 17 条实测踩坑 |
 | [docs/tina-research.md](docs/tina-research.md) | TINA-TI 逆向与自动化（能力边界、消息自动化、加密库解密、触发电路） |
+| [docs/tsc-static-plan.md](docs/tsc-static-plan.md) | TSC 纯静态导出：目标、阶段、决策、当前状态 |
+| [docs/tsc-static-design.md](docs/tsc-static-design.md) | TSC `.TSC` 格式、实现架构、边界与验收 |
 | [docs/patches-and-convergence.md](docs/patches-and-convergence.md) | 补丁账本（A/B/C/D 分级 + 溯源流程）与收敛技巧手册 |
 | [examples/tia-ada4530-composite/](examples/tia-ada4530-composite/) | 复合 TIA 案例（ADA4530 + 高压输出级，自包含） |
 
