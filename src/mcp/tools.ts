@@ -5,7 +5,7 @@
  * and lets tests call the tools directly.
  */
 
-import { loadConfig, isSolverEnabled } from '../config.js';
+import { loadConfig, isSolverEnabled, resolveDecryptedDir, resolveTinaInstallDir } from '../config.js';
 import { simulate } from '../core/sim/execute.js';
 import type { CircuitSource, SimRequest, SimResult, SimSolverId } from '../core/sim/contract.js';
 import { runSweep } from '../core/sweep/run-sweep.js';
@@ -62,10 +62,13 @@ export function circuitFromArgs(arg: CircuitArg): CircuitSource {
 
 const NATIVE_DEFAULT: SimSolverId[] = ['native'];
 
-export async function simRunTool(args: SimRunArgs): Promise<SimResult> {
-  const config = await loadConfig();
+/**
+ * 把 MCP 参数对象转成 core 的 `SimRequest`（sim_run 与 jobs_run 共用）。
+ * 与 CLI/HTTP 走同一契约，不在这里做第二套语义。
+ */
+export function buildSimRequest(args: SimRunArgs): SimRequest {
   const solvers = args.solvers && args.solvers.length > 0 ? args.solvers : NATIVE_DEFAULT;
-  const request: SimRequest = {
+  return {
     circuit: circuitFromArgs(args.circuit),
     solvers,
     ...(args.analyses ? { analyses: args.analyses } : {}),
@@ -74,7 +77,11 @@ export async function simRunTool(args: SimRunArgs): Promise<SimResult> {
     ...(args.maxConcurrency !== undefined ? { maxConcurrency: args.maxConcurrency } : {}),
     ...(args.keepArtifacts !== undefined ? { keepArtifacts: args.keepArtifacts } : {}),
   };
-  return simulate(request, { config });
+}
+
+export async function simRunTool(args: SimRunArgs): Promise<SimResult> {
+  const config = await loadConfig();
+  return simulate(buildSimRequest(args), { config });
 }
 
 export async function simCompareTool(args: SimRunArgs): Promise<SimResult> {
@@ -151,7 +158,7 @@ export async function simSweepTool(args: SimSweepArgs): Promise<SweepToolResult>
 }
 
 export interface InspectArgs {
-  kind: 'solvers' | 'limits' | 'metrics';
+  kind: 'solvers' | 'limits' | 'metrics' | 'models';
 }
 
 export async function inspectTool(args: InspectArgs): Promise<unknown> {
@@ -205,6 +212,24 @@ export async function inspectTool(args: InspectArgs): Promise<unknown> {
       dc: ['min', 'max', 'final', 'mean', 'rms', 'riseTime1090 (always null: the axis is the swept source)'],
       noise: ['densityAt1k', 'densityAt10', 'integratedRms (band reported)'],
       note: 'metric keys are matched across solvers by normalized variable name (v(out), i(v1), …)',
+    };
+  }
+  if (args.kind === 'models') {
+    const config = await loadConfig();
+    const tina = resolveTinaInstallDir(config);
+    const decrypted = resolveDecryptedDir(config);
+    return {
+      tina: {
+        available: tina.path !== null,
+        installDir: tina.path,
+        source: tina.source,
+        hint: tina.hint ?? null,
+        modelLibraryDir: tina.path ? `${tina.path}\\SPICELIB` : null,
+      },
+      decryptedDir: decrypted.path,
+      configModelDirs: config.modelDirs ?? [],
+      catalog: ['models_inventory', 'models_decrypt', 'models_extract', 'models_find'],
+      note: 'use the gateway tool (`spicehappy`, action=describe) for each models_* parameter schema',
     };
   }
   throw new Error(`inspect: unknown kind '${String((args as { kind?: string }).kind)}'`);

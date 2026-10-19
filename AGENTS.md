@@ -4,8 +4,8 @@
 
 ## 项目速览
 
-多求解器 SPICE 工具链（LTspice / ngspice / QSPICE），TypeScript 核心 + CLI + HTTP API。
-**当前阶段：M4 MCP server 待做**（core 已就绪）。
+多求解器 SPICE 工具链（LTspice / ngspice / QSPICE），TypeScript 核心 + CLI + HTTP API + MCP（渐进式发现：5 暴露工具 / 14 项 catalog）。
+**当前阶段：v0.3.0 已发布；M4 MCP 渐进式发现已完成**（后续计划见 `HANDOVER.md` §4）。
 
 ## 硬性规则
 
