@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `tsc-export` is fail-closed for zero-component inputs (legacy TINA 6/7 layout): it now
+  exits non-zero with `error: no components decoded (legacy TINA 6/7 layout not supported)`
+  instead of writing a 42-byte empty netlist.
+- `tsc-export` refuses netlists with missing external models by default; the explicit
+  `--allow-missing-models` opt-in exports anyway and records a warning in the manifest.
+- `model-resolver` no longer treats `PARAMS: R=1e9` parameter tokens as subcircuit model
+  names (bogus `modelsMissing: R=1000000000`), and no longer strips `_0` suffixes from
+  model references (TINA's duplicate-macro naming, e.g. `.SUBCKT NAND3402_0`).
+- TSC tests resolve the TINA install from `SPICEHAPPY_TINA` / `SPICEHAPPY_TINA_DIR` or the
+  known C:/D: install paths instead of a hard-coded `C:\...` path; `KNOWN_TINA_PATHS` now
+  also covers D: drive installs (previously they were reported missing by `doctor`).
+
 ## 0.2.0 — 2026-10-19
 
 ### Added

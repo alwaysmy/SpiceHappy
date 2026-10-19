@@ -6,8 +6,9 @@ import { tscExportCommand } from '../src/cli/tsc-export.js';
 import { loadConfig } from '../src/config.js';
 import { runOne } from '../src/core/validate/run-compare.js';
 import type { AcVarMetrics } from '../src/core/validate/metrics.js';
+import { tinaExample } from './support/tina-env.js';
 
-const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
+const DIVIDER = tinaExample('Precision', 'Precise Active Voltage Divider.TSC');
 
 function bwOf(r: Awaited<ReturnType<typeof runOne>>): number | null {
   const ac = r.metrics?.plots.find((p) => p.kind === 'ac');
