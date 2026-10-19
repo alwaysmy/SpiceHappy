@@ -7,6 +7,7 @@ import { extractSpiceFromTsc } from '../src/core/tina/tsc.js';
 
 const RTD3 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\RTD Simulator\\RTD3.TSC';
 const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
+const REF3312 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\REF3312.TSC';
 const ALLPASS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Filters_Others\\All-Pass Filter 455kHz.TSC';
 const TLV431_TRANS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TLV431\\TLV431_TRANS.TSC';
 const TLV342 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\TLV342.TSC';
@@ -59,6 +60,12 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     expect(pins.get('C1')).toContain('0');
     expect(pins.get('C1')).toContain(pins.get('V1')![0]);
     expect(pins.get('C1')).not.toContain('Vout');
+  });
+
+  it.skipIf(!existsSync(REF3312))('REF3312：R1 的地端引脚正确落到地', async () => {
+    const r = await build(REF3312);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^R1 \S+ 0 250$/m);
   });
 
   it.skipIf(!existsSync(ALLPASS))('All-Pass：SIN 波形与 DC 源不重复加 AC', async () => {
