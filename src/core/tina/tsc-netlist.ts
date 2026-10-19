@@ -60,18 +60,6 @@ function onSegment(p: Pt, a: Pt, b: Pt): boolean {
   return false;
 }
 
-function scanModelName(buf: Buffer, c: TscComponentRecord): string {
-  const end = Math.min(c.endOffset + 300, buf.length);
-  for (let i = c.endOffset; i < end - 1; i++) {
-    const len = buf[i]!;
-    if (len < 3 || len > 48 || i + 1 + len > end) continue;
-    const s = buf.subarray(i + 1, i + 1 + len).toString('latin1').replace(/\0$/, '');
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(s)) continue;
-    return s;
-  }
-  return c.name;
-}
-
 type GeneratorWaveform =
   | { kind: 'sin'; amplitude: number; frequency: number; phase: number }
   | { kind: 'pulse'; amplitude: number; delay: number }
@@ -454,10 +442,12 @@ export function buildTscNetlist(
       lines.push(`${deviceName(id, 'I')} ${nodes[0]} ${nodes[1]} ${value}`);
     } else if (c.typeId === 23) {
       if (nodes.length < 2) { warnings.push(`diode ${id} has <2 pins`); continue; }
-      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${scanModelName(buf, c)}`);
+      if (!c.modelName) { errors.push(`diode ${id}: 未识别到模型名字段`); continue; }
+      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${c.modelName}`);
     } else if (c.typeId === 57) {
       if (nodes.length < c.pinCount) warnings.push(`subckt ${id}: ${nodes.length}/${c.pinCount} pins resolved`);
-      lines.push(`${deviceName(id, 'X')} ${nodes.join(' ')} ${scanModelName(buf, c)}`);
+      if (!c.modelName) { errors.push(`subckt ${id}: 未识别到模型名字段`); continue; }
+      lines.push(`${deviceName(id, 'X')} ${nodes.join(' ')} ${c.modelName}`);
     } else if (c.typeId === 5 || c.typeId === 6 || c.typeId === 34) {
       // 5/6=表头，34=电流箭头；TINA 网表里都表示为 0V 源（测点）。
       if (nodes.length >= 2 && (c.typeId === 34 || c.flags2 !== 0)) {

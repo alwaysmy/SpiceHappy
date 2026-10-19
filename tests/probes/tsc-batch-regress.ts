@@ -60,10 +60,12 @@ for (const file of queue) {
   try {
     const buf = await readFile(file);
     const inv = readTscInventory(buf);
-    const built = buildTscNetlist(inv, buf);
+    // 批量回归只比拓扑/值；给周期波形一个固定 TRAN 让它能展开。
+    const built = buildTscNetlist(inv, buf, { extraLines: ['.TRAN 1U 1M'] });
     writeFileSync(staticPath, built.text, 'latin1');
     result.staticComponents = inv.components.length;
     result.staticPolylines = inv.polylines.length;
+    result.staticErrors = built.errors;
     result.missingTypes = [...new Set(inv.components.map((c) => c.typeId))].sort((a, b) => a - b);
 
     if (!existsSync(oraclePath) || readFileSync(oraclePath).length === 0) {
