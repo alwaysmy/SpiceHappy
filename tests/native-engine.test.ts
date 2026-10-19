@@ -240,6 +240,96 @@ describe('native engine: transient', () => {
       expect(Math.abs(first.get('v(out)')!)).toBeLessThan(1e-4);
     });
   });
+
+  describe('.tran tstart / tmax (SPICE output window + step cap)', () => {
+    function maxStep(times: Float64Array): number {
+      let worst = 0;
+      for (let i = 1; i < times.length; i++) worst = Math.max(worst, times[i]! - times[i - 1]!);
+      return worst;
+    }
+
+    it('tmax caps the fixed step: dt = min(tstep, tmax)', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      const r = c.solveTran(1e-3, 100e-6, 'trap', { uic: true, tmax: 20e-6 });
+      expect(r.times[0]).toBe(0);
+      expect(maxStep(r.times)).toBeLessThanOrEqual(20e-6 + 1e-18);
+      // 与直接使用 20u 步长逐位一致（tmax 只是步长钳制，不改变积分路径）
+      const ref = c.solveTran(1e-3, 20e-6, 'trap', { uic: true });
+      expect(r.times.length).toBe(ref.times.length);
+      for (let i = 0; i < r.times.length; i++) expect(r.voltages['out']![i]).toBeCloseTo(ref.voltages['out']![i]!, 15);
+      c.dispose();
+    });
+
+    it('tmax larger than tstep leaves tstep alone', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      const r = c.solveTran(5e-4, 10e-6, 'trap', { uic: true, tmax: 100e-6 });
+      expect(maxStep(r.times)).toBeCloseTo(10e-6, 15);
+      c.dispose();
+    });
+
+    it('tstart emits only samples at/after tstart but still integrates from 0', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      const full = c.solveTran(5e-3, 10e-6, 'trap', { uic: true });
+      const win = c.solveTran(5e-3, 10e-6, 'trap', { uic: true, tstart: 1e-3 });
+      expect(win.times[0]).toBeCloseTo(1e-3, 12);
+      expect(win.times.length).toBe(401); // 1ms..5ms，10u 步长
+      expect(win.times[win.times.length - 1]).toBeCloseTo(5e-3, 12);
+      // 是同一数学轨迹的切片（起点由 0→1ms 的积分决定，非零状态起点）
+      const offset = full.times.findIndex((t) => Math.abs(t - win.times[0]!) < 1e-15);
+      expect(offset).toBe(100);
+      expect(win.voltages['out']![0]).toBeCloseTo(full.voltages['out']![offset]!, 15);
+      // 1 ms = 1 τ：从 0 积分到窗口起点的值（不是 0）
+      expect(win.voltages['out']![0]).toBeCloseTo(5 * (1 - Math.exp(-1)), 2);
+      c.dispose();
+    });
+
+    it('a non-multiple tstart rounds up to the first sample >= tstart', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      const tstart = 2.5e-5;
+      const r = c.solveTran(1e-3, 10e-6, 'trap', { uic: true, tstart });
+      expect(r.times[0]).toBeGreaterThanOrEqual(tstart);
+      expect(r.times[0]! - tstart).toBeLessThan(10e-6);
+      expect(r.times[0]).toBeCloseTo(3e-5, 15);
+      c.dispose();
+    });
+
+    it('a tstart smaller than one step still excludes the t=0 sample', () => {
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      const r = c.solveTran(1e-3, 10e-6, 'trap', { uic: true, tstart: 1e-12 });
+      expect(r.times[0]).toBeGreaterThanOrEqual(1e-12);
+      expect(r.times[0]).toBeCloseTo(1e-5, 15);
+      c.dispose();
+    });
+
+    it('analysis card `.tran 10u 5m 1m 100u`: first sample >= 1 ms, step <= 100 us', () => {
+      const r = runNativeAnalysis('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n', '.tran 10u 5m 1m 100u UIC');
+      const plot = r.raw.plots[0]!;
+      const time = plot.series[0]!.kind === 'real' ? plot.series[0]!.data : new Float64Array();
+      expect(time[0]).toBeGreaterThanOrEqual(1e-3 - 1e-15);
+      expect(time[0]).toBeCloseTo(1e-3, 12);
+      expect(maxStep(time)).toBeLessThanOrEqual(100e-6 + 1e-18);
+      expect(time[1]! - time[0]!).toBeCloseTo(10e-6, 15); // tmax > tstep：步长仍是 tstep
+      expect(plot.nPoints).toBe(401);
+    });
+
+    it('analysis card with tmax < tstep clamps the output step', () => {
+      const r = runNativeAnalysis('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n', '.tran 100u 5m 1m 20u UIC');
+      const time = r.raw.plots[0]!.series[0]!.kind === 'real' ? r.raw.plots[0]!.series[0]!.data : new Float64Array();
+      expect(Math.max(...Array.from(time).map((t, i) => (i === 0 ? 0 : t - time[i - 1]!)))).toBeLessThanOrEqual(20e-6 + 1e-18);
+      expect(time[0]).toBeGreaterThanOrEqual(1e-3 - 1e-15);
+    });
+
+    it('rejects invalid tstart/tmax explicitly', () => {
+      expect(() => parseNativeAnalysis('.tran 10u 5m 5m')).toThrow(/tstart .* must be smaller than tstop/);
+      expect(() => parseNativeAnalysis('.tran 10u 5m 6m')).toThrow(/must be smaller than tstop/);
+      expect(() => parseNativeAnalysis('.tran 10u 5m -1u')).toThrow(/tstart must be >= 0/);
+      expect(() => parseNativeAnalysis('.tran 10u 5m 0 0')).toThrow(/tmax must be positive/);
+      const c = circuit('V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n');
+      expect(() => c.solveTran(1e-3, 1e-5, 'trap', { tstart: 1e-3 })).toThrow(/must be smaller than tstop/);
+      expect(() => c.solveTran(1e-3, 1e-5, 'trap', { tmax: 0 })).toThrow(/tmax must be positive/);
+      c.dispose();
+    });
+  });
 });
 
 describe('native engine: AC', () => {

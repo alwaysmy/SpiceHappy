@@ -1,14 +1,29 @@
 import http from 'node:http';
+import { access } from 'node:fs/promises';
 import { isSolverEnabled, loadConfig } from '../config.js';
+import type { SpiceHappyConfig } from '../config.js';
 import { crossValidateByRun, compareRawPaths, runOne } from '../core/validate/run-compare.js';
 import type { Tolerances } from '../core/validate/compare.js';
+import {
+  parseBooleanField,
+  parsePositiveInt,
+  parseSimSolverList,
+  parseSolverId,
+  parseSolverList,
+  parseStringArray,
+  parseTimeoutMs,
+  parseTolerances,
+  solverTokens,
+  type ParseFieldOptions,
+  type SimSolverChoice,
+} from '../core/validate/request.js';
 import { simulate } from '../core/sim/execute.js';
 import type { CircuitSource, SimRequest, SimSolverId } from '../core/sim/contract.js';
 import { detectAll } from '../solvers/registry.js';
 import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
 
 /**
- * SpiceHappy HTTP API —— CLI 与未来 MCP 的公共传输层。
+ * SpiceHappy HTTP API —— CLI 与 MCP 的公共传输层。
  * 零依赖（node:http），JSON 进出，默认只绑 127.0.0.1。
  *
  * 端点：
@@ -16,22 +31,110 @@ import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
  *   POST /run              跑网表（单/多求解器）并返回测量摘要
  *   POST /compare          跑网表 + 交叉验证
  *   POST /compare-raw      离线比对已有 raw 文件
+ *   POST /sim              统一 SimRequest/SimResult 契约（含 native 引擎）
+ *
+ * 本壳只做**传输**：参数语义（solver 列表/超时/容差/reference）全部走
+ * `core/validate/request.ts`，与 CLI 同源（审计 2026-10-20 §2：此前壳内另写一套，
+ * `/compare` 静默过滤 disabled solver、`reference` 直接 cast、`tolerances` 不校验）。
+ * 校验失败返回结构化 400：
+ *   { "error": "...", "code": "invalid_request", "details": [{ "field", "message" }] }
+ *
+ * 注意：v0.3.0 没有 `/sweep` HTTP 路由（扫描只在 CLI/MCP 有），本文件不新增端点。
  */
 
 const MAX_BODY = 1 << 20; // 1 MB
+
+/* ------------------------------------------------------------------ *
+ * 错误模型
+ * ------------------------------------------------------------------ */
+
+export interface RequestValidationDetail {
+  /** 出错字段的 JSON 路径（'solvers'、'tolerances.valueAbs'、'files[1].path'…） */
+  field: string;
+  message: string;
+}
+
+function formatDetails(details: readonly RequestValidationDetail[]): string {
+  return details.map((d) => `${d.field}: ${d.message}`).join('; ');
+}
+
+/** 参数校验失败（HTTP 400 + details）。 */
+export class RequestValidationError extends Error {
+  readonly details: RequestValidationDetail[];
+
+  constructor(details: RequestValidationDetail[]) {
+    const list = details.length > 0 ? details : [{ field: 'request', message: 'invalid request' }];
+    super(formatDetails(list));
+    this.name = 'RequestValidationError';
+    this.details = list;
+  }
+}
+
+/** 非校验类 HTTP 错误（404/413/500）。 */
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
+/**
+ * 逐字段收集校验错误：多个字段同时非法时一次性返回全部 details（而不是只报第一个），
+ * 前端/agent 一次就能改完。任一字段抛错不会阻止其他字段被检查。
+ */
+class FieldErrors {
+  private readonly list: RequestValidationDetail[] = [];
+
+  field<T>(field: string, fn: () => T): T | undefined {
+    try {
+      return fn();
+    } catch (err) {
+      const raw = (err as Error).message;
+      // 校验函数常自己带 `flag: message` 前缀；details 已用 field 定位，去掉重复前缀
+      // （`analyses must be...` → `must be...`；`circuit.path is required` 保留，前缀不同）。
+      const escaped = field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const message = raw.replace(new RegExp(`^${escaped}(?::\\s|\\s)`), '');
+      this.list.push({ field, message });
+      return undefined;
+    }
+  }
+
+  get details(): readonly RequestValidationDetail[] {
+    return this.list;
+  }
+
+  throwIfAny(): void {
+    if (this.list.length > 0) throw new RequestValidationError(this.list);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 传输层
+ * ------------------------------------------------------------------ */
 
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     total += (chunk as Buffer).length;
-    if (total > MAX_BODY) throw new Error('request body too large');
+    if (total > MAX_BODY) throw new HttpError(413, 'payload_too_large', `request body exceeds ${MAX_BODY} bytes`);
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8').trim();
   if (!text) return {};
-  const parsed: unknown = JSON.parse(text);
-  if (typeof parsed !== 'object' || parsed === null) throw new Error('body must be a JSON object');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw new RequestValidationError([{ field: 'body', message: `invalid JSON: ${(err as Error).message}` }]);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new RequestValidationError([{ field: 'body', message: 'request body must be a JSON object' }]);
+  }
   return parsed as Record<string, unknown>;
 }
 
@@ -41,47 +144,333 @@ function sendJson(res: http.ServerResponse, code: number, payload: unknown): voi
   res.end(body);
 }
 
-function asSolverList(value: unknown): SimSolverId[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw new Error('solvers must be an array of solver ids');
-  const out: SimSolverId[] = [];
-  for (const v of value) {
-    const s = String(v).toLowerCase();
-    if (!(SOLVER_IDS as readonly string[]).includes(s) && s !== 'native') throw new Error(`unknown solver '${s}'`);
-    out.push(s as SimSolverId);
+function sendError(
+  res: http.ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+  details?: readonly RequestValidationDetail[],
+): void {
+  sendJson(res, status, {
+    error: message,
+    code,
+    ...(details && details.length > 0 ? { details: [...details] } : {}),
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * 字段校验（全部委托 request.ts，壳内只做 JSON 形状判定）
+ * ------------------------------------------------------------------ */
+
+function requireNonEmptyString(value: unknown, field: string): string {
+  if (value === undefined) throw new Error(`${field} is required`);
+  if (typeof value !== 'string') throw new Error(`${field} must be a non-empty string, got: ${JSON.stringify(value)}`);
+  if (value.trim() === '') throw new Error(`${field} must be a non-empty string`);
+  return value;
+}
+
+/** HTTP 层的输入是**本机路径**：文件不存在属于请求错误（400），不是 500 内部错误。 */
+async function assertNetlistExists(netlist: string): Promise<void> {
+  try {
+    await access(netlist);
+  } catch {
+    throw new RequestValidationError([{ field: 'netlist', message: `file not found: ${netlist}` }]);
   }
-  return out;
 }
 
-function asExternalSolverList(value: unknown): SolverId[] | undefined {
-  const ids = asSolverList(value);
-  if (!ids) return undefined;
-  if (ids.includes('native')) throw new Error("the native backend is only available through POST /sim (solvers: ['native'])");
-  return ids as SolverId[];
+async function assertRawFilesExist(entries: readonly RawFileEntry[]): Promise<void> {
+  const missing: RequestValidationDetail[] = [];
+  for (const [i, entry] of entries.entries()) {
+    try {
+      await access(entry.path);
+    } catch {
+      missing.push({ field: 'files', message: `files[${i}].path: file not found: ${entry.path}` });
+    }
+  }
+  if (missing.length > 0) throw new RequestValidationError(missing);
 }
 
-function asCircuitSource(value: unknown): CircuitSource {
-  if (typeof value !== 'object' || value === null) throw new Error('circuit must be an object');
+function rejectUnknownFields(body: Record<string, unknown>, allowed: readonly string[], route: string): void {
+  const unknown = Object.keys(body).filter((k) => !allowed.includes(k));
+  if (unknown.length > 0) {
+    throw new Error(`unknown field(s) for ${route}: ${unknown.join(', ')} — allowed: ${allowed.join(', ')}`);
+  }
+}
+
+const CIRCUIT_FIELDS = ['kind', 'path', 'text', 'name'] as const;
+
+function parseCircuitSource(value: unknown): CircuitSource {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error("must be an object: { kind: 'netlist-path', path } or { kind: 'netlist-text', text, name? }");
+  }
   const rec = value as Record<string, unknown>;
-  const kind = String(rec['kind'] ?? '');
+  const unknown = Object.keys(rec).filter((k) => !(CIRCUIT_FIELDS as readonly string[]).includes(k));
+  if (unknown.length > 0) {
+    throw new Error(`unknown circuit field(s): ${unknown.join(', ')} — allowed: ${CIRCUIT_FIELDS.join(', ')}`);
+  }
+  const kind = rec['kind'];
   if (kind === 'netlist-path') {
-    const p = String(rec['path'] ?? '');
-    if (!p) throw new Error('circuit.path is required for netlist-path');
-    return { kind: 'netlist-path', path: p };
+    if (rec['text'] !== undefined) throw new Error("circuit.text is only valid with kind='netlist-text'");
+    return { kind: 'netlist-path', path: requireNonEmptyString(rec['path'], 'circuit.path') };
   }
   if (kind === 'netlist-text') {
-    const text = String(rec['text'] ?? '');
-    if (!text) throw new Error('circuit.text is required for netlist-text');
-    return { kind: 'netlist-text', text, ...(typeof rec['name'] === 'string' ? { name: rec['name'] } : {}) };
+    if (rec['path'] !== undefined) throw new Error("circuit.path is only valid with kind='netlist-path'");
+    const name = rec['name'];
+    if (name !== undefined && typeof name !== 'string') throw new Error(`circuit.name must be a string, got: ${JSON.stringify(name)}`);
+    return { kind: 'netlist-text', text: requireNonEmptyString(rec['text'], 'circuit.text'), ...(name ? { name } : {}) };
   }
-  throw new Error("circuit.kind must be 'netlist-path' or 'netlist-text'");
+  throw new Error(`circuit.kind must be 'netlist-path' or 'netlist-text', got: ${JSON.stringify(kind)}`);
 }
 
-function asStringArray(value: unknown, field: string): string[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw new Error(`${field} must be an array of strings`);
-  return value as string[];
+/**
+ * 外部求解器列表（`/run`、`/compare`）：`native` 只允许走 `/sim`，这里显式拒绝
+ * （否则会变成 "unknown solver 'native'"，指路不明确）。
+ */
+function parseExternalSolverField(
+  raw: unknown,
+  config: SpiceHappyConfig,
+  opts: ParseFieldOptions & { context: string; defaultToFirstEnabled?: boolean },
+): SolverId[] {
+  const ctx = `${opts.context}: `;
+  if (raw === undefined || raw === null) {
+    if (opts.defaultToFirstEnabled) {
+      const enabled = parseSolverList('all', config, { context: opts.context });
+      return [enabled[0]!];
+    }
+    throw new Error(`no solvers requested — pass solver ids (${SOLVER_IDS.join(', ')}) or 'all'`);
+  }
+  const tokens = solverTokens(raw, { context: opts.context });
+  if (tokens.includes('native')) {
+    throw new Error("the native backend is only available through POST /sim (solvers: ['native'])");
+  }
+  if (tokens.length === 0) {
+    throw new Error(`${ctx}no solvers requested — pass solver ids (${SOLVER_IDS.join(', ')}) or 'all'`);
+  }
+  return parseSolverList(tokens, config, { context: opts.context });
 }
+
+function assertReferenceKnown(
+  reference: SolverId | undefined,
+  available: readonly SimSolverChoice[],
+): void {
+  if (reference === undefined) return;
+  if (!available.includes(reference)) {
+    throw new RequestValidationError([
+      { field: 'reference', message: `reference '${reference}' is not one of the compared solvers (${available.join(', ')})` },
+    ]);
+  }
+}
+
+interface RawFileEntry {
+  solver: SolverId;
+  path: string;
+}
+
+function parseRawFileEntries(value: unknown): RawFileEntry[] {
+  if (!Array.isArray(value)) throw new Error('must be an array of { solver, path } entries');
+  if (value.length < 2) throw new Error(`needs at least 2 entries, got ${value.length}`);
+  return value.map((entry, i) => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new Error(`files[${i}] must be an object: { solver, path }`);
+    }
+    const rec = entry as Record<string, unknown>;
+    const unknown = Object.keys(rec).filter((k) => k !== 'solver' && k !== 'path');
+    if (unknown.length > 0) throw new Error(`files[${i}] has unknown field(s): ${unknown.join(', ')} — allowed: solver, path`);
+    if (rec['solver'] === 'native') {
+      throw new Error(`files[${i}].solver: the native backend does not produce raw files — use ltspice/ngspice/qspice`);
+    }
+    const solver = parseSolverId(rec['solver'], { flag: `files[${i}].solver` });
+    if (solver === undefined) throw new Error(`files[${i}].solver is required`);
+    return { solver, path: requireNonEmptyString(rec['path'], `files[${i}].path`) };
+  });
+}
+
+async function loadServerConfig(explicitPath: string | undefined): Promise<SpiceHappyConfig> {
+  try {
+    return await loadConfig(explicitPath);
+  } catch (err) {
+    // 配置文件是服务端输入（启动时给定），坏了属于服务端错误而不是请求错误。
+    throw new HttpError(500, 'invalid_config', `cannot load spicehappy config: ${(err as Error).message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 路由
+ * ------------------------------------------------------------------ */
+
+const SIM_FIELDS = ['circuit', 'solvers', 'analyses', 'measures', 'timeoutMs', 'maxConcurrency', 'keepArtifacts'] as const;
+const RUN_FIELDS = ['netlist', 'solvers', 'timeoutMs'] as const;
+const COMPARE_FIELDS = ['netlist', 'solvers', 'reference', 'tolerances', 'timeoutMs'] as const;
+const COMPARE_RAW_FIELDS = ['files', 'reference', 'tolerances'] as const;
+
+async function handleHealth(res: http.ServerResponse, opts: ServerOptions): Promise<void> {
+  const config = await loadServerConfig(opts.config);
+  const detected = await detectAll(config);
+  const solvers = [...detected.values()].map((s) => ({
+    id: s.id,
+    available: s.available && isSolverEnabled(s.id, config),
+    version: s.version,
+    exePath: s.exePath,
+  }));
+  sendJson(res, 200, { ok: true, service: 'spicehappy', solvers });
+}
+
+async function handleSim(res: http.ServerResponse, body: Record<string, unknown>, opts: ServerOptions): Promise<void> {
+  const config = await loadServerConfig(opts.config);
+  const fields = new FieldErrors();
+  fields.field('body', () => rejectUnknownFields(body, SIM_FIELDS, 'POST /sim'));
+  const circuit = fields.field('circuit', () => parseCircuitSource(body['circuit']));
+  const solvers = fields.field('solvers', () =>
+    parseSimSolverList(body['solvers'] === undefined || body['solvers'] === null ? 'all' : body['solvers'], config, { context: 'sim' }),
+  );
+  const analyses = fields.field('analyses', () => parseStringArray(body['analyses'], { flag: 'analyses' }));
+  const measures = fields.field('measures', () => parseStringArray(body['measures'], { flag: 'measures' }));
+  const timeoutMs = fields.field('timeoutMs', () => parseTimeoutMs(body['timeoutMs'], { flag: 'timeoutMs' }));
+  const maxConcurrency = fields.field('maxConcurrency', () => parsePositiveInt(body['maxConcurrency'], { flag: 'maxConcurrency' }));
+  const keepArtifacts = fields.field('keepArtifacts', () => parseBooleanField(body['keepArtifacts'], { flag: 'keepArtifacts' }));
+  fields.throwIfAny();
+
+  const request: SimRequest = {
+    circuit: circuit!,
+    solvers: solvers! as SimSolverId[],
+    ...(analyses !== undefined ? { analyses } : {}),
+    ...(measures !== undefined ? { measures } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
+    ...(keepArtifacts !== undefined ? { keepArtifacts } : {}),
+  };
+  const result = await simulate(request, { config });
+  sendJson(res, 200, result);
+}
+
+async function handleRun(res: http.ServerResponse, body: Record<string, unknown>, opts: ServerOptions): Promise<void> {
+  const config = await loadServerConfig(opts.config);
+  const fields = new FieldErrors();
+  fields.field('body', () => rejectUnknownFields(body, RUN_FIELDS, 'POST /run'));
+  const netlist = fields.field('netlist', () => requireNonEmptyString(body['netlist'], 'netlist'));
+  const solvers = fields.field('solvers', () =>
+    parseExternalSolverField(body['solvers'], config, { context: 'run', flag: 'solvers', defaultToFirstEnabled: true }),
+  );
+  const timeoutMs = fields.field('timeoutMs', () => parseTimeoutMs(body['timeoutMs'], { flag: 'timeoutMs' }));
+  fields.throwIfAny();
+  await assertNetlistExists(netlist!);
+
+  const results: unknown[] = [];
+  for (const id of solvers!) {
+    const r = await runOne(netlist!, id, config, {
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    results.push({
+      solver: r.solver,
+      ok: r.ok,
+      durationMs: r.durationMs,
+      rawPath: r.rawPath,
+      logPath: r.logPath,
+      warnings: r.warnings,
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.metrics ? { metrics: r.metrics } : {}),
+    });
+  }
+  sendJson(res, 200, { netlist, runs: results });
+}
+
+async function handleCompare(res: http.ServerResponse, body: Record<string, unknown>, opts: ServerOptions): Promise<void> {
+  const config = await loadServerConfig(opts.config);
+  const fields = new FieldErrors();
+  fields.field('body', () => rejectUnknownFields(body, COMPARE_FIELDS, 'POST /compare'));
+  const netlist = fields.field('netlist', () => requireNonEmptyString(body['netlist'], 'netlist'));
+  const solvers = fields.field('solvers', () =>
+    parseExternalSolverField(body['solvers'], config, { context: 'compare', flag: 'solvers' }),
+  );
+  const reference = fields.field('reference', () => parseSolverId(body['reference'], { flag: 'reference' }));
+  const tolerances = fields.field('tolerances', () => parseTolerances(body['tolerances'], { flag: 'tolerances' }));
+  const timeoutMs = fields.field('timeoutMs', () => parseTimeoutMs(body['timeoutMs'], { flag: 'timeoutMs' }));
+  fields.throwIfAny();
+
+  if (solvers!.length < 2) {
+    throw new RequestValidationError([
+      { field: 'solvers', message: `cross-validation needs at least 2 solvers, got ${solvers!.length}: ${solvers!.join(', ')}` },
+    ]);
+  }
+  assertReferenceKnown(reference, solvers!);
+  await assertNetlistExists(netlist!);
+
+  const report = await crossValidateByRun(netlist!, solvers!, config, {
+    ...(reference !== undefined ? { reference } : {}),
+    ...(tolerances !== undefined ? { tolerances } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+  });
+  sendJson(res, 200, report);
+}
+
+async function handleCompareRaw(res: http.ServerResponse, body: Record<string, unknown>): Promise<void> {
+  const fields = new FieldErrors();
+  fields.field('body', () => rejectUnknownFields(body, COMPARE_RAW_FIELDS, 'POST /compare-raw'));
+  const files = fields.field('files', () => parseRawFileEntries(body['files']));
+  const reference = fields.field('reference', () => parseSolverId(body['reference'], { flag: 'reference' }));
+  const tolerances = fields.field('tolerances', () => parseTolerances(body['tolerances'], { flag: 'tolerances' }));
+  fields.throwIfAny();
+
+  assertReferenceKnown(reference, files!.map((f) => f.solver));
+  await assertRawFilesExist(files!);
+  const report = await compareRawPaths(files!, {
+    ...(reference !== undefined ? { reference } : {}),
+    ...(tolerances !== undefined ? { tolerances: tolerances as Partial<Tolerances> } : {}),
+  });
+  sendJson(res, 200, report);
+}
+
+function handleIndex(res: http.ServerResponse): void {
+  sendJson(res, 200, {
+    service: 'spicehappy',
+    endpoints: {
+      'GET /health': 'solver availability',
+      'POST /sim': '{ circuit, solvers?, analyses?, measures?, timeoutMs?, maxConcurrency?, keepArtifacts? } → SimResult',
+      'POST /run': '{ netlist, solvers?, timeoutMs? }',
+      'POST /compare': '{ netlist, solvers?, reference?, tolerances?, timeoutMs? }',
+      'POST /compare-raw': '{ files: [{solver, path}], reference?, tolerances? }',
+    },
+    errors: {
+      invalid_request: 'validation failed — 400 with details: [{ field, message }]',
+      not_found: 'no route for the request — 404',
+      internal_error: 'unexpected server error — 500',
+    },
+  });
+}
+
+async function route(req: http.IncomingMessage, res: http.ServerResponse, opts: ServerOptions): Promise<void> {
+  const url = req.url ?? '/';
+  if (req.method === 'GET' && url === '/health') return handleHealth(res, opts);
+  if (req.method === 'GET' && url === '/') return handleIndex(res);
+  if (req.method === 'POST' && (url === '/sim' || url === '/run' || url === '/compare' || url === '/compare-raw')) {
+    const body = await readJsonBody(req);
+    if (url === '/sim') return handleSim(res, body, opts);
+    if (url === '/run') return handleRun(res, body, opts);
+    if (url === '/compare') return handleCompare(res, body, opts);
+    return handleCompareRaw(res, body);
+  }
+  throw new HttpError(404, 'not_found', `no route for ${req.method ?? '?'} ${url}`);
+}
+
+async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, opts: ServerOptions): Promise<void> {
+  try {
+    await route(req, res, opts);
+  } catch (err) {
+    if (err instanceof RequestValidationError) {
+      sendError(res, 400, 'invalid_request', `invalid request: ${err.message}`, err.details);
+      return;
+    }
+    if (err instanceof HttpError) {
+      sendError(res, err.status, err.code, err.message);
+      return;
+    }
+    sendError(res, 500, 'internal_error', (err as Error).message);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 服务器生命周期（导出的 startServer 供测试用 in-process 临时端口）
+ * ------------------------------------------------------------------ */
 
 export interface ServerOptions {
   port: string;
@@ -89,141 +478,58 @@ export interface ServerOptions {
   config?: string;
 }
 
-export async function serveCommand(opts: ServerOptions): Promise<void> {
+export interface RunningServer {
+  server: http.Server;
+  host: string;
+  port: number;
+  close(): Promise<void>;
+}
+
+/** 创建并启动 HTTP server（port '0' = 内核分配临时端口，测试用）。 */
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const host = opts.host ?? '127.0.0.1';
   const port = Number(opts.port);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`invalid port: ${opts.port}`);
-
-  const server = http.createServer(async (req, res) => {
-    const url = req.url ?? '/';
-    try {
-      if (req.method === 'GET' && url === '/health') {
-        const config = await loadConfig(opts.config);
-        const detected = await detectAll(config);
-        const solvers = [...detected.values()].map((s) => ({
-          id: s.id,
-          available: s.available && isSolverEnabled(s.id, config),
-          version: s.version,
-          exePath: s.exePath,
-        }));
-        sendJson(res, 200, { ok: true, service: 'spicehappy', solvers });
-        return;
-      }
-
-      if (req.method === 'POST' && url === '/sim') {
-        const body = await readJsonBody(req);
-        if (body['circuit'] === undefined) throw new Error('circuit is required');
-        const config = await loadConfig(opts.config);
-        const solvers = asSolverList(body['solvers']) ?? SOLVER_IDS.filter((id) => isSolverEnabled(id, config));
-        if (solvers.length === 0) throw new Error('need at least 1 enabled solver');
-        const analyses = asStringArray(body['analyses'], 'analyses');
-        const measures = asStringArray(body['measures'], 'measures');
-        const request: SimRequest = {
-          circuit: asCircuitSource(body['circuit']),
-          solvers,
-          ...(analyses ? { analyses } : {}),
-          ...(measures ? { measures } : {}),
-          ...(typeof body['timeoutMs'] === 'number' ? { timeoutMs: body['timeoutMs'] } : {}),
-          ...(typeof body['maxConcurrency'] === 'number' ? { maxConcurrency: body['maxConcurrency'] } : {}),
-          ...(typeof body['keepArtifacts'] === 'boolean' ? { keepArtifacts: body['keepArtifacts'] } : {}),
-        };
-        const result = await simulate(request, { config });
-        sendJson(res, 200, result);
-        return;
-      }
-
-      if (req.method === 'POST' && url === '/compare') {
-        const body = await readJsonBody(req);
-        const netlist = String(body['netlist'] ?? '');
-        if (!netlist) throw new Error('netlist (path) is required');
-        const config = await loadConfig(opts.config);
-        const solversRaw = asExternalSolverList(body['solvers']) ?? SOLVER_IDS.filter((id) => isSolverEnabled(id, config));
-        const solvers = solversRaw.filter((id) => isSolverEnabled(id, config));
-        if (solvers.length < 2) throw new Error('need at least 2 enabled solvers');
-        const report = await crossValidateByRun(netlist, solvers, config, {
-          ...(typeof body['reference'] === 'string' ? { reference: body['reference'] as SolverId } : {}),
-          ...(typeof body['tolerances'] === 'object' && body['tolerances'] !== null ? { tolerances: body['tolerances'] as Partial<Tolerances> } : {}),
-          ...(typeof body['timeoutMs'] === 'number' ? { timeoutMs: body['timeoutMs'] } : {}),
-        });
-        sendJson(res, 200, report);
-        return;
-      }
-
-      if (req.method === 'POST' && url === '/compare-raw') {
-        const body = await readJsonBody(req);
-        const files = body['files'];
-        if (!Array.isArray(files) || files.length < 2) throw new Error('files must be an array of {solver, path} (>=2)');
-        const entries = files.map((f) => {
-          const rec = f as Record<string, unknown>;
-          const solver = String(rec['solver'] ?? '').toLowerCase();
-          const path = String(rec['path'] ?? '');
-          if (!(SOLVER_IDS as readonly string[]).includes(solver)) throw new Error(`unknown solver '${solver}'`);
-          if (!path) throw new Error('each entry needs a path');
-          return { solver: solver as SolverId, path };
-        });
-        const report = await compareRawPaths(entries, {
-          ...(typeof body['reference'] === 'string' ? { reference: body['reference'] as SolverId } : {}),
-          ...(typeof body['tolerances'] === 'object' && body['tolerances'] !== null ? { tolerances: body['tolerances'] as Partial<Tolerances> } : {}),
-        });
-        sendJson(res, 200, report);
-        return;
-      }
-
-      if (req.method === 'POST' && url === '/run') {
-        const body = await readJsonBody(req);
-        const netlist = String(body['netlist'] ?? '');
-        if (!netlist) throw new Error('netlist (path) is required');
-        const config = await loadConfig(opts.config);
-        const requested = asExternalSolverList(body['solvers']) ?? [SOLVER_IDS.find((id) => isSolverEnabled(id, config)) ?? 'ltspice'];
-        const runner = await import('../core/validate/run-compare.js');
-        const results = [];
-        for (const id of requested) {
-          const r = await runner.runOne(netlist, id, config, {
-            ...(typeof body['timeoutMs'] === 'number' ? { timeoutMs: body['timeoutMs'] } : {}),
-          });
-          results.push({
-            solver: r.solver,
-            ok: r.ok,
-            durationMs: r.durationMs,
-            rawPath: r.rawPath,
-            logPath: r.logPath,
-            warnings: r.warnings,
-            ...(r.error ? { error: r.error } : {}),
-            ...(r.metrics ? { metrics: r.metrics } : {}),
-          });
-        }
-        sendJson(res, 200, { netlist, runs: results });
-        return;
-      }
-
-      if (req.method === 'GET' && url === '/') {
-        sendJson(res, 200, {
-          service: 'spicehappy',
-          endpoints: {
-            'GET /health': 'solver availability',
-            'POST /sim': '{ circuit, solvers?, analyses?, measures?, timeoutMs?, maxConcurrency?, keepArtifacts? } → SimResult',
-            'POST /run': '{ netlist, solvers?, timeoutMs? }',
-            'POST /compare': '{ netlist, solvers?, reference?, tolerances?, timeoutMs? }',
-            'POST /compare-raw': '{ files: [{solver, path}], reference?, tolerances? }',
-          },
-        });
-        return;
-      }
-
-      sendJson(res, 404, { error: `no route for ${req.method} ${url}` });
-    } catch (err) {
-      sendJson(res, 400, { error: (err as Error).message });
-    }
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`invalid port: ${opts.port}`);
+  const server = http.createServer((req, res) => {
+    void handleRequest(req, res, opts);
   });
+  await new Promise<void>((resolve, reject) => {
+    const onError = (err: Error): void => {
+      server.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = (): void => {
+      server.off('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address !== null ? address.port : port;
+  return {
+    server,
+    host,
+    port: actualPort,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        // 测试/客户端可能留着 keep-alive 空闲连接：先强关，避免 close 等到超时。
+        server.closeAllConnections();
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
 
-  await new Promise<void>((resolve) => server.listen(port, host, resolve));
-  console.log(`spicehappy API listening on http://${host}:${port}`);
+export async function serveCommand(opts: ServerOptions): Promise<void> {
+  const running = await startServer(opts);
+  console.log(`spicehappy API listening on http://${running.host}:${running.port}`);
   console.log('  GET  /health      POST /sim      POST /run      POST /compare      POST /compare-raw');
   // keep process alive until Ctrl+C
   await new Promise<void>((resolve) => {
     const stop = (): void => {
       console.log('\nshutting down…');
-      server.close(() => resolve());
+      void running.close().then(resolve);
     };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);

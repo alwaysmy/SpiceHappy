@@ -40,22 +40,45 @@ export interface ParseSolverListOptions {
 }
 
 /**
+ * solver 输入归一：CLI 风格逗号分隔字符串，或 JSON body 的字符串数组。
+ * 其他类型（number/object/数组元素非字符串）明确报错——此前 HTTP 壳自己写
+ * 一套 `asSolverList`，类型/报错口径与 CLI 分叉（审计 §8 的根因）。
+ * `undefined`/`null` → 空列表（字段未提供）。
+ */
+export function solverTokens(raw: unknown, opts: ParseSolverListOptions = {}): string[] {
+  const ctx = opts.context ? `${opts.context}: ` : '';
+  if (raw === undefined || raw === null) return [];
+  if (typeof raw === 'string') {
+    return raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  }
+  if (Array.isArray(raw)) {
+    return raw.map((v, i) => {
+      if (typeof v !== 'string' || v.trim() === '') {
+        throw new Error(`${ctx}solvers[${i}] must be a non-empty solver id string, got: ${JSON.stringify(v)}`);
+      }
+      return v.trim().toLowerCase();
+    });
+  }
+  throw new Error(`${ctx}solvers must be a comma-separated string or an array of solver ids, got: ${JSON.stringify(raw)}`);
+}
+
+/**
  * 解析求解器列表为去重的 SolverId 数组。
  *
  * 统一语义（此前 run/compare/HTTP 各一套，本函数是唯一来源）：
- *  - 逗号分隔，大小写/空白宽容；`all` 展开为**所有 enabled** 的求解器
+ *  - 逗号分隔字符串或 JSON 字符串数组，大小写/空白宽容；`all` 展开为**所有 enabled** 的求解器
  *  - 未知 id 报错并列出全部合法值
  *  - **显式列出的 disabled solver 报错**（不允许静默跳过或硬跑）——
  *    用户点名要它就要么启用要么改请求，静默行为是审计 §8 指出的分叉点
  *  - 结果去重保序（`all,ltspice` 合法，等价于 `all`）
  */
 export function parseSolverList(
-  spec: string | undefined,
+  spec: unknown,
   config: SpiceHappyConfig,
   opts: ParseSolverListOptions = {},
 ): SolverId[] {
   const ctx = opts.context ? `${opts.context}: ` : '';
-  const requested = (spec ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const requested = solverTokens(spec, opts);
   if (requested.length === 0) {
     throw new Error(`${ctx}no solvers requested — pass solver ids (${SOLVER_IDS.join(', ')}) or 'all'`);
   }
@@ -94,10 +117,46 @@ export interface ParseFieldOptions {
   flag?: string;
 }
 
-/** 单个 solver id（--ref 等）：未知报错。undefined → undefined（未指定）。 */
-export function parseSolverId(raw: string | undefined, opts: ParseFieldOptions = {}): SolverId | undefined {
+/** 统一的 `.sim` 求解器 id：外部 SolverId 加内置 `native`。 */
+export type SimSolverChoice = SolverId | 'native';
+
+/**
+ * `/sim`（SimRequest）的求解器列表：外部 id 沿用 `parseSolverList` 的全部语义
+ * （unknown/disabled/`all`/去重保序），另外接受内置 `native`（不参与
+ * solvers.*.enabled 配置，始终可用）。`native` 只在 `/sim` 允许——`/run`、
+ * `/compare` 等旧接口不接受它（是否允许由调用方决定，见 server.ts）。
+ */
+export function parseSimSolverList(
+  spec: unknown,
+  config: SpiceHappyConfig,
+  opts: ParseSolverListOptions = {},
+): SimSolverChoice[] {
+  const ctx = opts.context ? `${opts.context}: ` : '';
+  const tokens = solverTokens(spec, opts);
+  if (tokens.length === 0) {
+    throw new Error(`${ctx}no solvers requested — pass solver ids (${SOLVER_IDS.join(', ')}, native) or 'all'`);
+  }
+  const out: SimSolverChoice[] = [];
+  for (const token of tokens) {
+    if (token === 'native') {
+      if (!out.includes('native')) out.push('native');
+      continue;
+    }
+    for (const id of parseSolverList([token], config, opts)) {
+      if (!out.includes(id)) out.push(id);
+    }
+  }
+  return out;
+}
+
+/** 单个 solver id（--ref 等）：未知报错。undefined / null / 空串 → undefined（未指定）。 */
+export function parseSolverId(raw: unknown, opts: ParseFieldOptions = {}): SolverId | undefined {
   const flag = opts.flag ?? 'solver';
-  if (raw === undefined || EMPTY_STRING_RE.test(raw)) return undefined;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') {
+    throw new Error(`${flag} must be a solver id string, got: ${JSON.stringify(raw)}`);
+  }
+  if (EMPTY_STRING_RE.test(raw)) return undefined;
   const id = raw.trim().toLowerCase();
   if (!(SOLVER_IDS as readonly string[]).includes(id)) {
     throw new Error(`${flag}: unknown solver '${raw}'. Valid: ${SOLVER_IDS.join(', ')}`);
@@ -110,12 +169,15 @@ export function parseSolverId(raw: string | undefined, opts: ParseFieldOptions =
  * ------------------------------------------------------------------ */
 
 /**
- * 超时毫秒数：有限正数，≤ 24h。undefined / 空串 → undefined（未指定）。
- * 接受 string（CLI flag）或 number（JSON body）。
+ * 超时毫秒数：有限正数，≤ 24h。undefined / null / 空串 → undefined（未指定）。
+ * 接受 string（CLI flag）或 number（JSON body）；其他类型明确报错。
  */
-export function parseTimeoutMs(raw: string | number | undefined, opts: ParseFieldOptions = {}): number | undefined {
+export function parseTimeoutMs(raw: unknown, opts: ParseFieldOptions = {}): number | undefined {
   const flag = opts.flag ?? 'timeout';
-  if (raw === undefined) return undefined;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    throw new Error(`${flag} must be a finite positive number of milliseconds, got: ${JSON.stringify(raw)}`);
+  }
   if (typeof raw === 'string' && EMPTY_STRING_RE.test(raw)) return undefined;
   const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(n) || n <= 0) {
@@ -132,12 +194,16 @@ export interface ParsePositiveIntOptions extends ParseFieldOptions {
 }
 
 /**
- * 正整数（MC runs 等）。此前 CLI 用 `Number()` 强转：'2.5' 截断、'abc'→NaN
- * 都在深处才炸（审计 §6 在 expandMonteCarlo 修过一层，这里在入口就拒）。
+ * 正整数（MC runs / maxConcurrency 等）。此前 CLI 用 `Number()` 强转：'2.5'
+ * 截断、'abc'→NaN 都在深处才炸（审计 §6 在 expandMonteCarlo 修过一层，
+ * 这里在入口就拒）。其他类型（boolean/object）同样拒绝。
  */
-export function parsePositiveInt(raw: string | number | undefined, opts: ParsePositiveIntOptions = {}): number | undefined {
+export function parsePositiveInt(raw: unknown, opts: ParsePositiveIntOptions = {}): number | undefined {
   const flag = opts.flag ?? 'value';
-  if (raw === undefined) return undefined;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    throw new Error(`${flag} must be a positive integer, got: ${JSON.stringify(raw)}`);
+  }
   if (typeof raw === 'string' && EMPTY_STRING_RE.test(raw)) return undefined;
   const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isInteger(n) || n < 1) {
@@ -150,15 +216,45 @@ export function parsePositiveInt(raw: string | number | undefined, opts: ParsePo
 }
 
 /** MC 种子：[0, 2^32] 整数（LCG 状态 uint32；越界会被 `>>> 0` 静默折绕，入口先拒）。 */
-export function parseSeed(raw: string | number | undefined, opts: ParseFieldOptions = {}): number | undefined {
+export function parseSeed(raw: unknown, opts: ParseFieldOptions = {}): number | undefined {
   const flag = opts.flag ?? 'seed';
-  if (raw === undefined) return undefined;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    throw new Error(`${flag} must be an integer in [0, ${MAX_SEED}], got: ${JSON.stringify(raw)}`);
+  }
   if (typeof raw === 'string' && EMPTY_STRING_RE.test(raw)) return undefined;
   const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isInteger(n) || n < 0 || n > MAX_SEED) {
     throw new Error(`${flag} must be an integer in [0, ${MAX_SEED}], got: ${JSON.stringify(raw)}`);
   }
   return n;
+}
+
+/* ------------------------------------------------------------------ *
+ * 字符串数组 / 布尔字段（HTTP JSON body；MCP schema 同样语义）
+ * ------------------------------------------------------------------ */
+
+/** 字符串数组字段（analyses / measures 等）：undefined / null → 未指定；非数组/元素非字符串报错。 */
+export function parseStringArray(raw: unknown, opts: ParseFieldOptions = {}): string[] | undefined {
+  const flag = opts.flag ?? 'value';
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new Error(`${flag} must be an array of strings, got: ${JSON.stringify(raw)}`);
+  }
+  return raw.map((v, i) => {
+    if (typeof v !== 'string') throw new Error(`${flag}[${i}] must be a string, got: ${JSON.stringify(v)}`);
+    return v;
+  });
+}
+
+/** 布尔字段（keepArtifacts 等）：undefined / null → 未指定；非 boolean 报错。 */
+export function parseBooleanField(raw: unknown, opts: ParseFieldOptions = {}): boolean | undefined {
+  const flag = opts.flag ?? 'value';
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'boolean') {
+    throw new Error(`${flag} must be a boolean, got: ${JSON.stringify(raw)}`);
+  }
+  return raw;
 }
 
 /* ------------------------------------------------------------------ *
@@ -169,15 +265,15 @@ const TOLERANCE_KEYS = ['gainDbAbs', 'phaseAbsDeg', 'freqRelPct', 'valueRelPct',
 
 /**
  * 容差覆盖：Partial<Tolerances>，逐字段有限正数，未知字段报错。
- * 接受 JSON 字符串（CLI --tolerances）或对象（HTTP body.tolerances）。
+ * 接受 JSON 字符串（CLI --tolerances）、对象（HTTP body.tolerances）或 null/undefined（未指定）。
  * 此前只 JSON.parse 不查类型：字符串值/负数会流进比对引擎参与 NaN 判定。
  */
 export function parseTolerances(
-  raw: string | Partial<Tolerances> | undefined,
+  raw: unknown,
   opts: ParseFieldOptions = {},
 ): Partial<Tolerances> | undefined {
   const flag = opts.flag ?? 'tolerances';
-  if (raw === undefined) return undefined;
+  if (raw === undefined || raw === null) return undefined;
   if (typeof raw === 'string' && EMPTY_STRING_RE.test(raw)) return undefined;
   let obj: unknown;
   if (typeof raw === 'string') {

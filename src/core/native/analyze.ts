@@ -50,6 +50,9 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
     const tstart = args[2] ? parseNativeNumber(args[2]) : 0;
     const tmax = args[3] ? parseNativeNumber(args[3]) : null;
     if (!(tstep > 0) || !(tstop > 0)) throw new Error(`.tran needs positive tstep/tstop: ${trimmed}`);
+    if (!(tstart >= 0)) throw new Error(`.tran tstart must be >= 0: ${trimmed}`);
+    if (tstart >= tstop) throw new Error(`.tran tstart (${tstart}) must be smaller than tstop (${tstop}): ${trimmed}`);
+    if (tmax !== null && !(tmax > 0)) throw new Error(`.tran tmax must be positive: ${trimmed}`);
     return { kind: 'tran', tstep, tstop, tstart, tmax, uic };
   }
 
@@ -176,8 +179,13 @@ export function runNativeAnalysisOn(
     }
 
     if (analysis.kind === 'tran') {
-      const dt = analysis.tstep;
-      const result = circuit.solveTran(analysis.tstop, dt, 'trap', { uic: analysis.uic });
+      // SPICE .tran 语义：tmax 钳制固定步长（min(tstep,tmax)）；tstart 之后才输出采样。
+      // 内部仍从 0 积分（固定步长没有稳态捷径），因此指标/波形只覆盖 [tstart, tstop]。
+      const result = circuit.solveTran(analysis.tstop, analysis.tstep, 'trap', {
+        uic: analysis.uic,
+        ...(analysis.tstart > 0 ? { tstart: analysis.tstart } : {}),
+        ...(analysis.tmax !== null ? { tmax: analysis.tmax } : {}),
+      });
       warnings.push(...result.warnings);
       const plot = rawPlot(
         'Transient Analysis',
@@ -188,9 +196,6 @@ export function runNativeAnalysisOn(
         [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents)],
       );
       const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
-      if (analysis.tmax !== null && analysis.tmax < dt) {
-        warnings.push(`.tran tmax=${analysis.tmax} is smaller than tstep=${dt}; fixed-step engine used tstep`);
-      }
       return { analysis, raw, metrics: extractMetrics(raw), warnings };
     }
 
