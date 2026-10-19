@@ -12,10 +12,12 @@
   "files": [
     "dist",
     "wasm/dist",
+    "wasm/PINS.json",
     "tools/ngspice",
     "tools/tina-decrypt",
     "tools/tina-run",
     "spice-crypt",
+    "scripts/gen-tina-baseline.mjs",
     "docs",
     "examples",
     "README.md",
