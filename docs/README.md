@@ -37,6 +37,10 @@
 
 [`sim-api-design.md`](sim-api-design.md) —— 统一 `SimRequest/SimResult`、多分析并行、`.meas` 透传的设计稿（讨论中）
 
+## 我要做可交付设计 / ASC 兼容 / 性能
+
+[`deliverable-design.md`](deliverable-design.md) —— 可交付设计基线：结构化 DesignRequest/DesignResult、asc/tsc 导入管线、性能目标与基准、Agent 调用配方、v0.6/v0.7/v1.0 里程碑
+
 ## 我要做 TSC 纯静态导出
 
 - [`tsc-static-plan.md`](tsc-static-plan.md) —— 目标、阶段、当前状态、决策、开放问题
