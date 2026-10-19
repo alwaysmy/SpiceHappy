@@ -56,6 +56,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 解密可信基线（`--baseline`） | ✅ | `src/core/tina/baseline.ts`；生成脚本 `scripts/gen-tina-baseline.mjs` |
 | WASM 构建可复现（`wasm/PINS.json`） | ✅ | `wasm/PINS.json`、`wasm/verify-pins.mjs`、`docs/wasm-solver-design.md` §5 |
 | npm 打包安装冒烟（v0.4.1） | ✅ | `npm pack` 397 文件/11.46MB；干净目录安装后从外部 cwd 实测 CLI/MCP/native/ngspice/doctor；证据 `audit/exec/release-smoke-v041.md` |
+| LTspice `.asc` 原理图导入 v1（平面图） | ✅ 已实现（待合入 v0.6） | `src/core/import/ltspice-asc.ts`；`sim/run/compare/sweep` 自动识别 + `schematic` 命令；e2e 对照见 `audit/exec/fix-asc-import.md`、设计见 `docs/architecture.md` §7c |
 
 ### 未完成 / 已知问题
 
@@ -73,7 +74,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **50 个测试文件 / 495 个测试**（`npm run check`：494 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **52 个测试文件 / 520 个测试**（`npm run check`：519 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---

@@ -428,6 +428,79 @@ CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able�
 `tests/tina-verify.test.ts`、`tests/tina-cli.test.ts`（TSM 默认 `.cir` +
 `tina-decrypt` 文件路径/`--check`）与 `tests/tina-safety.test.ts`（禁止 /IM 批量杀进程）。
 
+## 7c. LTspice `.asc` 原理图导入（v0.6.0，2026-10-20）
+
+模块：`src/core/import/ltspice-asc.ts`；CLI：`schematic` 命令 + `sim/run/compare/sweep`
+按扩展名自动识别（`src/cli/netlist-input.ts` 先转换并物化临时网表，命令结束清理）。
+
+### 记录解析
+
+| .asc 记录 | 处理 |
+|---|---|
+| `SYMBOL <type> <x> <y> <ORIENT>` | 器件；`ORIENT` ∈ R0/R90/R180/R270/M0/M90/M180/M270 |
+| `SYMATTR InstName/Value/Value2/SpiceLine/SpiceLine2` | 器件名 / 值。值 = 四者顺序拼接（Value2 既可能是 `AC 1`，也可能是长 PWL 的续行） |
+| `WIRE x1 y1 x2 y2` | 导线；端点/内部 T 型结点连接 |
+| `FLAG x y <name>` | 命名网络；`0` = 地；`[`/`]` → 总线 fail-closed |
+| `TEXT x y <align> <size> !<directive>` | SPICE 指令（去掉 `!`；字面 `\n` 拆成多条卡片；`!;`/`!*` 视为注释） |
+| `IOPIN` / 多 `SHEET` / `.asy Prefix X` | 层次图/多页 → fail-closed |
+| `WINDOW/LINE/RECTANGLE/CIRCLE/ARC/DATAFLAG` | 忽略（`WINDOW` 不切断属性归属） |
+
+### 坐标与符号
+
+- 引脚坐标 = `SYMBOL 锚点 + 朝向变换(局部 PIN 坐标)`；局部坐标取 `.asy` 的
+  `PIN x y …` + `PINATTR SpiceOrder`。朝向矩阵（**对 5934 个语料实例实测**，
+  导线端点/线段/FLAG 命中率）：
+
+  | token | 变换 | 命中率 |
+  |---|---|---|
+  | R0 | (x, y) | 99.6% |
+  | R90 | (−y, x) | 100% |
+  | R180 | (−x, −y) | 100% |
+  | R270 | (y, −x) | 99.8% |
+  | M0 | (−x, y) | 100% |
+  | M90 | (y, x) | 100% |
+  | M180 | (x, −y) | 100% |
+  | M270 | (−y, −x) | 100% |
+
+- 符号查找顺序：`--symbol-dir` / 原理图同目录（含 `sym/`）→ `SPICEHAPPY_LTSPICE_SYM_DIRS`
+  → 本机安装 `lib/sym`（`%LOCALAPPDATA%\LTspice`、ADI 24 安装、XVII 安装）→ 内置 pin map
+  （res/cap/ind/voltage/current/diode/LED/npn/pnp/nmos/pmos/e/g/f/h/gnd）。`.asy` 的
+  `Prefix` 决定器件字母（`QN/QP→Q`、`MN/MP→M`，其余取首字母）；不在
+  R/C/L/V/I/D/E/G/F/H/Q/M 的 Prefix fail-closed（`Prefix X` → 层次图错误）。
+- 网表约定（与 LTspice `-netlist` 实测逐行对账）：FLAG 名称原样保留、`GND`/`0` → 节点 0、
+  其余自动命名 N001…；Q/M 三引脚符号补衬底/体节点 `0`（四引脚符号原样）；D/LED/Q/M 在
+  原理图未声明模型库时自动补 `.lib <ltspice>/lib/cmp/standard.{dio,bjt,mos}`；空 Value
+  写作 `""` 时剥离；`.asc` 为本地 ANSI 编码（µ=0xB5，UTF-8 误解码成 `Âµ` 也归一）。
+
+### 实测验证
+
+- **结构对账**（our netlist vs LTspice `-netlist` oracle，图同构签名）：TwoTau / stepAC /
+  MeasureBW / astable / SoftDiodeRecovery / HalfSlope / IdealTransformer = **7/7 MATCH**。
+- **e2e 对照**（同一 `.asc` 用 LTspice `-Run -b` 直接跑 vs 转换网表再跑，比较 FLAG 命名
+  网络指标与 `.meas`）：
+
+  | 样例 | 对照指标 | 结果 |
+  |---|---|---|
+  | 合成 RC（fixture） | v(in)/v(out) tran 指标（11 项） | 最大相对差 **0** |
+  | TwoTau（真实样例） | v(a)/v(b)/v(c) tran 指标（15 项） | 最大相对差 **0** |
+  | MeasureBW（真实样例） | `.meas tmp/BW` + v(out) AC 指标 | `tmp=43.2761805863dB`、`BW=81931.6687005`，两条路径**完全相同**（相对差 0） |
+
+- **性能**（进程内热身后 20 次均值）：fixture（15 器件）6.4 ms、TwoTau 3.5 ms、
+  MeasureBW 3.2 ms —— 满足设计基线"典型 50 器件 <100 ms"。
+- 回归：`tests/asc-import.test.ts`（夹具/失败模式/文件级 API/真实样例）、
+  `tests/asc-e2e.test.ts`（e2e，无 LTspice 时 skip）。
+
+### 已知限制（v1 明确 fail-closed 或文档化）
+
+1. 层次图/多页/总线、`Prefix X` 子电路符号、厂商自定义符号（本机 `lib/sym` 无 `.asy`）→ 报错；
+   LTspice 内建自动符号（如 LTC 系列）也属于未知符号。
+2. 自动网络名 N### 与 LTspice `-netlist` 的自动命名顺序不保证一致：跨转换稳定的是 FLAG
+   命名网络；引用自动网络名的 `.meas` 在转换后可能失效（文档化，不猜测）。
+3. 未连接引脚默认 fail-closed（`--allow-unconnected` 可降级为 warning 并输出独立网络）。
+4. LTspice 单参 `.tran <stop>` 等方言不被 ngspice 接受（转换本身不改变卡片）；跨引擎请写
+   ngspice 可接受的完整卡片。
+5. 多卡片 TEXT（字面 `\n`）已拆分为独立行；`.asc` 中的纯注释 TEXT 不输出。
+
 ## 8. 环境事实（本机，2026-09-29）
 
 - LTspice 26.0.2：`%LOCALAPPDATA%\Programs\ADI\LTspice\LTspice.exe`

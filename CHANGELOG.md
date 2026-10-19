@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — v0.6.0（进行中）
+
+### Added
+
+- **LTspice `.asc` 原理图导入 v1（平面图）**: `sim/run/compare/sweep` accept `.asc`
+  directly (converted through `src/core/import/ltspice-asc.ts`) and a new
+  `spicehappy schematic <file.asc> -o out.net [--json]` command exposes the conversion
+  with a structured manifest. Parses SYMBOL/SYMATTR/WIRE/FLAG/TEXT (directives with `!`
+  or `.`), resolves pins from the installed LTspice `lib/sym/*.asy` (`PIN` +
+  `SpiceOrder`) with a built-in minimum pin map fallback (R/C/L/V/I/D/LED/NPN/PNP/
+  NMOS/PMOS/E/G/F/H/GND), applies the eight orientation transforms (R0/R90/R180/R270/
+  M0/M90/M180/M270, fitted at 99.6–100 % pin-hit rate over 5934 corpus instances), names
+  nets from FLAGs (ground `0`), and auto-adds `standard.{dio,bjt,mos}` libraries for
+  D/LED/Q/M when the schematic declares none. 8/8 orientation, 7/7 struct-matched
+  against LTspice `-netlist`; e2e (same `.asc` run directly vs converted netlist,
+  headless LTspice) shows identical flagged-net metrics and identical `.meas`
+  (`tmp=43.2761805863 dB`, `BW=81931.6687005` for MeasureBW); conversion takes 3–6 ms.
+  Fail-closed for unknown symbols, hierarchy (`IOPIN`/`Prefix X`), buses (`[` in FLAG),
+  multi-page sheets and (by default) unconnected pins. Details/limits:
+  `docs/architecture.md` §7c.
+
 ## 0.5.0 — 2026-10-20
 
 ### Added

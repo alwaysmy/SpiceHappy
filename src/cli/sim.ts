@@ -2,6 +2,7 @@ import { loadConfig } from '../config.js';
 import { parseSolverList, parseTimeoutMs } from '../core/validate/request.js';
 import { simulate } from '../core/sim/execute.js';
 import type { SimRequestedSolverId, SimResult } from '../core/sim/contract.js';
+import { prepareNetlistInput } from './netlist-input.js';
 
 export interface SimCliOptions {
   solver: string;
@@ -93,18 +94,24 @@ export async function simCommand(netlist: string, opts: SimCliOptions): Promise<
     throw new Error(`--jobs must be a positive integer, got ${opts.jobs}`);
   }
 
-  const result = await simulate(
-    {
-      circuit: { kind: 'netlist-path', path: netlist },
-      solvers,
-      analyses: opts.analysis ?? [],
-      measures: opts.meas ?? [],
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
-      keepArtifacts: opts.keep === true,
-    },
-    { config },
-  );
+  const prepared = await prepareNetlistInput(netlist);
+  let result: SimResult;
+  try {
+    result = await simulate(
+      {
+        circuit: { kind: 'netlist-path', path: prepared.path },
+        solvers,
+        analyses: opts.analysis ?? [],
+        measures: opts.meas ?? [],
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
+        keepArtifacts: opts.keep === true,
+      },
+      { config },
+    );
+  } finally {
+    await prepared.cleanup();
+  }
 
   if (opts.json) console.log(JSON.stringify(result, null, 2));
   else printHuman(result);

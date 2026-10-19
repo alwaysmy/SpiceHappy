@@ -3,6 +3,7 @@ import { loadConfig } from '../config.js';
 import { crossValidateByRun, compareRawPaths, type CrossValidationReport } from '../core/validate/run-compare.js';
 import { parseSolverId, parseSolverList, parseTimeoutMs, parseTolerances } from '../core/validate/request.js';
 import type { SolverId } from '../solvers/types.js';
+import { prepareNetlistInput } from './netlist-input.js';
 
 export interface CompareCliOptions {
   solver?: string;
@@ -63,12 +64,18 @@ export async function compareCommand(netlist: string, opts: CompareCliOptions): 
   const reference = parseSolverId(opts.ref, { flag: '--ref' });
   const tolerances = parseTolerances(opts.tolerances, { flag: '--tolerances' });
   const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });
-  const report = await crossValidateByRun(netlist, solverIds, config, {
-    ...(reference !== undefined ? { reference } : {}),
-    ...(tolerances !== undefined ? { tolerances } : {}),
-    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-    ...(opts.keep ? { keep: true } : {}),
-  });
+  const prepared = await prepareNetlistInput(netlist);
+  let report: CrossValidationReport;
+  try {
+    report = await crossValidateByRun(prepared.path, solverIds, config, {
+      ...(reference !== undefined ? { reference } : {}),
+      ...(tolerances !== undefined ? { tolerances } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(opts.keep ? { keep: true } : {}),
+    });
+  } finally {
+    await prepared.cleanup();
+  }
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else printReport(report);
   if (report.verdict === 'fail' || report.verdict === 'not_comparable') process.exitCode = 1;
