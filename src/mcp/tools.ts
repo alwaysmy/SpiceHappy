@@ -202,6 +202,7 @@ export async function inspectTool(args: InspectArgs): Promise<unknown> {
     return {
       ac: ['dcGainDb', 'peakGainDb', 'peakFreq', 'bw3dB', 'unityGainFreq', 'phaseAtBw'],
       tran_op: ['min', 'max', 'final', 'mean', 'rms', 'riseTime1090'],
+      dc: ['min', 'max', 'final', 'mean', 'rms', 'riseTime1090 (always null: the axis is the swept source)'],
       noise: ['densityAt1k', 'densityAt10', 'integratedRms (band reported)'],
       note: 'metric keys are matched across solvers by normalized variable name (v(out), i(v1), …)',
     };
