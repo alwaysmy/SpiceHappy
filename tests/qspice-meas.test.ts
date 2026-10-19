@@ -22,24 +22,24 @@ import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseQspiceMeasLog } from '../src/core/sweep/stats.js';
 import { runNetlist } from '../src/core/sim/run.js';
+import { probeQspiceRunnable } from '../src/solvers/qspice.js';
 
 const QSPICE = 'C:\\Program Files\\QSPICE\\QSPICE64.exe';
 const QPOST = 'C:\\Program Files\\QSPICE\\QPOST.exe';
-// 探测可执行而不只存在（vendored/跨平台 PE 教训，见 ngspice-meas.test.ts 注释）
-const haveQspice = await (async () => {
-  if (!existsSync(QSPICE) || !existsSync(QPOST)) return false;
-  const { execFile } = await import('node:child_process');
-  const { promisify } = await import('node:util');
-  try {
-    await promisify(execFile)(QPOST, ['-b'], { timeout: 10_000 }); // 文档称报 build 号；实测退 127 报 "No input file given"
-    return true;
-  } catch (err) {
-    // 能执行但参数报错（非零退出）说明本机可运行；真正的不可执行
-    // （跨平台 PE：ENOEXEC/EACCES/ENOENT）才判不可用
-    const e = err as { code?: string };
-    return !e.code || !['ENOENT', 'ENOEXEC', 'EACCES', 'EPERM'].includes(e.code);
+// 真实性门禁：exe 存在 ≠ 能跑。QSPICE 免费 beta 到期后仍能启动，但对任何网表
+// 立刻退非零并打印 "This beta software has expired."（2026-10-20 本机实测），
+// 因此这里跑一次最小 .op 网表探针；不可用则整组 skip（而不是 FAIL）。
+const qspiceProbe = await (async () => {
+  if (!existsSync(QSPICE) || !existsSync(QPOST)) {
+    return { ok: false, reason: 'QSPICE64.exe 或 QPOST.exe 不存在' };
   }
+  return probeQspiceRunnable(QSPICE, { timeoutMs: 30_000 });
 })();
+const haveQspice = qspiceProbe.ok;
+if (!haveQspice) {
+  // 让 CI/本机日志能看出是"环境不可用"而不是"链路坏了"。
+  console.info(`[qspice-meas] 真实链路整组 skip：${qspiceProbe.reason ?? 'QSPICE unavailable'}`);
+}
 
 describe('parseQspiceMeasLog 方言（纯函数）', () => {
   it('单值形态：语句回显 + (value, phase)', () => {
@@ -132,4 +132,24 @@ describe('QSPICE 真实端到端（缺失自动 skip）', () => {
     expect(parsed.samples[0]!.measures['f3db']!).toBeGreaterThan(100);
     expect(parsed.samples[0]!.measures['f3db']!).toBeLessThan(200);
   }, 60_000);
+});
+
+describe('QSPICE 可用性探针（probeQspiceRunnable）', () => {
+  it('不存在的 exe → 不可运行', async () => {
+    const { isQspiceRunnable } = await import('../src/solvers/qspice.js');
+    expect(await isQspiceRunnable('C:\\nope\\definitely-not-here\\QSPICE64.exe')).toBe(false);
+  });
+
+  it('本机 exe 存在时探针给出明确结论（ok 或可读原因；过期 beta 必须被识别）', async () => {
+    if (!existsSync(QSPICE)) {
+      expect(qspiceProbe.ok).toBe(false);
+      return;
+    }
+    // 顶层探针已跑过一次；这里断言其结论形态（避免再起一次子进程）。
+    if (!qspiceProbe.ok) {
+      expect(qspiceProbe.reason ?? '').toMatch(/expired|exited|timed out|no probe/i);
+    } else {
+      expect(qspiceProbe.reason).toBeUndefined();
+    }
+  });
 });

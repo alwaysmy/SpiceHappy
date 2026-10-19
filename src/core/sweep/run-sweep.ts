@@ -141,6 +141,16 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
       const report = opts.solver === 'qspice' ? parseQspiceMeasLog(logText) : parseSweepLog(logText);
       const requested = (opts.sweeps ?? []).reduce((acc, s) => acc * expandSweep(s).length, 1);
       const completed = report.samples.length;
+      // 解析期发现的无效测量（LTspice 24 的 999999 回退、FAIL'ed、QSPICE nan）
+      // 必须上抛：completed<requested 时不能只靠"没有样本"的静默结果。
+      const warnings = [...report.warnings];
+      if (completed === 0) {
+        warnings.push('native .step run produced no measurement samples — check .meas statements in the netlist');
+      } else if (completed < requested) {
+        warnings.push(
+          `native .step run parsed ${completed}/${requested} measurement samples — some .meas lines are invalid (see warnings above)`,
+        );
+      }
       return {
         mode: 'native-step',
         solver: opts.solver,
@@ -149,7 +159,7 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
         records: [],
         report,
         rawPaths: result.rawPath ? [result.rawPath] : [],
-        warnings: completed === 0 ? ['native .step run produced no measurement samples — check .meas statements in the netlist'] : [],
+        warnings,
         workRoot,
       };
     }
@@ -177,6 +187,7 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
     if (combos.length > 10_000) throw new Error(`sweep: ${combos.length} combinations exceed cap 10000 (reduce points or dimensions)`);
 
     const warnings: string[] = [];
+    const parseWarnings = new Set<string>();
     const perRun: Record<string, number[]> = {};
     const samples: Array<{ step: number; measures: Record<string, number> }> = [];
     const records: SweepRunRecord[] = [];
@@ -210,6 +221,13 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
         : opts.solver === 'qspice'
           ? parseQspiceMeasLog(logText)
           : parseSweepLog(logText);
+      // 解析层的无效测量事实（哨兵/FAIL'ed/nan）去重后上抛；逐 run 重复的同一
+      // 问题只报一次，避免 10000 组合时 warnings 爆炸。
+      for (const w of rep.warnings) {
+        if (parseWarnings.has(w)) continue;
+        parseWarnings.add(w);
+        warnings.push(`run ${combo.index}: ${w}`);
+      }
       const first = rep.samples[0];
       if (!first) {
         // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。
@@ -234,7 +252,17 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
       failed: records.filter((r) => r.status === 'failed').length,
       noMeasures: records.filter((r) => r.status === 'no-measures').length,
     };
-    return { mode: 'external', solver: opts.solver, runs: samples.length, accounting, records, report: { samples, stats }, rawPaths, warnings, workRoot };
+    return {
+      mode: 'external',
+      solver: opts.solver,
+      runs: samples.length,
+      accounting,
+      records,
+      report: { samples, stats, warnings: [...parseWarnings] },
+      rawPaths,
+      warnings,
+      workRoot,
+    };
   } catch (err) {
     // 抛错路径自清（审计 §5.5）：workRoot 是本工具建的临时目录，失败也不能留垃圾。
     // keep 的 workRoot 未登记，此调用为 no-op。

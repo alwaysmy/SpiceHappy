@@ -140,6 +140,21 @@ out_step  (n=10)
 2. **`WHEN` 型结果的值是横轴位置**（如频率），不是阈值 —— 解析时要取 `AT <x>` 后的数
 3. **`FIND` 型结果的值是表达式值**，格式带括号与单位后缀
 4. LTspice 的 `.step + .meas` 输出**表格**格式；单次运行的 `.meas` 是**逐行**格式；解析器需同时支持两者（已实现）
+5. **LTspice 24.x 的 `WHEN` 型会返回哨兵 `999999` 而不是报错**（2026-10-20 双版本实测）：
+   - LTspice XVII 17.0.36：`.meas ac f3db WHEN mag(v(out))=0.7079` → `f3db AT 158.808`（正常）；
+   - LTspice 24.1.3：同语句 → 表格 `step f3db FROM TO` + `999999`（扫描窗口上界-1），
+     **exit 0、无 warning**，测量被静默污染（`sweep` 看起来"成功"）。
+   - 跨版本正确写法：`.meas ac f3db FIND mag(v(out)) WHEN mag(v(out))=0.7079`
+     —— 两版都成功，**横轴值（频率）在步进表的 `at` 列**；`parseSweepLog` 对带 `at`
+     列的表取最后一列（`tests/sweep.test.ts` 有双版本日志样本回归）。
+   - 解析层兜底：`999999` / FROM-TO 回退表 / `Measurement "x" FAIL'ed` / QSPICE `nan`
+     一律视为无效测量，**不写入 samples**，并上抛 `SweepReport.warnings`（`sweep`
+     输出 + `accounting.noMeasures` 可见）；`native-step` 下无效样本过多时会额外 warning。
+   - 示例方言分开：LTspice 用 `examples/sweep/rc_sweep.net`（FIND 形式）；ngspice 用
+     `examples/sweep/rc_sweep_ngspice.net`（ngspice 的 `WHEN` 正常，而 `FIND` 返回
+     表达式值而非横轴——**两个引擎不能共用同一行 `.meas` 表达横轴测量**）。
+   - 幅度类测量（DC 增益等）用 `AVG/MAX ... FROM .. TO`：两版都打印普通数字值列；
+     `FIND ... AT=` 在步进表里 `at` 列是坐标（会被解析成横轴值），不要用于幅度。
 
 ### ngspice 调用形态实验矩阵（审计 §3.3，2026-10-08 实测，ngspice 46 / Win）
 

@@ -46,7 +46,7 @@ describe('mcp tools: external', () => {
     }, 60_000);
 
     it('sim_sweep runs the bundled sweep example', async () => {
-      const netlist = path.resolve(import.meta.dirname, '..', 'examples', 'sweep', 'rc_sweep.net');
+      const netlist = path.resolve(import.meta.dirname, '..', 'examples', 'sweep', 'rc_sweep_ngspice.net');
       const result = await simSweepTool({
         netlist,
         solver: 'ngspice',
