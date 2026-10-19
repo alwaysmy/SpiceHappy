@@ -22,7 +22,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ---
 
-## 2. 当前状态（2026-10-08）
+## 2. 当前状态（2026-10-19）
 
 ### 已完成的里程碑
 
@@ -42,15 +42,16 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 |---|---|---|
 | **外部审计修复（2026-10-03 报告）** | ✅ **主体全部完成** | 全台账（逐节证据提交号/测试名）见 `docs/audit-20261003.md`；修复分支 `fix/audit-regressions`（a051176..993a6b1，测试 57→178）。**如实后置项**：① HTTP server 壳内校验接共享层（随 M4）② 跨平台真实求解器验收仅 Windows 本机完成（QSPICE 未装未测；Linux CI 上求解器测试自动 skip）③ CI workflow 已建（`.github/workflows/ci.yml`），GitHub runner 首跑待推送验证 ④ §5.4 TINA taskkill 属 TINA 线门禁（`docs/tina-issues.md`） |
 | **M4 MCP server** | ⏳ 接续审计修复之后 | 7 工具面设计已定稿（`docs/mcp-design.md`）；审计结论：先修完上表剩余项再接薄层 |
-| **TINA 遗留问题（16 项）** | ⚠️ 见清单 | P0 已修 4 项；P1 五组（捕获完整性/提取边界/验证闭环/39 库/不杀用户进程）见 `docs/tina-issues.md` |
+| **TINA 遗留问题（18 项）** | ✅ **除 #16 外全部完成** | #5~#9、#11~#15、#17~#18 已收尾（静态解密 + `--check` 验证 + 进程安全 + 版本门禁）；仅剩 #16 TPS61376 长算力验证，见 `docs/tina-issues.md` |
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
-| 直调 TINA 解密函数 | 🔬 探索性 | 静态逆向分支 `feat/tina-static-extract`（32 轮）：加密格式已破译为 `pt=ct⊕ct_prev⊕G(ct)`，剩 G 配方识别（见 `re/BATTLELOG.md` 三十二轮） |
+| 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
+| 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
 
 ### 代码规模
 
-- TS 源文件 + 测试持续增长（见 `npm test` 输出；回归只增不减）
-- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离
+- 26 个测试文件 / 215 个测试（`npm test`；回归只增不减）
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离
 
 ---
 
@@ -80,7 +81,7 @@ npm run spicehappy -- sweep examples/sweep/rc_sweep.net --sweep Rval=log:1k:100k
 npm run spicehappy -- sweep examples/sweep/rc_sweep.net --mc "Rval:1k:0.05,Cval:1u:0.1" --runs 20 --seed 42
 
 # 解密（TINA 加密库 → 明文）
-npm run spicehappy -- tina-decrypt DAC8820
+npm run spicehappy -- tina-decrypt DAC882X   # 静态解密；别名请用文件路径或 all
 
 # 统一解密入口（自动识别格式）
 npm run spicehappy -- decrypt <file>
@@ -127,9 +128,12 @@ models 用判别式合并 decrypt/extract/inventory/find。
 用 `.tran` + `uic`（跳过难收敛的 `.op`）后台跑几小时，验证 VOUT 稳态调节。
 外围电路需按数据表搭（之前的测试电路 ILIM 接 0 导致失控）。
 
-### 再次：剩余 39 个 TINA 加密库
+### 再次：TINA 私有模型转换与引擎测绘（可选）
 
-方案已记录在 `docs/tina-research.md`：生成最小触发网表 → 走 tina-decrypt。
+纯静态解密已覆盖 388/388 加密库，原“剩余 39 库触发电路”计划已关闭。
+后续可做：6 个 TINA 私有文件（`Y` 器件 + AMPLI/COMP）与 9 个 B 类跨库依赖名
+转 PSpice；先实测解密模型在 ngspice/LTspice 的覆盖率再定优先级
+（见 `docs/tina-research.md` §五与 TINA-RE findings §16）。
 
 ---
 
@@ -140,8 +144,8 @@ models 用判别式合并 decrypt/extract/inventory/find。
 | 决策 | 理由 | 文档 |
 |---|---|---|
 | LTspice 主力后端 | 收敛/速度实测最优（同模型 611s vs ngspice 跑不完） | `docs/architecture.md` |
-| TINA-TI 只做解密提供者 | 无法程序化驱动仿真（CLI 是商业版独有） | `docs/tina-research.md` |
-| 解密用 Frida 内存截获 | 破解算法不可行（每文件密钥流密码）；截获的是 TINA 自己用的原文，完整性由构造保证 | `docs/tina-research.md` |
+| TINA-TI 只提供模型文件 | 无法程序化驱动仿真（CLI 是商业版独有）；静态解密只读 SPICELIB，不需要 TINA 运行时 | `docs/tina-research.md` |
+| TINA 解密用纯静态 Blowfish-CBC | 2026-10-17 逆向确认算法（key=RIPEMD-256(40B 常量)，IV 常量，CFB8 尾）；不复依赖 TINA/Frida/窗口；Frida 仅作兜底 | `docs/tina-research.md` |
 | 模型不随工具分发 | 网表自带 `.include` 路径；模型量大用 Everything 检索 | `docs/architecture.md` |
 | sweep 用确定性 LCG | LTspice `rand()` 每次不同，无法复现 | `docs/measurement-playbook.md` |
 
@@ -151,7 +155,7 @@ models 用判别式合并 decrypt/extract/inventory/find。
 2. **`.options plotwinsize=0` 必须写**（默认有损压缩 raw，解析器会读错位）
 3. **`.meas ac` 不支持 `vdb()`** → 用 `mag(v(out))` + 幅值阈值
 4. **PS 脚本一律用 pwsh 7**（PS 5.1 编码/引号坑太多）—— 见 `docs/DEVELOPMENT.md`
-5. **TINA 隐藏窗口会破坏库加载**（`SW_HIDE` 导致解密缓冲不完整）—— 只能隐形不隐藏
+5. **TINA 隐藏窗口会破坏库加载**（`SW_HIDE` 导致解密缓冲不完整）—— 只能隐形不隐藏（仅 Frida 兜底/tina-run；静态解密不涉及窗口）
 
 完整清单见 `docs/patches-and-convergence.md` 与 `docs/measurement-playbook.md`。
 

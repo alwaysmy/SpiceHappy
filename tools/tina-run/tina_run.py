@@ -131,9 +131,13 @@ def main():
     def cid(s):
         return None if s.lower() == 'none' else (int(s, 16) if s.lower().startswith('0x') else int(s))
 
-    subprocess.run(['taskkill', '/F', '/IM', 'tina.exe'], capture_output=True)
-    time.sleep(1)
+    # 运行前先确认依赖的 JS 注入脚本存在，避免半途失败留下进程。
+    for name in ('tina_hide.js', 'tina_dialog_answer.js'):
+        if not os.path.exists(os.path.join(HERE, name)):
+            print(f'[error] missing helper: {os.path.join(HERE, name)}', flush=True)
+            return 3
 
+    # 不杀用户已经打开的 TINA；只清理本次 spawn 的 PID（见下方结束清理）。
     device = frida.get_local_device()
     pid = device.spawn([args.tina, args.tsc])
     session = device.attach(pid)
@@ -191,11 +195,17 @@ def main():
         if analysis_cmd is not None and not analysis_done:
             user32.PostMessageW(editor, 0x111, analysis_cmd, 0)
             time.sleep(3)
-            dlg = find_top(pid, 'TTranAnalDlg') or find_top(pid, 'TACAnalDlg')
+            dlg = None
+            for cls in ('TTranAnalDlg', 'TACAnalDlg', 'TAnalysisDlg'):
+                dlg = find_top(pid, cls)
+                if dlg:
+                    break
             if dlg:
-                ok = find_child(dlg, 'TBitBtn', '确定')
+                ok = find_child(dlg, 'TBitBtn', '确定') or find_child(dlg, 'Button', 'OK')
                 if ok:
-                    user32.SendMessageW(ok, 0xF5, 0, 0)
+                    # PostMessage + 轮询：SendMessage 跨进程在模态对话框上可能挂死。
+                    user32.PostMessageW(ok, 0xF5, 0, 0)
+                    time.sleep(0.5)
             analysis_done = True
             time.sleep(5)
         # 2) 导出
@@ -212,7 +222,8 @@ def main():
             time.sleep(2)
         # 3) 答对话框（Frida 进程内）
         if export_sent and not dialog_answered:
-            dlg = find_top(pid, '#32770', args.dialog_title)
+            # 标题按语言可能不同；先按标题片段找，找不到再退回第一个 #32770。
+            dlg = find_top(pid, '#32770', args.dialog_title) or find_top(pid, '#32770')
             if dlg:
                 edit = find_child(dlg, 'Edit')
                 save = find_child(dlg, 'Button', '保存') or find_child(dlg, 'Button', 'Save')
@@ -228,7 +239,8 @@ def main():
         watchdog.stop()
     session.detach()
     if not args.keep_open:
-        subprocess.run(['taskkill', '/F', '/IM', 'tina.exe'], capture_output=True)
+        # 只结束本次 spawn 的进程树，不触碰用户自己打开的 TINA。
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True)
 
     if os.path.exists(out_abs):
         print(f'[OK] exported: {out_abs} ({os.path.getsize(out_abs)} bytes)')

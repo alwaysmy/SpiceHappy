@@ -147,7 +147,7 @@ python tests/probes/verify_user_perspective.py
 
 ### 未能做到的部分（诚实记录）
 
-**完全无窗口运行 TINA 未实现**，尝试过并失败的方案：
+**完全无窗口运行 TINA 导出路径未实现**（解密路径已于 2026-10-19 纯静态化，不再涉及窗口），尝试过并失败的方案：
 - 全隐藏窗口（`SW_HIDE`）→ 破坏 Delphi 异步加载，解密缓冲不完整（只捕到 8192B 索引块，缺 16384B 完整库文本）
 - 剥离 `WS_VISIBLE` → 同样破坏内部状态判断
 - 在 `NtUserSetWindowPos` / `SetWindowPos` / `MoveWindow` / `SetWindowPlacement` / WndProc 五层拦位置 → 仍被 `SC_MAXIMIZE`（最大化窗口由窗口管理器锁死位置）绕过
@@ -167,7 +167,11 @@ python tests/probes/verify_user_perspective.py
 
 **SPICE 引擎不在任何 DLL 里，静态编译进 tina.exe。**
 
-**直调解密函数：未完成，但有明确进展**
+**直调解密函数：已被纯静态解密取代（2026-10-17/19）**
+
+> 下面保留的是 2026-09 的探索记录。实际算法已确认 = 标准 Blowfish-CBC
+> （key = RIPEMD-256(镜像 40B 常量)，IV 常量，尾部 CFB8）；
+> 实现见 `src/core/tina/`，不再需要直调 TINA 函数。以下内容仅作历史记录。
 
 - `tina.exe` **无导出表**（PE Export Directory RVA=0）→ 只能 Frida 进程内调用，不能用标准 `GetProcAddress`
 - 已抓到解密缓冲的调用栈：`0x171128 → 0x5a6b46 → 0x597e5d`（都在已解密的内存镜像中）
@@ -178,5 +182,6 @@ python tests/probes/verify_user_perspective.py
   全局状态天然正确（TINA 已初始化），不需要冷启动直调
 - 风险与工作量：函数签名需试错、Delphi 对象调用约定未知；天级工作量，不保证成功
 
-**当前可用方案（已闭环，推荐）**：保持 Frida 内存截获（解密完整率 100%，连跑稳定），
-接受"窗口闪一下"或"用解密路径的完全隐形模式"。
+**当前可用方案**：解密走纯静态（无窗口、无 Frida，见 `docs/tina-research.md`）；
+`tina-run` 的导出路径仍用 Frida 驱动对话框，接受"窗口闪一下"。
+Frida 内存截获仅作为 `tina-decrypt` 的兜底保留。
