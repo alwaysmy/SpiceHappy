@@ -8,7 +8,7 @@ import {
   resolveTinaInstallDir,
   type SpiceHappyConfig,
 } from '../config.js';
-import { decryptTinaLibStatic, staticDecryptAvailable } from '../core/tina/static-decrypt.js';
+import { decryptTinaLibDirStatic, decryptTinaLibStatic, staticDecryptAvailable } from '../core/tina/static-decrypt.js';
 
 /**
  * spicehappy tina-decrypt: 解密 TINA 加密模型库。
@@ -85,40 +85,65 @@ export async function tinaDecrypt(target: string, opts: DecryptOptions): Promise
   // ---------- 纯静态解密（默认） ----------
   const tinaDir = resolveTinaInstallDir(cfg);
   const spicelib = tinaDir.path ? path.join(tinaDir.path, 'SPICELIB') : null;
-  const canStatic = staticDecryptAvailable() && !!spicelib && existsSync(spicelib);
+  const fileTarget = existsSync(target) && target.toLowerCase().endsWith('.lib') ? path.resolve(target) : null;
 
-  if (canStatic) {
-    const libs =
-      target === 'all'
-        ? readdirSync(spicelib!)
-            .filter((n) => n.toLowerCase().endsWith('.lib'))
-            .map((n) => path.join(spicelib!, n))
-        : (() => {
-            const f = findLibFile(spicelib!, target);
-            return f ? [f] : [];
-          })();
-
-    if (libs.length === 0) {
-      throw new Error(`no library found for ${target} in ${spicelib} (static decrypt path)`);
+  if (!staticDecryptAvailable()) {
+    if (fileTarget) {
+      throw new Error(
+        'static decryptor unavailable: ' +
+          're/tina_static_decrypt.py (need Python 3.10+ and `pip install pycryptodome`). ' +
+          'File-path targets cannot use the Frida fallback.',
+      );
+    }
+  } else if (fileTarget) {
+    // 单文件：不需要 TINA 安装，纯静态即可
+    const outPath = path.join(outDir, path.basename(fileTarget));
+    const r = await decryptTinaLibStatic(fileTarget, outPath);
+    const result: ItemResult = {
+      model: path.basename(fileTarget, path.extname(fileTarget)),
+      status: r.ok ? 'ok' : 'fail',
+      ...(r.ok ? { out: outPath } : { note: r.log }),
+    };
+    if (opts.json) console.log(JSON.stringify([result], null, 2));
+    else console.log(`[${r.ok ? 'OK  ' : 'FAIL'}] ${result.model} -> ${r.ok ? outPath : r.log}`);
+    if (!r.ok) process.exitCode = 1;
+    return;
+  } else {
+    if (!spicelib || !existsSync(spicelib)) {
+      throw new Error(
+        'TINA SPICELIB not found. Pass a .lib file path instead — static decryption does not need TINA.',
+      );
     }
 
-    const results: ItemResult[] = [];
-    for (const lib of libs) {
-      const model = path.basename(lib, path.extname(lib));
-      const outPath = path.join(outDir, path.basename(lib));
-      const r = await decryptTinaLibStatic(lib, outPath);
-      results.push({
-        model,
+    if (target === 'all') {
+      // 批量：单次 Python 调用（逐文件 spawn 会起 485 个进程）
+      const r = await decryptTinaLibDirStatic(spicelib, outDir);
+      const count = readdirSync(outDir).filter((n) => n.toLowerCase().endsWith('.lib')).length;
+      const result: ItemResult = {
+        model: 'all',
         status: r.ok ? 'ok' : 'fail',
-        ...(r.ok ? { out: outPath } : { note: r.log }),
-      });
-      if (!opts.json) {
-        console.log(`[${r.ok ? 'OK  ' : 'FAIL'}] ${model} -> ${r.ok ? outPath : r.log}`);
-      }
+        out: outDir,
+        note: r.log,
+      };
+      if (opts.json) console.log(JSON.stringify([result], null, 2));
+      else console.log(`[${r.ok ? 'OK  ' : 'FAIL'}] all -> ${outDir} (${count} files)${r.ok ? '' : ` ${r.log}`}`);
+      if (!r.ok) process.exitCode = 1;
+      return;
     }
 
-    if (opts.json) console.log(JSON.stringify(results, null, 2));
-    if (results.some((r) => r.status === 'fail')) process.exitCode = 1;
+    const lib = findLibFile(spicelib, target);
+    if (!lib) throw new Error(`no library found for ${target} in ${spicelib}`);
+
+    const outPath = path.join(outDir, path.basename(lib));
+    const r = await decryptTinaLibStatic(lib, outPath);
+    const result: ItemResult = {
+      model: path.basename(lib, path.extname(lib)),
+      status: r.ok ? 'ok' : 'fail',
+      ...(r.ok ? { out: outPath } : { note: r.log }),
+    };
+    if (opts.json) console.log(JSON.stringify([result], null, 2));
+    else console.log(`[${r.ok ? 'OK  ' : 'FAIL'}] ${result.model} -> ${r.ok ? outPath : r.log}`);
+    if (!r.ok) process.exitCode = 1;
     return;
   }
 

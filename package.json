@@ -9,6 +9,14 @@
   "bin": {
     "spicehappy": "dist/cli/index.js"
   },
+  "files": [
+    "dist",
+    "re/tina_static_decrypt.py",
+    "re/verify_static_decrypt.py",
+    "tools/tina-decrypt",
+    "tools/tina-run",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx",

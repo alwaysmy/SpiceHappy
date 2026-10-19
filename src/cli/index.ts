@@ -97,8 +97,8 @@ program
   .action((dir: string, opts: { json?: boolean }) => tinaInventory(dir, opts));
 
 program
-  .command('tina-decrypt <model|all>')
-  .description('Decrypt TINA-TI encrypted model libraries headlessly (Frida capture; example circuits as triggers)')
+  .command('tina-decrypt <model|all|file.lib>')
+  .description('Decrypt TINA encrypted model libraries (static Blowfish-CBC; no TINA/Frida needed; Frida fallback)')
   .option('-o, --out <dir>', 'output directory for decrypted .lib files', 'decrypted-tina')
   .option('--timeout <sec>', 'per-library timeout in seconds', '60')
   .option('--json', 'machine-readable output', false)

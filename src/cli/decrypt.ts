@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, mkdir } from 'node:fs/promises';
+import { mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { loadConfig, resolveDecryptedDir, resolveFridaPython, resolveSpiceCryptDir, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
@@ -34,8 +34,14 @@ export interface FormatDetection {
 export async function detectModelFormat(file: string): Promise<FormatDetection> {
   let head: Buffer;
   try {
-    const buf = await readFile(file);
-    head = buf.subarray(0, 2048);
+    const fh = await open(file, 'r');
+    try {
+      const buf = Buffer.alloc(2048);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      head = buf.subarray(0, bytesRead);
+    } finally {
+      await fh.close();
+    }
   } catch (err) {
     return { format: 'unknown', evidence: `unreadable: ${(err as Error).message}` };
   }
