@@ -220,6 +220,27 @@ XML 只在开发期用于学习/对账，不进入运行时。
 - `All-Pass Filter 455kHz`：**MATCH**（9 器件）
 - `RTD3`：DIFF（meter VM1 的网名/方向；核心 V/R/C/U1 已对账）
 
+### 4.3 全流程验证（2026-10-19）
+
+`Precise Active Voltage Divider` 已跑通：
+
+```text
+tsc-export（纯静态）
+  → 自动内联 A3_132E（从 SPICELIB）
+  → AC 分析自动补 AC 1
+  → LTspice / ngspice
+  → 测量 Vout 的 f3dB
+```
+
+结果：
+
+- LTspice：`V(vout) = -6.02 dB @ 10 Hz`，`f3dB = 465903 Hz`
+- ngspice：`V(vout) = -6.02 dB @ 10 Hz`，`f3dB = 465904 Hz`
+- 两求解器 f3dB 相对差 < 0.01%
+
+回归测试：`tests/tsc-full-flow.test.ts`（本机求解器不可用时 skip）。
+`tina-run` 保留，作为维护/兜底工具，不删除；生产导出走 `tsc-export`。
+
 ### 4.2 全盘 inventory 与批量抽样（2026-10-19）
 
 本机共找到 **1494 个 .TSC**（TINA 安装 1482 + WorkDesigns 12）。

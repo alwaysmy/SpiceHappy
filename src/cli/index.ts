@@ -235,6 +235,7 @@ program
   .requiredOption('-o, --out <dir>', 'output directory')
   .option('--analysis <card>', 'append a raw analysis card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
   .option('--meas <card>', 'append a raw .meas card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
+  .option('-c, --config <path>', 'path to spicehappy.json (TINA install dir for model libraries)')
   .option('--json', 'machine-readable manifest', false)
   .action((tsc: string, opts: Parameters<typeof tscExportCommand>[1]) => tscExportCommand(tsc, opts));
 
