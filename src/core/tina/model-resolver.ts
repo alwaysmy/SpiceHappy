@@ -29,15 +29,30 @@ export function parseSubcktBlocks(text: string): Map<string, SubcktBlock> {
   return out;
 }
 
+/**
+ * 一条 X 行引用的子电路名。
+ *
+ * TINA 的参数化实例形如 `XR1000 19 0 rnoiseless PARAMS: R=1000000000`：
+ * 行尾 token 是参数值而不是模型名，必须在 `PARAMS:` 处截断，并跳过含 `=` 的
+ * 键值 token / `{...}` 参数表达式——否则 manifest.modelsMissing 会出现
+ * `R=1000000000` 这类假依赖（audit §6 P2-7）。
+ */
 function referencedModels(lines: string[]): string[] {
   const refs: string[] = [];
   for (const line of lines) {
     const t = line.trim();
     if (!t || t.startsWith('*') || t.startsWith('.')) continue;
     if (!/^x/i.test(t)) continue;
-    const toks = t.split(/\s+/);
-    const model = toks.at(-1);
-    if (model) refs.push(model.replace(/_0$/i, ''));
+    const paramsAt = t.search(/\bparams\s*:/i);
+    const head = paramsAt >= 0 ? t.slice(0, paramsAt) : t;
+    const toks = head
+      .split(/\s+/)
+      .filter((tok) => tok.length > 0 && !tok.includes('=') && !tok.startsWith('{') && !tok.startsWith('$'));
+    // 至少要有实例名与模型名两个 token；只有 `XNAME` 的残行不猜模型。
+    const model = toks.length >= 2 ? toks.at(-1) : undefined;
+    // 保留原样：TINA 用 `_0/_1` 后缀区分重复宏定义（`.SUBCKT NAND3402_0`），
+    // 剥掉后缀会把已内嵌的依赖误判为缺失（全量 1482 例中 strip 无收益、14 例误伤）。
+    if (model) refs.push(model);
   }
   return refs;
 }
