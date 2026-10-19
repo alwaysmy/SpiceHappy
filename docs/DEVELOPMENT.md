@@ -76,7 +76,7 @@ server/   HTTP 薄壳：同上
 ## 3. 测试要求
 
 ```bash
-npm test                 # 全量（合并后以 npm run check 为准；当前约 53 个测试文件 / 524 个用例）
+npm test                 # 全量（合并后以 npm run check 为准；当前约 55 个测试文件 / 543 个用例）
 npx vitest run tests/sweep.test.ts    # 单文件
 
 # spice-crypt（vendored Python，pytest）：走项目环境；裸 python -m pytest 会缺 package metadata
@@ -214,3 +214,4 @@ git status                        # 确认没有误提交大文件/密钥
 | ngspice | Modified BSD，允许二进制再分发，保留 COPYING（已放 `tools/ngspice/Spice64/docs/`） |
 | 专有软件 | LTspice/QSPICE/TINA-TI **不内置**，只检测与引导用户安装 |
 | 解密产物 | **不提交进 git**（厂商版权文本），由 `.gitignore` 保证 |
+

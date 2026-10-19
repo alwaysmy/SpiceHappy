@@ -104,3 +104,30 @@ tsc-export（纯静态）
     （TLV70218 由 PWL 解析失败转为 MATCH）。
 - 结论：比较器归一不改变本样本 MATCH 数，但消除续行/数值/表头三类假差异机制；
   剩余 DIFF 是真实引脚几何/引脚解析缺陷（对应研究报告 TOP4 与"2 引脚几何"开放项）。
+
+## 7. 分析属性解码 + typeId 映射（2026-10-20，`feat/tsc-analysis-typeid`）
+
+task-24（研究 TOP2 + TOP4）：
+
+- **分析属性**：TSC 尾部记录
+
+  `u8 tag(0x80..0xbf) | 0xf2 | u16 n | u32 len | payload`
+
+  用 20 个 tina-export oracle 样本拟合字段：`0x82f2` +8/+40 = AC 起止频率、+0 u16 =
+  总点数；`0x83f2` +14 = TRAN 终止时间（TINA 导出步长 = stop/500）；`0x81f2` +4/+20 =
+  DC 起止。AC 的 DEC 点数 = floor(总点数 / 十倍频程数)（10 个样例吻合）。
+  解码卡默认写入网表，用户 `--analysis` 优先；`tsc-export --no-analysis-from-tsc` 可关闭；
+  `.DC` 只解数值不生成卡（扫描源/启用标志未解码）。
+- 全量 1482 个 TSC：旧口径（强制 `.TRAN 1U 1M`、不解码分析）error **206** / ok 1264 /
+  `周期波形…超出可展开范围` **116**；新口径 error **90** / ok **1380** / periodic **0**；
+  分析卡解码覆盖 **1482/1482** 文件。
+- oracle 对账（20 个 tina-export 样本）：AC 起止 **20/20**、TRAN 终止/步长 **19/20**
+  （1 例为不同 TSC 版本的 83f2 布局变体，保持未解码）。
+- **typeId 监督映射**（同批 20 样本，同名器件对齐）：
+  - `20` = VCVS（`E`，4 引脚，增益在属性块 +0x34）——已识别，但两实例镜像方向不同、
+    引脚顺序不可靠 → **fail-closed 跳过**（不生成可能接错节点的器件）；
+  - `32/61/64/83/87/88` = TINA 仪器/虚拟测试符号，oracle 网表中**不出现** →
+    跳过 + warning（125 个文件受益，不再报 unsupported）；
+  - 剩余 **87 个文件**含未覆盖 typeId（Top：47/161/59/43/81/35/36/52/44）。
+- 测试：`tests/tsc-analysis.test.ts`（10 项：合成 F2 记录/周期波形展开/显式卡优先/真实样例）、
+  `tests/tsc-typeid.test.ts`（9 项：typeId20 识别与 fail-closed、仪器跳过、未知类型仍 warning）。
