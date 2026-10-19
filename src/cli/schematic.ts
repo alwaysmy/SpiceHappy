@@ -42,6 +42,10 @@ export async function schematicCommand(file: string, opts: SchematicCliOptions):
   console.log(`schematic: ${file}${report.version ? ` (Version ${report.version})` : ''}`);
   console.log(`  components: ${report.componentCount}${byLetter ? ` (${byLetter})` : ''}`);
   console.log(`  nets: ${report.netCount} (named: ${named.slice(0, 12).join(', ') || '-'}${auto > 0 ? `; auto: ${auto}` : ''})`);
+  if (report.buses.length > 0) {
+    console.log(`  buses: ${report.buses.map((b) => `${b.name} (${b.usedMembers.length}/${b.members.length} used)`).join(', ')}`);
+  }
+  if (report.pages > 1) console.log(`  pages: ${report.pages} (flattened into one netlist)`);
   console.log(`  directives: ${report.directives.length}${report.libraryDirectives.length ? ` (+ ${report.libraryDirectives.length} auto lib)` : ''}`);
   const asyCount = Object.values(report.symbolSources).filter((s) => s === 'asy').length;
   const builtinCount = Object.values(report.symbolSources).filter((s) => s === 'builtin').length;
