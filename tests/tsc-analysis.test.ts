@@ -38,12 +38,20 @@ function acPayload(start: number, stop: number, totalPoints = 100): Buffer {
   return p;
 }
 
-/** TRAN 记录：6B flags + 8B 保留 + double stop(+14) + double maxstep(+22)。 */
-function tranPayload(stop: number, maxStep = 1e-6): Buffer {
+/** TRAN 记录：6B flags + double tstart(+6) + double stop(+14) + double maxstep(+22)。 */
+function tranPayload(stop: number, opts: { tstart?: number; uic?: boolean; maxStep?: number } = {}): Buffer {
   const p = Buffer.alloc(30);
-  Buffer.from([0x01, 0x02, 0x01, 0x01, 0x02, 0x02]).copy(p, 0);
+  Buffer.from([0x01, 0x02, 0x01, opts.uic === true ? 0x02 : 0x01, 0x02, 0x02]).copy(p, 0);
+  p.writeDoubleLE(opts.tstart ?? 0, 6);
   p.writeDoubleLE(stop, 14);
-  p.writeDoubleLE(maxStep, 22);
+  p.writeDoubleLE(opts.maxStep ?? 1e-6, 22);
+  return p;
+}
+
+/** 8cf2 记录：+176 是 TRAN 最大步长（1e10 表示未设置）。 */
+function tmaxPayload(tmax: number): Buffer {
+  const p = Buffer.alloc(184);
+  p.writeDoubleLE(tmax, 176);
   return p;
 }
 
@@ -78,6 +86,51 @@ describe('TSC 分析属性解码（合成记录）', () => {
     expect(dec.tran?.card).toBe('.TRAN 2e-9 1e-6');
     expect(dec.dc).toMatchObject({ start: 0, stop: 1 });
     expect(dec.warnings).toEqual([]);
+  });
+
+  it('TRAN 完整参数：tstart/tmax/UIC 写入 .TRAN 卡（oracle 同序）', () => {
+    // UIC only
+    const uicOnly = readTscAnalysis(analysisRecord(0x83, 18, tranPayload(1e-6, { uic: true })));
+    expect(uicOnly.tran).toMatchObject({ uic: true, tstart: 0 });
+    expect(uicOnly.tran?.card).toBe('.TRAN 2e-9 1e-6 UIC');
+    expect(uicOnly.tran?.tmax).toBeUndefined();
+
+    // tstart > 0（TPS2491 形态：.TRAN 38U 19M 14M）
+    const withStart = readTscAnalysis(analysisRecord(0x83, 18, tranPayload(0.019, { tstart: 0.014 })));
+    expect(withStart.tran?.tstart).toBeCloseTo(0.014, 12);
+    expect(withStart.tran?.card).toBe('.TRAN 3.8e-5 0.019 0.014');
+    expect(withStart.tran?.uic).toBe(false);
+
+    // tmax + UIC（TPS40007/UCC3803 形态：.TRAN 5U 2.5M 0 25N UIC）
+    const withMax = readTscAnalysis(Buffer.concat([
+      analysisRecord(0x83, 18, tranPayload(2.5e-3, { uic: true })),
+      analysisRecord(0x8c, 32, tmaxPayload(2.5e-8)),
+    ]));
+    expect(withMax.tran).toMatchObject({ uic: true, tstart: 0 });
+    expect(withMax.tran?.tmax).toBeCloseTo(2.5e-8, 20);
+    expect(withMax.tran?.card).toBe('.TRAN 5e-6 0.0025 0 2.5e-8 UIC');
+
+    // 1e10 哨兵 = tmax 未设置
+    const sentinel = readTscAnalysis(Buffer.concat([
+      analysisRecord(0x83, 18, tranPayload(1e-6)),
+      analysisRecord(0x8c, 32, tmaxPayload(1e10)),
+    ]));
+    expect(sentinel.tran?.tmax).toBeUndefined();
+    expect(sentinel.tran?.card).toBe('.TRAN 2e-9 1e-6');
+  });
+
+  it('DC 只解数值不生成 .DC 卡（扫描源/启用未解码），warning 可见', () => {
+    const buf = Buffer.concat([
+      analysisRecord(0x82, 21, acPayload(10, 1e6)),
+      analysisRecord(0x83, 18, tranPayload(1e-6)),
+      analysisRecord(0x81, 19, dcPayload(0, 1)),
+    ]);
+    const dec = readTscAnalysis(buf);
+    expect(dec.dc).toMatchObject({ start: 0, stop: 1 });
+    const inv = readTscInventory(buf);
+    const built = buildTscNetlist(inv, buf);
+    expect(built.text).not.toMatch(/^\.DC /m);
+    expect(built.warnings.some((w) => w.includes('DC 扫描参数'))).toBe(true);
   });
 
   it('DEC 点数由总点数/十倍频程反推（100/6→16，100/4→25，100/8→12）', () => {
@@ -159,6 +212,7 @@ describe('TSC 分析解码 → 静态网表（合成 TSC）', () => {
 const DIVIDER = path.join(EXAMPLES, 'Precision', 'Precise Active Voltage Divider.TSC');
 const TPS40007 = path.join(EXAMPLES, 'Smps', 'TPS40007', 'TPS40007_START.TSC');
 const LMH6551 = path.join(EXAMPLES, 'NSC Test Circuits', 'LMH6551 Test Circuit.TSC');
+const TPS2491 = path.join(EXAMPLES, 'HotSwap', 'TPS2491', 'TPS2491_TRANS_ILIM_PLIM.tsc');
 
 describe('TSC 分析解码：真实样例（本机有 TINA 安装时）', () => {
   it.skipIf(!existsSync(DIVIDER))('Divider：AC DEC 20 10 1MEG + TRAN 2N 1U（与 tina-export 一致）', async () => {
@@ -170,12 +224,25 @@ describe('TSC 分析解码：真实样例（本机有 TINA 安装时）', () => 
     expect(dec.tran?.step).toBeCloseTo(2e-9, 20);
   });
 
-  it.skipIf(!existsSync(TPS40007))('TPS40007：AC DEC 20 10 1MEG + TRAN 5U 2.5M（与 oracle 一致）', async () => {
+  it.skipIf(!existsSync(TPS40007))('TPS40007：TRAN 完整参数 5U 2.5M 0 25N UIC（与 oracle 一致）', async () => {
     const { readFile } = await import('node:fs/promises');
     const dec = readTscAnalysis(await readFile(TPS40007));
     expect(dec.ac).toMatchObject({ points: 20, start: 10, stop: 1e6 });
     expect(dec.tran?.stop).toBeCloseTo(2.5e-3, 12);
     expect(dec.tran?.step).toBeCloseTo(5e-6, 15);
+    expect(dec.tran?.tstart).toBe(0);
+    expect(dec.tran?.tmax).toBeCloseTo(2.5e-8, 20);
+    expect(dec.tran?.uic).toBe(true);
+    expect(dec.tran?.card).toBe('.TRAN 5e-6 0.0025 0 2.5e-8 UIC');
+  });
+
+  it.skipIf(!existsSync(TPS2491))('TPS2491：tstart=14M 写入 .TRAN 第三参数（与 oracle 一致）', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const dec = readTscAnalysis(await readFile(TPS2491));
+    expect(dec.tran?.stop).toBeCloseTo(0.019, 12);
+    expect(dec.tran?.tstart).toBeCloseTo(0.014, 12);
+    expect(dec.tran?.uic).toBe(false);
+    expect(dec.tran?.card).toBe('.TRAN 3.8e-5 0.019 0.014');
   });
 
   it.skipIf(!existsSync(LMH6551))('LMH6551：周期波形文件解码后静态构建无 error', async () => {
@@ -190,4 +257,5 @@ describe('TSC 分析解码：真实样例（本机有 TINA 安装时）', () => 
     expect(built.text).toMatch(/PWL\(/);
   });
 });
+
 
