@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { tscExportCommand } from '../src/cli/tsc-export.js';
+import { tinaExample } from './support/tina-env.js';
 
-const DIVIDER = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Precision\\Precise Active Voltage Divider.TSC';
+const DIVIDER = tinaExample('Precision', 'Precise Active Voltage Divider.TSC');
 
 describe('tsc-export（纯静态 CLI）', () => {
   it.skipIf(!existsSync(DIVIDER))('导出 AC/TRAN 两份网表 + manifest', async () => {

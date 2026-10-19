@@ -235,6 +235,8 @@ function isSpiceCryptDir(dir: string): boolean {
 const KNOWN_TINA_PATHS = [
   'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe',
   'C:\\Program Files\\DesignSoft\\Tina 9 - TI\\tina.exe',
+  'D:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe',
+  'D:\\Program Files\\DesignSoft\\Tina 9 - TI\\tina.exe',
 ];
 
 const TINA_HINT =
