@@ -497,21 +497,26 @@ CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able�
 `tests/tina-verify.test.ts`、`tests/tina-cli.test.ts`（TSM 默认 `.cir` +
 `tina-decrypt` 文件路径/`--check`）与 `tests/tina-safety.test.ts`（禁止 /IM 批量杀进程）。
 
-## 7c. LTspice `.asc` 原理图导入（v0.6.0，2026-10-20）
+## 7c. LTspice `.asc` 原理图导入（v1.1：平面图 + X 子电路 + 总线 + 多页，2026-10-20）
 
 模块：`src/core/import/ltspice-asc.ts`；CLI：`schematic` 命令 + `sim/run/compare/sweep`
 按扩展名自动识别（`src/cli/netlist-input.ts` 先转换并物化临时网表，命令结束清理）。
+v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐行 oracle 校准，
+并用 `-Run -b` 直跑 vs 转换网表做 e2e 指标对拍。
 
 ### 记录解析
 
 | .asc 记录 | 处理 |
 |---|---|
-| `SYMBOL <type> <x> <y> <ORIENT>` | 器件；`ORIENT` ∈ R0/R90/R180/R270/M0/M90/M180/M270 |
+| `SYMBOL <type> <x> <y> <ORIENT>` | 器件；`ORIENT` ∈ R0/R90/R180/R270/M0/M90/M180/M270；`*.asc` 子图符号 → HIERARCHY fail-closed |
 | `SYMATTR InstName/Value/Value2/SpiceLine/SpiceLine2` | 器件名 / 值。值 = 四者顺序拼接（Value2 既可能是 `AC 1`，也可能是长 PWL 的续行） |
-| `WIRE x1 y1 x2 y2` | 导线；端点/内部 T 型结点连接 |
-| `FLAG x y <name>` | 命名网络；`0` = 地；`[`/`]` → 总线 fail-closed |
+| `SYMATTR SpiceModel/ModelFile` | Prefix X 子电路：模型名 / 模型库文件（v1.1） |
+| `WIRE x1 y1 x2 y2` | 导线；端点/内部 T 型结点连接（正交线段，v1 语义保留） |
+| `FLAG x y <name>` | 命名网络；`0` = 地；`B[0:7]`/`B[0..7]` = 总线标签；`B[i]` = 单比特成员网络（v1.1） |
+| `BUSTAP x1 y1 x2 y2` | 总线分支：一端在总线图形上，另一端接成员线（v1.1） |
 | `TEXT x y <align> <size> !<directive>` | SPICE 指令（去掉 `!`；字面 `\n` 拆成多条卡片；`!;`/`!*` 视为注释） |
-| `IOPIN` / 多 `SHEET` / `.asy Prefix X` | 层次图/多页 → fail-closed |
+| 多个 `SHEET` | 同文件多页 → 平面化合并（v1.1；跨页只通过 FLAG 名连接） |
+| `IOPIN` | 层次图子页端口 → HIERARCHY fail-closed（v1.1 边界，不假装支持） |
 | `WINDOW/LINE/RECTANGLE/CIRCLE/ARC/DATAFLAG` | 忽略（`WINDOW` 不切断属性归属） |
 
 ### 坐标与符号
@@ -533,42 +538,93 @@ CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able�
 
 - 符号查找顺序：`--symbol-dir` / 原理图同目录（含 `sym/`）→ `SPICEHAPPY_LTSPICE_SYM_DIRS`
   → 本机安装 `lib/sym`（`%LOCALAPPDATA%\LTspice`、ADI 24 安装、XVII 安装）→ 内置 pin map
-  （res/cap/ind/voltage/current/diode/LED/npn/pnp/nmos/pmos/e/g/f/h/gnd）。`.asy` 的
-  `Prefix` 决定器件字母（`QN/QP→Q`、`MN/MP→M`，其余取首字母）；不在
-  R/C/L/V/I/D/E/G/F/H/Q/M 的 Prefix fail-closed（`Prefix X` → 层次图错误）。
-- 网表约定（与 LTspice `-netlist` 实测逐行对账）：FLAG 名称原样保留、`GND`/`0` → 节点 0、
-  其余自动命名 N001…；Q/M 三引脚符号补衬底/体节点 `0`（四引脚符号原样）；D/LED/Q/M 在
-  原理图未声明模型库时自动补 `.lib <ltspice>/lib/cmp/standard.{dio,bjt,mos}`；空 Value
-  写作 `""` 时剥离；`.asc` 为本地 ANSI 编码（µ=0xB5，UTF-8 误解码成 `Âµ` 也归一）。
+  （res/cap/ind/voltage/current/diode/LED/npn/pnp/nmos/pmos/e/g/f/h/gnd）。**v1.1 起符号目录
+  递归索引**（LTspice 按 basename 全树查找，例如 `SYMBOL AD4000` → `lib/sym/ADC/AD4000.asy`；
+  带路径的符号名先按相对路径精确匹配，同名多份按"顶层优先 + 路径字典序"确定性选择）。
+- `.asy` 的 `Prefix` 决定器件字母（`QN/QP→Q`、`MN/MP→M`，其余取首字母）；支持
+  R/C/L/V/I/D/E/G/F/H/Q/M，以及 **X（子电路符号）**；其它 Prefix fail-closed。
+- 网表约定（与 LTspice `-netlist` 实测逐行对账）：FLAG 名称原样保留（含总线成员 `B[i]`）、
+  `GND`/`0` → 节点 0、其余自动命名 N001…；Q/M 三引脚符号补衬底/体节点 `0`（四引脚符号原样）；
+  D/LED/Q/M 在原理图未声明模型库时自动补 `.lib <ltspice>/lib/cmp/standard.{dio,bjt,mos}`；
+  空 Value 写作 `""` 时剥离；`.asc` 为本地 ANSI 编码（µ=0xB5，UTF-8 误解码成 `Âµ` 也归一）。
+
+### Prefix X 子电路符号（v1.1）
+
+- 网表行：`X<InstName> <按 SpiceOrder 的节点…> <model> <SpiceLine> <SpiceLine2>`。
+  `model = 实例 SpiceModel ?? 实例 Value ?? .asy SpiceModel ?? .asy Value`；
+  `SpiceLine/SpiceLine2` 实例覆盖符号；`ModelFile` → 网表末尾 `.lib <ModelFile 原值>`
+  （与 LTspice 一致；相对路径由 LTspice 库目录解析，`materializeAscInput` 会把解析到的
+  模型文件复制进临时目录）。
+- **SpiceOrder 空洞**：节点列表长度取 `max(SpiceOrder)`，空洞位置生成自动网络
+  （LTspice `-netlist` 实测对 ADI 符号生成 `MP_xx/NC_xx` 自动名；名字不同但位置/数量一致）。
+- Value 与 SpiceModel 不同时：LTspice 自身 `-netlist` 会多写一个 Value token（该网表**无法
+  被 LTspice 重新读入**，实测报 "sub-circuit name is not defined"）。导入器**不写**这个
+  display Value token，输出标准可回读的 `X… model params`；oracle 结构对比时按此归一化。
+- fail-closed：符号未知；`.asy` 引脚缺 SpiceOrder / SpiceOrder 重复 / 无引脚（X_PINS）；
+  没有子电路名（X_MODEL）；模型既无 `.subckt`/`.include`/`.lib` 也无 `ModelFile`（X_MODEL）；
+  引脚未连接默认 UNCONNECTED_PIN。
+
+### 总线（v1.1）
+
+- `FLAG … B[0:7]` / `B[0..7]` 标记**总线图形**：带该标签的 WIRE 及其折线（端点/内部相连的
+  WIRE）是图形总线，**不参与电连接**；`BUSTAP` 把总线接到成员线（一端在总线图形上，
+  另一端接成员线/引脚）。
+- 成员网络名就是成员标签 `B[i]`（LTspice `-netlist` 原样输出；ngspice 实测也接受
+  `B[0]` 形式节点名），即"多比特总线 → 单比特成员网络"，不做 `B0` 式改名（保持与
+  LTspice 结构对账一致）。
+- fail-closed（无法确定比特，不猜）：总线标签不在导线上；引脚/普通标签直接落在总线图形上；
+  BUSTAP 只接总线或两端都在总线上；成员线没有单比特标签；成员标签越界（已声明 `B[0:3]`
+  却出现 `B[9]`）；对角线总线分支无法归类；总线范围超过 256 比特。`B[i]` 若没有对应的
+  总线声明，则按普通网络名处理（合法）。
+
+### 多页与层次边界（v1.1）
+
+- **同文件多页**：一个 `.asc` 内多个 `SHEET` 记录 = 平面多页，按页独立坐标平面化合并；
+  跨页仅通过 FLAG 网络名连接（LTspice `-netlist` 实测同行为）。`report.pages` 记录页数。
+- **跨文件层次图保持 fail-closed**：`IOPIN`（子页端口）或 `SYMBOL …*.asc`（子图符号）→
+  HIERARCHY，提示先在 LTspice 中展平或用 `-netlist` 导出。不假装支持层次展开。
 
 ### 实测验证
 
-- **结构对账**（our netlist vs LTspice `-netlist` oracle，图同构签名）：TwoTau / stepAC /
-  MeasureBW / astable / SoftDiodeRecovery / HalfSlope / IdealTransformer = **7/7 MATCH**。
-- **e2e 对照**（同一 `.asc` 用 LTspice `-Run -b` 直接跑 vs 转换网表再跑，比较 FLAG 命名
-  网络指标与 `.meas`）：
+- **结构对账**（our netlist vs LTspice `-netlist`）：v1 已固化 TwoTau / stepAC / MeasureBW /
+  astable / SoftDiodeRecovery 等 7/7 MATCH；v1.1 新增：
+  - 合成夹具 `x_subckt` / `x_modelfile` / `bus_taps` / `multipage`：与 `-netlist` 输出
+    **逐行一致**（除 `X§` 实例标记与 `.backanno`）。
+  - 真实样例 `Applications/AD4000.asc`（Prefix X + ModelFile + SpiceOrder 空洞）：
+    X 行 **12 token**（`XU1` + 9 节点 + `AD4000` + `EN_Hi_Z=1`），FLAG 命名节点位置
+    （IN / 0 / Vout）与 oracle 逐位一致，`.lib AD4000.sub` 一致。
+- **e2e 对照**（LTspice `-Run -b` 直跑 `.asc` vs 转换网表再跑，比较 FLAG 命名网络指标）：
 
-  | 样例 | 对照指标 | 结果 |
+  | 样例 | 对照指标 | 最大相对差 |
   |---|---|---|
-  | 合成 RC（fixture） | v(in)/v(out) tran 指标（11 项） | 最大相对差 **0** |
-  | TwoTau（真实样例） | v(a)/v(b)/v(c) tran 指标（15 项） | 最大相对差 **0** |
-  | MeasureBW（真实样例） | `.meas tmp/BW` + v(out) AC 指标 | `tmp=43.2761805863dB`、`BW=81931.6687005`，两条路径**完全相同**（相对差 0） |
+  | 合成 RC（v1） | v(in)/v(out) tran 指标 | 0 |
+  | TwoTau / MeasureBW（真实，v1） | tran 指标 / `.meas tmp/BW` | 0 |
+  | `x_subckt`（X + include 模型） | v(in)/v(out) `.op` 指标 | 0 |
+  | `x_modelfile`（X + ModelFile） | v(in)/v(out) `.op` 指标 | 0 |
+  | `bus_taps`（总线成员） | v(D[1]) `.op` 指标 | 0 |
+  | `multipage`（同文件多页） | v(IN) `.op` 指标 | 0 |
+  | **AD4000（真实 X 样例）** | v(IN)/v(Vout) tran 指标（10 项） | 0 |
 
-- **性能**（进程内热身后 20 次均值）：fixture（15 器件）6.4 ms、TwoTau 3.5 ms、
-  MeasureBW 3.2 ms —— 满足设计基线"典型 50 器件 <100 ms"。
-- 回归：`tests/asc-import.test.ts`（夹具/失败模式/文件级 API/真实样例）、
-  `tests/asc-e2e.test.ts`（e2e，无 LTspice 时 skip）。
+- **性能**：fixture 导入为毫秒级（v1 实测 15 器件 6.4 ms / TwoTau 3.5 ms / MeasureBW 3.2 ms）；
+  v1.1 的递归 `.asy` 索引只在首次符号解析时建索引，见 `audit/exec/fix-asc-v11.md` 实测。
+- 回归：`tests/asc-import.test.ts`（夹具/失败模式/文件级 API/真实样例/oracle 结构对账）、
+  `tests/asc-e2e.test.ts`（e2e，无 LTspice 时 skip）、`tests/asc-sim.test.ts`（core/CLI/HTTP/MCP
+  入口吃 `.asc`）。
 
-### 已知限制（v1 明确 fail-closed 或文档化）
+### 已知限制（v1.1 明确 fail-closed 或文档化）
 
-1. 层次图/多页/总线、`Prefix X` 子电路符号、厂商自定义符号（本机 `lib/sym` 无 `.asy`）→ 报错；
-   LTspice 内建自动符号（如 LTC 系列）也属于未知符号。
-2. 自动网络名 N### 与 LTspice `-netlist` 的自动命名顺序不保证一致：跨转换稳定的是 FLAG
+1. 跨文件层次图（IOPIN / `.asc` 子图）不展开 → HIERARCHY（上节边界）。
+2. Prefix X 只覆盖 `.asy Prefix X` 符号：要求 SpiceOrder 完整、模型名可确定；加密/厂商
+   模型文件可定位时按原样 `.lib` 输出（`MODEL_NOT_VERIFIED` warning，由 LTspice 解析）。
+3. 自动网络名 N### 与 LTspice `-netlist` 的自动命名顺序不保证一致：跨转换稳定的是 FLAG
    命名网络；引用自动网络名的 `.meas` 在转换后可能失效（文档化，不猜测）。
-3. 未连接引脚默认 fail-closed（`--allow-unconnected` 可降级为 warning 并输出独立网络）。
-4. LTspice 单参 `.tran <stop>` 等方言不被 ngspice 接受（转换本身不改变卡片）；跨引擎请写
+4. 未连接引脚默认 fail-closed（`--allow-unconnected` 可降级为 warning 并输出独立网络）。
+5. 导线 T 型结点/引脚连通只按正交线段（v1 语义保留）；对角导线不参与引脚连通。
+   总线判定使用任意方向线段（含对角线）。
+6. 总线不支持"成员无标签的隐式比特"（LTspice GUI 会给隐式 bit 0，这里 fail-closed 不猜）。
+7. LTspice 单参 `.tran <stop>` 等方言不被 ngspice 接受（转换本身不改变卡片）；跨引擎请写
    ngspice 可接受的完整卡片。
-5. 多卡片 TEXT（字面 `\n`）已拆分为独立行；`.asc` 中的纯注释 TEXT 不输出。
+8. 多卡片 TEXT（字面 `\n`）已拆分为独立行；`.asc` 中的纯注释 TEXT 不输出。
 
 ## 8. 环境事实（本机，2026-09-29）
 
