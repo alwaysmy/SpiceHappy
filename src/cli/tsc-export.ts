@@ -7,7 +7,7 @@ import { ensureAcSources, inlineModelDependencies } from '../core/tina/model-res
 import { decryptTinaLib, isTinaEncrypted } from '../core/tina/static-decrypt.js';
 import { buildTscNetlist } from '../core/tina/tsc-netlist.js';
 import { readTscInventory } from '../core/tina/tsc-reader.js';
-import { extractSpiceFromTsc } from '../core/tina/tsc.js';
+import { extractSpiceFromTsc, readTscTinaVersion } from '../core/tina/tsc.js';
 
 /**
  * spicehappy tsc-export —— 纯静态 .TSC → SPICE 网表（不调用 TINA/Frida）。
@@ -15,7 +15,16 @@ import { extractSpiceFromTsc } from '../core/tina/tsc.js';
  * 与 tina-export 的区别：
  *   tina-export  开发期 oracle，走 TINA GUI，导入后处理
  *   tsc-export   生产路径，只读 .TSC 字节
+ *
+ * fail-closed：未支持记录、0 组件（旧 TINA 6/7 布局）、外部模型缺失时都不写网表，
+ * 由 CLI 打印单行 `error: ...` 并以非零退出。缺模型只有显式
+ * `--allow-missing-models` 才放行，并在 manifest 的 warnings 里留痕。
  */
+
+/** fail-closed 错误：CLI 只打印单行 `error: ...` 并非零退出，不输出 Node 堆栈。 */
+export class TscExportError extends Error {
+  override name = 'TscExportError';
+}
 
 export interface TscExportOptions {
   out: string;
@@ -23,6 +32,8 @@ export interface TscExportOptions {
   meas?: string[];
   config?: string;
   json?: boolean;
+  /** 外部模型缺失时仍导出（默认拒绝：缺模型的网表不可仿真）。 */
+  allowMissingModels?: boolean;
 }
 
 function extractLibRefs(text: string): string[] {
@@ -75,24 +86,55 @@ async function loadModelLibraries(
   return { texts, used, missing };
 }
 
+/** 0 组件时的可诊断原因：区分旧 TINA 6/7 布局与其它空/损坏文件。 */
+function describeNoComponents(buf: Buffer): string {
+  const version = readTscTinaVersion(buf);
+  if (version && /^(?:6|7)\./.test(version)) {
+    return `legacy TINA 6/7 layout not supported; header reports TINA ${version}`;
+  }
+  if (version) return `TINA ${version} header, but no component records recognized`;
+  return 'no TINA version header and no component records recognized';
+}
+
 export async function tscExportCommand(tsc: string, opts: TscExportOptions): Promise<void> {
   const source = path.resolve(tsc);
-  const outDir = path.resolve(opts.out);
-  await mkdir(outDir, { recursive: true });
-
   const buf = await readFile(source);
   const inv = readTscInventory(buf);
+  // 0 组件 = 没有电路可导出；TINA 6/7 旧记录布局当前不支持，必须 fail-closed。
+  if (inv.components.length === 0) {
+    throw new TscExportError(`no components decoded (${describeNoComponents(buf)})`);
+  }
+
   const models = (await extractSpiceFromTsc(source)).lines;
   const extraLines = [...(opts.analysis ?? []), ...(opts.meas ?? [])];
   const built = buildTscNetlist(inv, buf, { modelLines: models, extraLines });
   if (built.errors.length > 0) {
-    throw new Error(
-      `tsc-export: 静态导出遇到未支持/不可靠的记录，拒绝生成网表：\n${built.errors.map((e) => `  - ${e}`).join('\n')}`,
+    throw new TscExportError(
+      `静态导出遇到未支持/不可靠的记录，拒绝生成网表：\n${built.errors.map((e) => `  - ${e}`).join('\n')}`,
     );
   }
+
   const libs = await loadModelLibraries(source, opts.config);
   const inlined = inlineModelDependencies(built.text, libs.texts);
+  const modelsMissing = [...new Set([...inlined.missing, ...libs.missing])];
   const split = splitTinaAnalyses(inlined.text);
+  const warnings = [...built.warnings, ...split.warnings];
+
+  if (modelsMissing.length > 0) {
+    if (opts.allowMissingModels !== true) {
+      throw new TscExportError(
+        'external models missing — 生成的网表不可仿真，拒绝输出：\n' +
+          modelsMissing.map((m) => `  - ${m}`).join('\n') +
+          '\n显式传 --allow-missing-models 可放行（manifest 会记 warning）。',
+      );
+    }
+    warnings.push(
+      `external models missing (allowed by --allow-missing-models): ${modelsMissing.join(', ')}`,
+    );
+  }
+
+  const outDir = path.resolve(opts.out);
+  await mkdir(outDir, { recursive: true });
   const stem = path.basename(source, path.extname(source));
 
   const analyses = [];
@@ -113,9 +155,9 @@ export async function tscExportCommand(tsc: string, opts: TscExportOptions): Pro
     polylines: inv.polylines.length,
     analyses,
     modelsAdded: inlined.added,
-    modelsMissing: [...inlined.missing, ...libs.missing],
+    modelsMissing,
     libraries: libs.used,
-    warnings: [...built.warnings, ...split.warnings],
+    warnings,
     pins: built.componentPins,
   };
   const manifestPath = path.join(outDir, `${stem}.manifest.json`);
@@ -131,5 +173,5 @@ export async function tscExportCommand(tsc: string, opts: TscExportOptions): Pro
     console.log(`  [${a.id}] ${a.card || '(no analysis card)'} -> ${a.file}`);
   }
   console.log(`  manifest: ${manifestPath}`);
-  for (const w of manifest.warnings) console.log(`  warning: ${w}`);
+  for (const w of warnings) console.log(`  warning: ${w}`);
 }
