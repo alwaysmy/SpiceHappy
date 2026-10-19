@@ -113,7 +113,7 @@ npm run spicehappy -- tina-inventory <dir>          # .tld 库索引（型号/�
 npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cmd 0x19
                                                     # 跑现成 .TSC 并导出（网表/结果）
 npm run spicehappy -- tina-export <file.tsc> -o <dir>  # 只导出（TINA 参考 oracle）：每个分析一份可跑网表 + manifest.json
-npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不依赖 TINA/Frida），可 --analysis 追加分析卡
+npm run spicehappy -- tsc-export <file.tsc> -o <dir>   # 纯静态导出（不依赖 TINA/Frida）；从 TSC 解码 .TRAN/.AC 分析卡，--analysis 追加/覆盖，--no-analysis-from-tsc 关闭
 # tsc-export 是 fail-closed 的：0 组件（TINA 6/7 旧布局）/未支持记录/外部模型缺失都会
 # 非零退出且不写网表；缺模型只有显式 --allow-missing-models 才放行（manifest 记 warning）
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
@@ -203,3 +203,4 @@ npm test
 - [x] **v0.3.0 集成**：多工作区成果合并 + 2026-10-19 审计 P0/P1 修复（TSC fail-closed、路径可移植、spice-crypt 分块边界、`.dc`/UIC、LTspice 24 哨兵、`--check` 强信号、QSPICE 探针）
 - [x] **M4 MCP server**：渐进式发现表面（5 个暴露工具 = 4 核心 + 网关；内部 catalog 16 项，含 `schematic_import` / `tsc_export` / `models_*` / `measure` / `jobs_*`）
 - [x] **2026-10-20 硬化**：解密 `--baseline` 可信产物校验（`scripts/gen-tina-baseline.mjs`）、WASM 构建 pin（`wasm/PINS.json`）、HSPICE 路由（`sim -s hspice` → ngspice，fail-closed + `routedFrom`）
+
