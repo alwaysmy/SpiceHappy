@@ -1,25 +1,28 @@
 #!/usr/bin/env node
+/**
+ * CLI entry point.
+ *
+ * Command implementations are loaded **lazily** inside their actions: registering
+ * the commands only needs `commander` + the version, so `--version` / `--help` do
+ * not pay for importing the solver registry, the HTTP server, the MCP SDK or the
+ * TSC parser. The type-only imports below are erased at compile time.
+ */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Command } from 'commander';
-import { isSolverEnabled, loadConfig, resolveFridaPythonDetailed, resolveSolverExeDetailed, resolveSpiceCryptDirDetailed, resolveTinaExeDetailed } from '../config.js';
-import { detectAll } from '../solvers/registry.js';
-import { probeQspiceRunnable } from '../solvers/qspice.js';
-import { runCommand } from './run.js';
-import { compareCommand, compareRawCommand } from './compare.js';
-import { tinaExtract, tinaInventory } from './tina.js';
-import { tinaDecrypt } from './tina-decrypt.js';
-import { serveCommand } from '../server/server.js';
-import { setupCommand } from './setup.js';
-import { tinaRunCommand } from './tina-run.js';
-import { tinaExportCommand } from './tina-export.js';
-import { TscExportError, tscExportCommand } from './tsc-export.js';
-import { decryptCommand } from './decrypt.js';
-import { sweepCommand } from './sweep.js';
-import { collectSimCard, simCommand } from './sim.js';
-import { mcCommand } from './mc.js';
-import { serveMcp } from '../mcp/server.js';
 import { packageVersion } from '../version.js';
+import type { runCommand } from './run.js';
+import type { compareCommand, compareRawCommand } from './compare.js';
+import type { tinaExtract, tinaInventory } from './tina.js';
+import type { tinaDecrypt } from './tina-decrypt.js';
+import type { setupCommand } from './setup.js';
+import type { tinaRunCommand } from './tina-run.js';
+import type { tinaExportCommand } from './tina-export.js';
+import type { tscExportCommand } from './tsc-export.js';
+import type { decryptCommand } from './decrypt.js';
+import type { sweepCommand } from './sweep.js';
+import type { simCommand } from './sim.js';
+import type { mcCommand } from './mc.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -49,7 +52,8 @@ program
   .option('--timeout <ms>', 'per-solver timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep the working directory (printed in output)', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action(async (netlist: string, opts: { solver: string; json?: boolean; timeout: string; keep?: boolean; config?: string }) => {
+  .action(async (netlist: string, opts: Parameters<typeof runCommand>[1]) => {
+    const { runCommand } = await import('./run.js');
     await runCommand(netlist, opts);
   });
 
@@ -58,6 +62,12 @@ program
   .description('Detect installed solvers, decrypt providers and their path sources')
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action(async (opts: { config?: string }) => {
+    // Doctor is the only command that needs the full registry + config resolution.
+    const [{ loadConfig, resolveFridaPythonDetailed, resolveSolverExeDetailed, resolveSpiceCryptDirDetailed, resolveTinaExeDetailed, isSolverEnabled }, { detectAll }, { probeQspiceRunnable }] = await Promise.all([
+      import('../config.js'),
+      import('../solvers/registry.js'),
+      import('../solvers/qspice.js'),
+    ]);
     const config = await loadConfig(opts.config);
     const detected = await detectAll(config);
     const cryptDir = resolveSpiceCryptDirDetailed(config);
@@ -143,20 +153,29 @@ program
   .option('-c, --config <path>', 'path to spicehappy.json')
   .option('--check', '只检测不创建（CI 友好）', false)
   .option('--json', 'machine-readable output', false)
-  .action((opts: { config?: string; check?: boolean; json?: boolean }) => setupCommand(opts));
+  .action(async (opts: Parameters<typeof setupCommand>[0]) => {
+    const { setupCommand } = await import('./setup.js');
+    await setupCommand(opts);
+  });
 
 program
   .command('tina-extract <file.tsc>')
   .description('Extract embedded PSpice text (macros/models) from a TINA-TI .TSC schematic')
   .option('-o, --out <file>', 'write to a .lib file instead of stdout')
   .option('--json', 'machine-readable output', false)
-  .action((file: string, opts: { out?: string; json?: boolean }) => tinaExtract(file, opts));
+  .action(async (file: string, opts: Parameters<typeof tinaExtract>[1]) => {
+    const { tinaExtract } = await import('./tina.js');
+    await tinaExtract(file, opts);
+  });
 
 program
   .command('tina-inventory <dir>')
   .description('Index TINA-TI .tld library descriptions in a directory (name/pins/category/encryption)')
   .option('--json', 'machine-readable output', false)
-  .action((dir: string, opts: { json?: boolean }) => tinaInventory(dir, opts));
+  .action(async (dir: string, opts: Parameters<typeof tinaInventory>[1]) => {
+    const { tinaInventory } = await import('./tina.js');
+    await tinaInventory(dir, opts);
+  });
 
 program
   .command('tina-decrypt <model|all|file.lib>')
@@ -168,9 +187,10 @@ program
   .option('--baseline <json>', 'trusted-artifact baseline {model:{bytes,sha256}}; matched models are hard-checked (see scripts/gen-tina-baseline.mjs)')
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json (tinaExe / fridaPython)')
-  .action((target: string, opts: { out: string; timeout: string; check?: boolean; allowKnown?: boolean; baseline?: string; json?: boolean; config?: string }) =>
-    tinaDecrypt(target, opts),
-  );
+  .action(async (target: string, opts: Parameters<typeof tinaDecrypt>[1]) => {
+    const { tinaDecrypt } = await import('./tina-decrypt.js');
+    await tinaDecrypt(target, opts);
+  });
 
 program
   .command('compare <netlist>')
@@ -182,20 +202,24 @@ program
   .option('-k, --keep', 'keep working directories', false)
   .option('--json', 'machine-readable report', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((netlist: string, opts: Parameters<typeof compareCommand>[1]) => compareCommand(netlist, opts));
+  .action(async (netlist: string, opts: Parameters<typeof compareCommand>[1]) => {
+    const { compareCommand } = await import('./compare.js');
+    await compareCommand(netlist, opts);
+  });
 
 program
   .command('sim <netlist>')
   .description('Unified simulation contract: split analyses, run (solver × analysis) in parallel, inline measurements')
   .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice, native, hspice (HSPICE dialect → ngspice) or all', 'ltspice')
-  .option('--analysis <card>', 'raw analysis card appended to the netlist (repeatable)', collectSimCard, [])
-  .option('--meas <card>', 'raw .meas card appended to the netlist (repeatable)', collectSimCard, [])
+  .option('--analysis <card>', 'raw analysis card appended to the netlist (repeatable)')
+  .option('--meas <card>', 'raw .meas card appended to the netlist (repeatable)')
   .option('--jobs <n>', 'max concurrent runs (default: min(4, cpuCount))')
   .option('--timeout <ms>', 'per-run timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep per-run artifacts and report their paths', false)
   .option('--json', 'emit a SimResult JSON document', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action(async (netlist: string, opts: Parameters<typeof simCommand>[1]) => {
+    const { simCommand } = await import('./sim.js');
     await simCommand(netlist, opts);
   });
 
@@ -211,7 +235,10 @@ program
   .option('--measure <node:mode>', 'measurement: v(out):final | v(out):max | v(out):bw3dB …', 'out:final')
   .option('--spec <min:max>', 'optional yield bounds, either side may be empty')
   .option('--json', 'machine-readable result', false)
-  .action((netlist: string, opts: Parameters<typeof mcCommand>[1]) => mcCommand(netlist, opts));
+  .action(async (netlist: string, opts: Parameters<typeof mcCommand>[1]) => {
+    const { mcCommand } = await import('./mc.js');
+    await mcCommand(netlist, opts);
+  });
 
 program
   .command('compare-raw')
@@ -222,7 +249,10 @@ program
   .option('--ref <id>', 'reference solver')
   .option('--tolerances <json>', 'override tolerances (JSON)')
   .option('--json', 'machine-readable report', false)
-  .action((opts: Parameters<typeof compareRawCommand>[0]) => compareRawCommand(opts));
+  .action(async (opts: Parameters<typeof compareRawCommand>[0]) => {
+    const { compareRawCommand } = await import('./compare.js');
+    await compareRawCommand(opts);
+  });
 
 program
   .command('sweep <netlist>')
@@ -239,6 +269,7 @@ program
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action(async (netlist: string, opts: Parameters<typeof sweepCommand>[1]) => {
+    const { sweepCommand } = await import('./sweep.js');
     await sweepCommand(netlist, opts);
   });
 
@@ -252,7 +283,10 @@ program
   .option('--baseline <json>', 'trusted-artifact baseline {model:{bytes,sha256}}; matched models are hard-checked (see scripts/gen-tina-baseline.mjs)')
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((file: string, opts: Parameters<typeof decryptCommand>[1]) => decryptCommand(file, opts));
+  .action(async (file: string, opts: Parameters<typeof decryptCommand>[1]) => {
+    const { decryptCommand } = await import('./decrypt.js');
+    await decryptCommand(file, opts);
+  });
 
 program
   .command('tina-run <file.tsc>')
@@ -265,7 +299,10 @@ program
   .option('--timeout <sec>', 'overall timeout in seconds', '90')
   .option('--json', 'machine-readable output', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((tsc: string, opts: Parameters<typeof tinaRunCommand>[1]) => tinaRunCommand(tsc, opts));
+  .action(async (tsc: string, opts: Parameters<typeof tinaRunCommand>[1]) => {
+    const { tinaRunCommand } = await import('./tina-run.js');
+    await tinaRunCommand(tsc, opts);
+  });
 
 program
   .command('tina-export <file.tsc>')
@@ -275,12 +312,16 @@ program
   .option('--timeout <sec>', 'TINA export timeout in seconds', '90')
   .option('--json', 'machine-readable manifest', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((tsc: string, opts: Parameters<typeof tinaExportCommand>[1]) => tinaExportCommand(tsc, opts));
+  .action(async (tsc: string, opts: Parameters<typeof tinaExportCommand>[1]) => {
+    const { tinaExportCommand } = await import('./tina-export.js');
+    await tinaExportCommand(tsc, opts);
+  });
 
 program
   .command('mcp')
   .description('Run the MCP server over stdio (5 exposed tools: sim_run / sim_compare / sim_sweep / inspect + spicehappy gateway for search/describe/call)')
   .action(async () => {
+    const { serveMcp } = await import('../mcp/server.js');
     await serveMcp();
   });
 
@@ -294,6 +335,7 @@ program
   .option('--allow-missing-models', 'export even when external model libraries are missing (manifest records a warning)', false)
   .option('--json', 'machine-readable manifest', false)
   .action(async (tsc: string, opts: Parameters<typeof tscExportCommand>[1]) => {
+    const { TscExportError, tscExportCommand } = await import('./tsc-export.js');
     try {
       await tscExportCommand(tsc, opts);
     } catch (err) {
@@ -306,10 +348,14 @@ program
 
 program
   .command('serve')
-  .description('Start the SpiceHappy HTTP API (thin shell over the core)')  .option('-p, --port <port>', 'listen port', '8787')
+  .description('Start the SpiceHappy HTTP API (thin shell over the core)')
+  .option('-p, --port <port>', 'listen port', '8787')
   .option('--host <host>', 'bind address', '127.0.0.1')
   .option('-c, --config <path>', 'path to spicehappy.json')
-  .action((opts: { port: string; host?: string; config?: string }) => serveCommand(opts));
+  .action(async (opts: { port: string; host?: string; config?: string }) => {
+    const { serveCommand } = await import('../server/server.js');
+    await serveCommand(opts);
+  });
 
 program.parseAsync(process.argv).catch((err: Error) => {
   console.error(err.stack ?? err.message);
