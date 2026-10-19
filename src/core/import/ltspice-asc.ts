@@ -1,9 +1,9 @@
 /**
- * LTspice `.asc` 原理图 → SPICE 网表 导入器（v1，平面图）。
+ * LTspice `.asc` 原理图 → SPICE 网表 导入器（v1.1，平面图 + 总线 + 多页 + X 子电路符号）。
  *
- * 记录：Version / SHEET / SYMBOL / SYMATTR / WIRE / FLAG / TEXT（含 `!`/`.` 指令）。
- * 引脚：优先本机 LTspice `lib/sym/*.asy`（PIN + PINATTR SpiceOrder），否则内置最小 pin map
- * （R/C/L/V/I/D/LED/NPN/PNP/NMOS/PMOS/E/G/F/H/GND）。
+ * 记录：Version / SHEET / SYMBOL / SYMATTR / WIRE / FLAG / BUSTAP / TEXT（含 `!`/`.` 指令）。
+ * 引脚：优先本机 LTspice `lib/sym/*.asy`（递归查找 basename，PIN + PINATTR SpiceOrder），
+ * 否则内置最小 pin map（R/C/L/V/I/D/LED/NPN/PNP/NMOS/PMOS/E/G/F/H/GND）。
  *
  * 朝向变换（5934 个语料实例实测 99.6%–100% 引脚命中；锚点 + 变换后的局部坐标）：
  *   R0:(x,y) R90:(-y,x) R180:(-x,-y) R270:(y,-x)
@@ -17,11 +17,22 @@
  *  - D/LED/Q/M 未声明模型库时自动补 `.lib <ltspice>/lib/cmp/standard.{dio,bjt,mos}`；
  *  - TEXT 指令去掉 `!`；指令体内字面 `\n` 拆成多条卡片；`!;` 视为注释。
  *
- * fail-closed：未知符号 / 层次图（IOPIN、Prefix X）/ 总线（FLAG 含 `[`）/ 多页 /
- * 未连接引脚（默认）直接抛 AscImportError，不静默生成不完整网表。
+ * v1.1 新增（均用本机 LTspice `-netlist` 逐行 oracle 校准）：
+ *  - **Prefix X 子电路符号**：`X<InstName> <按 SpiceOrder 的节点…> <model> <params>`。
+ *    model = 实例 SpiceModel ? 实例 Value ? 符号 SpiceModel ? 符号 Value；params =
+ *    SpiceLine / SpiceLine2（实例覆盖符号）；SpiceOrder 空洞按 LTspice 行为生成自动网络；
+ *    `ModelFile` → 末尾 `.lib <ModelFile>`。模型名/引脚序无法确定、符号未知 → fail-closed。
+ *  - **总线**：`FLAG … B[0:7]`/`B[0..7]` 标记总线（WIRE 为图形总线，不参与电连接）；
+ *    `BUSTAP` 把总线接到成员线；成员线上的单比特 FLAG（`B[3]`）就是网络名（LTspice 原样输出，
+ *    ngspice 也接受 `B[3]` 形式节点名）。无法确定成员（无成员标签/引脚接在总线上/越界）→ fail-closed。
+ *  - **多页**：同一 `.asc` 内多个 `SHEET` 记录 = 平面多页，按页独立坐标平面化合并；
+ *    跨页只通过 FLAG 网络名连接（与 LTspice `-netlist` 行为一致）。
+ *
+ * fail-closed：未知符号 / 层次图（IOPIN、`.asc` 子图符号）/ 无法展开的总线 /
+ * 未连接引脚（默认）/ X 符号引脚序缺失或重复。
  */
 import { createHash } from 'node:crypto';
-import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -32,7 +43,7 @@ import path from 'node:path';
 export interface AscImportOptions {
   /** 额外符号目录（优先于自动探测的本机 LTspice 符号目录）。 */
   symbolDirs?: string[];
-  /** 显式指定 LTspice 根目录（含 lib/sym、lib/cmp）；不传则自动探测。 */
+  /** 显式指定 LTspice 根目录（含 lib/sym、lib/sub、lib/cmp）；不传则自动探测。 */
   ltspiceDir?: string;
   /** 禁用本机 LTspice 符号目录探测（只用内置 pin map），用于 CI/测试。 */
   disableInstalledSymbols?: boolean;
@@ -51,7 +62,7 @@ export interface AscComponentReport {
   symbol: string;
   device: string;
   value: string;
-  /** 引脚名 → 节点名（按 SpiceOrder）。 */
+  /** 引脚名 → 节点名（按 SpiceOrder）；X 符号的 SpiceOrder 空洞不列出。 */
   pins: Record<string, string>;
   line: number;
 }
@@ -61,15 +72,38 @@ export interface AscNetReport {
   connections: string[];
 }
 
+/** 总线：`FLAG … NAME[from:to]` 声明的多比特集合；成员网络名 = `NAME[i]`（LTspice 原样）。 */
+export interface AscBusReport {
+  name: string;
+  base: string;
+  from: number;
+  to: number;
+  members: string[];
+  /** 实际被成员 FLAG 使用的比特（不含未使用成员）。 */
+  usedMembers: string[];
+}
+
+export interface AscModelFileReport {
+  /** 符号上的 ModelFile 原值（LTspice `-netlist` 原样写作 `.lib <raw>`）。 */
+  raw: string;
+  /** 解析到的绝对路径（用于临时目录物化）；未找到为 null。 */
+  resolved: string | null;
+  symbols: string[];
+}
+
 export interface AscImportReport {
   source: string;
   version: string | null;
   sheet: { page: number; width: number; height: number } | null;
+  /** 平面化后的页数（同一 .asc 的多个 SHEET 会合并）。 */
+  pages: number;
   componentCount: number;
   netCount: number;
   deviceCounts: Record<string, number>;
   components: AscComponentReport[];
   nets: AscNetReport[];
+  buses: AscBusReport[];
+  modelFiles: AscModelFileReport[];
   directives: string[];
   libraryDirectives: string[];
   warnings: AscImportWarning[];
@@ -88,7 +122,11 @@ export type AscImportErrorCode =
   | 'UNKNOWN_SYMBOL'
   | 'HIERARCHY'
   | 'BUS'
+  | 'BUS_AMBIGUOUS'
+  | 'BUS_MEMBER'
   | 'MULTI_PAGE'
+  | 'X_MODEL'
+  | 'X_PINS'
   | 'UNCONNECTED_PIN'
   | 'UNSUPPORTED_DEVICE'
   | 'MISSING_ATTRIBUTE'
@@ -123,6 +161,17 @@ export interface SymbolDef {
   defaultValue: string | null;
   pins: SymbolPin[];
   source: 'asy' | 'builtin';
+  /** X 子电路符号：SpiceModel（缺省时用 Value 作为模型名）。 */
+  spiceModel?: string | null;
+  /** X 子电路符号：附加参数（实例属性可覆盖）。 */
+  spiceLine?: string | null;
+  spiceLine2?: string | null;
+  /** X 子电路符号：模型文件（LTspice `-netlist` 写作 `.lib <ModelFile>`）。 */
+  modelFile?: string | null;
+  /** 解析来源 .asy 路径（模型文件相对路径解析用）；内置符号为 undefined。 */
+  asyPath?: string;
+  /** .asy 里存在 PIN 记录但缺少 SpiceOrder（节点顺序不可确定，v1.1 fail-closed）。 */
+  incompletePins?: boolean;
 }
 
 type BuiltinDef = Omit<SymbolDef, 'name' | 'source'>;
@@ -274,16 +323,22 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
-/** 从 .asy 文本解析引脚/前缀/默认值；无 SpiceOrder 引脚被忽略。 */
+/** 从 .asy 文本解析引脚/前缀/默认值/子电路属性；无 SpiceOrder 引脚被忽略。 */
 export function parseAsySymbol(text: string, name: string): SymbolDef | null {
   const pins: SymbolPin[] = [];
+  let pinRecords = 0;
   let pending: { x: number; y: number; pinName: string | null } | null = null;
   let prefix = '';
   let defaultValue: string | null = null;
+  let spiceModel: string | null = null;
+  let spiceLine: string | null = null;
+  let spiceLine2: string | null = null;
+  let modelFile: string | null = null;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     const pin = /^PIN\s+(-?\d+)\s+(-?\d+)\s+(\S+)\s+(-?\d+)$/i.exec(line);
     if (pin) {
+      pinRecords += 1;
       pending = { x: Number(pin[1]), y: Number(pin[2]), pinName: null };
       continue;
     }
@@ -297,13 +352,31 @@ export function parseAsySymbol(text: string, name: string): SymbolDef | null {
         continue;
       }
     }
-    const pr = /^SYMATTR\s+Prefix\s+(\S+)/i.exec(line);
-    if (pr) prefix = pr[1]!;
-    const dv = /^SYMATTR\s+Value\s+(.+)$/i.exec(line);
-    if (dv && defaultValue === null) defaultValue = dv[1]!.trim();
+    const attr = /^SYMATTR\s+(\S+)(?:\s+(.*))?$/i.exec(line);
+    if (attr) {
+      const key = attr[1]!.toLowerCase();
+      const value = (attr[2] ?? '').trim();
+      if (key === 'prefix') prefix = value;
+      else if (key === 'value' && defaultValue === null) defaultValue = value;
+      else if (key === 'spicemodel' && spiceModel === null) spiceModel = value;
+      else if (key === 'spiceline' && spiceLine === null) spiceLine = value;
+      else if (key === 'spiceline2' && spiceLine2 === null) spiceLine2 = value;
+      else if (key === 'modelfile' && modelFile === null) modelFile = value;
+    }
   }
-  if (pins.length === 0) return null;
-  return { name, prefix, defaultValue, pins: pins.sort((a, b) => a.order - b.order), source: 'asy' };
+  if (pinRecords === 0) return null;
+  return {
+    name,
+    prefix,
+    defaultValue,
+    pins: pins.sort((a, b) => a.order - b.order),
+    source: 'asy',
+    ...(pins.length < pinRecords ? { incompletePins: true } : {}),
+    ...(spiceModel !== null ? { spiceModel } : {}),
+    ...(spiceLine !== null ? { spiceLine } : {}),
+    ...(spiceLine2 !== null ? { spiceLine2 } : {}),
+    ...(modelFile !== null ? { modelFile } : {}),
+  };
 }
 
 function builtinSymbol(name: string): SymbolDef | null {
@@ -376,44 +449,106 @@ async function resolveLtspiceLibCmpDir(opts: AscImportOptions): Promise<string |
   return null;
 }
 
+interface SymbolIndex {
+  /** 小写相对路径（用 / 分隔）→ 绝对路径 */
+  files: Map<string, string>;
+  /** 小写 basename → 绝对路径（可能有多个子目录同名） */
+  basenames: Map<string, string[]>;
+}
+
+/**
+ * 进程级符号索引缓存：`lib/sym` 递归扫描（数千个 .asy）是带本机符号库导入的主要开销
+ * （实测约 30–40 ms/次）。同一进程内重复导入（MCP/HTTP 多次 `schematic_import`、测试）
+ * 复用索引即可降到毫秒级。不做 mtime 失效：符号库在进程生命周期内变化需重启进程。
+ */
+const SYMBOL_INDEX_CACHE = new Map<string, SymbolIndex | null>();
+/** 进程级 .asy 解析缓存（按绝对路径；使用时只覆盖 name 字段为符号引用名）。 */
+const ASY_DEF_CACHE = new Map<string, SymbolDef | null>();
+
 class SymbolResolver {
-  private readonly listings = new Map<string, Map<string, string> | null>();
+  private readonly listings = new Map<string, SymbolIndex | null>();
   private readonly cache = new Map<string, SymbolDef | null>();
 
   constructor(private readonly dirs: string[], private readonly predefined?: Map<string, string>) {}
 
-  private async listing(dir: string): Promise<Map<string, string> | null> {
+  /**
+   * 递归索引符号目录：LTspice 按 basename 在 `lib/sym` 全树查找（例如 `ADC/AD4000.asy`
+   * 可以被 `SYMBOL AD4000` 引用），v1 只查顶层目录会误报 UNKNOWN_SYMBOL。
+   */
+  private async listing(dir: string): Promise<SymbolIndex | null> {
+    if (!this.listings.has(dir) && SYMBOL_INDEX_CACHE.has(dir)) {
+      this.listings.set(dir, SYMBOL_INDEX_CACHE.get(dir) ?? null);
+    }
     if (!this.listings.has(dir)) {
-      try {
-        const entries = await readdir(dir, { withFileTypes: true });
-        const map = new Map<string, string>();
-        for (const e of entries) {
-          if (!e.isFile() || !e.name.toLowerCase().endsWith('.asy')) continue;
-          map.set(e.name.slice(0, -4).toLowerCase(), path.join(dir, e.name));
+      const index: SymbolIndex = { files: new Map(), basenames: new Map() };
+      const walk = async (current: string, prefix: string): Promise<void> => {
+        let entries;
+        try {
+          entries = await readdir(current, { withFileTypes: true });
+        } catch {
+          return;
         }
-        this.listings.set(dir, map);
-      } catch {
-        this.listings.set(dir, null);
-      }
+        for (const entry of entries) {
+          const abs = path.join(current, entry.name);
+          const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            await walk(abs, rel);
+          } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.asy')) {
+            const lowerRel = rel.toLowerCase();
+            index.files.set(lowerRel, abs);
+            const base = entry.name.slice(0, -4).toLowerCase();
+            const list = index.basenames.get(base);
+            if (list) list.push(abs);
+            else index.basenames.set(base, [abs]);
+          }
+        }
+      };
+      await walk(dir, '');
+      const result = index.files.size > 0 ? index : null;
+      this.listings.set(dir, result);
+      SYMBOL_INDEX_CACHE.set(dir, result);
     }
     return this.listings.get(dir) ?? null;
   }
 
   async resolve(symbolName: string): Promise<SymbolDef | null> {
-    const key = symbolName.toLowerCase();
+    const key = symbolName.toLowerCase().replace(/\\/g, '/');
     if (this.cache.has(key)) return this.cache.get(key) ?? null;
-    const predefinedText = this.predefined?.get(key);
+    const predefinedText = this.predefined?.get(key) ?? this.predefined?.get(key.split('/').at(-1)!);
     if (predefinedText !== undefined) {
       const parsed = parseAsySymbol(predefinedText, symbolName);
       this.cache.set(key, parsed);
       return parsed;
     }
-    const base = key.split(/[\\/]/).at(-1)!;
+    const base = key.split('/').at(-1)!;
+    const withPath = key.includes('/');
     for (const dir of this.dirs) {
-      const file = (await this.listing(dir))?.get(base);
+      const index = await this.listing(dir);
+      if (!index) continue;
+      let file: string | undefined;
+      if (withPath) file = index.files.get(key);
+      if (!file) {
+        const candidates = index.basenames.get(base);
+        if (candidates && candidates.length > 0) {
+          // 确定性选择：优先顶层同名文件，其次按路径字典序。
+          const sorted = [...candidates].sort((a, b) => {
+            const aTop = path.dirname(a) === dir ? 0 : 1;
+            const bTop = path.dirname(b) === dir ? 0 : 1;
+            return aTop - bTop || a.localeCompare(b);
+          });
+          file = sorted[0];
+        }
+      }
       if (!file) continue;
-      const parsed = parseAsySymbol(await readFile(file, 'latin1'), symbolName);
-      if (parsed) { this.cache.set(key, parsed); return parsed; }
+      if (!ASY_DEF_CACHE.has(file)) {
+        const cached = parseAsySymbol(await readFile(file, 'latin1'), symbolName);
+        if (cached) cached.asyPath = file;
+        ASY_DEF_CACHE.set(file, cached);
+      }
+      const cachedDef = ASY_DEF_CACHE.get(file) ?? null;
+      const parsed = cachedDef ? { ...cachedDef, name: symbolName } : null;
+      this.cache.set(key, parsed);
+      return parsed;
     }
     const builtin = builtinSymbol(symbolName);
     this.cache.set(key, builtin);
@@ -431,11 +566,14 @@ interface RawSymbol {
   y: number;
   orient: string;
   line: number;
+  page: number;
   attrs: Map<string, string>;
 }
 
-interface RawWire { a: { x: number; y: number }; b: { x: number; y: number }; line: number }
-interface RawFlag { at: { x: number; y: number }; name: string; line: number }
+interface RawWire { a: { x: number; y: number }; b: { x: number; y: number }; line: number; page: number }
+interface RawFlag { at: { x: number; y: number }; name: string; line: number; page: number }
+/** 总线分支：一端在总线 WIRE 上，另一端接成员线/引脚。 */
+interface RawBusTap { a: { x: number; y: number }; b: { x: number; y: number }; line: number; page: number }
 interface RawDirective { text: string; line: number }
 
 const TEXT_ALIGN_TOKENS = new Set(['left', 'right', 'center', 'top', 'bottom', 'vleft', 'vright', 'vtop', 'vbottom']);
@@ -446,8 +584,11 @@ interface ParsedAsc {
   symbols: RawSymbol[];
   wires: RawWire[];
   flags: RawFlag[];
+  busTaps: RawBusTap[];
   directives: RawDirective[];
   hasIopin: boolean;
+  /** 子图符号（`SYMBOL xxx.asc`）——跨文件层次图，v1.1 仍 fail-closed。 */
+  hasSheetSymbol: boolean;
 }
 
 export function parseAscRecords(text: string): ParsedAsc {
@@ -456,8 +597,10 @@ export function parseAscRecords(text: string): ParsedAsc {
   const symbols: RawSymbol[] = [];
   const wires: RawWire[] = [];
   const flags: RawFlag[] = [];
+  const busTaps: RawBusTap[] = [];
   const directives: RawDirective[] = [];
   let hasIopin = false;
+  let hasSheetSymbol = false;
   let current: RawSymbol | null = null;
   const lines = text.split(/\r?\n/);
 
@@ -465,6 +608,8 @@ export function parseAscRecords(text: string): ParsedAsc {
     const line = lines[i]!.trim();
     if (!line) continue;
     const lineNo = i + 1;
+    // 页号 = 已出现的 SHEET 记录数 - 1；规范文件以 SHEET 开头。
+    const page = sheets.length > 0 ? sheets.length - 1 : 0;
 
     if (/^IOPIN\b/i.test(line)) { hasIopin = true; continue; }
 
@@ -473,7 +618,9 @@ export function parseAscRecords(text: string): ParsedAsc {
 
     const sym = /^SYMBOL\s+(\S+)\s+(-?\d+)\s+(-?\d+)(?:\s+(\S+))?/i.exec(line);
     if (sym) {
-      current = { symbol: sym[1]!, x: Number(sym[2]), y: Number(sym[3]), orient: (sym[4] ?? 'R0').toUpperCase(), line: lineNo, attrs: new Map() };
+      const symbolName = sym[1]!;
+      if (/\.asc$/i.test(symbolName.replace(/\\/g, '/'))) hasSheetSymbol = true;
+      current = { symbol: symbolName, x: Number(sym[2]), y: Number(sym[3]), orient: (sym[4] ?? 'R0').toUpperCase(), line: lineNo, page, attrs: new Map() };
       symbols.push(current);
       continue;
     }
@@ -484,14 +631,21 @@ export function parseAscRecords(text: string): ParsedAsc {
     const wire = /^WIRE\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)/i.exec(line);
     if (wire) {
       current = null;
-      wires.push({ a: { x: Number(wire[1]), y: Number(wire[2]) }, b: { x: Number(wire[3]), y: Number(wire[4]) }, line: lineNo });
+      wires.push({ a: { x: Number(wire[1]), y: Number(wire[2]) }, b: { x: Number(wire[3]), y: Number(wire[4]) }, line: lineNo, page });
+      continue;
+    }
+
+    const busTap = /^BUSTAP\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)/i.exec(line);
+    if (busTap) {
+      current = null;
+      busTaps.push({ a: { x: Number(busTap[1]), y: Number(busTap[2]) }, b: { x: Number(busTap[3]), y: Number(busTap[4]) }, line: lineNo, page });
       continue;
     }
 
     const flag = /^FLAG\s+(-?\d+)\s+(-?\d+)\s+(\S+)/i.exec(line);
     if (flag) {
       current = null;
-      flags.push({ at: { x: Number(flag[1]), y: Number(flag[2]) }, name: flag[3]!, line: lineNo });
+      flags.push({ at: { x: Number(flag[1]), y: Number(flag[2]) }, name: flag[3]!, line: lineNo, page });
       continue;
     }
 
@@ -521,7 +675,7 @@ export function parseAscRecords(text: string): ParsedAsc {
     if (/^(LINE|RECTANGLE|CIRCLE|ARC|DATAFLAG)\b/i.test(line)) { current = null; continue; }
   }
 
-  return { version, sheets, symbols, wires, flags, directives, hasIopin };
+  return { version, sheets, symbols, wires, flags, busTaps, directives, hasIopin, hasSheetSymbol };
 }
 
 /** 指令体内字面 `\n`（LTspice 多卡片 TEXT）拆成多条卡片。 */
@@ -546,8 +700,221 @@ interface DeviceBuild {
   letter: string;
   ref: string;
   valueText: string;
-  /** 引脚（按 SpiceOrder）与绝对坐标。 */
+  /** 标准器件：引脚（按 SpiceOrder）与绝对坐标。 */
   pins: Array<{ pin: SymbolPin; abs: { x: number; y: number } }>;
+  /** X 子电路符号：节点槽（index = SpiceOrder-1；SpiceOrder 空洞为 null）。 */
+  slots?: Array<{ pinName: string; abs: { x: number; y: number } } | null>;
+  /** X 子电路符号：子电路名（SpiceModel ? Value）与参数（SpiceLine/SpiceLine2）。 */
+  modelName?: string;
+  params?: string;
+  /** X 子电路符号：模型文件（LTspice `-netlist` 写作 `.lib <raw>`）。 */
+  modelFile?: string | null;
+}
+
+/** 总线范围标签：`B[0:7]` / `B[0..7]`；LTspice 两种写法都接受（本机 `-netlist` 实测）。 */
+const BUS_LABEL_RE = /^([^\[\]]+)\[(-?\d+)\s*(?:\.\.|:)\s*(-?\d+)\]$/;
+/** 单比特成员标签：`B[3]`（同时也是合法网络名，LTspice 原样输出）。 */
+const BUS_MEMBER_RE = /^([^\[\]]+)\[(-?\d+)\]$/;
+const MAX_BUS_BITS = 256;
+
+export interface ParsedBusLabel {
+  base: string;
+  from: number;
+  to: number;
+  members: string[];
+}
+
+/** 解析 `B[0:7]` 形式的总线范围标签；非范围标签返回 null。 */
+export function parseBusLabel(name: string): ParsedBusLabel | null {
+  const m = BUS_LABEL_RE.exec(name.trim());
+  if (!m) return null;
+  const base = m[1]!;
+  const from = Number(m[2]);
+  const to = Number(m[3]);
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return null;
+  if (Math.abs(to - from) + 1 > MAX_BUS_BITS) {
+    throw new AscImportError('BUS', `总线 ${name} 超过 ${MAX_BUS_BITS} 比特上限`, { name });
+  }
+  const step = to >= from ? 1 : -1;
+  const members: string[] = [];
+  for (let i = from; ; i += step) {
+    members.push(`${base}[${i}]`);
+    if (i === to) break;
+  }
+  return { base, from, to, members };
+}
+
+/** 解析 `B[3]` 形式的单比特成员标签。 */
+export function parseBusMember(name: string): { base: string; index: number } | null {
+  const m = BUS_MEMBER_RE.exec(name.trim());
+  if (!m) return null;
+  const index = Number(m[2]);
+  return Number.isInteger(index) ? { base: m[1]!, index } : null;
+}
+
+interface BusShape {
+  /** 总线图形线段：不参与电连接。 */
+  busWires: Set<RawWire>;
+  /** 非总线导线。 */
+  signalWires: RawWire[];
+  /** 总线范围标签（不是网络）。 */
+  busFlags: RawFlag[];
+  /** 网络标签（普通名或单比特成员名）。 */
+  nameFlags: RawFlag[];
+  /** base → 已声明比特集合。 */
+  ranges: Map<string, Set<number>>;
+}
+
+function onSegment(seg: { a: { x: number; y: number }; b: { x: number; y: number } }, x: number, y: number): boolean {
+  if (seg.a.x === seg.b.x) return x === seg.a.x && y >= Math.min(seg.a.y, seg.b.y) && y <= Math.max(seg.a.y, seg.b.y);
+  if (seg.a.y === seg.b.y) return y === seg.a.y && x >= Math.min(seg.a.x, seg.b.x) && x <= Math.max(seg.a.x, seg.b.x);
+  return false;
+}
+
+/**
+ * 任意方向线段上的点（含对角线）。只用于**总线**判定：LTspice 的总线/分支可以是对角线，
+ * 而 v1 的 T 型结点/引脚连通只按正交线段处理（保持既有行为，避免改变已验证的连接语义）。
+ */
+function pointOnSegment(seg: { a: { x: number; y: number }; b: { x: number; y: number } }, x: number, y: number): boolean {
+  const dx = seg.b.x - seg.a.x;
+  const dy = seg.b.y - seg.a.y;
+  if (dx === 0 && dy === 0) return x === seg.a.x && y === seg.a.y;
+  const px = x - seg.a.x;
+  const py = y - seg.a.y;
+  const lengthScale = Math.abs(dx) + Math.abs(dy) + 1;
+  if (Math.abs(dx * py - dy * px) > 1e-9 * lengthScale) return false;
+  const dot = px * dx + py * dy;
+  const length2 = dx * dx + dy * dy;
+  return dot >= 0 && dot <= length2;
+}
+
+/**
+ * 识别总线图形（LTspice：总线就是带 `B[0:7]` 标签的 WIRE 折线；`BUSTAP` 从总线接出成员线）。
+ * 总线线段彼此以端点/内部 T 形相连；成员线只在 BUSTAP 端点与总线相接，不会被吸收。
+ */
+function analyzeBusShape(parsed: ParsedAsc): BusShape {
+  const busFlags: RawFlag[] = [];
+  const nameFlags: RawFlag[] = [];
+  const ranges = new Map<string, Set<number>>();
+  for (const flag of parsed.flags) {
+    const range = parseBusLabel(flag.name);
+    if (range) {
+      busFlags.push(flag);
+      const set = ranges.get(range.base) ?? new Set<number>();
+      for (const member of range.members) {
+        const index = Number(/\[(-?\d+)\]$/.exec(member)?.[1]);
+        if (Number.isInteger(index)) set.add(index);
+      }
+      ranges.set(range.base, set);
+    } else {
+      nameFlags.push(flag);
+    }
+  }
+  const busWires = new Set<RawWire>();
+  for (const flag of busFlags) {
+    let touched = false;
+    for (const wire of parsed.wires) {
+      if (wire.page !== flag.page) continue;
+      if (pointOnSegment(wire, flag.at.x, flag.at.y)) { busWires.add(wire); touched = true; }
+    }
+    if (!touched) {
+      throw new AscImportError('BUS_AMBIGUOUS', `总线标签 ${flag.name}（第 ${flag.line} 行）不在任何 WIRE 上`, { name: flag.name, line: flag.line });
+    }
+  }
+  // 总线折线：与已识别总线线段共享端点/内部 T 形结点的 WIRE 也属于总线。
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const wire of parsed.wires) {
+      if (busWires.has(wire)) continue;
+      for (const bus of busWires) {
+        if (bus.page !== wire.page) continue;
+        if (pointOnSegment(bus, wire.a.x, wire.a.y) || pointOnSegment(bus, wire.b.x, wire.b.y) || pointOnSegment(wire, bus.a.x, bus.a.y) || pointOnSegment(wire, bus.b.x, bus.b.y)) {
+          busWires.add(wire);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  const signalWires = parsed.wires.filter((w) => !busWires.has(w));
+  return { busWires, signalWires, busFlags, nameFlags, ranges };
+}
+
+/** 已知 LTspice 库目录（模型文件 `ModelFile` 的解析候选）。 */
+function knownLtspiceLibDirs(opts: AscImportOptions): string[] {
+  const roots = opts.ltspiceDir ? [opts.ltspiceDir] : knownLtspiceRoots();
+  const dirs: string[] = [];
+  for (const root of roots) {
+    for (const sub of ['lib', path.join('lib', 'sub'), path.join('lib', 'cmp'), path.join('lib', 'sym')]) {
+      const dir = path.join(root, sub);
+      if (!dirs.includes(dir)) dirs.push(dir);
+    }
+  }
+  return dirs;
+}
+
+interface XModelResolution {
+  modelFile: string | null;
+  modelFileResolved: string | null;
+}
+
+/** X 符号的模型文件解析（不改变网表写法：仍按 LTspice 原样 `.lib <ModelFile>`）。 */
+async function resolveXModelFile(
+  raw: string | null | undefined,
+  symbolAsyDir: string | undefined,
+  schematicDir: string | undefined,
+  symbolDirs: string[],
+  libDirs: string[],
+): Promise<XModelResolution> {
+  if (!raw) return { modelFile: null, modelFileResolved: null };
+  const candidates = [
+    ...(path.isAbsolute(raw) ? [raw] : []),
+    ...(schematicDir ? [path.resolve(schematicDir, raw)] : []),
+    ...(symbolAsyDir ? [path.resolve(symbolAsyDir, raw)] : []),
+    ...symbolDirs.map((d) => path.resolve(d, raw)),
+    ...libDirs.map((d) => path.resolve(d, raw)),
+  ];
+  for (const candidate of candidates) {
+    if (await exists(candidate)) return { modelFile: raw, modelFileResolved: candidate };
+  }
+  return { modelFile: raw, modelFileResolved: null };
+}
+
+/** 从源码指令 / include 文件 / 模型文件文本里找 `.subckt <name>` 定义（只读文本；二进制视为不可验证）。 */
+async function verifyModelDefinition(
+  modelName: string,
+  directives: readonly string[],
+  schematicDir: string | undefined,
+  modelFileResolved: string | null,
+): Promise<{ verified: boolean; evidence: boolean }> {
+  const subcktRe = new RegExp(`\\.subckt\\s+${modelName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'i');
+  let evidence = false;
+  for (const directive of directives) {
+    if (subcktRe.test(directive)) return { verified: true, evidence: true };
+    if (/^\.(?:include|lib)\b/i.test(directive)) evidence = true;
+  }
+  const readCandidates: string[] = [];
+  if (modelFileResolved) { evidence = true; readCandidates.push(modelFileResolved); }
+  if (schematicDir) {
+    for (const directive of directives) {
+      const m = /^\.(?:include|lib)\s+(.+)$/i.exec(directive);
+      if (!m) continue;
+      const ref = m[1]!.trim().replace(/^["']|["']$/g, '');
+      if (!ref || path.isAbsolute(ref)) continue;
+      readCandidates.push(path.resolve(schematicDir, ref));
+    }
+  }
+  for (const file of readCandidates) {
+    try {
+      const buffer = await readFile(file);
+      if (buffer.includes(0)) continue; // 加密/二进制模型：无法静态验证
+      if (subcktRe.test(buffer.toString('latin1'))) return { verified: true, evidence: true };
+    } catch {
+      /* 不可读：保持 evidence 判定 */
+    }
+  }
+  return { verified: false, evidence };
 }
 
 /** 从 .asc 文本导入（异步：可能读取 .asy / lib 目录探测）。 */
@@ -558,17 +925,21 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
   const normalized = text.replace(/^\uFEFF/, '').replace(/\u0000/g, '').replace(/\u00c2\u00b5/g, 'u').replace(/\u00b5/g, 'u');
   const parsed = parseAscRecords(normalized);
   const warnings: AscImportWarning[] = [];
+  const pages = Math.max(1, parsed.sheets.length);
 
   if (parsed.hasIopin) {
-    throw new AscImportError('HIERARCHY', '检测到 IOPIN（层次图/图纸端口）——v1 不支持层次原理图', {});
+    throw new AscImportError(
+      'HIERARCHY',
+      '检测到 IOPIN（图纸端口）——v1.1 支持同文件多页平面图，但不展开跨文件层次图；请先在 LTspice 中展平层次或用 `-netlist` 导出',
+      {},
+    );
   }
-  if (parsed.sheets.length > 1) {
-    throw new AscImportError('MULTI_PAGE', `检测到 ${parsed.sheets.length} 个 SHEET（多页原理图）——v1 只支持单页`, { sheets: parsed.sheets.length });
-  }
-  for (const flag of parsed.flags) {
-    if (/[\[\]]/.test(flag.name)) {
-      throw new AscImportError('BUS', `总线网络名不支持：${flag.name}（FLAG 含 [ ]）`, { name: flag.name, line: flag.line });
-    }
+  if (parsed.hasSheetSymbol) {
+    throw new AscImportError(
+      'HIERARCHY',
+      '检测到 .asc 子图符号（跨文件层次图）——v1.1 支持同文件多页平面图，但不展开层次图；请先在 LTspice 中展平层次或用 `-netlist` 导出',
+      {},
+    );
   }
   if (parsed.symbols.length === 0) {
     throw new AscImportError('NO_COMPONENTS', '原理图中没有 SYMBOL 记录（不是有效的 LTspice .asc？）', {});
@@ -587,36 +958,32 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
     if (def) symbolSources[raw.symbol] = def.source;
   }
 
+  const bus = analyzeBusShape(parsed);
+  const libDirs = knownLtspiceLibDirs(opts);
+
   // ---- 设备构建 ----
   const devices: DeviceBuild[] = [];
   const refs = new Set<string>();
+  const xModelFiles: Array<{ raw: string; resolved: string | null; symbols: Set<string> }> = [];
   for (const raw of parsed.symbols) {
     const def = defs.get(raw.symbol.toLowerCase()) ?? null;
     if (!def) {
-      throw new AscImportError('UNKNOWN_SYMBOL', `未知符号 "${raw.symbol}"（本机 LTspice lib/sym 与内置 pin map 都找不到；v1 fail-closed）`, {
+      throw new AscImportError('UNKNOWN_SYMBOL', `未知符号 "${raw.symbol}"（本机 LTspice lib/sym 与内置 pin map 都找不到；v1.1 fail-closed）`, {
         symbol: raw.symbol,
         line: raw.line,
       });
     }
     const isGround = GROUND_SYMBOLS.has(raw.symbol.toLowerCase());
     if (isGround) continue; // 接地符号只贡献节点 0，不产生器件行
-    const letter = deviceLetterForPrefix(def.prefix);
+    const prefix = def.prefix;
+    const isX = prefix.toUpperCase() === 'X';
+    const letter = isX ? 'X' : deviceLetterForPrefix(prefix);
     if (!letter) {
-      const hier = /^x/i.test(def.prefix) || /[\\/]/.test(raw.symbol);
       throw new AscImportError(
-        hier ? 'HIERARCHY' : 'UNSUPPORTED_DEVICE',
-        hier
-          ? `层次/子电路符号 "${raw.symbol}"（Prefix ${def.prefix || '?'}）——v1 不支持层次图`
-          : `符号 "${raw.symbol}" 的 Prefix "${def.prefix}" 不属于 v1 支持范围（R/C/L/V/I/D/Q/M/E/G/F/H）`,
-        { symbol: raw.symbol, prefix: def.prefix, line: raw.line },
+        'UNSUPPORTED_DEVICE',
+        `符号 "${raw.symbol}" 的 Prefix "${prefix || '?'}" 不属于 v1.1 支持范围（R/C/L/V/I/D/Q/M/E/G/F/H/X）`,
+        { symbol: raw.symbol, prefix, line: raw.line },
       );
-    }
-    if (!DEVICE_PIN_COUNTS[letter]!.includes(def.pins.length)) {
-      throw new AscImportError('UNSUPPORTED_DEVICE', `符号 "${raw.symbol}" 有 ${def.pins.length} 个引脚（${letter} 期望 ${DEVICE_PIN_COUNTS[letter]!.join('/')}）`, {
-        symbol: raw.symbol,
-        pins: def.pins.length,
-        line: raw.line,
-      });
     }
     const ref = raw.attrs.get('instname')?.trim();
     if (!ref) {
@@ -634,6 +1001,79 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
       });
     }
 
+    if (isX) {
+      // ---- Prefix X 子电路符号 ----
+      const ordered = def.pins;
+      if (def.incompletePins) {
+        throw new AscImportError('X_PINS', `X 符号 "${raw.symbol}" 的 .asy 引脚缺少 SpiceOrder，无法确定子电路节点顺序`, {
+          symbol: raw.symbol,
+          line: raw.line,
+        });
+      }
+      if (ordered.length === 0) {
+        throw new AscImportError('X_PINS', `X 符号 "${raw.symbol}" 的 .asy 没有 SpiceOrder 引脚`, { symbol: raw.symbol, line: raw.line });
+      }
+      const seenOrders = new Set<number>();
+      for (const pin of ordered) {
+        if (pin.order < 1) throw new AscImportError('X_PINS', `X 符号 "${raw.symbol}" 的引脚 ${pin.name} SpiceOrder=${pin.order} 非法`, { symbol: raw.symbol, line: raw.line });
+        if (seenOrders.has(pin.order)) {
+          throw new AscImportError('X_PINS', `X 符号 "${raw.symbol}" 的 SpiceOrder 重复（${pin.order}），无法确定子电路节点顺序`, {
+            symbol: raw.symbol,
+            line: raw.line,
+          });
+        }
+        seenOrders.add(pin.order);
+      }
+      const slotCount = Math.max(...ordered.map((p) => p.order));
+      const slots: DeviceBuild['slots'] = new Array(slotCount).fill(null);
+      for (const pin of ordered) {
+        const local = transform(pin);
+        slots[pin.order - 1] = { pinName: pin.name, abs: { x: raw.x + local.x, y: raw.y + local.y } };
+      }
+      const attr = (key: string): string | null => {
+        const value = raw.attrs.get(key)?.trim();
+        if (value === undefined) return null;
+        const unquoted = value.replace(/^"(.*)"$/s, '$1').trim();
+        return unquoted.length > 0 ? unquoted : null;
+      };
+      const modelName = attr('spicemodel') ?? attr('value') ?? def.spiceModel ?? def.defaultValue;
+      if (!modelName) {
+        throw new AscImportError('X_MODEL', `X 符号 "${raw.symbol}"（${ref}）没有子电路名：缺少 SpiceModel/Value 属性且 .asy 无默认值`, {
+          symbol: raw.symbol,
+          ref,
+          line: raw.line,
+        });
+      }
+      const params = [attr('spiceline') ?? def.spiceLine, attr('spiceline2') ?? def.spiceLine2].filter((p): p is string => !!p && p.length > 0).join(' ');
+      const modelFileAttr = attr('modelfile') ?? def.modelFile ?? null;
+      const modelFile = await resolveXModelFile(modelFileAttr, def.asyPath ? path.dirname(def.asyPath) : undefined, schematicDir, dirs, libDirs);
+      const valueText = [modelName, params].filter(Boolean).join(' ');
+      const existingModelFile = modelFile.modelFile ? xModelFiles.find((entry) => entry.raw === modelFile.modelFile) : undefined;
+      if (existingModelFile) existingModelFile.symbols.add(ref);
+      else if (modelFile.modelFile) xModelFiles.push({ raw: modelFile.modelFile, resolved: modelFile.modelFileResolved, symbols: new Set([ref]) });
+      devices.push({
+        raw,
+        def,
+        letter,
+        ref,
+        valueText,
+        pins: [],
+        slots,
+        modelName,
+        ...(params ? { params } : {}),
+        modelFile: modelFile.modelFile,
+      });
+      continue;
+    }
+
+    // ---- 标准器件 ----
+    if (!DEVICE_PIN_COUNTS[letter]!.includes(def.pins.length)) {
+      throw new AscImportError('UNSUPPORTED_DEVICE', `符号 "${raw.symbol}" 有 ${def.pins.length} 个引脚（${letter} 期望 ${DEVICE_PIN_COUNTS[letter]!.join('/')}）`, {
+        symbol: raw.symbol,
+        pins: def.pins.length,
+        line: raw.line,
+      });
+    }
     // 属性值可能被引号包裹（空值写作 `""`），统一去掉引号后丢弃空串。
     const valueParts = ['value', 'value2', 'spiceline', 'spiceline2']
       .map((k) => raw.attrs.get(k)?.trim())
@@ -651,7 +1091,6 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
         throw new AscImportError('MISSING_ATTRIBUTE', `${ref}: 缺少 SYMATTR Value 且符号无默认值`, { ref, line: raw.line });
       }
     }
-
     devices.push({
       raw,
       def,
@@ -665,111 +1104,198 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
     });
   }
 
-  // ---- 连通性 ----
-  const uf = new UnionFind();
-  const pointIds = new Map<string, number>();
-  const getPoint = (x: number, y: number): number => {
-    const key = pointKey(x, y);
-    let id = pointIds.get(key);
-    if (id === undefined) { id = uf.add(); pointIds.set(key, id); }
-    return id;
-  };
-  const groundId = uf.add();
-
-  for (const w of parsed.wires) uf.union(getPoint(w.a.x, w.a.y), getPoint(w.b.x, w.b.y));
-
-  const onSegment = (x: number, y: number, seg: RawWire): boolean => {
-    if (seg.a.x === seg.b.x) return x === seg.a.x && y >= Math.min(seg.a.y, seg.b.y) && y <= Math.max(seg.a.y, seg.b.y);
-    if (seg.a.y === seg.b.y) return y === seg.a.y && x >= Math.min(seg.a.x, seg.b.x) && x <= Math.max(seg.a.x, seg.b.x);
+  // ---- 总线安全校验：引脚/网络标签不允许直接落在总线图形上 ----
+  const pinOnBus = (page: number, abs: { x: number; y: number }): boolean => {
+    for (const wire of bus.busWires) {
+      if (wire.page === page && pointOnSegment(wire, abs.x, abs.y)) return true;
+    }
     return false;
   };
-
-  // 导线端点落在其它导线内部（T 型结点）→ 连接。
-  for (let i = 0; i < parsed.wires.length; i++) {
-    for (const end of [parsed.wires[i]!.a, parsed.wires[i]!.b]) {
-      const endId = getPoint(end.x, end.y);
-      for (let j = 0; j < parsed.wires.length; j++) {
-        if (i === j) continue;
-        if (onSegment(end.x, end.y, parsed.wires[j]!)) uf.union(endId, getPoint(parsed.wires[j]!.a.x, parsed.wires[j]!.a.y));
+  for (const device of devices) {
+    const positions = device.slots ? device.slots.flatMap((slot) => (slot ? [slot.abs] : [])) : device.pins.map((p) => p.abs);
+    for (const abs of positions) {
+      if (pinOnBus(device.raw.page, abs)) {
+        throw new AscImportError('BUS_AMBIGUOUS', `${device.ref} 的引脚落在总线图形上（缺少 BUSTAP/成员标签），无法确定比特`, {
+          ref: device.ref,
+          line: device.raw.line,
+        });
       }
     }
   }
+  for (const flag of bus.nameFlags) {
+    for (const wire of bus.busWires) {
+      if (wire.page === flag.page && pointOnSegment(wire, flag.at.x, flag.at.y)) {
+        throw new AscImportError('BUS_AMBIGUOUS', `网络标签 ${flag.name}（第 ${flag.line} 行）落在总线图形上，无法确定比特`, {
+          name: flag.name,
+          line: flag.line,
+        });
+      }
+    }
+  }
+  // 成员标签越界校验（只对已声明的总线取名规则生效；没有总线声明时 `X[9]` 只是普通网络名）。
+  for (const flag of bus.nameFlags) {
+    const member = parseBusMember(flag.name);
+    if (!member) continue;
+    const declared = bus.ranges.get(member.base);
+    if (declared && !declared.has(member.index)) {
+      throw new AscImportError('BUS_MEMBER', `总线成员 ${flag.name} 不在已声明的范围（${member.base}[…]）内`, { name: flag.name, line: flag.line });
+    }
+  }
 
-  // 引脚点：落在导线（端点/内部）→ 连接；引脚重合由坐标 map 天然同点。
-  const pinPoint = (d: DeviceBuild, p: { x: number; y: number }): number => {
-    const id = getPoint(p.x, p.y);
-    for (const w of parsed.wires) {
-      if (onSegment(p.x, p.y, w)) uf.union(id, getPoint(w.a.x, w.a.y));
+  // ---- 连通性（按页隔离；跨页只通过 FLAG 名连接）----
+  const uf = new UnionFind();
+  const pointIds = new Map<string, number>();
+  const pointKeyOf = (page: number, x: number, y: number): string => `${page}:${x},${y}`;
+  const getPoint = (page: number, x: number, y: number): number => {
+    const key = pointKeyOf(page, x, y);
+    let id = pointIds.get(key);
+    if (id === undefined) {
+      id = uf.add();
+      pointIds.set(key, id);
     }
     return id;
   };
-  const devicePins = devices.map((d) => d.pins.map((p) => ({ pin: p.pin, pointId: pinPoint(d, p.abs) })));
+  const groundId = uf.add();
+  const nameIds = new Map<string, number>();
+  const getNameId = (name: string): number => {
+    let id = nameIds.get(name);
+    if (id === undefined) {
+      id = uf.add();
+      nameIds.set(name, id);
+    }
+    return id;
+  };
 
-  // FLAG：命名网络 / 地。
-  for (const flag of parsed.flags) {
-    const id = getPoint(flag.at.x, flag.at.y);
+  for (const w of bus.signalWires) uf.union(getPoint(w.page, w.a.x, w.a.y), getPoint(w.page, w.b.x, w.b.y));
+  // 导线端点落在其它导线内部（T 型结点）→ 连接（只看信号线）。
+  for (let i = 0; i < bus.signalWires.length; i++) {
+    for (const end of [bus.signalWires[i]!.a, bus.signalWires[i]!.b]) {
+      const endId = getPoint(bus.signalWires[i]!.page, end.x, end.y);
+      for (let j = 0; j < bus.signalWires.length; j++) {
+        if (i === j) continue;
+        if (onSegment(bus.signalWires[j]!, end.x, end.y)) {
+          uf.union(endId, getPoint(bus.signalWires[j]!.page, bus.signalWires[j]!.a.x, bus.signalWires[j]!.a.y));
+        }
+      }
+    }
+  }
+  // 引脚点：落在信号导线（端点/内部）→ 连接；引脚重合由坐标 map 天然同点。
+  const pinPoint = (device: DeviceBuild, p: { x: number; y: number }): number => {
+    const id = getPoint(device.raw.page, p.x, p.y);
+    for (const w of bus.signalWires) {
+      if (w.page === device.raw.page && onSegment(w, p.x, p.y)) uf.union(id, getPoint(w.page, w.a.x, w.a.y));
+    }
+    return id;
+  };
+  const devicePins = devices.map((device) =>
+    device.slots
+      ? device.slots.flatMap((slot) => (slot ? [{ slot, pointId: pinPoint(device, slot.abs) }] : []))
+      : device.pins.map((p) => ({ pin: p.pin, pointId: pinPoint(device, p.abs) })),
+  );
+
+  // FLAG：命名网络 / 地（总线范围标签不参与电连接）。
+  for (const flag of bus.nameFlags) {
+    const id = getPoint(flag.page, flag.at.x, flag.at.y);
     if (flag.name === '0') uf.union(id, groundId);
-    else for (const w of parsed.wires) if (onSegment(flag.at.x, flag.at.y, w)) uf.union(id, getPoint(w.a.x, w.a.y));
+    else uf.union(id, getNameId(flag.name));
   }
-  // 接地符号：引脚点并入地。
-  for (let i = 0; i < parsed.symbols.length; i++) {
-    const raw = parsed.symbols[i]!;
+  // 接地符号：锚点并入地。
+  for (const raw of parsed.symbols) {
     if (!GROUND_SYMBOLS.has(raw.symbol.toLowerCase())) continue;
-    // 接地符号的定位点即其唯一引脚坐标（内置 pin map 为 0,0）。
-    uf.union(getPoint(raw.x, raw.y), groundId);
+    uf.union(getPoint(raw.page, raw.x, raw.y), groundId);
   }
 
-  // ---- 分组：根 → 引脚/FLAG ----
-  interface Group { pins: Array<{ deviceIndex: number; pinName: string; ref: string }>; flags: string[] }
+  // ---- 分组：根 → 引脚/FLAG 名 ----
+  interface Group { pins: Array<{ deviceIndex: number; pinName: string; ref: string }>; }
   const groups = new Map<number, Group>();
+  const groupOrder: number[] = [];
   const groupOf = (id: number): Group => {
     const root = uf.find(id);
     let g = groups.get(root);
-    if (!g) { g = { pins: [], flags: [] }; groups.set(root, g); }
+    if (!g) {
+      g = { pins: [] };
+      groups.set(root, g);
+      groupOrder.push(root);
+    }
     return g;
   };
   for (let d = 0; d < devices.length; d++) {
-    for (const p of devicePins[d]!) groupOf(p.pointId).pins.push({ deviceIndex: d, pinName: p.pin.name, ref: devices[d]!.ref });
+    for (const pin of devicePins[d]!) groupOf(pin.pointId).pins.push({ deviceIndex: d, pinName: 'pin' in pin ? pin.pin.name : pin.slot.pinName, ref: devices[d]!.ref });
   }
-  for (const flag of parsed.flags) {
-    const root = uf.find(getPoint(flag.at.x, flag.at.y));
+  const rootNames = new Map<number, string[]>();
+  for (const flag of bus.nameFlags) {
     if (flag.name === '0') continue;
-    const g = groups.get(root) ?? groupOf(getPoint(flag.at.x, flag.at.y));
-    if (!g.flags.includes(flag.name)) g.flags.push(flag.name);
+    const root = uf.find(getPoint(flag.page, flag.at.x, flag.at.y));
+    const names = rootNames.get(root) ?? [];
+    if (!names.includes(flag.name)) names.push(flag.name);
+    rootNames.set(root, names);
+    groupOf(getPoint(flag.page, flag.at.x, flag.at.y)); // 纯标签网络也要进 groupOrder
   }
   const groundRoot = uf.find(groundId);
-  if (!groups.has(groundRoot)) groups.set(groundRoot, { pins: [], flags: [] });
+  if (!groups.has(groundRoot)) {
+    groups.set(groundRoot, { pins: [] });
+    groupOrder.push(groundRoot);
+  }
 
   // ---- 命名 ----
   const usedNames = new Set<string>();
-  for (const g of groups.values()) for (const f of g.flags) usedNames.add(f);
+  for (const flag of bus.nameFlags) if (flag.name !== '0') usedNames.add(flag.name);
   let autoCounter = 0;
   const nextAutoName = (): string => {
     let name: string;
-    do { autoCounter += 1; name = `N${String(autoCounter).padStart(3, '0')}`; } while (usedNames.has(name) || name === '0');
+    do {
+      autoCounter += 1;
+      name = `N${String(autoCounter).padStart(3, '0')}`;
+    } while (usedNames.has(name) || name === '0');
     usedNames.add(name);
     return name;
   };
   const netName = new Map<number, string>();
-  for (const [root, g] of groups) {
-    if (root === groundRoot) { netName.set(root, '0'); continue; }
-    if (g.flags.length > 1) {
-      warnings.push({ code: 'MULTIPLE_FLAG_NAMES', message: `同一网络有多个 FLAG 名称 ${g.flags.join(', ')}，取第一个`, line: 0 });
+  for (const root of groupOrder) {
+    if (root === groundRoot) {
+      netName.set(root, '0');
+      continue;
     }
-    netName.set(root, g.flags[0] ?? nextAutoName());
+    const names = rootNames.get(root) ?? [];
+    if (names.length > 1) {
+      warnings.push({ code: 'MULTIPLE_FLAG_NAMES', message: `同一网络有多个 FLAG 名称 ${names.join(', ')}，取第一个`, line: 0 });
+    }
+    netName.set(root, names[0] ?? nextAutoName());
+  }
+
+  // ---- BUSTAP 校验（成员网络必须在连通后确定名称）----
+  for (const tap of parsed.busTaps) {
+    const onBusA = bus.busWires.size > 0 && [...bus.busWires].some((w) => w.page === tap.page && pointOnSegment(w, tap.a.x, tap.a.y));
+    const onBusB = bus.busWires.size > 0 && [...bus.busWires].some((w) => w.page === tap.page && pointOnSegment(w, tap.b.x, tap.b.y));
+    if (onBusA === onBusB) {
+      throw new AscImportError('BUS_AMBIGUOUS', `BUSTAP（第 ${tap.line} 行）必须一端在总线图形上、另一端接成员线`, { line: tap.line });
+    }
+    const memberEnd = onBusA ? tap.b : tap.a;
+    const root = uf.find(getPoint(tap.page, memberEnd.x, memberEnd.y));
+    const names = rootNames.get(root) ?? [];
+    if (names.length === 0) {
+      throw new AscImportError(
+        'BUS_AMBIGUOUS',
+        `BUSTAP（第 ${tap.line} 行）接出的成员线没有单比特 FLAG 标签（如 D[3]），无法确定总线比特`,
+        { line: tap.line },
+      );
+    }
   }
 
   // ---- 未连接引脚 ----
   const unconnectedPins: string[] = [];
-  for (const [root, g] of groups) {
+  for (const root of groupOrder) {
     if (root === groundRoot) continue;
-    if (g.pins.length === 1 && g.flags.length === 0) unconnectedPins.push(`${g.pins[0]!.ref}.${g.pins[0]!.pinName}`);
+    const g = groups.get(root)!;
+    if (g.pins.length === 1 && (rootNames.get(root)?.length ?? 0) === 0) {
+      unconnectedPins.push(`${g.pins[0]!.ref}.${g.pins[0]!.pinName}`);
+    }
   }
   if (unconnectedPins.length > 0 && opts.allowUnconnectedPins !== true) {
     throw new AscImportError(
       'UNCONNECTED_PIN',
       `存在未连接引脚：${unconnectedPins.slice(0, 8).join(', ')}${unconnectedPins.length > 8 ? ` …（共 ${unconnectedPins.length}）` : ''}；` +
-        'v1 对未连接引脚 fail-closed（可加 --allow-unconnected 降级为 warning）',
+        'v1.1 对未连接引脚 fail-closed（可加 --allow-unconnected 降级为 warning）',
       { pins: unconnectedPins },
     );
   }
@@ -779,18 +1305,74 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
 
   // ---- 器件行 ----
   const deviceLines: string[] = [];
-  const components: AscComponentReport[] = []; 
+  const components: AscComponentReport[] = [];
   const deviceCounts: Record<string, number> = {};
   for (let d = 0; d < devices.length; d++) {
     const dev = devices[d]!;
-    const nodes = devicePins[d]!.map((p) => netName.get(uf.find(p.pointId))!);
-    const effectiveNodes = (dev.letter === 'Q' || dev.letter === 'M') && nodes.length === 3 ? [...nodes, '0'] : nodes;
-    const line = `${dev.ref} ${effectiveNodes.join(' ')} ${dev.valueText}`.trim();
+    const nodes: string[] = [];
+    if (dev.slots) {
+      for (const slot of dev.slots) {
+        if (slot) {
+          const root = uf.find(getPoint(dev.raw.page, slot.abs.x, slot.abs.y));
+          nodes.push(netName.get(root)!);
+        } else {
+          // SpiceOrder 空洞：LTspice 为未画出的子电路引脚生成自动网络（-netlist 实测 NC_/MP_ 系列）。
+          nodes.push(nextAutoName());
+        }
+      }
+    } else {
+      const rawNodes = devicePins[d]!.map((p) => netName.get(uf.find(p.pointId))!);
+      const effectiveNodes = (dev.letter === 'Q' || dev.letter === 'M') && rawNodes.length === 3 ? [...rawNodes, '0'] : rawNodes;
+      nodes.push(...effectiveNodes);
+    }
+    let line: string;
+    if (dev.letter === 'X') {
+      // LTspice -netlist 写作 `X§U1 …`（实例名带 § 标记）；标准 SPICE/LTspice 均可读 `XU1 …`。
+      const ref = /^x/i.test(dev.ref) ? dev.ref : `X${dev.ref}`;
+      line = `${ref} ${nodes.join(' ')} ${dev.modelName}${dev.params ? ` ${dev.params}` : ''}`.trim();
+    } else {
+      line = `${dev.ref} ${nodes.join(' ')} ${dev.valueText}`.trim();
+    }
     deviceLines.push(line);
     deviceCounts[dev.letter] = (deviceCounts[dev.letter] ?? 0) + 1;
     const pins: Record<string, string> = {};
-    devicePins[d]!.forEach((p) => { pins[p.pin.name] = netName.get(uf.find(p.pointId))!; });
+    if (dev.slots) {
+      for (const slot of dev.slots) {
+        if (!slot) continue;
+        const root = uf.find(getPoint(dev.raw.page, slot.abs.x, slot.abs.y));
+        pins[slot.pinName] = netName.get(root)!;
+      }
+    } else {
+      for (const pin of devicePins[d] as Array<{ pin: SymbolPin; pointId: number }>) {
+        pins[pin.pin.name] = netName.get(uf.find(pin.pointId))!;
+      }
+    }
     components.push({ name: dev.ref, symbol: dev.raw.symbol, device: dev.letter, value: dev.valueText, pins, line: dev.raw.line });
+  }
+
+  // ---- X 子电路模型校验 + 模型文件 ----
+  const modelFiles: AscModelFileReport[] = [];
+  for (const entry of xModelFiles) {
+    modelFiles.push({ raw: entry.raw, resolved: entry.resolved, symbols: [...entry.symbols] });
+    if (!entry.resolved) {
+      warnings.push({ code: 'MODEL_FILE_NOT_FOUND', message: `模型文件 ${entry.raw} 未在原理图目录/符号目录/LTspice lib 目录中找到（网表仍按 LTspice 原样写 .lib ${entry.raw}）` });
+    }
+  }
+  const resolvedModelFiles = new Set(xModelFiles.map((entry) => entry.resolved).filter((p): p is string => p !== null));
+  for (const dev of devices) {
+    if (dev.letter !== 'X' || !dev.modelName) continue;
+    const evidenceModelFile = dev.modelFile ? modelFiles.find((m) => m.raw === dev.modelFile)?.resolved ?? null : null;
+    const check = await verifyModelDefinition(dev.modelName, parsed.directives.map((d) => d.text), schematicDir, evidenceModelFile);
+    if (check.verified) continue;
+    if (check.evidence) {
+      warnings.push({ code: 'MODEL_NOT_VERIFIED', message: `${dev.ref}: 未能静态确认子电路 "${dev.modelName}" 的定义（加密/二进制模型或外部库），按原样输出` });
+    } else {
+      throw new AscImportError(
+        'X_MODEL',
+        `${dev.ref}: 子电路 "${dev.modelName}" 没有任何定义来源（无 .subckt 指令、无 .include/.lib、无 ModelFile）——v1.1 fail-closed`,
+        { ref: dev.ref, model: dev.modelName, line: dev.raw.line },
+      );
+    }
   }
 
   // ---- 指令 + 标准模型库 ----
@@ -803,6 +1385,9 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
     directives.push(d.text);
   }
   const libraryDirectives: string[] = [];
+  for (const modelFile of modelFiles) {
+    if (!libraryDirectives.some((line) => line === `.lib ${modelFile.raw}`)) libraryDirectives.push(`.lib ${modelFile.raw}`);
+  }
   const hasUserLib = directives.some((d) => /^\.(lib|include)\b/i.test(d));
   const lettersInUse = new Set(Object.keys(deviceCounts));
   if (!hasUserLib) {
@@ -828,24 +1413,38 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
 
   // ---- 报告 ----
   const nets: AscNetReport[] = [];
-  for (const [root, g] of groups) {
+  for (const root of groupOrder) {
     const name = netName.get(root)!;
+    const g = groups.get(root)!;
     if (name === '0' && g.pins.length === 0) continue;
     const connections = g.pins.map((p) => `${p.ref}.${p.pinName}`);
-    for (const f of g.flags) connections.push(`FLAG:${f}`);
+    for (const n of rootNames.get(root) ?? []) connections.push(`FLAG:${n}`);
     nets.push({ name, connections });
   }
   nets.sort((a, b) => (a.name === '0' ? -1 : b.name === '0' ? 1 : a.name.localeCompare(b.name)));
+
+  const buses: AscBusReport[] = [];
+  for (const [base, indices] of bus.ranges) {
+    const sorted = [...indices].sort((a, b) => a - b);
+    const members = sorted.map((index) => `${base}[${index}]`);
+    const used = members.filter((member) => bus.nameFlags.some((flag) => flag.name === member));
+    const sample = bus.busFlags.find((flag) => parseBusLabel(flag.name)?.base === base);
+    buses.push({ name: sample?.name ?? members[0]!, base, from: sorted[0]!, to: sorted[sorted.length - 1]!, members, usedMembers: used });
+  }
+  buses.sort((a, b) => a.base.localeCompare(b.base));
 
   const report: AscImportReport = {
     source,
     version: parsed.version,
     sheet: parsed.sheets[0] ?? null,
+    pages,
     componentCount: devices.length,
     netCount: nets.length,
     deviceCounts,
     components,
     nets,
+    buses,
+    modelFiles,
     directives,
     libraryDirectives,
     warnings,
@@ -896,6 +1495,18 @@ export async function materializeAscInput(
     const dest = path.join(dir, ref);
     await mkdir(path.dirname(dest), { recursive: true });
     await copyFile(source, dest);
+  }
+  // X 子电路符号的 ModelFile（例如 `<ltspice>/lib/sub/AD4000.sub`）也复制进临时目录：
+  // 网表按 LTspice 原样写 `.lib <ModelFile 原值>`，临时目录里能解析才能跨目录运行。
+  for (const modelFile of result.report.modelFiles) {
+    if (!modelFile.resolved || path.isAbsolute(modelFile.raw)) continue;
+    const dest = path.join(dir, modelFile.raw);
+    try {
+      await mkdir(path.dirname(dest), { recursive: true });
+      await copyFile(modelFile.resolved, dest);
+    } catch {
+      /* 复制失败不阻断：原机运行仍可由 LTspice 库路径解析 */
+    }
   }
   return {
     netlistPath,
