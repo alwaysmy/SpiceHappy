@@ -42,7 +42,7 @@ describe('typeId 映射', () => {
     }
   });
 
-  it.each([32, 61, 64, 83, 87, 88])('仪器/虚拟符号 typeId=%i 跳过且不产生器件行', (typeId) => {
+  it.each([32, 35, 43, 44, 47, 52, 59, 61, 64, 81, 83, 87, 88, 161])('仪器/虚拟符号 typeId=%i 跳过且不产生器件行', (typeId) => {
     const { built } = buildWith([{ typeId, name: 'INST1', value: 0, pinCount: 2 }]);
     expect(built.errors).toEqual([]);
     expect(built.warnings.some((w) => w.includes('未导出符号') && w.includes(`typeId=${typeId}`))).toBe(true);
@@ -54,3 +54,5 @@ describe('typeId 映射', () => {
     expect(built.warnings.some((w) => w.includes('unsupported component typeId=99'))).toBe(true);
   });
 });
+
+
