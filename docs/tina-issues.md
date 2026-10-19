@@ -26,6 +26,7 @@
 | 15 | `tests/probes/tina_worker.py` 是旧版分叉（与正式版不同步） | 易被误改误用 | ⏳ **待做**（P3） | 删除或加指向正式版的说明 | 0.5 小时 |
 | 16 | TPS61376 完整启动验证未完成 | 最大模型缺 VOUT 稳态闭环证据 | ⏳ **待做**（P3，需算力） | 按数据表搭外围 + `.tran uic` 后台长跑（10ms 约需 30 小时） | 0.5 天 + 10~30 小时算力 |
 | 17 | 旧 Frida 解密链（`tools/tina-decrypt` / 触发电路）与静态路径并存 | 接手者易误用旧链；Frida 依赖仍拖慢环境 | ✅ **主体完成**（`decrypt` 纯静态；`tina-decrypt` 静态优先，Frida 仅兜底） | 默认入口已切静态；剩余清理：旧 probes/脚本标注弃用、MCP 只暴露静态路径 | — |
+| 18 | `TPS40055_TRANS.LIB` 第 515 块（明文 4120B）之后为不透明数据 | 该库文本在 `.MODEL … + P` 处截断；批量校验会报 1 个配平异常 | ✅ **已定性**（非算法问题，2026-10-17/19） | Ghidra 证实加载器单密钥 CBC、整文件一次解密，尾部即文件本体损坏/填充；模型已从示例 `.TSC` 内嵌副本恢复（TINA-RE findings §17/§18） | — |
 
 ## 分类
 
@@ -73,7 +74,7 @@ MCP 若只暴露 **静态解密/测量/扫描**，不再受 #6/#9 约束（无 T
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | 无头解密 TINA 加密库（单库/按型号/单文件） | ✓ | 纯静态 Blowfish-CBC + CFB8 尾；零 TINA/Frida/窗口 |
-| 批量解密 SPICELIB | ✓ | `tina-decrypt all`；485 个 `.lib` 约 1.4s（含明文直通） |
+| 批量解密 SPICELIB | ✓ | `tina-decrypt all`；485 个 `.lib` 约 2s（本机实测 1.82s，含明文直通） |
 | .TSM 宏容器解析 | ✓ | `decrypt` 自动识别 OBSS 并导出 `.SUBCKT..ENDS` 网表 |
 | 跑现成 .TSC：分析 → 导出网表 | ✓ | 窗口闪一下（已接受）；结果图文本需 `--export-target result` |
 | .TSC 内嵌 PSpice 明文提取 / .tld 库索引 | ✓ | `tina-extract` / `tina-inventory` |
