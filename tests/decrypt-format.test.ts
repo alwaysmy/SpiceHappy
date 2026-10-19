@@ -18,6 +18,12 @@ describe('encrypted model format detection', () => {
     expect(r.evidence).toContain('Encrypted Library');
   });
 
+  it('detects TSM OBSS macro container', async () => {
+    const r = await detectModelFormat(tmpFile('UA741.TSM', Buffer.from('OBSS\x1a\x01...')));
+    expect(r.format).toBe('tsm');
+    expect(r.evidence).toContain('OBSS');
+  });
+
   it('detects PSpice encrypted library', async () => {
     const r = await detectModelFormat(tmpFile('y.lib', '**$ENCRYPTED_LIB\n**$INTERFACE\n.SUBCKT X 1 2'));
     expect(r.format).toBe('pspice');

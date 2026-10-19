@@ -9,13 +9,14 @@
 ## 架构决策（调研结论）
 
 - **形态**：TypeScript/Node 核心库 + 多层外壳（CLI / HTTP API / MCP）
-- **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。它的角色是**解密提供者**（从加密库取明文模型），见下文 TINA 小节。
+- **TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。它的角色是**模型库来源**（SPICELIB 加密模型；解密已纯静态，不需要 TINA 运行时），见下文 TINA 小节。
 - **PSpice for TI 不做无人值守后端**：登录激活 + 3 设备上限 + 许可证年检，agent 场景不可靠。
 - **解密**（`spicehappy decrypt <file>` 统一入口，自动识别格式并路由）：
   - `**$ENCRYPTED_LIB`（PSpice）→ `spice-crypt`（内置，AGPL-3.0）
   - `* LTspice Encrypted File` → `spice-crypt`
-  - `<Encrypted Library>`（TINA）→ Frida 内存截获（需 TINA-TI + Frida 环境）
-  - 明文模型 → 直接报告"无需解密"
+  - `<Encrypted Library>`（TINA）→ 纯静态 Blowfish-CBC（离线毫秒级，不需要 TINA/Frida）
+  - `OBSS`（TINA `.TSM` 宏容器）→ 提取 `.SUBCKT..ENDS` 网表
+  - 明文模型 → 复制到输出目录并报告"无需解密"
 
   **模型不随工具分发**：解密产物与厂商模型都是本地资产，输出目录可配置
   （`decryptedDir` / `SPICEHAPPY_DECRYPTED_DIR`，默认 `./decrypted-tina`）；
@@ -35,7 +36,7 @@
 | Frida venv | 152MB | MIT 等 | **`spicehappy setup` 自动创建**（`.venv-frida/`，不入 git） |
 | LTspice | 145MB | ADI 专有 | 用户安装（自动探测常见路径） |
 | QSPICE | 140MB | Qorvo 专有 | 用户安装（自动探测） |
-| TINA-TI | 595MB | TI/DesignSoft 专有 | 用户安装；**仅作解密提供者** |
+| TINA-TI | 595MB | TI/DesignSoft 专有 | 用户安装；提供 SPICELIB 模型（静态解密不需要运行时；仅 `tina-run` 需要） |
 
 首次使用：
 
@@ -87,7 +88,7 @@ npm run spicehappy -- tina-run <file.tsc> -e out.cir --analysis 0xA7 --export-cm
 npm run spicehappy -- sweep <netlist> --sweep R=log:1k:100k:11   # 参数扫描（lin/log/list）
 npm run spicehappy -- sweep <netlist> --mc "R:1k:0.05,C:1u:0.1" --runs 100 --seed 42  # 蒙特卡洛
 npm run spicehappy -- decrypt <file> [--format auto]  # 统一入口：TINA 加密库纯静态解密(离线) / .TSM 宏容器网表提取 / PSpice|LTspice / 明文
-npm run spicehappy -- tina-decrypt <model|all>      # （旧路线）运行时截获解密，需 TINA 环境；静态解密不可用时备用
+npm run spicehappy -- tina-decrypt <model|all|file.lib>  # TINA 解密：型号/全量/直接文件路径；静态优先，Frida 仅兜底
 
 # 测试
 npm test
@@ -107,9 +108,9 @@ npm test
 
 - [x] M0 环境就绪（ngspice-46 / LTspice 26.0.2 / QSPICE / spice-crypt v3）
 - [x] M1 基础仿真闭环：三求解器驱动 + 三方 raw 解析 + 测量语义层 + `run`
-- [x] TINA-TI 挖矿：`.TSC` 提取、`.tld` 索引、加密库无头解密（Frida）
+- [x] TINA-TI 挖矿：`.TSC` 提取、`.tld` 索引、加密库纯静态解密（Blowfish-CBC）
 - [x] **M2 交叉验证引擎**（core + CLI + HTTP API 三层，噪声/AC/瞬态指标可比对）+ 测量闭环（带宽/噪声/MC/FFT）
 - [x] **适配性**：分层部署 + 路径来源标注 + setup 命令
-- [x] **现成图运行**：LTspice  原生支持；TINA  消息驱动+Frida 导出（）
+- [x] **现成图运行**：LTspice 原生支持；TINA 消息驱动 + Frida 导出（`tina-run`）
 - [x] **模型查找（M3 轻量版）**： 列出各来源与加密统计（不做索引库，符合"用时知道在哪"的需求）
 - [ ] M4 MCP server（包 core，工具面）

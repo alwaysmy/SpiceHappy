@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, readFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { loadConfig, resolveDecryptedDir, resolveFridaPython, resolveSpiceCryptDir, resolveTinaInstallDir, type SpiceHappyConfig } from '../config.js';
-import { tinaDecrypt } from './tina-decrypt.js';
+import { loadConfig, resolveDecryptedDir, resolveSpiceCryptDir, type SpiceHappyConfig } from '../config.js';
 import { decryptTinaLib } from '../core/tina/static-decrypt.js';
 import { parseTsm, tsmNetlistText } from '../core/tina/tsm.js';
 
@@ -17,7 +16,8 @@ const execFileAsync = promisify(execFile);
  *  - 模型不随工具分发；本命令只负责"把加密模型变成明文"
  *  - 输出目录可配置（decryptedDir / SPICEHAPPY_DECRYPTED_DIR，默认 ./decrypted-tina）
  *  - 按文件头自动识别格式并路由到对应解密器：
- *      `<Encrypted Library>`      → TINA 加密库 → Frida 内存截获（tina-decrypt 路径）
+ *      `<Encrypted Library>`      → TINA 加密库 → 纯静态 Blowfish-CBC（零 TINA 运行时）
+ *      `OBSS`                     → TINA .TSM 宏容器 → 提取 .SUBCKT..ENDS 网表
  *      `**$ENCRYPTED_LIB`         → PSpice 加密   → spice-crypt
  *      LTspice 加密头（.CIR/.SUB） → spice-crypt
  *  - 不做模型索引/清单（用户用 Everything 检索，性能足够）
@@ -31,12 +31,18 @@ export interface FormatDetection {
   evidence: string;
 }
 
-/** 按文件头识别加密格式（只读前 2KB）。 */
+/** 按文件头识别加密格式（只读前 2KB，避免大模型整文件入内存）。 */
 export async function detectModelFormat(file: string): Promise<FormatDetection> {
   let head: Buffer;
   try {
-    const buf = await readFile(file);
-    head = buf.subarray(0, 2048);
+    const fh = await open(file, 'r');
+    try {
+      const buf = Buffer.alloc(2048);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      head = buf.subarray(0, bytesRead);
+    } finally {
+      await fh.close();
+    }
   } catch (err) {
     return { format: 'unknown', evidence: `unreadable: ${(err as Error).message}` };
   }
@@ -95,9 +101,11 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
   const detection = await detectModelFormat(file);
   const format = (opts.format && opts.format !== 'auto' ? opts.format : detection.format) as ModelFormat;
   const base = path.basename(file).replace(/\.[^.]+$/, '');
+  // .TSM 导出的是 SPICE 网表，默认扩展名用 .cir；其余模型产物保持 .lib。
+  const outExt = format === 'tsm' ? '.cir' : '.lib';
   const outPath = opts.out
     ? path.resolve(opts.out)
-    : path.join(outDir.path, `${base}.lib`);
+    : path.join(outDir.path, `${base}${outExt}`);
 
   const report = {
     input: path.resolve(file),
@@ -122,11 +130,9 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     // 离线毫秒级，不再起 TINA 进程/Frida（2026-10 静态逆向成果，见
     // docs/tina-research 与 TINA-RE findings §13）。运行时路线保留在
     // `spicehappy tina-decrypt`（需要 TINA 环境时用）。
-    void tinaDecrypt; // 保留引用：runTinaDecrypt 运行时路径见 tina-decrypt.ts
     try {
       const raw = await readFile(path.resolve(file));
       const plain = decryptTinaLib(new Uint8Array(raw));
-      const { writeFile } = await import('node:fs/promises');
       await writeFile(outPath, plain);
       report.ok = existsSync(outPath);
       report.log = report.ok
@@ -141,7 +147,6 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     try {
       const raw = await readFile(path.resolve(file));
       const parsed = parseTsm(new Uint8Array(raw));
-      const { writeFile } = await import('node:fs/promises');
       if (parsed.netlist.length > 0) {
         await writeFile(outPath, tsmNetlistText(parsed), 'utf8');
         report.ok = existsSync(outPath);

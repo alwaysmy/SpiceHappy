@@ -348,15 +348,18 @@ server/server.ts              POST /compare /compare-raw
 ```
 CLI: decrypt（统一入口，自动识别格式并路由）
   ├── PSpice/LTspice 加密 → spice-crypt（子进程，AGPL 隔离）
-  └── TINA 加密库        → tools/tina-decrypt（Frida 内存截获）
+  ├── TINA 加密库        → 纯静态 Blowfish-CBC（core/tina/static-decrypt.ts）
+  └── TINA .TSM 宏容器   → 网表提取（core/tina/tsm.ts）
 TINA 原理图内嵌模型      → tina-extract（core/tina/tsc.ts）
 ```
 
 **为什么 spice-crypt 走子进程而非移植**：它是 AGPL-3.0，进程隔离调用保持许可边界
 （不传染本项目的 MIT 许可）。
 
-**为什么 TINA 用 Frida 内存截获而非算法破解**：加密是每文件密钥流密码，
-算法破解已评估不可行；截获的是 TINA 自己用的明文，完整性由构造保证
+**为什么 TINA 解密不再用 Frida**：2026-10-17 逆向确认加密算法是标准
+Blowfish-CBC（key = RIPEMD-256(镜像内 40B 常量)，IV 常量），2026-10-19 补齐
+尾部 CFB8 收尾后 388/388 库可离线解密。Frida 截获（原“每文件密钥流密码、
+算法不可行”的结论）仅保留为 `tina-decrypt` 的兜底路径
 （详见 [tina-research.md](tina-research.md)）。
 
 **为什么 TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，
@@ -366,8 +369,7 @@ TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进�
 
 算法（TINA-RE 仓库 Ghidra 静态逆向 + 地面真值验证，跨 4 次独立运行一致）：
 
-- 文件 = `<Encrypted Library>
-`（21B 头）+ 密文
+- 文件 = `<Encrypted Library>\n\r`（21B 头）+ 密文
 - key = RIPEMD-256(镜像 40B 常量串 @ RVA 0x58FAD0)；IV = `864d93cd4b27e92d`
 - 整块区：标准 **Blowfish-CBC**（pt_b = D(ct_b) ⊕ ct_{b-1}）
 - 尾部不满 8B：DEC 引擎 **CFB8 字节流收尾**（P* = C* ⊕ E(上一密文块)[0:len]）
@@ -378,12 +380,17 @@ TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进�
 ripemd256.ts、static-decrypt.ts（加解密互逆）。**离线毫秒级，零 TINA 运行时依赖**
 ——tina-issues #9（不杀用户进程）对解密路径不再构成约束。
 
+CLI：`decrypt <file>` 自动路由（TINA 加密 / .TSM / PSpice / LTspice）；
+`tina-decrypt <model|all|file.lib>` 支持型号、全量 SPICELIB 与直接文件路径，
+前两者不需要 TINA 安装，静态找不到型号时才回退 Frida 触发链。
+
 TSM（OBSS 宏容器，tsm.ts）：明文容器无加密，提取 `.SUBCKT..ENDS` 网表；
-`decrypt` 命令自动路由（OBSS 魔数识别）。
+`decrypt` 自动识别 OBSS 魔数，默认导出 `.cir`（网表），符号宏导出全部文本记录。
 
 验证：388/388 加密库全解 + 配平 462+21、DAC882X 与运行时捕获 11626/11626
 逐字节一致、ngspice 抽验零 error；回归 `tests/tina-static.test.ts`（17 项，
-含官方/对拍向量、CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able）。
+含官方/对拍向量、CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able）
+与 `tests/tina-cli.test.ts`（TSM 默认 `.cir` + `tina-decrypt` 文件路径）。
 
 ## 8. 环境事实（本机，2026-09-29）
 
