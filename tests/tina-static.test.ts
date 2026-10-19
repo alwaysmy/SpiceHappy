@@ -9,13 +9,12 @@
  *  - RIPEMD-256：官方测试向量（RFC/ISSI 发布集）
  *  - Blowfish：与 pycryptodome 标准 Blowfish 的对拍向量（2026-10-19 生成）
  *  - 加解密往返：自造明文（含尾 1/5/7B 变体）——加密函数是解密的逆
- *  - 真实库：本机装有 TINA SPICELIB 时解密 DAC882X 与预计算 sha256 对账
- *    （golden 是哈希而非密文——厂商版权内容不入库；无 TINA 机器自动 skip）
+ *  - 真实库：TINA 安装路径由 tests/support/tina-env.ts 解析
+ *    （SPICEHAPPY_TINA/_DIR → 多盘 known-path），找到后解密 DAC882X 与预计算
+ *    sha256 对账（golden 是哈希而非密文——厂商版权内容不入库；无 TINA 机器自动 skip）
  *  - TSM：自造 OBSS 容器夹具 + 本机 MACROLIB 存在时真实验证（skip-able）
  */
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { Blowfish } from '../src/core/tina/blowfish.js';
@@ -23,6 +22,7 @@ import { ripemd256 } from '../src/core/tina/ripemd256.js';
 import { decryptTinaLib, encryptTinaLib, isTinaEncrypted } from '../src/core/tina/static-decrypt.js';
 import { isTsmContainer, parseTsm, tsmNetlistText } from '../src/core/tina/tsm.js';
 import { verifyTinaLib } from '../src/core/tina/verify.js';
+import { tinaPath } from './support/tina-env.js';
 
 const h2b = (h: string): Uint8Array => new Uint8Array(h.length ? h.match(/../g)!.map((x) => parseInt(x, 16)) : []);
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -78,11 +78,11 @@ describe('TINA 静态解密（往返 + 尾部语义）', () => {
 });
 
 describe('真实库对账（本机装有 TINA 时运行，否则 skip）', () => {
-  const LIB = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\SPICELIB\\DAC882X.LIB';
-  it.skipIf(!existsSync(LIB))(
+  const LIB = tinaPath('SPICELIB', 'DAC882X.LIB');
+  it.skipIf(!LIB)(
     'DAC882X 静态解密 → 已知 sha256（Python 工具逐字节一致的产物）',
     async () => {
-      const raw = new Uint8Array(await readFile(LIB));
+      const raw = new Uint8Array(await readFile(LIB!));
       const pt = decryptTinaLib(raw);
       expect(pt.length).toBe(11626);
       // 2026-10-19 由 TINA-RE tina_static_decrypt.py 输出计算（含 CFB8 尾修复后）
@@ -140,9 +140,9 @@ describe('TSM（OBSS 容器）解析', () => {
     expect(() => parseTsm(enc('NOTOBSS'))).toThrow(/not an OBSS/i);
   });
 
-  const TSM_DIR = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\MACROLIB';
-  it.skipIf(!existsSync(TSM_DIR))('真实 UA741.TSM：32 行网表（TINA-RE 实测基准）', async () => {
-    const r = parseTsm(new Uint8Array(await readFile(path.join(TSM_DIR, 'UA741.TSM'))));
+  const TSM = tinaPath('MACROLIB', 'UA741.TSM');
+  it.skipIf(!TSM)('真实 UA741.TSM：32 行网表（TINA-RE 实测基准）', async () => {
+    const r = parseTsm(new Uint8Array(await readFile(TSM!)));
     expect(r.meta.type).toBe('Spice Macro');
     expect(r.netlist.length).toBe(32);
     expect(r.netlist[0]!.text.toLowerCase()).toContain('subckt');
