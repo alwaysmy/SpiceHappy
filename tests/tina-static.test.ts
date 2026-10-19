@@ -22,6 +22,7 @@ import { Blowfish } from '../src/core/tina/blowfish.js';
 import { ripemd256 } from '../src/core/tina/ripemd256.js';
 import { decryptTinaLib, encryptTinaLib, isTinaEncrypted } from '../src/core/tina/static-decrypt.js';
 import { isTsmContainer, parseTsm, tsmNetlistText } from '../src/core/tina/tsm.js';
+import { verifyTinaLib } from '../src/core/tina/verify.js';
 
 const h2b = (h: string): Uint8Array => new Uint8Array(h.length ? h.match(/../g)!.map((x) => parseInt(x, 16)) : []);
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -81,13 +82,17 @@ describe('真实库对账（本机装有 TINA 时运行，否则 skip）', () =>
   it.skipIf(!existsSync(LIB))(
     'DAC882X 静态解密 → 已知 sha256（Python 工具逐字节一致的产物）',
     async () => {
-      const pt = decryptTinaLib(new Uint8Array(await readFile(LIB)));
+      const raw = new Uint8Array(await readFile(LIB));
+      const pt = decryptTinaLib(raw);
       expect(pt.length).toBe(11626);
       // 2026-10-19 由 TINA-RE tina_static_decrypt.py 输出计算（含 CFB8 尾修复后）
       expect(createHash('sha256').update(pt).digest('hex')).toBe(
         '5118f25bd3fcc6c37f09ad4e4558298e07c3137ea4c6a5096bd1f6e6b529bb11',
       );
       expect(Buffer.from(pt.slice(0, 25)).toString()).toBe('* DAC882X (PSpice format)');
+      const v = verifyTinaLib(raw, pt);
+      expect(v.ok).toBe(true);
+      expect(v.subckts).toBe(v.ends);
     },
     30_000,
   );

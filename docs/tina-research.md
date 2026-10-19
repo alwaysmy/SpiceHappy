@@ -63,6 +63,10 @@
   - `spicehappy tina-decrypt <model|all|file.lib>` —— 型号/全量/直接文件路径
     （型号按 SPICELIB 文件名匹配；别名如 DAC8820 → DAC882X.LIB 请用文件路径或 `all`）
   - `.TSM`（OBSS 明文容器）由 `decrypt` 自动识别并导出 `.SUBCKT..ENDS` 网表
+  - `tina-decrypt --check`：长度不变式 + `.SUBCKT/.ENDS` 配平 + 单行文本纯度；
+    `--allow-known` 把 TINA 9.3.150 的 4 个文件本体异常（TPS40055_TRANS /
+    UC1901_TRANS / UC1901_AVG / TPS61020_AVG）降级为 warning。
+    `all --check --allow-known` 实测 485 libs / 4 warnings / 0 fail。
 
 ### 历史：Frida 截获（2026-09 方案，现仅兜底）
 

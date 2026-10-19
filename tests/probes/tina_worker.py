@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# DEPRECATED (2026-10-19): 这是早期探针分叉，不代表当前实现。
+# 正式版在 tools/tina-decrypt/tina_worker.py（Frida 兜底）；默认解密已纯静态化，
+# 见 src/core/tina/static-decrypt.ts。请勿修改本文件来修 bug。
 """
 SpiceHappy TINA decrypt worker.
 
