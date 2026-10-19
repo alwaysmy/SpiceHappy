@@ -15,10 +15,18 @@
  */
 
 import { z } from 'zod';
-import { buildSimRequest, inspectTool, simCompareTool, simRunTool, simSweepTool, type InspectArgs, type SimRunArgs, type SimSweepArgs } from './tools.js';
-import { jobs } from './jobs.js';
-import { measureRawFile, type MeasureArgs } from './measure.js';
-import { modelsDecrypt, modelsExtract, modelsFind, modelsInventory, type ModelsDecryptArgs, type ModelsExtractArgs, type ModelsFindArgs, type ModelsInventoryArgs } from './models.js';
+// Type-only imports: the tool implementations (sim runner, TSC/model tooling,
+// jobs runner) are loaded on first use, so MCP `initialize`/`tools/list` do not
+// pay for the whole core at startup. `tools/list` still exposes the same 5 tools.
+import type { InspectArgs, SimRunArgs, SimSweepArgs } from './tools.js';
+import type { MeasureArgs } from './measure.js';
+import type { ModelsDecryptArgs, ModelsExtractArgs, ModelsFindArgs, ModelsInventoryArgs } from './models.js';
+
+/** Lazily-loaded tool implementation modules (ESM caches them after first call). */
+const toolsModule = () => import('./tools.js');
+const jobsModule = () => import('./jobs.js');
+const modelsModule = () => import('./models.js');
+const measureModule = () => import('./measure.js');
 
 export type CatalogCategory = 'sim' | 'models' | 'measure' | 'jobs';
 
@@ -99,7 +107,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     category: 'sim',
     inputShape: simRunShape,
     examples: ['{"circuit":{"text":"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 1u\\n.ac dec 10 10 1meg"},"analyses":[".ac dec 10 10 1meg"]}'],
-    handler: (args) => simRunTool(args as SimRunArgs),
+    handler: async (args) => (await toolsModule()).simRunTool(args as SimRunArgs),
   },
   {
     name: 'sim_compare',
@@ -111,7 +119,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       ...simRunShape,
       solvers: z.array(solverEnum).min(2).describe('At least two solvers, e.g. ["native","ngspice"]'),
     },
-    handler: (args) => simCompareTool(args as SimRunArgs),
+    handler: async (args) => (await toolsModule()).simCompareTool(args as SimRunArgs),
   },
   {
     name: 'sim_sweep',
@@ -120,7 +128,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     category: 'sim',
     details: 'External solvers only; the native engine has its own Monte Carlo in the CLI `mc` command.',
     inputShape: sweepShape,
-    handler: (args) => simSweepTool(args as SimSweepArgs),
+    handler: async (args) => (await toolsModule()).simSweepTool(args as SimSweepArgs),
   },
   {
     name: 'inspect',
@@ -130,7 +138,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     inputShape: {
       kind: z.enum(['solvers', 'limits', 'metrics', 'models']),
     },
-    handler: (args) => inspectTool(args as InspectArgs),
+    handler: async (args) => (await toolsModule()).inspectTool(args as InspectArgs),
   },
   {
     name: 'models_inventory',
@@ -143,7 +151,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       recursive: z.boolean().optional().describe('Recurse into subdirectories (default false)'),
       limit: z.number().int().positive().optional().describe('Max entries returned (default 100; totals stay exact)'),
     } satisfies z.ZodRawShape,
-    handler: (args) => modelsInventory(args as ModelsInventoryArgs),
+    handler: async (args) => (await modelsModule()).modelsInventory(args as ModelsInventoryArgs),
   },
   {
     name: 'models_decrypt',
@@ -158,7 +166,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       check: z.boolean().optional().describe('Verify TINA decrypted output structure'),
     } satisfies z.ZodRawShape,
     examples: ['{"file":"D:\\\\...\\\\SPICELIB\\\\DAC882X.LIB","check":true}'],
-    handler: (args) => modelsDecrypt(args as ModelsDecryptArgs),
+    handler: async (args) => (await modelsModule()).modelsDecrypt(args as ModelsDecryptArgs),
   },
   {
     name: 'models_extract',
@@ -172,7 +180,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       out: z.string().optional().describe('Write full text to this path'),
       limit: z.number().int().positive().optional().describe('Inline line limit (default 200)'),
     } satisfies z.ZodRawShape,
-    handler: (args) => modelsExtract(args as ModelsExtractArgs),
+    handler: async (args) => (await modelsModule()).modelsExtract(args as ModelsExtractArgs),
   },
   {
     name: 'models_find',
@@ -187,7 +195,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       maxFiles: z.number().int().positive().optional().describe('Bound the file scan (default 600)'),
       includeTld: z.boolean().optional().describe('Also match TINA .tld index entries (default true)'),
     } satisfies z.ZodRawShape,
-    handler: (args) => modelsFind(args as ModelsFindArgs),
+    handler: async (args) => (await modelsModule()).modelsFind(args as ModelsFindArgs),
   },
   {
     name: 'measure',
@@ -201,7 +209,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       variables: z.array(z.string()).optional().describe('Only return these variable names (case-insensitive, e.g. ["v(out)"])'),
     } satisfies z.ZodRawShape,
     examples: ['{"raw":"examples/smoke/ngspice/rc_ac.raw","variables":["v(out)"]}'],
-    handler: (args) => measureRawFile(args as MeasureArgs),
+    handler: async (args) => (await measureModule()).measureRawFile(args as MeasureArgs),
   },
   {
     name: 'jobs_run',
@@ -210,7 +218,10 @@ export const CATALOG: readonly CatalogEntry[] = [
     category: 'jobs',
     details: 'Same request surface as sim_run. Job state completed + result.status fail is a normal domain result; only runner exceptions produce state failed.',
     inputShape: simRunShape,
-    handler: async (args) => jobs.start(buildSimRequest(args as SimRunArgs)),
+    handler: async (args) => {
+      const [{ jobs }, { buildSimRequest }] = await Promise.all([jobsModule(), toolsModule()]);
+      return jobs.start(buildSimRequest(args as SimRunArgs));
+    },
   },
   {
     name: 'jobs_status',
@@ -218,7 +229,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description: 'Return one job envelope (state, timestamps, request summary, and result once completed).',
     category: 'jobs',
     inputShape: jobIdField,
-    handler: async (args) => jobs.status((args as { jobId: string }).jobId),
+    handler: async (args) => (await jobsModule()).jobs.status((args as { jobId: string }).jobId),
   },
   {
     name: 'jobs_wait',
@@ -230,7 +241,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       ...jobIdField,
       timeoutMs: z.number().int().positive().optional().describe('Max wait in ms (default 30000, cap 600000)'),
     },
-    handler: async (args) => jobs.wait((args as { jobId: string; timeoutMs?: number }).jobId, (args as { timeoutMs?: number }).timeoutMs),
+    handler: async (args) => (await jobsModule()).jobs.wait((args as { jobId: string; timeoutMs?: number }).jobId, (args as { timeoutMs?: number }).timeoutMs),
   },
   {
     name: 'jobs_cancel',
@@ -238,7 +249,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     description: 'Cancel a running job (idempotent; a terminal job simply returns its state).',
     category: 'jobs',
     inputShape: jobIdField,
-    handler: async (args) => jobs.cancel((args as { jobId: string }).jobId),
+    handler: async (args) => (await jobsModule()).jobs.cancel((args as { jobId: string }).jobId),
   },
   {
     name: 'jobs_list',
@@ -248,7 +259,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     inputShape: {
       limit: z.number().int().positive().optional().describe('Max jobs returned (default 20)'),
     },
-    handler: async (args) => ({ jobs: jobs.list((args as { limit?: number }).limit) }),
+    handler: async (args) => ({ jobs: (await jobsModule()).jobs.list((args as { limit?: number }).limit) }),
   },
 ];
 
