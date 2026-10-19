@@ -5,6 +5,9 @@ import { simulate } from '../src/core/sim/execute.js';
 import { AscImportError } from '../src/core/import/ltspice-asc.js';
 import { startServer } from '../src/server/server.js';
 import { simCommand } from '../src/cli/sim.js';
+import { SOLVERS } from '../src/solvers/registry.js';
+
+const ngspiceAvailable = (await SOLVERS.ngspice.detect({})).available;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(HERE, 'fixtures', 'asc');
@@ -50,6 +53,17 @@ describe('unified sim contract accepts LTspice .asc schematics', () => {
       await server.close();
     }
   });
+
+  it.skipIf(!ngspiceAvailable)('imports a Prefix X subcircuit .asc (ngspice) and carries .include deps', async () => {
+    const result = await simulate({
+      circuit: { kind: 'netlist-path', path: path.join(FIXTURES, 'x_subckt.asc') },
+      solvers: ['ngspice'],
+    });
+    expect(result.status).toBe('ok');
+    expect(result.circuit.importedFrom).toBe('asc');
+    expect(result.runs.length).toBeGreaterThan(0);
+    expect(result.runs.every((r) => r.ok)).toBe(true);
+  }, 60_000);
 
   it('CLI sim keeps the .asc import metadata (regression: verifier v0.6.0 c)', async () => {
     const result = await simCommand(path.join(FIXTURES, 'rc_sim.asc'), { solver: 'native', json: true });

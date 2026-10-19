@@ -1,0 +1,4 @@
+.subckt RCX IN OUT GND PARAMS: RVAL=1k
+R1 IN OUT {RVAL}
+R2 OUT GND {RVAL}
+.ends

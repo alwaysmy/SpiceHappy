@@ -1,0 +1,4 @@
+.subckt DIVX A B C
+R1 A B 1k
+R2 B C 3k
+.ends
