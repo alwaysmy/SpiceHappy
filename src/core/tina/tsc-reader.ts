@@ -46,8 +46,12 @@ export interface TscComponentRecord {
   flags2: number;
   pinCount: number;
   symbolId: string;
-  /** symbolId 结束后的文件偏移（用于继续扫描模型名/参数）。 */
+  /** symbolId 的字节长度。 */
+  symbolIdLength: number;
+  /** symbolId 起始偏移（历史字段名；不是 symbolId 结束位置）。 */
   endOffset: number;
+  /** 记录属性块里的数值（R/C/L/V/I 等）；没有数值的器件为 undefined。 */
+  value?: number;
   /** 子电路/宏符号的引脚偏移（相对组件位置）；普通 2 引脚器件通常为空。 */
   pins?: TscPin[];
 }
@@ -97,6 +101,41 @@ function printableAscii(s: string): boolean {
   return /^[\x20-\x7e]*\0?$/.test(s);
 }
 
+/**
+ * 带数值的组件类型。数值字段位于 symbolId 之后的属性块：
+ *   u8 descLen + desc[descLen] + 固定属性块
+ * 数值 double 在固定属性块内；不同记录版本差 0/2 字节。
+ *
+ * 字段偏移由记录版本决定，不扫描“像数字的 double”。已用 REF3312 /
+ * Divider / TLV431 / TPS40007 / TPS40055 等与 TINA oracle 对账。
+ */
+const VALUE_TYPE_IDS = new Set([9, 10, 11, 13, 14, 15, 16, 67]);
+/** 记录版本 → 属性块内 value double 的固定偏移。 */
+export const TSC_VALUE_FIELD_OFFSET: Record<number, number> = {
+  0x36: 0x34,
+  0x37: 0x34,
+  0x39: 0x34,
+  0x42: 0x36,
+};
+
+/** 读取组件记录里的数值字段；只对确定有该字段的类型/版本生效。 */
+function readComponentValue(buf: Buffer, c: TscComponentRecord): number | undefined {
+  if (!VALUE_TYPE_IDS.has(c.typeId)) return undefined;
+  const base = TSC_VALUE_FIELD_OFFSET[buf[c.offset + 1]!];
+  if (base === undefined) return undefined;
+  const idEnd = c.endOffset + c.symbolIdLength;
+  if (idEnd + 1 > buf.length) return undefined;
+  const descLen = buf[idEnd]!;
+  if (descLen < 1 || descLen > 80 || idEnd + 1 + descLen > buf.length) return undefined;
+  const desc = buf.subarray(idEnd + 1, idEnd + 1 + descLen).toString('latin1');
+  if (!printableAscii(desc) || desc.charCodeAt(desc.length - 1) !== 0) return undefined;
+  const valueOffset = idEnd + 1 + descLen + base;
+  if (valueOffset + 8 > buf.length) return undefined;
+  const value = buf.readDoubleLE(valueOffset);
+  if (!Number.isFinite(value) || Math.abs(value) > 1e15) return undefined;
+  return value;
+}
+
 function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | null {
   if (offset < 1) return null;
   const tag = buf[offset - 1]!;
@@ -130,15 +169,19 @@ function parseAt(buf: Buffer, offset: number, magicLength: number): TscRecord | 
     const symbolId = buf.subarray(o, o + idLen).toString('latin1').replace(/\0$/, '');
     if (!SYMBOL_ID_RE.test(symbolId)) return null;
     if (x > 50_000 || y > 50_000 || w > 50_000 || Math.abs(h) > 50_000) return null;
-    return {
+    const component: TscComponentRecord = {
       kind: 'component',
       offset,
       tag,
       typeId: tag - 1,
       name,
       x, y, w, h, f1, flags, flags2, pinCount, symbolId,
+      symbolIdLength: idLen,
       endOffset: o,
     };
+    const value = readComponentValue(buf, component);
+    if (value !== undefined) component.value = value;
+    return component;
   }
 
   // 导线：nameLen=0，无 flags2/pinCount；直接是 idLen。

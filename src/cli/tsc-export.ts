@@ -85,6 +85,11 @@ export async function tscExportCommand(tsc: string, opts: TscExportOptions): Pro
   const models = (await extractSpiceFromTsc(source)).lines;
   const extraLines = [...(opts.analysis ?? []), ...(opts.meas ?? [])];
   const built = buildTscNetlist(inv, buf, { modelLines: models, extraLines });
+  if (built.errors.length > 0) {
+    throw new Error(
+      `tsc-export: 静态导出遇到未支持/不可靠的记录，拒绝生成网表：\n${built.errors.map((e) => `  - ${e}`).join('\n')}`,
+    );
+  }
   const libs = await loadModelLibraries(source, opts.config);
   const inlined = inlineModelDependencies(built.text, libs.texts);
   const split = splitTinaAnalyses(inlined.text);
