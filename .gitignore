@@ -12,6 +12,7 @@ tools/*
 !tools/ngspice/
 !tools/tina-decrypt/
 !tools/tina-run/
+!tools/tina-private-convert/
 !spice-crypt/
 spice-crypt-ltspice-1.0/
 
