@@ -91,7 +91,7 @@ npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比�
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）
 #   HTTP 参数校验与 CLI 同源：非法参数 → 400 {code:'invalid_request', details:[{field,message}]}；
 #   disabled solver 显式报错（不静默过滤）；v0.3.0 没有 /sweep HTTP 路由（扫描走 CLI/MCP）
-npm run spicehappy -- mcp                           # MCP server（stdio：sim_run/sim_compare/sim_sweep/inspect）
+npm run spicehappy -- mcp                           # MCP server（stdio：5 暴露 = sim_run/sim_compare/sim_sweep/inspect + spicehappy 网关；catalog 14 项按需 search/describe/call）
 # 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 # solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
