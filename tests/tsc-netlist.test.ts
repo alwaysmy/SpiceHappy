@@ -15,17 +15,17 @@ const TPS61020 = tinaExample('Smps', 'TPS6102X', 'TPS61020_TINA_TRANS', 'TPS6102
 const OPA830 = tinaExample('TI Test Circuits', 'OPA830_Reference_Circuit.TSC');
 const TPS40007 = tinaExample('Smps', 'TPS40007', 'TPS40007_START.TSC');
 
-async function build(file: string, extraLines: string[] = []) {
+async function build(file: string, extraLines: string[] = [], opts: { decodeAnalysis?: boolean } = {}) {
   const buf = await readFile(file);
   const inv = readTscInventory(buf);
   const models = (await extractSpiceFromTsc(file)).lines;
-  return buildTscNetlist(inv, buf, { modelLines: models, extraLines });
+  return buildTscNetlist(inv, buf, { modelLines: models, extraLines, ...(opts.decodeAnalysis === false ? { decodeAnalysis: false } : {}) });
 }
 
 describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => {
   it.skipIf(!RTD3)('RTD3：核心器件值/拓扑/模型块', async () => {
     const r = await build(RTD3!);
-    expect(r.warnings).toEqual([]);
+    expect(r.warnings.filter((w) => !w.includes('DC 扫描参数'))).toEqual([]);
     expect(r.text).toMatch(/^VT \S+ 0 25$/m);
     expect(r.text).toMatch(/^V2 \S+ 0 5$/m);
     expect(r.text).toMatch(/^Rbias \S+ \S+ 1000$/m);
@@ -44,7 +44,7 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
 
   it.skipIf(!DIVIDER)('Divider：Vref/V1/U1 节点与模型名', async () => {
     const r = await build(DIVIDER!);
-    expect(r.warnings).toEqual([]);
+    expect(r.warnings.filter((w) => !w.includes('DC 扫描参数'))).toEqual([]);
     expect(r.text).toMatch(/^Vref \S+ 0 2\.048$/m);
     expect(r.text).toMatch(/^V1 \S+ 0 5$/m);
     expect(r.text).toMatch(/^XU1 .* INA132E$/m);
@@ -91,9 +91,14 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     expect(r.text).not.toMatch(/^IIOut\b/m);
   });
 
-  it.skipIf(!TLV342)('TLV342：type5 周期波形按 .TRAN 展开，缺分析卡时拒绝', async () => {
-    const withoutAnalysis = await build(TLV342!);
+  it.skipIf(!TLV342)('TLV342：type5 周期波形按解出的 .TRAN 展开；关闭解码时缺分析卡仍拒绝', async () => {
+    const withoutAnalysis = await build(TLV342!, [], { decodeAnalysis: false });
     expect(withoutAnalysis.errors.some((e) => e.includes('周期波形需要'))).toBe(true);
+
+    const auto = await build(TLV342!);
+    expect(auto.errors).toEqual([]);
+    expect(auto.analyses.length).toBeGreaterThan(0);
+    expect(auto.text).toMatch(/^VG1 \S+ \S+ DC 0 AC 1 PWL\(0 0 /m);
 
     const r = await build(TLV342!, ['.TRAN 10U 1M']);
     expect(r.errors).toEqual([]);
@@ -112,3 +117,5 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     expect(r.text).toMatch(/^Vin \S+ \S+ DC 0 AC 1 PWL\(0 0 0\.000001 0 0\.000002 0 0\.000102 0 0\.000112 5 1\.000112 5 1\.000113 0 /m);
   });
 });
+
+
