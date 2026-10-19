@@ -5,11 +5,13 @@
 >
 > **★ 2026-10-17 更新（纯静态解密达成）**：加密 .lib 解密已完全离线化，**不再需要 TINA 运行时 / Frida / 窗口**。
 > `pt = Blowfish-CBC-decrypt(ct)`；密钥 = `RIPEMD-256(镜像内 40B 常量 @ RVA 0x58FAD0)`；
-> IV = `0x864D93CD4B27E92D`（常量；21B 头后按 8B 对齐，尾部不满 8B 原样直通）。
-> 验证：DAC882X 与 Frida 地面真值 `ks_ground.bin` 逐字节一致（仅末尾 2B 部分块差异）；
-> SPICELIB 388 个加密库全部解密成功、文本 ASCII 纯净。
+> IV = `0x864D93CD4B27E92D`（常量；21B 头后按 8B 对齐）。
+> **2026-10-19 修正**：尾部不满 8B 的块不是直通，而是 DEC 引擎的 **CFB8 收尾**
+> （`P* = C* XOR E(上一密文块)`）；修正后 DAC882X 与地面真值 **11626/11626 逐字节一致**，
+> 22 个库尾部的 `.ENDS` 恢复。
+> SPICELIB 388 个加密库全部解密成功、文本 ASCII 纯净（仅 `TPS40055_TRANS.LIB` 文件本体孤例）。
 > 工具：`python re/tina_static_decrypt.py --all`（产物 → `decrypted-tina/`，不入 git）；
-> 自检：`python re/verify_static_decrypt.py`（7 项全 PASS）。
+> 自检：`python re/verify_static_decrypt.py`（8 项全 PASS）。
 > 完整分析档案（Ghidra 静态链、旧模型 `G(x)=D(x)^x` 的等价关系、失败归因）见 TINA-RE 仓库 `docs/findings.md §13`。
 
 ## 一、能力边界结论

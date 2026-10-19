@@ -13,7 +13,7 @@ import { decryptTinaLibStatic, staticDecryptAvailable } from '../core/tina/stati
 /**
  * spicehappy tina-decrypt: 解密 TINA 加密模型库。
  *
- * 默认路径 = **纯静态解密**（标准 Blowfish-CBC，`re/tina_static_decrypt.py`）：
+ * 默认路径 = **纯静态解密**（标准 Blowfish-CBC + 尾块 CFB8 收尾，`re/tina_static_decrypt.py`）：
  * 不需要 TINA 运行、不需要 Frida、无窗口与触发电路（2026-10-17 起）。
  * `SPICELIB/<MODEL>.lib` 直接解密；`all` 批量处理全部加密库（明文库原样直通）。
  *

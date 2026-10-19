@@ -4,7 +4,8 @@
 算法（2026-10-17 由 Ghidra 静态分析 + 地面真值验证）：
     key = RIPEMD-256(镜像内 40B 常量 @ RVA 0x58FAD0)
     IV  = 0x864D93CD4B27E92D（常量）
-    pt  = standard Blowfish-CBC decrypt(ct)   # 尾部不满 8B 的部分原样保留
+    pt  = standard Blowfish-CBC decrypt(ct)
+    尾部不满 8B 的部分按 DEC 引擎的 CFB8 收尾：P* = C* XOR E(上一密文块)
 
 验证：
     - DAC882X.lib：11626 字节与 ks_ground.bin 地面真值逐一比对，仅末尾 2 字节
@@ -118,6 +119,7 @@ IMAGE_PATH = pathlib.Path(__file__).resolve().parent / "tina_unpacked_static.exe
 KEY = ripemd256(KEY_BLOB)
 _ECB = Blowfish.new(KEY, Blowfish.MODE_ECB)
 _DECRYPT_BLOCK = _ECB.decrypt
+_ENCRYPT_BLOCK = _ECB.encrypt   # 尾部 CFB8 收尾用（keystream = E(上一密文块)）
 
 
 def is_encrypted(data: bytes) -> bool:
@@ -125,7 +127,12 @@ def is_encrypted(data: bytes) -> bool:
 
 
 def decrypt_bytes(raw: bytes) -> bytes:
-    """解密一个 .lib 文件的完整字节（自动剥离 21B 头；明文文件原样返回）。"""
+    """解密一个 .lib 文件的完整字节（自动剥离 21B 头；明文文件原样返回）。
+
+    尾部不满 8B：DEC 引擎的 CBC 对非整块尾按 **CFB8 字节流收尾**——
+    keystream = E(上一密文块)，P* = C* XOR ks[0:len]。
+    旧实现“原样直通”会毁掉 22 个库尾部的 .ENDS（2026-10-19 实证修正）。
+    """
     if not is_encrypted(raw):
         return raw
     ct = raw[len(HEADER):]
@@ -136,7 +143,10 @@ def decrypt_bytes(raw: bytes) -> bytes:
         blk = ct[b * 8:(b + 1) * 8]
         out += bytes(x ^ y for x, y in zip(_DECRYPT_BLOCK(blk), prev))
         prev = blk
-    out += ct[nblocks * 8:]          # 尾部不满 8B：原样直通（与引擎行为一致）
+    tail = ct[nblocks * 8:]
+    if tail:
+        ks = _ENCRYPT_BLOCK(prev)
+        out += bytes(x ^ y for x, y in zip(tail, ks))
     return bytes(out)
 
 

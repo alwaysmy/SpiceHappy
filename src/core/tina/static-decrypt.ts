@@ -8,8 +8,9 @@ import { packageRoot } from '../../config.js';
  *
  * 算法与验证见 `re/tina_static_decrypt.py` 与 `docs/tina-research.md` 文首：
  *   key = RIPEMD-256(镜像内 40B 常量 @ RVA 0x58FAD0)，IV 常量；
- *   pt  = standard Blowfish-CBC decrypt(ct)（尾部不满 8B 原样直通）。
- * 覆盖：SPICELIB 388 个加密库全部解密通过，DAC882X 与 Frida 地面真值逐字节一致。
+ *   pt  = standard Blowfish-CBC decrypt(ct)；
+ *   尾部不满 8B 按 DEC 引擎 CFB8 收尾（P* = C* XOR E(上一密文块)）。
+ * 覆盖：SPICELIB 388 个加密库全部解密通过，DAC882X 与地面真值逐字节一致（11626/11626）。
  *
  * 依赖：Python 3.10+ 与 `pip install pycryptodome`（无需 TINA / Frida / 窗口）。
  * Python 解释器可用 `SPICEHAPPY_PYTHON` 覆盖（默认 python/python3）。

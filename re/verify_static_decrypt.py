@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -87,10 +88,9 @@ def main() -> int:
         pt = decrypt_bytes(dac.read_bytes())
         n = min(len(pt), len(ref))
         diffs = [i for i in range(n) if pt[i] != ref[i]]
-        tail_only = all(i >= n - 2 for i in diffs) and len(diffs) <= 2
         check(
             f"DAC882X 地面真值对比 (len={n}, diffs={len(diffs)})",
-            tail_only and n > 11000,
+            len(diffs) == 0 and n > 11000,
             str(diffs[:5]),
         )
     else:
@@ -100,6 +100,7 @@ def main() -> int:
     if sp.is_dir():
         enc = plain = 0
         full_bad = []
+        mismatch = []
         for p in sorted(sp.iterdir()):
             if p.suffix.lower() != ".lib":
                 continue
@@ -116,12 +117,21 @@ def main() -> int:
             )
             if worst > 8:
                 full_bad.append((p.name, worst))
+            n_sub = len(re.findall(r"(?im)^\s*\.subckt\b", text))
+            n_end = len(re.findall(r"(?im)^\s*\.ends\b", text))
+            if n_sub != n_end:
+                mismatch.append((p.name, n_sub, n_end))
         names = {n.lower() for n, _ in full_bad}
         known = {"tps40055_trans.lib", "uc1901_trans.lib", "uc1901_avg.lib", "tps61020_avg.lib"}
         check(
             f"全库扫描: encrypted={enc} plain={plain} 非文本={len(full_bad)}",
             enc == 388 and plain == 97 and names == known,
             str(sorted(full_bad))[:240],
+        )
+        check(
+            f"SUBCKT/ENDS 配平: mismatches={len(mismatch)}",
+            [m[0] for m in mismatch] == ["TPS40055_TRANS.LIB"],
+            str(mismatch),
         )
     else:
         check("全库扫描（跳过：SPICELIB 不存在）", True, "skipped")
