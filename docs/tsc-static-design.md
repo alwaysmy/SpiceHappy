@@ -11,6 +11,8 @@
 - `tina-export` / TINA XML 导出只作为开发期 oracle，不进入生产运行时。
 - `tina-run` 保留为维护/兜底工具，不删除。
 - 静态导出是一个可验证子集。遇到未覆盖记录必须明确失败，不能生成“能跑但电气含义错误”的网表。
+- fail-closed 出口：未支持/不可解码的记录、0 组件（未支持的 TINA 6/7 旧布局）→ 非零退出且不写网表；
+  外部模型缺失默认同样拒绝，只有显式 `--allow-missing-models` 才放行（manifest 的 `warnings` 记录缺失项）。
 - 分析卡当前由 `--analysis` / `--meas` 追加；TSC 二进制分析属性尚未解码。
 
 ## 2. 文件格式
@@ -135,6 +137,8 @@ type3 的电平序列：初始电平非零时高电平在前两段，否则在�
 
 - `extractSpiceFromTsc()` 提取内嵌 `.SUBCKT/.MODEL` 文本。
 - `model-resolver.ts` 从 `SPICELIB` 按依赖顺序内联缺失子电路。
+  X 行末尾可能是参数化实例的 `PARAMS: R=1e9`：模型名必须在 `PARAMS:` 处截断，
+  不能把参数键值当模型名（否则 manifest 出现 `modelsMissing: R=1000000000` 之类的假依赖）。
 - 分析属性（`.AC/.TRAN/.DC/...`）尚未从二进制记录解码；当前用外部 `--analysis`。
 
 ## 3. 实现架构
@@ -172,6 +176,9 @@ src/cli/
 
 - 拓扑与器件值等价，不要求注释/空行/节点编号完全一致；
 - 未支持记录必须非零退出，不能静默生成假源/假值；
+- 0 组件输入（TINA 6/7 旧布局）必须非零退出，不能写出空网表
+  （`tests/tsc-fail-closed.test.ts`）；
+- 外部模型缺失默认非零退出；`--allow-missing-models` 放行时 manifest 必须带 warning；
 - 真实样例至少通过 `tests/tsc-reader.test.ts`、`tests/tsc-netlist.test.ts`、
   `tests/tsc-export-cli.test.ts`；
 - Divider 的静态导出 → LTspice/ngspice AC → f3dB 全流程作为端到端验收。
@@ -181,7 +188,8 @@ src/cli/
 1. 2 引脚器件的引脚几何仍依赖候选评分，部分符号会选错。
 2. 分析属性记录未解码，静态导出缺省没有分析卡。
 3. type1 波形未映射。
-4. TINA 6/7 旧记录布局未支持，当前会 0 器件。
+4. TINA 6/7 旧记录布局未支持：静态扫描得到 0 组件，`tsc-export` 以
+   `no components decoded (legacy TINA 6/7 layout not supported)` 非零退出，不写空网表。
 5. 层次图/多页/总线未支持。
 6. 晶体管、受控源、数字/混合信号器件未完整覆盖。
 7. 比较器当前只解析 R/C/L/V/I/D/X 顶层器件，且不比较 X 引脚顺序；

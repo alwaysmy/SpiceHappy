@@ -51,12 +51,12 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | 📋 设计完成未实现 | 探测器已写（`src/core/compat/hspice.ts` + 测试），缺接入编排 |
 | 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
-| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 静态重建 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR（复用 389 个缓存 oracle）。计划/决策/开放问题见 `docs/tsc-static-plan.md`；格式/架构/边界见 `docs/tsc-static-design.md`；历史结果见 `docs/tsc-static-history.md`。 |
+| TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 静态重建 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR（复用 389 个缓存 oracle）。fail-closed 已补齐：0 组件（TINA 6/7 旧布局）、未支持记录、外部模型缺失都非零退出且不写网表；缺模型需显式 `--allow-missing-models` 才放行（manifest 记 warning）。计划/决策/开放问题见 `docs/tsc-static-plan.md`；格式/架构/边界见 `docs/tsc-static-design.md`；历史结果见 `docs/tsc-static-history.md`。 |
 
 ### 代码规模
 
 - 测试文件与用例数以 `npm test` 为准（回归只增不减；合并后基线见本次 checkpoint 提交说明）
-- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）/ MCP 工具层
+- 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HSPICE 探测 / 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check`）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件）/ 原生 Monte Carlo（采样/统计/良率）/ MCP 工具层
 
 ---
 
@@ -145,7 +145,7 @@ npm run spicehappy -- tina-export <file.tsc> -o <dir>
 | TINA 解密用纯静态 Blowfish-CBC | 2026-10-17 逆向确认算法（key=RIPEMD-256(40B 常量)，IV 常量，CFB8 尾）；不复依赖 TINA/Frida/窗口；Frida 仅作兜底 | `docs/tina-research.md` |
 | 模型不随工具分发 | 网表自带 `.include` 路径；模型量大用 Everything 检索 | `docs/architecture.md` |
 | sweep 用确定性 LCG | LTspice `rand()` 每次不同，无法复现 | `docs/measurement-playbook.md` |
-| TSC 静态导出 fail-closed | 不猜值/不猜波形；未覆盖记录必须非零退出 | `docs/tsc-static-plan.md` |
+| TSC 静态导出 fail-closed | 不猜值/不猜波形；未覆盖记录/0 组件旧布局/外部模型缺失默认都非零退出（缺模型需显式 opt-in） | `docs/tsc-static-plan.md` |
 
 ### 硬性陷阱（都踩过，务必先读）
 
