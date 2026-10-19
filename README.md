@@ -1,6 +1,6 @@
 # SpiceHappy
 
-多求解器 SPICE agent 工具链：驱动外部求解器（**LTspice / ngspice / QSPICE**）做无头仿真、交叉验证、参数扫描与模型库管理，并通过 MCP 暴露给 LLM agent。不自研求解内核。
+多求解器 SPICE agent 工具链：驱动外部求解器（**LTspice / ngspice / QSPICE**）做无头仿真、交叉验证、参数扫描与模型库管理，并通过 MCP 暴露给 LLM agent；同时内置一个可选的**原生引擎**（TypeScript MNA + WASM 稀疏 LU），不依赖任何外部求解器。
 
 > **新手/接手者先看**：[HANDOVER.md](HANDOVER.md)（现状 · 待办 · 关键决策）·
 > [docs/README.md](docs/README.md)（文档地图）·
@@ -32,6 +32,7 @@
 | 组件 | 体积 | 许可 | 部署方式 |
 |---|---|---|---|
 | **ngspice** | 24MB | Modified BSD（允许二进制再分发） | **内置**（`tools/ngspice/`，精简版 bin+lib+share，保留 COPYING） |
+| **WASM 稀疏求解器** | ~200KB | Eigen MPL-2.0 | **内置**（`wasm/dist/`；`wasm/build.ps1` 可重建，未构建时回退稠密求解器） |
 | **spice-crypt** | 49MB | AGPL-3.0 | **内置**（源码 checkout） |
 | Frida venv | 152MB | MIT 等 | **`spicehappy setup` 自动创建**（`.venv-frida/`，不入 git） |
 | LTspice | 145MB | ADI 专有 | 用户安装（自动探测常见路径） |
@@ -71,9 +72,13 @@ npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida
 
 # 仿真与测量
 npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
+npm run spicehappy -- sim circuit.cir -s "native,ngspice" --json   # 统一契约：按分析拆分并行
+npm run spicehappy -- sim circuit.cir -s native --analysis ".ac dec 20 1 1meg" --meas ".meas ac f3db WHEN mag(v(out))=0.7079"
+npm run spicehappy -- mc circuit.cir --mc "R1:0.01,C1:0.05" --runs 1000 --seed 7 --measure "v(out):final" --spec "4.8:5"
 npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
 npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
-npm run spicehappy -- serve -p 8787                 # HTTP API（/health /run /compare /compare-raw）
+npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）
+npm run spicehappy -- mcp                           # MCP server（stdio：sim_run/sim_compare/sim_sweep/inspect）
 # 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 # solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
@@ -95,11 +100,38 @@ npm run spicehappy -- tina-decrypt <model|all|file.lib> [--check] [--allow-known
 npm test
 ```
 
+## MCP
+
+`spicehappy mcp` 在 stdio 上暴露 4 个工具：
+
+| 工具 | 作用 |
+|---|---|
+| `sim_run` | 跑一个电路（可多求解器）；默认 `native` |
+| `sim_compare` | 同一电路 ≥2 求解器，按分析对齐比较 |
+| `sim_sweep` | 外部求解器的参数扫描 / 蒙特卡洛 |
+| `inspect` | 求解器可用性、原生引擎边界、可比指标 |
+
+配置示例（OpenCode / Claude Desktop 等使用 `mcpServers` 的客户端）：
+
+```json
+{
+  "mcpServers": {
+    "spicehappy": {
+      "command": "npx",
+      "args": ["-y", "spicehappy", "mcp"]
+    }
+  }
+}
+```
+
+工具返回结构化 JSON（`SimResult` / 扫描统计），测量值内联；不需要先读 raw 文件。
+
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 项目定位、后端选型与实测依据、组件现状、M2 交叉验证引擎 |
+| [docs/native-engine.md](docs/native-engine.md) | 原生引擎：器件/分析子集、WASM 求解器、对拍与性能、明确边界 |
 | [docs/measurement-playbook.md](docs/measurement-playbook.md) | 测量闭环经验：带宽/噪声（含等效输入噪声）/MC/FFT 四类 + 17 条实测踩坑 |
 | [docs/tina-research.md](docs/tina-research.md) | TINA-TI 逆向与自动化（能力边界、消息自动化、加密库解密、触发电路） |
 | [docs/patches-and-convergence.md](docs/patches-and-convergence.md) | 补丁账本（A/B/C/D 分级 + 溯源流程）与收敛技巧手册 |
@@ -114,4 +146,5 @@ npm test
 - [x] **适配性**：分层部署 + 路径来源标注 + setup 命令
 - [x] **现成图运行**：LTspice 原生支持；TINA 消息驱动 + Frida 导出（`tina-run`）
 - [x] **模型查找（M3 轻量版）**： 列出各来源与加密统计（不做索引库，符合"用时知道在哪"的需求）
+- [x] **原生引擎 v0.1**：TS MNA + WASM Eigen SparseLU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、PULSE/SIN/PWL；`sim -s native`，可与外部求解器同表对拍
 - [ ] M4 MCP server（包 core，工具面）

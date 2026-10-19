@@ -73,6 +73,12 @@ describe('测量语义（审计 §6.1-6.3）', () => {
     expect(m.riseTime1090).not.toBeNull();
     expect(m.riseTime1090!).toBeCloseTo(0.8, 9);
   });
+
+  it('rise time：周期波形不编造上升时间（多次反向 → null）', () => {
+    const m = measureTran(tranPlot([0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 0, -1, 0, 1, 0, -1]))!;
+    expect(m.riseTime1090).toBeNull();
+    expect(m.t50).toBeNull();
+  });
 });
 
 describe('解析与提取（审计 §6.4-6.6）', () => {

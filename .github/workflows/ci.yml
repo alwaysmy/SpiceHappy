@@ -25,6 +25,12 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Build
+        run: npm run build
+
+      - name: WASM artifact present
+        run: node -e "const fs=require('fs'); for (const f of ['wasm/dist/sparse_solver.mjs','wasm/dist/sparse_solver.wasm']) { if (!fs.existsSync(f)) throw new Error('missing '+f); } console.log('wasm artifacts ok')"
+
       - name: Tests (real solvers auto-skip when absent)
         run: npx vitest run
 

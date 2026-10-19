@@ -1,0 +1,515 @@
+/**
+ * Execution layer for the unified `sim` contract.
+ *
+ * Pipeline: validate input → detect solvers → plan analyses → run the
+ * (solver × analysis) task matrix in parallel, each task in its own workDir →
+ * parse measurements/metrics inline → merge deterministically.
+ *
+ * Every failure stays attached to the run that produced it; one broken solver
+ * or analysis never hides the successful ones (`status: 'partial'`).
+ */
+
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import type { SpiceHappyConfig } from '../../config.js';
+import { isSolverEnabled } from '../../config.js';
+import { SOLVERS } from '../../solvers/registry.js';
+import { SOLVER_IDS, type SolverId } from '../../solvers/types.js';
+import { parseRaw } from '../raw/parse.js';
+import { parseNgspiceMeasLog, parseQspiceMeasLog, parseSweepLog } from '../sweep/stats.js';
+import type { SolverMetrics } from '../validate/metrics.js';
+import { extractMetrics } from '../validate/metrics.js';
+import { compareSolverMetrics, DEFAULT_TOLERANCES, type SolverComparison } from '../validate/compare.js';
+import { runNativeAnalysis } from '../native/analyze.js';
+import type { NativeEngineOptions } from '../native/circuit.js';
+import {
+  SIM_SCHEMA_VERSION,
+  type SimComparison,
+  type SimMeasurement,
+  type SimRequest,
+  type SimResult,
+  type SimRunResult,
+  type SimSolverId,
+} from './contract.js';
+import { planSimulation, parseMeasureCard, type PlannedAnalysis, type SimulationPlan } from './split.js';
+import { runNetlist } from './run.js';
+import { cleanupWorkDir } from './workdir.js';
+import { loadNativeBackend, type NativeBackend } from '../native/backend.js';
+
+export interface SimulateOptions {
+  config?: SpiceHappyConfig;
+  /** Optional root for artifacts; defaults to a fresh temp directory. */
+  workRoot?: string;
+  signal?: AbortSignal;
+  /** Injection point for WASM/dense solver factories and tests. */
+  nativeOptions?: NativeEngineOptions;
+}
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_CONCURRENCY = 4;
+
+function sanitizeSegment(value: string): string {
+  return value.replace(/[^A-Za-z0-9._#-]+/g, '_');
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Run async tasks with a bounded number in flight, preserving input order. */
+async function runPool<T>(tasks: Array<() => Promise<T>>, limit: number): Promise<T[]> {
+  const results = new Array<T>(tasks.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= tasks.length) return;
+      results[index] = await tasks[index]!();
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function solverOrder(solvers: SimSolverId[]): SimSolverId[] {
+  return [...new Set(solvers)];
+}
+
+const NATIVE_ID = 'native' as const;
+const ALL_SOLVER_IDS: readonly SimSolverId[] = [...SOLVER_IDS, NATIVE_ID];
+
+function parseSolvers(raw: unknown): SimSolverId[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error('solvers must be a non-empty array of solver ids');
+  const out: SimSolverId[] = [];
+  for (const value of raw) {
+    const id = String(value).toLowerCase();
+    if (!(ALL_SOLVER_IDS as readonly string[]).includes(id)) {
+      throw new Error(`unknown solver '${id}' (expected ${ALL_SOLVER_IDS.join(', ')})`);
+    }
+    if (!out.includes(id as SimSolverId)) out.push(id as SimSolverId);
+  }
+  return out;
+}
+
+function parseStringList(raw: unknown, field: string): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new Error(`${field} must be an array of raw SPICE cards`);
+  return raw.map((v) => {
+    if (typeof v !== 'string') throw new Error(`${field} entries must be strings`);
+    return v;
+  });
+}
+
+interface LoadedCircuit {
+  text: string;
+  name: string;
+  sha256: string;
+  kind: 'netlist-path' | 'netlist-text';
+  /** Directory relative includes resolve against (null for text input). */
+  baseDir: string | null;
+  sourcePath: string | null;
+}
+
+async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit> {
+  if (!source || typeof source !== 'object') throw new Error('circuit is required');
+  if (source.kind === 'netlist-path') {
+    const file = path.resolve(source.path);
+    const ext = path.extname(file).toLowerCase();
+    if (ext === '.asc') {
+      throw new Error(
+        '.asc is an LTspice schematic, not a netlist. Export the netlist from LTspice (View -> SPICE Netlist / Save As) and pass the .cir',
+      );
+    }
+    if (ext === '.tsc') {
+      throw new Error(
+        '.tsc is a TINA schematic. Run `spicehappy tina-export <file.tsc> -o <dir>` first, then pass one of the exported netlists',
+      );
+    }
+    if (ext === '.tsm') {
+      throw new Error('.tsm is a TINA macro container, not a circuit; use `tina-extract` / `decrypt` instead');
+    }
+    if (!(await exists(file))) throw new Error(`netlist not found: ${file}`);
+    const text = (await readFile(file, 'utf8')).replace(/^\uFEFF/, '');
+    return {
+      text,
+      name: path.basename(file),
+      sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
+      kind: 'netlist-path',
+      baseDir: path.dirname(file),
+      sourcePath: file,
+    };
+  }
+  if (source.kind === 'netlist-text') {
+    const text = source.text.replace(/^\uFEFF/, '');
+    if (!text.trim()) throw new Error('netlist-text is empty');
+    // Relative .include/.lib cannot be resolved without a base directory; fail
+    // closed instead of letting the solver emit a confusing "file not found".
+    const rel = text
+      .split(/\r?\n/)
+      .map((l) => /^\s*\.(?:include|lib)\s+(.+)$/i.exec(l)?.[1]?.trim().replace(/^["']|["']$/g, ''))
+      .filter((v): v is string => !!v && !path.isAbsolute(v) && !v.startsWith('<'));
+    if (rel.length > 0) {
+      throw new Error(
+        `netlist-text has relative .include/.lib references (${rel.slice(0, 3).join(', ')}); use circuit.kind='netlist-path' so dependencies can be resolved`,
+      );
+    }
+    const name = source.name?.trim() || 'circuit.cir';
+    return {
+      text,
+      name,
+      sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
+      kind: 'netlist-text',
+      baseDir: null,
+      sourcePath: null,
+    };
+  }
+  throw new Error(`unsupported circuit source kind: ${(source as { kind?: string }).kind ?? 'unknown'}`);
+}
+
+function logWarnings(logText: string): string[] {
+  return logText
+    .split(/\r?\n/)
+    .filter((l) => /warning/i.test(l))
+    .slice(0, 5)
+    .map((l) => l.trim().slice(0, 160));
+}
+
+function measuresFromLog(solver: SolverId, logText: string): Record<string, number> {
+  const report =
+    solver === 'ngspice' ? parseNgspiceMeasLog(logText) : solver === 'qspice' ? parseQspiceMeasLog(logText) : parseSweepLog(logText);
+  return report.samples[0]?.measures ?? {};
+}
+
+function externalMeasureNames(plan: SimulationPlan): Set<string> {
+  const names = new Set<string>();
+  for (const card of plan.externalMeasures) {
+    const parsed = parseMeasureCard(card);
+    if (parsed?.name) names.add(parsed.name.toLowerCase());
+  }
+  return names;
+}
+
+function planWarningsForRun(plan: SimulationPlan): string[] {
+  return [...plan.warnings];
+}
+
+function unavailableRun(
+  solver: SimSolverId,
+  version: string | null,
+  analysis: PlannedAnalysis,
+  error: string,
+  plan: SimulationPlan,
+): SimRunResult {
+  return {
+    solver,
+    solverVersion: version,
+    analysisId: analysis.id,
+    analysisType: analysis.type,
+    analysis: analysis.card,
+    origin: analysis.origin,
+    ok: false,
+    durationMs: 0,
+    exitCode: null,
+    timedOut: false,
+    warnings: planWarningsForRun(plan),
+    error,
+  };
+}
+
+interface ExecuteTask {
+  solver: SimSolverId;
+  version: string | null;
+  exePath: string | null;
+  analysis: PlannedAnalysis;
+}
+
+const NATIVE_ANALYSES = new Set(['none', 'op', 'tran', 'ac', 'dc']);
+
+export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Promise<SimResult> {
+  const config = opts.config ?? {};
+  const solvers = solverOrder(parseSolvers(req.solvers));
+  const externalAnalyses = parseStringList(req.analyses, 'analyses');
+  const externalMeasures = parseStringList(req.measures, 'measures');
+  const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_TIMEOUT_MS;
+  const maxConcurrency = req.maxConcurrency && req.maxConcurrency > 0 ? Math.floor(req.maxConcurrency) : DEFAULT_MAX_CONCURRENCY;
+  const keepArtifacts = req.keepArtifacts === true;
+
+  const circuit = await loadCircuit(req.circuit);
+  const plan = planSimulation(circuit.text, { analyses: externalAnalyses, measures: externalMeasures });
+  const externalNames = externalMeasureNames(plan);
+  const nativeBackend: NativeBackend = solvers.includes(NATIVE_ID)
+    ? await loadNativeBackend(opts.nativeOptions)
+    : { options: opts.nativeOptions ?? {}, dispose: () => {} };
+  const globalWarnings = [...plan.warnings, ...(nativeBackend.warning ? [nativeBackend.warning] : [])];
+
+  // Detect solvers up front: one failing probe must not abort the matrix.
+  const infos = await Promise.all(
+    solvers.map(async (id) => {
+      if (id === NATIVE_ID) {
+        return { id, exePath: null as string | null, version: 'native-0.1', available: true, problems: [] as string[] };
+      }
+      if (!isSolverEnabled(id, config)) {
+        return { id, exePath: null as string | null, version: null as string | null, available: false, problems: ['disabled in config (solvers.*.enabled)'] };
+      }
+      const info = await SOLVERS[id].detect(config);
+      return { id, exePath: info.exePath, version: info.version, available: info.available, problems: info.problems };
+    }),
+  );
+
+  const tasks: Array<{ task: ExecuteTask } | { failed: SimRunResult }> = [];
+  for (const info of infos) {
+    for (const analysis of plan.analyses) {
+      if (!info.available || (info.id !== NATIVE_ID && !info.exePath)) {
+        tasks.push({ failed: unavailableRun(info.id, info.version, analysis, `solver not available: ${info.problems.join('; ')}`, plan) });
+        continue;
+      }
+      if (info.id === NATIVE_ID) {
+        if (!NATIVE_ANALYSES.has(analysis.type)) {
+          tasks.push({ failed: unavailableRun(info.id, info.version, analysis, `native backend does not support .${analysis.type} yet`, plan) });
+          continue;
+        }
+      } else if (analysis.type !== 'none' && analysis.type !== 'control') {
+        const card = `.${analysis.type}` as const;
+        if (!SOLVERS[info.id].capabilities.analyses.includes(card)) {
+          tasks.push({ failed: unavailableRun(info.id, info.version, analysis, `solver ${info.id} does not support ${card}`, plan) });
+          continue;
+        }
+      }
+      tasks.push({ task: { solver: info.id, version: info.version, exePath: info.exePath, analysis } });
+    }
+  }
+
+  const root = opts.workRoot ?? (await mkdtemp(path.join(os.tmpdir(), 'spicehappy-sim-')));
+  await mkdir(root, { recursive: true });
+
+  const executeTask = async (task: ExecuteTask): Promise<SimRunResult> => {
+    if (task.solver === NATIVE_ID) {
+      const started = Date.now();
+      try {
+        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, nativeBackend.options);
+        return {
+          solver: task.solver,
+          solverVersion: task.version,
+          analysisId: task.analysis.id,
+          analysisType: task.analysis.type,
+          analysis: task.analysis.card,
+          origin: task.analysis.origin,
+          ok: true,
+          durationMs: Date.now() - started,
+          exitCode: 0,
+          timedOut: false,
+          warnings: [...planWarningsForRun(plan), ...native.warnings],
+          metrics: native.metrics,
+        };
+      } catch (err) {
+        return {
+          solver: task.solver,
+          solverVersion: task.version,
+          analysisId: task.analysis.id,
+          analysisType: task.analysis.type,
+          analysis: task.analysis.card,
+          origin: task.analysis.origin,
+          ok: false,
+          durationMs: Date.now() - started,
+          exitCode: null,
+          timedOut: false,
+          warnings: planWarningsForRun(plan),
+          error: (err as Error).message,
+        };
+      }
+    }
+
+    const runDir = path.join(root, sanitizeSegment(task.solver), sanitizeSegment(task.analysis.id));
+    await mkdir(runDir, { recursive: true });
+    const netlistName = path.extname(circuit.name) ? circuit.name : `${circuit.name}.cir`;
+    const netlistPath = path.join(runDir, netlistName);
+    await writeFile(netlistPath, task.analysis.text, 'utf8');
+
+    let result;
+    const exePath = task.exePath;
+    if (!exePath) {
+      return {
+        solver: task.solver,
+        solverVersion: task.version,
+        analysisId: task.analysis.id,
+        analysisType: task.analysis.type,
+        analysis: task.analysis.card,
+        origin: task.analysis.origin,
+        ok: false,
+        durationMs: 0,
+        exitCode: null,
+        timedOut: false,
+        warnings: planWarningsForRun(plan),
+        error: `solver ${task.solver} has no executable path`,
+      };
+    }
+    try {
+      result = await runNetlist(task.solver, exePath, netlistPath, {
+        workDir: runDir,
+        timeoutMs,
+        ...(circuit.baseDir !== null ? { includeRoot: circuit.baseDir } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
+    } catch (err) {
+      return {
+        solver: task.solver,
+        solverVersion: task.version,
+        analysisId: task.analysis.id,
+        analysisType: task.analysis.type,
+        analysis: task.analysis.card,
+        origin: task.analysis.origin,
+        ok: false,
+        durationMs: 0,
+        exitCode: null,
+        timedOut: false,
+        warnings: planWarningsForRun(plan),
+        error: (err as Error).message,
+      };
+    }
+
+    const warnings = [...planWarningsForRun(plan)];
+    if (result.logPath) {
+      try {
+        warnings.push(...logWarnings(await readFile(result.logPath, 'utf8')));
+      } catch {
+        // log vanished/unreadable — the run status already reflects the process
+      }
+    }
+
+    let ok = result.ok;
+    let error: string | undefined;
+    if (!ok) {
+      const tail = `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-3).join(' | ');
+      error = `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`.trim();
+    }
+
+    let metrics: SolverMetrics | undefined;
+    if (ok && result.rawPath) {
+      try {
+        const raw = parseRaw(await readFile(result.rawPath), task.solver === 'qspice' ? 'qspice' : undefined);
+        metrics = extractMetrics(raw);
+      } catch (err) {
+        warnings.push(`raw parse failed: ${(err as Error).message}`);
+      }
+    }
+
+    return {
+      solver: task.solver,
+      solverVersion: task.version,
+      analysisId: task.analysis.id,
+      analysisType: task.analysis.type,
+      analysis: task.analysis.card,
+      origin: task.analysis.origin,
+      ok,
+      durationMs: result.durationMs,
+      exitCode: result.exitCode,
+      timedOut: result.timedOut,
+      warnings,
+      ...(error ? { error } : {}),
+      ...(metrics ? { metrics } : {}),
+      artifacts: {
+        workDir: runDir,
+        netlistPath,
+        rawPath: result.rawPath,
+        logPath: result.logPath,
+      },
+    };
+  };
+
+  const runResults = await runPool(
+    tasks.map((entry) => async () => ('failed' in entry ? entry.failed : executeTask(entry.task))),
+    maxConcurrency,
+  );
+
+  const measurements: SimMeasurement[] = [];
+  for (const run of runResults) {
+    if (!run.ok || !run.artifacts?.logPath || run.solver === NATIVE_ID) continue;
+    try {
+      const measures = measuresFromLog(run.solver, await readFile(run.artifacts.logPath, 'utf8'));
+      for (const [name, value] of Object.entries(measures)) {
+        if (!Number.isFinite(value)) continue;
+        measurements.push({
+          solver: run.solver,
+          analysisId: run.analysisId,
+          name,
+          value,
+          source: externalNames.has(name.toLowerCase()) ? 'external-meas' : 'inline-meas',
+        });
+      }
+    } catch {
+      // measurement parsing is best-effort; the run remains successful
+    }
+  }
+
+  const comparisons: SimComparison[] = [];
+  if (solvers.length >= 2) {
+    const reference = solvers[0]!;
+    for (const analysis of plan.analyses) {
+      const ref = runResults.find((r) => r.solver === reference && r.analysisId === analysis.id && r.ok && r.metrics);
+      if (!ref?.metrics) continue;
+      for (const other of solvers.slice(1)) {
+        const peer = runResults.find((r) => r.solver === other && r.analysisId === analysis.id && r.ok && r.metrics);
+        if (!peer?.metrics) continue;
+        comparisons.push({
+          ...compareSolverMetrics(reference, other, ref.metrics, peer.metrics, DEFAULT_TOLERANCES),
+          analysisId: analysis.id,
+        });
+      }
+    }
+  }
+
+  const okRuns = runResults.filter((r) => r.ok).length;
+  const status: SimResult['status'] = okRuns === runResults.length ? 'ok' : okRuns === 0 ? 'fail' : 'partial';
+
+  const result: SimResult = {
+    schemaVersion: SIM_SCHEMA_VERSION,
+    status,
+    circuit: {
+      kind: circuit.kind,
+      name: circuit.name,
+      sha256: circuit.sha256,
+      inlineAnalyses: plan.inlineAnalyses,
+      inlineMeasures: plan.inlineMeasures.length,
+      externalAnalyses: plan.externalAnalyses,
+      externalMeasures: plan.externalMeasures.length,
+    },
+    runs: runResults,
+    measurements,
+    ...(comparisons.length > 0 ? { comparisons } : {}),
+    warnings: globalWarnings,
+    artifacts: { root: keepArtifacts ? root : null, persisted: keepArtifacts },
+  };
+
+  // The caller owns explicit workRoots; only temp roots created here are
+  // cleaned up. When keeping artifacts, everything stays on disk.
+  if (!keepArtifacts && opts.workRoot === undefined) {
+    await rm(root, { recursive: true, force: true });
+    for (const run of result.runs) {
+      if (run.artifacts) {
+        // Paths are dangling after cleanup — mirror the artifact policy.
+        run.artifacts = { ...run.artifacts, rawPath: null, logPath: null };
+      }
+    }
+  } else if (!keepArtifacts) {
+    // Explicit workRoot: consume-once semantics still apply, but the caller
+    // asked for that directory, so leave it alone.
+    for (const run of result.runs) {
+      if (run.artifacts) run.artifacts = { ...run.artifacts, rawPath: null, logPath: null };
+    }
+  }
+
+  nativeBackend.dispose();
+  return result;
+}
+
+/** Best-effort cleanup used by callers that own a persisted run root. */
+export async function cleanupSimRoot(result: SimResult): Promise<void> {
+  if (result.artifacts?.root) await cleanupWorkDir({ workDir: result.artifacts.root });
+}
