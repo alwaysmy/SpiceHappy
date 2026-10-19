@@ -362,6 +362,29 @@ TINA 原理图内嵌模型      → tina-extract（core/tina/tsc.ts）
 **为什么 TINA-TI 不做仿真后端**：命令行/批处理是商业版 TINA v12+ 独有功能，
 TINA-TI（引擎冻结 v9.3）无 CLI/COM/脚本接口，`.TSC` 为封闭二进制格式。
 
+## 7b. TINA 加密库纯静态解密（2026-10-19 集成）
+
+算法（TINA-RE 仓库 Ghidra 静态逆向 + 地面真值验证，跨 4 次独立运行一致）：
+
+- 文件 = `<Encrypted Library>
+`（21B 头）+ 密文
+- key = RIPEMD-256(镜像 40B 常量串 @ RVA 0x58FAD0)；IV = `864d93cd4b27e92d`
+- 整块区：标准 **Blowfish-CBC**（pt_b = D(ct_b) ⊕ ct_{b-1}）
+- 尾部不满 8B：DEC 引擎 **CFB8 字节流收尾**（P* = C* ⊕ E(上一密文块)[0:len]）
+  ——"直通"假设曾致 22/388 库尾部 `.ENDS` 丢失，2026-10-19 实证修正
+
+实现（`src/core/tina/`）：blowfish.ts（纯 TS，π 常数取自镜像全局 0xA1B0DC/
+0xA1C0DC，与 pycryptodome 对拍逐位一致——Node 的 OpenSSL 3 已移除 bf-*）、
+ripemd256.ts、static-decrypt.ts（加解密互逆）。**离线毫秒级，零 TINA 运行时依赖**
+——tina-issues #9（不杀用户进程）对解密路径不再构成约束。
+
+TSM（OBSS 宏容器，tsm.ts）：明文容器无加密，提取 `.SUBCKT..ENDS` 网表；
+`decrypt` 命令自动路由（OBSS 魔数识别）。
+
+验证：388/388 加密库全解 + 配平 462+21、DAC882X 与运行时捕获 11626/11626
+逐字节一致、ngspice 抽验零 error；回归 `tests/tina-static.test.ts`（17 项，
+含官方/对拍向量、CFB8 尾部往返、真实库 sha256 对账与真实 TSM 基准，均 skip-able）。
+
 ## 8. 环境事实（本机，2026-09-29）
 
 - LTspice 26.0.2：`%LOCALAPPDATA%\Programs\ADI\LTspice\LTspice.exe`
