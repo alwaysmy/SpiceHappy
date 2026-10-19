@@ -152,4 +152,6 @@ npm test
 - [x] **现成图运行**：LTspice 原生支持；TINA 消息驱动 + Frida 导出（`tina-run`）
 - [x] **模型查找（M3 轻量版）**： 列出各来源与加密统计（不做索引库，符合"用时知道在哪"的需求）
 - [x] **原生引擎 v0.1**：TS MNA + WASM Eigen SparseLU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、PULSE/SIN/PWL；`sim -s native`，可与外部求解器同表对拍
-- [ ] M4 MCP server（包 core，工具面）
+- [x] **TSC 纯静态导出（beta）**：`.TSC → 网表`（不依赖 TINA/Frida）；未覆盖项 fail-closed；Divider 全流程 LTspice/ngspice 一致
+- [x] **v0.3.0 集成**：多工作区成果合并 + 2026-10-19 审计 P0/P1 修复（TSC fail-closed、路径可移植、spice-crypt 分块边界、`.dc`/UIC、LTspice 24 哨兵、`--check` 强信号、QSPICE 探针）
+- [ ] M4 MCP server（🟡 4/7：`sim_run`/`sim_compare`/`sim_sweep`/`inspect` 已实现；`models`/`measure`/`jobs` 待做）

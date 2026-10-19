@@ -61,6 +61,9 @@
 | [`tina-issues.md`](tina-issues.md) | 问题清单（唯一权威） | 完成/新增 TINA 问题时 |
 | [`tina-research.md`](tina-research.md) | 逆向研究总账 | 研究有进展时 |
 | [`tina-automation.md`](tina-automation.md) | 自动化配方 | 自动化改动时 |
+| [`spice-crypt-issues.md`](spice-crypt-issues.md) | spice-crypt 分块/格式问题（SC-1/2/3） | 发现/修复分块边界问题时 |
+| [`audit-20261003.md`](audit-20261003.md) | 2026-10-03 外部审计修复台账 | 审计修复状态变化时 |
+| [`audit-20261020.md`](audit-20261020.md) | 2026-10-20 多工作区合并与 P1 修复台账 | 本次集成的修复/验收状态变化时 |
 | [`tsc-static-plan.md`](tsc-static-plan.md) | 计划/决策/状态 | 决策、阶段、状态变化时 |
 | [`tsc-static-design.md`](tsc-static-design.md) | 格式与架构 | 格式事实/架构变化时 |
 | [`tsc-static-history.md`](tsc-static-history.md) | 历史结果 | 新批跑/修复归档时 |

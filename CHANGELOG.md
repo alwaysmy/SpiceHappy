@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-10-20
+
+### Added
+
+- **TSC pure-static export** (`spicehappy tsc-export`) merged from `feat/tsc-static` (beta):
+  `.TSC` record reader, netlist builder, model resolver, per-analysis export + manifest.
+  Unsupported inputs are fail-closed (legacy TINA 6/7 zero-component layouts and missing
+  external models exit non-zero; `--allow-missing-models` is an explicit opt-in).
+  Coverage/limits: `docs/tsc-static-design.md`, `docs/tsc-static-plan.md`.
+- **spice-crypt PSpice line-block fix**: `_split_block` now handles the f=61/62/63/64
+  block boundaries (final blocks without a `$+` marker, sentinel starting at byte 62,
+  content filling bytes 62–63) — previously lines were glued/truncated. 14 new boundary
+  tests (`spice-crypt/tests/test_pspice_split_block.py`).
+- **tina-decrypt worker structure gate**: extracted candidates must contain a `.SUBCKT`
+  block (with `.ENDS` balance) before being accepted, preventing 8 KB binary captures
+  from being emitted as "decrypted" libraries.
+- **TINA install path portability**: env (`SPICEHAPPY_TINA` / `SPICEHAPPY_TINA_DIR`) and
+  multi-drive known paths (C:/D:); `doctor` and `tina-decrypt` now find non-C: installs.
 
 ### Fixed
 
@@ -35,6 +52,16 @@
   load, 3×3/20×20 residuals, singular rejection, 1×1 complex, factorization reuse,
   fallback warning via `SPICEHAPPY_DISABLE_WASM=1`); CI pins the committed wasm
   artifact by size + sha256 instead of only checking existence.
+
+### Known limits
+
+- TSC static export remains beta (16 MATCH / 271 DIFF on the 389-file oracle baseline);
+  unsupported records/layouts fail closed.
+- MCP `models` / `measure` / `jobs` tools are still pending (4/7 implemented).
+- `--check` proves structural/textual integrity, not byte-exact decryption; the TINA 9
+  `TPS40055_TRANS.LIB` file-body exception stays behind `--allow-known`.
+- Native engine: no `.meas` evaluation, no nonlinear AC, no subcircuits/`.include`,
+  fixed-step transient; `.tran tstart` is still ignored.
 
 ## 0.2.0 — 2026-10-19
 

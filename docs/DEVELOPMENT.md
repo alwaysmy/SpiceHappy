@@ -76,8 +76,11 @@ server/   HTTP 薄壳：同上
 ## 3. 测试要求
 
 ```bash
-npm test                 # 全量（178 项，应全绿；回归只增不减）
+npm test                 # 全量（42 个测试文件 / 359 个用例；干净环境应 358 passed / 1 skipped）
 npx vitest run tests/sweep.test.ts    # 单文件
+
+# spice-crypt（vendored Python，pytest）：走项目环境；裸 python -m pytest 会缺 package metadata
+uv run --project spice-crypt python -m pytest spice-crypt/tests -q
 ```
 
 ### 什么必须有测试

@@ -4,7 +4,7 @@
 > 格式事实与架构见 [`tsc-static-design.md`](tsc-static-design.md)；
 > 历史批跑与修复记录见 [`tsc-static-history.md`](tsc-static-history.md)。
 >
-> 当前日期：2026-10-19。
+> 当前日期：2026-10-20（已合入主线，v0.3.0 集成 checkpoint）
 
 ## 1. 目标与范围
 
@@ -30,8 +30,9 @@
 
 验证结果：
 
-- `npm test`：39 个测试文件 / 311 个测试（307 passed / 2 failed 属环境：QSPICE beta 过期、LTspice 24.x `.meas` / 2 skipped；本机 TINA 在 D: 时 15 项 TSC 样例测试真实运行）
+- `npm test`：42 个测试文件 / 359 个测试（358 passed / 1 skipped：QSPICE beta 过期，环境不可用；本机 TINA 在 D: 时 TSC/真实库测试全部真实运行）
 - 复用已有 oracle 静态重建：MATCH 16 / DIFF 271 / ONE_EMPTY 97 / EMPTY 2 / ERROR 3
+- 0 组件旧布局与缺外部模型已 fail-closed（非零退出；`--allow-missing-models` 显式放行）
 - Divider 全流程：LTspice f3dB 465903 Hz，ngspice 465904 Hz，相对差 <0.01%
 
 已知边界：
