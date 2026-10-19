@@ -354,6 +354,7 @@ program
   .option('--meas <card>', 'append a raw .meas card (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
   .option('-c, --config <path>', 'path to spicehappy.json (TINA install dir for model libraries)')
   .option('--allow-missing-models', 'export even when external model libraries are missing (manifest records a warning)', false)
+  .option('--no-analysis-from-tsc', 'do not append analysis cards decoded from the TSC tail records')
   .option('--json', 'machine-readable manifest', false)
   .action(async (tsc: string, opts: Parameters<typeof tscExportCommand>[1]) => {
     const { TscExportError, tscExportCommand } = await import('./tsc-export.js');
