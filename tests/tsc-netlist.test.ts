@@ -11,12 +11,13 @@ const ALLPASS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Fil
 const TLV431_TRANS = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TLV431\\TLV431_TRANS.TSC';
 const TLV342 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\TLV342.TSC';
 const TPS61020 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\Smps\\TPS6102X\\TPS61020_TINA_TRANS\\TPS61020_TRANS_STEADY.TSC';
+const OPA830 = 'C:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\EXAMPLES\\TI Test Circuits\\OPA830_Reference_Circuit.TSC';
 
-async function build(file: string) {
+async function build(file: string, extraLines: string[] = []) {
   const buf = await readFile(file);
   const inv = readTscInventory(buf);
   const models = (await extractSpiceFromTsc(file)).lines;
-  return buildTscNetlist(inv, buf, { modelLines: models });
+  return buildTscNetlist(inv, buf, { modelLines: models, extraLines });
 }
 
 describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => {
@@ -82,8 +83,18 @@ describe('TSC 纯静态网表原型（本机有 TINA 样例时运行）', () => 
     expect(r.text).not.toMatch(/^IIOut\b/m);
   });
 
-  it.skipIf(!existsSync(TLV342))('TLV342：未映射的 type5 波形必须报错，不能猜', async () => {
-    const r = await build(TLV342);
-    expect(r.errors.some((e) => e.includes('未支持的波形类型 5'))).toBe(true);
+  it.skipIf(!existsSync(TLV342))('TLV342：type5 周期波形按 .TRAN 展开，缺分析卡时拒绝', async () => {
+    const withoutAnalysis = await build(TLV342);
+    expect(withoutAnalysis.errors.some((e) => e.includes('周期波形需要'))).toBe(true);
+
+    const r = await build(TLV342, ['.TRAN 10U 1M']);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^VG1 \S+ \S+ DC 0 AC 1 PWL\(0 0 /m);
+  });
+
+  it.skipIf(!existsSync(OPA830))('OPA830：type6 三角波按 .TRAN 展开', async () => {
+    const r = await build(OPA830, ['.TRAN 10U 1M']);
+    expect(r.errors).toEqual([]);
+    expect(r.text).toMatch(/^VG1 \S+ \S+ DC 0 AC 1 PWL\(0 0 2\.5e-7 2\.5 /m);
   });
 });
