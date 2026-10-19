@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `.dc` results are classified as `dc` again instead of AC: plot classification is
+  now explicit (known-plotname whitelist + word-boundary AC match + `dc transfer`
+  checked first). `.dc` no longer emits `dcGainDb`/`peakFreq`/`bw3dB` garbage, and
+  cross-solver `.dc` comparisons pair on real sweep metrics.
+- `.tran … UIC` t=0 sample is now a consistent initial state: capacitors pinned at
+  their initial voltage (0 V), inductors open (0 A), independent sources evaluated
+  at t=0. Previously the raw all-zero state made `v(in)=0` for a 5 V source and
+  poisoned `min`/`mean`/rise-time metrics (native↔ngspice RC UIC compared `fail`).
+  Singular pinning systems (cap across an ideal source, redundant parallel caps)
+  fall back to a short-step BE limit with a warning. Also fixed the t=0 sample of
+  *all* transients: it used to repeat the first node voltage for every node.
+- Native (fixed-step) cross-solver comparisons get a dedicated tolerance profile:
+  `valueAbs` floor 1e-4 and near-zero metrics scaled by the variable's series
+  magnitude (rectifier `v(in).mean` 1.4e-6 vs 0 no longer `fail`). Comparisons
+  between external solvers keep the default tolerances; comparison failures are
+  summarised in top-level `warnings` even when `status` stays `ok`.
+- WASM sparse solver now has automated coverage (`tests/wasm-solver.test.ts`:
+  load, 3×3/20×20 residuals, singular rejection, 1×1 complex, factorization reuse,
+  fallback warning via `SPICEHAPPY_DISABLE_WASM=1`); CI pins the committed wasm
+  artifact by size + sha256 instead of only checking existence.
+
 ## 0.2.0 — 2026-10-19
 
 ### Added
