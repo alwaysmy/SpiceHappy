@@ -53,7 +53,7 @@
   `UNKNOWN_SYMBOL`, Node `ENOENT`, …) in addition to `error`/`errorType`/`issues`, so
   agents can branch on the code instead of parsing messages (v0.7 verification P3).
 - npm package now ships `tools/tina-private-convert/` (the `models convert` command
-  needs it at runtime) — verified by `npm pack --dry-run` (427 files).
+  needs it at runtime) — verified by `npm pack --dry-run` (431 files).
 
 ## 0.7.0 — 2026-10-20
 
