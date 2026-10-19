@@ -1,15 +1,16 @@
 # Changelog
 
-## Unreleased — v0.6.0（进行中）
+## 0.6.0 — 2026-10-20
 
 ### Added
 
-- **LTspice `.asc` 原理图导入 v1（平面图）**: `sim/run/compare/sweep` accept `.asc`
-  directly (converted through `src/core/import/ltspice-asc.ts`) and a new
-  `spicehappy schematic <file.asc> -o out.net [--json]` command exposes the conversion
-  with a structured manifest. Parses SYMBOL/SYMATTR/WIRE/FLAG/TEXT (directives with `!`
-  or `.`), resolves pins from the installed LTspice `lib/sym/*.asy` (`PIN` +
-  `SpiceOrder`) with a built-in minimum pin map fallback (R/C/L/V/I/D/LED/NPN/PNP/
+- **LTspice `.asc` schematic import v1 (flat schematics)**: `sim/run/compare/sweep` and the
+  core/HTTP/MCP `SimRequest` accept `.asc` directly (converted through
+  `src/core/import/ltspice-asc.ts`); `SimResult.circuit.importedFrom === "asc"` records the
+  conversion. A new `spicehappy schematic <file.asc> -o out.net [--json]` command exposes
+  the conversion with a structured manifest. Parses SYMBOL/SYMATTR/WIRE/FLAG/TEXT
+  (directives with `!` or `.`), resolves pins from the installed LTspice `lib/sym/*.asy`
+  (`PIN` + `SpiceOrder`) with a built-in minimum pin map fallback (R/C/L/V/I/D/LED/NPN/PNP/
   NMOS/PMOS/E/G/F/H/GND), applies the eight orientation transforms (R0/R90/R180/R270/
   M0/M90/M180/M270, fitted at 99.6–100 % pin-hit rate over 5934 corpus instances), names
   nets from FLAGs (ground `0`), and auto-adds `standard.{dio,bjt,mos}` libraries for
@@ -20,6 +21,19 @@
   Fail-closed for unknown symbols, hierarchy (`IOPIN`/`Prefix X`), buses (`[` in FLAG),
   multi-page sheets and (by default) unconnected pins. Details/limits:
   `docs/architecture.md` §7c.
+- **Performance baseline suite + low-risk optimizations**: `bench/` measures CLI cold
+  start, native RC 1k/5k parse/engine/analyze/simulate layers, external solver process
+  floor, native MC / ngspice sweeps and MCP initialize+tools/list (`node bench/run-bench.mjs`,
+  JSON + committed `baseline.json`). Optimizations: lazy-loaded CLI command implementations
+  (`--version` 307→116 ms, `--help` 311→121 ms), O(n²) node dedup removed and CSC assembly
+  reworked + per-circuit AC plan cache for the native engine (5k AC 536→221 ms, 2.42×;
+  5k TRAN 99→29 ms, 3.40×). No contract/behaviour change; baseline report:
+  `audit/exec/perf-baseline.md`, design notes `docs/architecture.md` §5.7.
+- **Deliverable design baseline + agent playbook**: `docs/deliverable-design.md`
+  (structured `DesignRequest`/`DesignResult` contract, import pipeline, compatibility
+  matrix, performance targets, milestones), `docs/agent-playbook.md` (progressive
+  discovery, design checks, cross-validation, sweep/MC, output discipline) and
+  `examples/design/` request/result examples.
 
 ## 0.5.0 — 2026-10-20
 
