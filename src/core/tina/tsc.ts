@@ -21,6 +21,17 @@ export function isTscBuffer(buf: Buffer): boolean {
 }
 
 /**
+ * 从 .TSC 头部文本记录提取 TINA 软件版本（例如 `7.0.26.22`）。
+ * 旧布局（TINA 6/7）的组件记录没有 TINA 9 的 reserved 字段，静态扫描得到 0 组件；
+ * 版本号让 tsc-export 的 fail-closed 错误能说清是“旧布局”还是“记录损坏/为空”。
+ */
+export function readTscTinaVersion(buf: Buffer): string | null {
+  const head = buf.subarray(0, 1024).toString('latin1');
+  const m = /TINA\s+(\d+\.\d+(?:\.\d+)*)/i.exec(head);
+  return m ? m[1]! : null;
+}
+
+/**
  * Heuristic extraction of text from a .TSC buffer: pull every run of printable
  * characters (>= 4 chars; .ENDS is only 5) out of the length-prefixed record
  * stream. Retained as a fallback for blocks whose record framing is odd.
