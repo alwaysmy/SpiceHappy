@@ -35,21 +35,32 @@ export function readTscTinaVersion(buf: Buffer): string | null {
 // 分析参数解码（2026-10-20，task-24）
 //
 // TSC 尾部有一组 `u8 tag(0x80..) | 0xf2 | u16 n | u32 len | payload` 记录，
-// 存的是分析/仿真设置。用 tina-export oracle 对 10 个真实样例做字段拟合得到：
+// 存的是分析/仿真设置。用 tina-export oracle 对 20 个真实样例做字段拟合得到：
 //   0x82f2 +8  : AC 起始频率（double），+40 : AC 终止频率（double），
 //                +0 : AC 总点数（u16，TINA 默认 100）
-//   0x83f2 +14 : TRAN 终止时间（double）；TINA 导出的步长 = stop/500
+//   0x83f2 +14 : TRAN 终止时间（double）；+6 : tstart（double）；
+//                +3 : UIC 标志字节（1=关，0/2=开）；TINA 导出步长 = stop/500
+//   0x8cf2 +176: TRAN 最大步长 tmax（double；1e10 为“未设置”哨兵）
 //   0x81f2 +4  : DC 扫描起点（double），+20 : DC 扫描终点（double）
-// AC 的 DEC 点数由“总点数 / 十倍频程数”反推（10 个 oracle 样例全部吻合：
-// 100 点 / 5 个十倍频程 = 20，100/6 → 16，100/4 → 25，100/8 → 12）。
+// AC 的 DEC 点数由“总点数 / 十倍频程数”反推（100 点 / 5 个十倍频程 = 20 等）。
 //
-// 尚未解码：DC 扫描源名与“分析是否启用”标志——因此 DC 只解出 start/stop，
-// 不自动生成 .DC 卡（避免把未启用的扫描写进网表）；TRAN 的 tstart/tmax/UIC 亦然。
+// 尚未解码：DC 扫描源名与“分析是否启用”标志（20 个 oracle 样本中源名没有稳定
+// 承载字段、启用位也无可分字段）——因此 DC 只解出 start/stop，不自动生成 .DC 卡。
 // ---------------------------------------------------------------------------
 
 export interface TscDecodedAnalysis {
   ac?: { points: number; start: number; stop: number; card: string };
-  tran?: { step: number; stop: number; card: string };
+  tran?: {
+    step: number;
+    stop: number;
+    /** 起始输出时间（oracle 未给出时为 0）。 */
+    tstart: number;
+    /** 最大步长；oracle 未给出时 undefined（TSC 里 1e10 表示未设置）。 */
+    tmax?: number;
+    /** 使用初始条件（UIC）。 */
+    uic: boolean;
+    card: string;
+  };
   /** 只解出数值，未确认扫描源/启用状态；不生成卡片。 */
   dc?: { start: number; stop: number };
   warnings: string[];
@@ -104,9 +115,27 @@ export function readTscAnalysis(buf: Buffer): TscDecodedAnalysis {
   const tran = records.get(0x83);
   if (tran && tran.payload.length >= 22) {
     const stop = tran.payload.readDoubleLE(14);
+    const rawTstart = tran.payload.length >= 14 ? tran.payload.readDoubleLE(6) : 0;
+    const tstart = Number.isFinite(rawTstart) && rawTstart >= 0 && rawTstart < stop ? rawTstart : 0;
+    const uic = tran.payload.length >= 4 && tran.payload[3] !== 1;
+    const tmaxRecord = records.get(0x8c);
+    let tmax: number | undefined;
+    if (tmaxRecord && tmaxRecord.payload.length >= 184) {
+      const raw = tmaxRecord.payload.readDoubleLE(176);
+      // TSC 用 1e10 表示“最大步长未设置”（oracle 不导出 tmax）。
+      if (Number.isFinite(raw) && raw > 0 && raw < 1e9 && raw < stop) tmax = raw;
+    }
     if (Number.isFinite(stop) && stop > 0) {
       const step = stop / 500;
-      decoded.tran = { step, stop, card: `.TRAN ${spiceNumber(step)} ${spiceNumber(stop)}` };
+      const parts = [spiceNumber(step), spiceNumber(stop)];
+      if (tstart > 0 || tmax !== undefined) parts.push(spiceNumber(tstart));
+      if (tmax !== undefined) parts.push(spiceNumber(tmax));
+      if (uic) parts.push('UIC');
+      decoded.tran = {
+        step, stop, tstart, uic,
+        ...(tmax !== undefined ? { tmax } : {}),
+        card: `.TRAN ${parts.join(' ')}`,
+      };
     } else {
       warnings.push('TRAN 分析记录布局未识别（不同 TSC 版本），未生成 .TRAN 卡');
     }
