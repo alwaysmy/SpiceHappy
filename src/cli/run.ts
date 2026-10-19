@@ -9,6 +9,7 @@ import { parseSolverList, parseTimeoutMs } from '../core/validate/request.js';
 import { runResultToSummary } from '../core/validate/run-compare.js';
 import { SOLVERS } from '../solvers/registry.js';
 import type { SolverId } from '../solvers/types.js';
+import { prepareNetlistInput } from './netlist-input.js';
 
 export interface RunCliOptions {
   solver: string;
@@ -69,6 +70,8 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
   const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });
 
   const reports: SolverRunReport[] = [];
+  const prepared = await prepareNetlistInput(netlist);
+  try {
   for (const id of solverIds) {
     const solver = SOLVERS[id];
     const info = await solver.detect(config);
@@ -84,7 +87,7 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
       });
       continue;
     }
-    const result = await runNetlist(id, info.exePath, netlist, {
+    const result = await runNetlist(id, info.exePath, prepared.path, {
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(opts.keep ? { keepWorkDir: true } : {}),
     });
@@ -127,6 +130,9 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
       // --keep 的目录未登记，cleanupWorkDir 为 no-op；报告里的路径成为溯源记录。
       await cleanupWorkDir(result);
     }
+  }
+  } finally {
+    await prepared.cleanup();
   }
 
   if (opts.json) {

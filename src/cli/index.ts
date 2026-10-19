@@ -18,6 +18,8 @@ import { decryptCommand } from './decrypt.js';
 import { sweepCommand } from './sweep.js';
 import { collectSimCard, simCommand } from './sim.js';
 import { mcCommand } from './mc.js';
+import { schematicCommand, isAscImportError } from './schematic.js';
+import { AscImportError } from '../core/import/ltspice-asc.js';
 import { serveMcp } from '../mcp/server.js';
 import { packageVersion } from '../version.js';
 
@@ -200,6 +202,25 @@ program
   });
 
 program
+  .command('schematic <file.asc>')
+  .description('Convert an LTspice .asc schematic to a SPICE netlist (flat schematics v1)')
+  .requiredOption('-o, --out <file>', 'output netlist path')
+  .option('--symbol-dir <dir>', 'extra .asy symbol directory (repeatable)', (v: string, prev: string[]) => [...prev, v], [])
+  .option('--ltspice-dir <dir>', 'LTspice install root (lib/sym + lib/cmp); default: auto-detect')
+  .option('--no-installed-syms', 'use only built-in pin maps (do not read installed .asy files)')
+  .option('--allow-unconnected', 'downgrade unconnected-pin errors to warnings', false)
+  .option('--json', 'machine-readable import manifest', false)
+  .action(async (file: string, opts: Parameters<typeof schematicCommand>[1]) => {
+    try {
+      await schematicCommand(file, opts);
+    } catch (err) {
+      if (!isAscImportError(err)) throw err;
+      console.error(`error: [${err.code}] ${err.message}`);
+      process.exitCode = 1;
+    }
+  });
+
+program
   .command('mc <netlist>')
   .description('Native Monte Carlo / LHS: per-element tolerances, percentiles and yield')
   .requiredOption('--mc <spec>', 'variations: R1:0.01,C1:0.05[:uniform|normal] (relative tolerance)')
@@ -312,6 +333,11 @@ program
   .action((opts: { port: string; host?: string; config?: string }) => serveCommand(opts));
 
 program.parseAsync(process.argv).catch((err: Error) => {
+  // .asc 导入失败（sim/run/compare/sweep 自动识别）也走单行 error，不打印堆栈。
+  if (err instanceof AscImportError) {
+    console.error(`error: [${err.code}] ${err.message}`);
+    process.exit(1);
+  }
   console.error(err.stack ?? err.message);
   process.exit(1);
 });
