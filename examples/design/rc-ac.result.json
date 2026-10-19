@@ -1,0 +1,60 @@
+{
+  "$comment": "DesignResult 形状示例（字段与 SimResult v1 一致；实际值由运行产生）。",
+  "schemaVersion": 1,
+  "status": "ok",
+  "circuit": {
+    "kind": "netlist",
+    "name": "rc_ac.net",
+    "sha256": "a1a4bf832f19723385a15017697734484c7379d6d3c07b7194984ef0b477e0fe"
+  },
+  "runs": [
+    {
+      "solver": "native",
+      "solverVersion": "native-0.1",
+      "analysisId": "ac#1",
+      "ok": true,
+      "durationMs": 11,
+      "metrics": {
+        "plots": [
+          {
+            "plotname": "AC Analysis",
+            "kind": "ac",
+            "variables": {
+              "v(out)": {
+                "kind": "ac",
+                "dcGainDb": -0.00017144920495022439,
+                "peakGainDb": -0.00017144920495022439,
+                "peakFreq": 1,
+                "bw3dB": 158.7536942611604,
+                "unityGainFreq": null,
+                "phaseAtBw": -44.92729009025167
+              }
+            }
+          }
+        ]
+      },
+      "measurements": [
+        { "analysisId": "ac#1", "name": "f3db", "value": 158.7536942611604, "source": "inline-meas" }
+      ],
+      "warnings": []
+    }
+  ],
+  "comparisons": [
+    {
+      "analysisId": "ac#1",
+      "ref": "ltspice",
+      "other": "ngspice",
+      "verdict": "pass",
+      "details": []
+    }
+  ],
+  "warnings": [],
+  "artifacts": { "root": null, "persisted": false },
+  "provenance": {
+    "spicehappyVersion": "0.6.0",
+    "node": "v24.16.0",
+    "seed": null,
+    "startedAt": "2026-10-20T00:00:00.000Z",
+    "durationMs": 42
+  }
+}

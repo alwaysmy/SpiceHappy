@@ -47,6 +47,12 @@
 - [`tsc-static-design.md`](tsc-static-design.md) —— `.TSC` 记录结构、实现架构、边界、验收标准
 - [`tsc-static-history.md`](tsc-static-history.md) —— 历史批跑结果与修复记录
 
+## 我要把仿真接给 Agent / 做设计自动化
+
+- [`agent-playbook.md`](agent-playbook.md) —— Agent 使用配方：渐进式发现、设计检查、交叉验证、扫描/MC、输出纪律
+- [`../examples/design/`](../examples/design/) —— DesignRequest/DesignResult 结构化示例
+
+
 ## 我要了解为什么这么设计
 
 [`architecture.md`](architecture.md) —— 每个选型都有实测依据（含失败方案的对比数据）

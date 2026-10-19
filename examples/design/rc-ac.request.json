@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "circuit": {
+    "kind": "netlist",
+    "path": "examples/smoke/rc_ac.net"
+  },
+  "analyses": [".ac dec 20 1 1meg"],
+  "measures": [".meas ac f3db FIND mag(v(out)) WHEN mag(v(out))=0.7079"],
+  "solverPolicy": {
+    "solvers": ["ltspice", "ngspice", "native"],
+    "reference": "ltspice",
+    "tolerances": { "gainDbAbs": 0.5, "valueRelPct": 1 },
+    "timeoutMs": 120000,
+    "maxConcurrency": 4
+  },
+  "output": { "json": true, "keepArtifacts": false }
+}
