@@ -24,6 +24,7 @@ import type { sweepCommand } from './sweep.js';
 import type { simCommand } from './sim.js';
 import type { mcCommand } from './mc.js';
 import type { schematicCommand } from './schematic.js';
+import type { schemaCommand } from './schema.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -259,6 +260,14 @@ program
   .action(async (netlist: string, opts: Parameters<typeof mcCommand>[1]) => {
     const { mcCommand } = await import('./mc.js');
     await mcCommand(netlist, opts);
+  });
+
+program
+  .command('schema [name]')
+  .description('Print the machine-readable JSON Schema for a contract name (sim-request | sim-result)')
+  .action(async (name: string | undefined) => {
+    const { schemaCommand } = await import('./schema.js');
+    schemaCommand(name);
   });
 
 program
