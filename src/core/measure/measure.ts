@@ -224,16 +224,37 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
   const level10 = start + 0.1 * step;
   const level90 = start + 0.9 * step;
   const level50 = start + 0.5 * step;
+
+  // Rise/fall time is only meaningful for a monotonic final step. A periodic
+  // waveform (sine, rectified current, ringing) crosses the levels many times;
+  // reporting the first crossing would invent a number, so return null.
+  let reversals = 0;
+  let direction = 0;
+  const eps = 1e-12 * Math.max(1, Math.abs(step));
+  for (let i = 1; i < plot.nPoints; i++) {
+    const d = data[i]! - data[i - 1]!;
+    if (Math.abs(d) <= eps) continue;
+    const sign = d > 0 ? 1 : -1;
+    if (direction === 0) direction = sign;
+    else if (sign !== direction) {
+      reversals++;
+      direction = sign;
+    }
+  }
+  const monotonicSignal = reversals <= 1;
+
   let t10: number | null = null;
   let t90: number | null = null;
   let t50: number | null = null;
-  for (let i = 1; i < plot.nPoints; i++) {
-    const prev = data[i - 1]!;
-    const curr = data[i]!;
-    const cross = (level: number): boolean => prev < level && curr >= level;
-    if (t10 === null && cross(level10)) t10 = interpTime(t, data, i, level10);
-    if (t90 === null && cross(level90)) t90 = interpTime(t, data, i, level90);
-    if (t50 === null && cross(level50)) t50 = interpTime(t, data, i, level50);
+  if (monotonicSignal) {
+    for (let i = 1; i < plot.nPoints; i++) {
+      const prev = data[i - 1]!;
+      const curr = data[i]!;
+      const cross = (level: number): boolean => prev < level && curr >= level;
+      if (t10 === null && cross(level10)) t10 = interpTime(t, data, i, level10);
+      if (t90 === null && cross(level90)) t90 = interpTime(t, data, i, level90);
+      if (t50 === null && cross(level50)) t50 = interpTime(t, data, i, level50);
+    }
   }
 
   return {

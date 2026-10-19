@@ -27,6 +27,8 @@
 - `stats.ts` ngspice measurement parser now accepts `name = value at=…` /
   `from=… to=…` suffixes (MAX/MIN/AVG).
 - Native `.tran` defaults to trapezoidal integration; `t0` uses the DC operating point.
+- Transient rise time is now `null` for non-monotonic/periodic waveforms instead of
+  reporting a meaningless first crossing (fixes false cross-solver failures on rectifier current).
 - TINA export title lines are ignored by the native parser instead of being treated as devices.
 
 ### Known limits
