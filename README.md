@@ -31,6 +31,7 @@
   npm run spicehappy -- decrypt DAC882X.LIB --check --baseline tina-baseline.json
   ```
 - **TI 模型**：未加密 PSpice 方言 `.lib` 在 LTspice/ngspice 约 7~8 成可用（运放类），电源类 3~5 成且常无解；加密 PSpice 模型由 spice-crypt 解开。ngspice 喂 TI 模型需 `set ngbehavior=ps`。
+- **TINA 私有模型转换（原型）**：`tools/tina-private-convert/` 把 TINA 引擎私有构造（`Y` 器件 + `COMP/COMP_GR/nINP`/`AMPLI` 模型）转换成标准 PSpice 行为源子电路（`E` 源 + R/C），并把 9 个 B 类跨库依赖名从 `TINA_SMPSM.lib` 内联；支持 `--dialect ngspice`（IF→三元、VSWITCH→SW）。实测 `TPS61020_AVG.lib` 完整转换并通过 ngspice，VCO/CNTN 家族与文本损坏文件 **fail-closed**（不产假模型）；详见 `tools/tina-private-convert/README.md`。
 - **HSPICE 模型**：不做 LTspice 兼容层。`sim -s hspice` 会检测 HSPICE 方言（`.lib` 角选择/`.ALTER`/`.PROT`/单数 `.OPTION`/`$` 注释等）并路由 ngspice；可安全映射的指令做预处理，`.ALTER`/`.PROT`/`.TRAN ... SWEEP` 等无等价语义的 fail-closed，结果 run 标 `routedFrom: "hspice"`、`solver: "ngspice"`。
 - **统一后端**：**LTspice 主力**（收敛/速度实测最优），ngspice 交叉验证，QSPICE 备选。
 - **交叉验证有真实价值**：两引擎失败集合不重叠，且 ngspice 存在"翻译通过但结果错误"案例（如 LM4562）。

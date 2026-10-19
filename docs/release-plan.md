@@ -11,6 +11,7 @@
 |---|---|---|
 | TINA 加密库解密 | ✅ 完成 | 388/388；DAC882X 地面真值 0 差异；CFB8 尾部；TS 实现与 Python 485/485 逐字节一致；`--baseline` bytes+sha256 可信校验（可选） |
 | TSM 宏容器 | ✅ 完成 | 34 个样本；文本记录/网表提取；与 Python 解析一致 |
+| TINA 私有模型转换 | 🟡 原型 | `tools/tina-private-convert/`：Y+COMP/AMPLI→E 行为源、B 类 9 名内联、PSpice/ngspice 双方言；TPS61020_AVG 完整转换 + ngspice 15/15，TINA_SMPSM 子集；VCO/CNTN 与 TPS40055 损坏区 fail-closed |
 | TSC 静态导出 | ⚠️ beta（已合入主线） | Divider 全流程一致（ngspice 465903.646 Hz / LTspice 465903.009 Hz）；389 oracle 基线 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR；0 组件/缺模型已 fail-closed（`--allow-missing-models` 显式放行） |
 | 原生仿真引擎 | ✅ M2 | TS MNA + WASM LU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M；23 项自测 + native↔ngspice 契约/容差测试；`.dc` 分类、UIC t=0、`.tran tstart/tmax` 已修 |
 | WASM 求解器 | ✅ 已构建 + 已有自动化测试/pin | Eigen SparseLU 实数+复数；产物 ~200 KB；测试覆盖加载/求解/奇异/复数/回退；`wasm/PINS.json`+`verify-pins.mjs` 固定构建工具链与产物（真实重编未在本机验证） |
@@ -119,7 +120,7 @@
 
 1. **P1**：TSC 批量 MATCH 16/271（占可比较样本约 5.9%），离 beta 门禁（≥95%）远——M4；未覆盖项已 fail-closed。
 2. **P1（已闭环）**：MCP `models`/`measure`/`jobs` 已通过渐进式发现 catalog 补齐（5 暴露 / 14 catalog）；HTTP server 已接共享校验（4 个 POST 路由 + 结构化 400，见 architecture §5.6）。
-3. **P1**：原生引擎的 `.meas` 求值、非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.tran tstart/tmax` 已实现（见 native-engine.md）。
+3. **P1**：原生引擎的非线性器件 AC、子电路/`.include` 未实现（fail-closed）；`.meas` 常用子集与 `.tran tstart/tmax` 已实现（见 native-engine.md）。
 4. **P2**：WASM 构建 pin 已落地（`wasm/PINS.json` + `verify-pins.mjs`），但真实 emsdk 重编与 Eigen commit 有网复核未做；CI 的 GitHub runner 首跑与 Linux 真实求解器验收未做。
-5. **P2**：npm 打包安装冒烟复验、release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）。
-6. **P3**：TPS61376 长算力启动验证（10~30 小时）；TINA 私有模型（`Y` 器件/AMPLI/COMP 等）转 PSpice；TSC 覆盖率提升（M4）。
+5. **P2**：npm 打包安装冒烟已通过（v0.4.1；397 文件、外部 cwd CLI/MCP/native/ngspice/doctor）；release notes、已知问题清单（TPS40055 孤例、TSC 未支持项、Frida 兜底）仍待补。
+6. **P3**：TPS61376 长算力启动验证（10~30 小时）；TINA 私有模型转换原型已落地（TPS61020_AVG 完整 / TINA_SMPSM 子集；剩余 VCO/CNTN 无等效、TPS40055 文本损坏、PSpice 商业版回归）；TSC 覆盖率提升（M4，优先 PWL 多对解析/分析属性/比较器口径）。

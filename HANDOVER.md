@@ -48,6 +48,8 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | TINA 挖矿与自动化研究 | ✅ | 见 `docs/tina-research.md` |
 | 仿真 API 契约 + `sim`（分析拆分/并行） | ✅ | `docs/sim-api-design.md` |
 | 原生引擎（TS MNA + WASM LU） | ✅ | `docs/native-engine.md` |
+| 原生 `.meas` 求值（tran/ac/dc 常用子集） | ✅ | `tests/native-meas.test.ts`、`docs/native-engine.md` §1.1 |
+| TINA 私有模型转换原型（`Y`/COMP/AMPLI→行为源） | 🟡 原型 | `tools/tina-private-convert/`、`audit/exec/research-private-model-conversion.md` |
 | MCP server（渐进式发现：5 暴露 / 14 catalog，stdio） | ✅ | `docs/mcp-design.md` |
 | TSC 静态导出（beta，fail-closed） | ✅ 已合入主线 | `docs/tsc-static-*` |
 | 2026-10-19 审计 P0/P1 修复 | ✅ | `docs/audit-20261020.md` |
@@ -65,7 +67,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | TPS61376 完整启动验证 | ⏳ | 模型可跑但计算量大（数小时），需要长算力后台任务 |
 | 纯静态解密 | ✅ **已破解并集成** | 算法=Blowfish-CBC+CFB8 尾（key=RMD256(40B 常量)，TINA-RE 仓库逆向）；`decrypt` 命令 tina 路径已切纯静态（离线毫秒级，`src/core/tina/`）；.TSM 宏容器解析一并集成。388/388 库验证（详见 architecture §7b） |
 | HSPICE 路由 | ✅ 已接入编排 | `sim -s hspice`：检测 HSPICE 方言 → 兼容预处理 → ngspice，结果标 `routedFrom:'hspice'`；`.ALTER`/`.PROT`/`.TRAN ... SWEEP` fail-closed。见 `docs/architecture.md` §5.6.1、`tests/sim-hspice-route.test.ts` |
-| 私有模型转换工具 | 📋 未开始 | 6 个 TINA 私有文件（`Y` 器件+AMPLI/COMP，含 TINA_SMPSM.lib）与 9 个 B 类跨库依赖名未做 PSpice 转换；先跑解密模型在 ngspice/LTspice 的覆盖率实测再定优先级（模型来源分层见 TINA-RE findings §16 / SpiceHappy `re/MODEL_SOURCES.md`） |
+| 私有模型转换工具 | 🟡 **原型已完成** | `tools/tina-private-convert/`（纯离线）：`Y`+`COMP/COMP_GR/nINP`/`AMPLI` → `E` 行为源子电路；B 类 9 个跨库名由 `TINA_SMPSM.lib` 内联；PSpice/ngspice 双方言（`--dialect ngspice` 做 IF→三元、VSWITCH→SW）。实测：`TPS61020_AVG.lib` 完整转换 8/8 块 + ngspice 15/15；`TINA_SMPSM.lib` pspice 16/21 / ngspice 7/21 子集；VCO/CNTN 家族与 `TPS40055_TRANS` 文本损坏区 **fail-closed**，不产假模型。测绘修正：含 `Y` 器件的是 5 个文件（非 6）。详见 `audit/exec/research-private-model-conversion.md` |
 | TSC 纯静态导出 | ✅ 主流程 / ⚠️ 覆盖有限 | 静态重建 16 MATCH / 271 DIFF / 97 ONE_EMPTY / 2 EMPTY / 3 ERROR（复用 389 个缓存 oracle）。fail-closed 已补齐：0 组件（TINA 6/7 旧布局）、未支持记录、外部模型缺失都非零退出且不写网表；缺模型需显式 `--allow-missing-models` 才放行（manifest 记 warning）。计划/决策/开放问题见 `docs/tsc-static-plan.md`；格式/架构/边界见 `docs/tsc-static-design.md`；历史结果见 `docs/tsc-static-history.md`。 |
 
 ### 代码规模
@@ -148,12 +150,15 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 用 `.tran` + `uic`（跳过难收敛的 `.op`）后台跑几小时，验证 VOUT 稳态调节。
 外围电路需按数据表搭（之前的测试电路 ILIM 接 0 导致失控）。
 
-### 再次：TINA 私有模型转换与引擎测绘（可选）
+### 再次：TINA 私有模型转换（原型已落地）与引擎测绘（可选）
 
 纯静态解密已覆盖 388/388 加密库，原“剩余 39 库触发电路”计划已关闭。
-后续可做：6 个 TINA 私有文件（`Y` 器件 + AMPLI/COMP）与 9 个 B 类跨库依赖名
-转 PSpice；先实测解密模型在 ngspice/LTspice 的覆盖率再定优先级
-（见 `docs/tina-research.md` §五与 TINA-RE findings §16）。
+`tools/tina-private-convert/` 已覆盖 `Y`+COMP/AMPLI 与 9 个 B 类依赖名的转换原型：
+`TPS61020_AVG.lib` 完整转换并通过 ngspice，`TINA_SMPSM.lib` 子集可用；
+剩余阻塞是 TINA 引擎 VCO/CNTN 家族（无忠实等效）与 `TPS40055_TRANS` 文本损坏区，
+均 fail-closed。下一步若继续：VCO 行为模型或改用原厂 PSpice 模型替代这 6 个文件。
+TSC 侧另有覆盖率研究报告（PWL 打包变体 117 文件、分析属性 116 文件、比较器口径）
+见 `audit/exec/research-tsc-coverage.md`。
 
 ---
 
