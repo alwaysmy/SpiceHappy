@@ -37,6 +37,9 @@
 
 ## 关键陷阱（改代码前先扫一眼）
 
+- **ngspice 禁止 GUI**：只能用 `tools/ngspice/Spice64/bin/ngspice_con.exe`（`-b` 批处理）；
+  不要执行 `ngspice.exe`（GUI 程序，`--version` 也会弹窗；`-b` 出错仍可能弹 "Ngspice Info"）
+- **LTspice 只能无头**：`-Run` / `-b`，不得留下 GUI 窗口
 - `.meas` 引用不存在节点 → LTspice 26 **静默跳过整个瞬态分析**（结果看似不变）
 - `.options plotwinsize=0` 必须写（否则 raw 有损压缩，解析错位）
 - `.meas ac` 不支持 `vdb()` → 用 `mag(v(out))`
