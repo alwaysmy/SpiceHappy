@@ -192,13 +192,12 @@ function attachPins(components: TscComponentRecord[], pins: TscPin[]): void {
 /** 扫描整份 .TSC，按文件偏移排序返回组件与导线。 */
 export function readTscInventory(buf: Buffer): TscInventory {
   const found = new Map<number, TscRecord>();
-  for (const magic of TSC_RECORD_MAGICS) {
-    let i = -1;
-    while ((i = buf.indexOf(magic, i + 1)) >= 0) {
-      if (found.has(i)) continue;
-      const rec = parseAt(buf, i, magic.length);
-      if (rec) found.set(i, rec);
-    }
+  // 记录头第三字节不固定（02 36 / 02 42 / 02 39 ...），统一按 02 ?? 00 扫描，
+  // 再靠字段合法性过滤文本里的假阳性。
+  for (let i = 0; i + 3 <= buf.length; i++) {
+    if (buf[i] !== 0x02 || buf[i + 2] !== 0x00) continue;
+    const rec = parseAt(buf, i, 3);
+    if (rec) found.set(i, rec);
   }
   const records = [...found.values()].sort((a, b) => a.offset - b.offset);
   const components = records.filter((r): r is TscComponentRecord => r.kind === 'component');
