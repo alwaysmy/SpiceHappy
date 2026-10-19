@@ -279,7 +279,7 @@ program
 
 program
   .command('mcp')
-  .description('Run the MCP server over stdio (tools: sim_run / sim_compare / sim_sweep / inspect)')
+  .description('Run the MCP server over stdio (5 exposed tools: sim_run / sim_compare / sim_sweep / inspect + spicehappy gateway for search/describe/call)')
   .action(async () => {
     await serveMcp();
   });

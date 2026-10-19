@@ -77,7 +77,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 ## 3. 立刻能跑起来
 
 ```bash
-cd D:\WorkDesigns\3_WorkTools\SpiceHappy
+cd D:\MyProjects\AI\SpiceHappy\SpiceHappy
 npm install
 npm run spicehappy -- setup     # 校验内置工具 + 自动创建 Frida 环境（需 uv）
 npm run spicehappy -- doctor    # 看环境就绪状态与路径来源
