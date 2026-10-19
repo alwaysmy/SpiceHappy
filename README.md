@@ -86,6 +86,8 @@ npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida
 npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
 npm run spicehappy -- run circuit.asc -s ltspice    # .asc 原理图自动转网表后仿真（sim/compare/sweep 同样支持）
 npm run spicehappy -- schematic circuit.asc -o circuit.net [--json]   # 显式"原理图→网表"（结构化 manifest：器件/网络/warnings）
+npm run spicehappy -- schema                        # 列出可用的契约 JSON Schema（sim-request / sim-result）
+npm run spicehappy -- schema sim-request            # 打印机器可读 Schema（Agent 可据此校验请求/结果）
 #   .asc 导入 v1（平面图）：R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令；未知符号、层次图、总线、
 #   多页、未连接引脚非零退出。符号默认读本机 LTspice lib/sym，也可 --symbol-dir <dir> / --ltspice-dir <root>，
 #   --no-installed-syms 只用内置 pin map；--allow-unconnected 把未连接引脚降级为 warning
