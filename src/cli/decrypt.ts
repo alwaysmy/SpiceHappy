@@ -22,6 +22,9 @@ const execFileAsync = promisify(execFile);
  *      `**$ENCRYPTED_LIB`         → PSpice 加密   → spice-crypt
  *      LTspice 加密头（.CIR/.SUB） → spice-crypt
  *  - 不做模型索引/清单（用户用 Everything 检索，性能足够）
+ *
+ * 逻辑拆成两层：`decryptModel()` 是纯数据层（MCP `models_decrypt` 直接复用，
+ * 不打印、不设 exitCode）；`decryptCommand()` 只做 CLI 打印与退出码。
  */
 
 export type ModelFormat = 'tina' | 'tsm' | 'pspice' | 'ltspice' | 'plain' | 'unknown';
@@ -69,15 +72,25 @@ export async function detectModelFormat(file: string): Promise<FormatDetection> 
   return { format: 'unknown', evidence: 'no recognized header' };
 }
 
-export interface DecryptCommandOptions {
+export interface DecryptModelOptions {
   config?: string;
   out?: string;
-  json?: boolean;
-  timeout?: string;
   /** 覆盖格式识别（tina/tsm/pspice/ltspice/auto） */
   format?: string;
   /** TINA 解密后做结构校验（长度 + .SUBCKT/.ENDS 配平 + 文本纯度） */
   check?: boolean;
+}
+
+/** 一次解密的结果（纯数据；失败时 output 为 null，不虚构路径）。 */
+export interface DecryptModelResult {
+  input: string;
+  detected: FormatDetection;
+  /** 实际路由到的解密器；与 detected 不同 = 被 format 强制覆盖 */
+  routed: ModelFormat;
+  /** 产物路径；ok:false 时为 null */
+  output: string | null;
+  ok: boolean;
+  log: string;
 }
 
 async function runSpiceCrypt(cryptDir: string, input: string, output: string): Promise<{ ok: boolean; log: string }> {
@@ -94,8 +107,8 @@ async function runSpiceCrypt(cryptDir: string, input: string, output: string): P
   }
 }
 
-/** 统一解密入口：识别格式 → 路由。 */
-export async function decryptCommand(file: string, opts: DecryptCommandOptions): Promise<void> {
+/** 纯解密入口：识别格式 → 路由 → 返回结果（不打印、不设 exitCode）。 */
+export async function decryptModel(file: string, opts: DecryptModelOptions = {}): Promise<DecryptModelResult> {
   const config: SpiceHappyConfig = await loadConfig(opts.config);
   const outDir = resolveDecryptedDir(config);
   if (!outDir.path) throw new Error('could not resolve decrypted output dir');
@@ -110,11 +123,11 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     ? path.resolve(opts.out)
     : path.join(outDir.path, `${base}${outExt}`);
 
-  const report = {
+  const report: DecryptModelResult = {
     input: path.resolve(file),
     detected: detection,
     routed: format,
-    output: outPath,
+    output: null,
     ok: false,
     log: '',
   };
@@ -181,14 +194,31 @@ export async function decryptCommand(file: string, opts: DecryptCommandOptions):
     report.log = `unrecognized format (${detection.evidence}). Use --format tina|pspice|ltspice to force.`;
   }
 
+  report.output = report.ok ? outPath : null;
+  return report;
+}
+
+export interface DecryptCommandOptions extends DecryptModelOptions {
+  json?: boolean;
+}
+
+/** CLI 壳：复用 decryptModel()，只负责打印与退出码。 */
+export async function decryptCommand(file: string, opts: DecryptCommandOptions): Promise<void> {
+  const result = await decryptModel(file, {
+    ...(opts.config !== undefined ? { config: opts.config } : {}),
+    ...(opts.out !== undefined ? { out: opts.out } : {}),
+    ...(opts.format !== undefined ? { format: opts.format } : {}),
+    ...(opts.check !== undefined ? { check: opts.check } : {}),
+  });
+
   if (opts.json) {
-    console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`decrypt: ${report.input}`);
-    console.log(`  detected: ${detection.format} (${detection.evidence})`);
-    if (format !== detection.format) console.log(`  routed (forced): ${format}`);
-    console.log(`  output:   ${report.ok ? report.output : '(none)'}`);
-    if (report.log) console.log(`  log:      ${report.log.split('\n').slice(0, 4).join('\n            ')}`);
+    console.log(`decrypt: ${result.input}`);
+    console.log(`  detected: ${result.detected.format} (${result.detected.evidence})`);
+    if (result.routed !== result.detected.format) console.log(`  routed (forced): ${result.routed}`);
+    console.log(`  output:   ${result.ok ? result.output : '(none)'}`);
+    if (result.log) console.log(`  log:      ${result.log.split('\n').slice(0, 4).join('\n            ')}`);
   }
-  if (!report.ok) process.exitCode = 1;
+  if (!result.ok) process.exitCode = 1;
 }
