@@ -1,0 +1,577 @@
+{
+  "schema": 1,
+  "capturedAt": "2026-10-19T17:59:25.444Z",
+  "env": {
+    "node": "v24.16.0",
+    "platform": "win32 10.0.19045 (x64)",
+    "cpu": "AMD Ryzen 9 7945HX with Radeon Graphics        ",
+    "cpuCount": 32,
+    "totalMemGiB": 63.2,
+    "spicehappyVersion": "0.5.0",
+    "distBuiltAt": "2026-10-19T17:57:30.101Z",
+    "rev": "831c446",
+    "branch": "perf/bench-v1",
+    "dirty": false
+  },
+  "config": {
+    "repeats": 5,
+    "cliRepeats": 8,
+    "sizes": [
+      1000,
+      5000
+    ],
+    "externalSweepPoints": 100,
+    "mcpToolsListRepeats": 5
+  },
+  "scenarios": [
+    {
+      "name": "cli --version (dist)",
+      "group": "cli",
+      "unit": "ms",
+      "samples": [
+        135.96949999999993,
+        139.4656000000001,
+        143.3585999999999,
+        231.49289999999996,
+        219.83050000000003,
+        282.8053,
+        182.78510000000006,
+        197.29980000000023
+      ],
+      "stats": {
+        "n": 8,
+        "median": 197.29980000000023,
+        "min": 135.96949999999993,
+        "max": 282.8053,
+        "mean": 191.62591250000003,
+        "p95": 282.8053
+      },
+      "note": "spawn→exit, wall clock"
+    },
+    {
+      "name": "cli --help (dist)",
+      "group": "cli",
+      "unit": "ms",
+      "samples": [
+        164.32400000000007,
+        163.18730000000005,
+        189.1220000000003,
+        160.74519999999984,
+        150.5401999999999,
+        146.5706,
+        133.7853,
+        533.3143
+      ],
+      "stats": {
+        "n": 8,
+        "median": 163.18730000000005,
+        "min": 133.7853,
+        "max": 533.3143,
+        "mean": 205.19861250000002,
+        "p95": 533.3143
+      },
+      "note": "spawn→exit, wall clock"
+    },
+    {
+      "name": "cli --version (tsx source)",
+      "group": "cli",
+      "unit": "ms",
+      "samples": [
+        265.07529999999997,
+        228.29770000000008,
+        196.60379999999986,
+        197.61430000000018,
+        199.08560000000034,
+        298.9436000000005,
+        259.16240000000016,
+        240.72659999999996
+      ],
+      "stats": {
+        "n": 8,
+        "median": 240.72659999999996,
+        "min": 196.60379999999986,
+        "max": 298.9436000000005,
+        "mean": 235.68866250000013,
+        "p95": 298.9436000000005
+      },
+      "note": "spawn→exit (tsx transpile included)"
+    },
+    {
+      "name": "cli --help (tsx source)",
+      "group": "cli",
+      "unit": "ms",
+      "samples": [
+        213.3786999999993,
+        179.46389999999974,
+        187.94800000000032,
+        191.3076999999994,
+        171.11120000000028,
+        170.2431999999999,
+        186.61189999999988,
+        183.52770000000055
+      ],
+      "stats": {
+        "n": 8,
+        "median": 186.61189999999988,
+        "min": 170.2431999999999,
+        "max": 213.3786999999993,
+        "mean": 185.44903749999992,
+        "p95": 213.3786999999993
+      },
+      "note": "spawn→exit (tsx transpile included)"
+    },
+    {
+      "name": "native parse (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        3.582100000000537,
+        4.4080000000003565,
+        4.579799999999523,
+        3.419699999999466,
+        2.7268999999996595
+      ],
+      "stats": {
+        "n": 5,
+        "median": 3.582100000000537,
+        "min": 2.7268999999996595,
+        "max": 4.579799999999523,
+        "mean": 3.743299999999908,
+        "p95": 4.579799999999523
+      },
+      "note": "2001 elements / .ac dec 10 1 1meg; .tran 10u 1m UIC"
+    },
+    {
+      "name": "native engine TRAN (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        21.948500000000422,
+        21.660100000000057,
+        19.961299999999937,
+        23.353900000000067,
+        20.465299999999843
+      ],
+      "stats": {
+        "n": 5,
+        "median": 21.660100000000057,
+        "min": 19.961299999999937,
+        "max": 23.353900000000067,
+        "mean": 21.477820000000065,
+        "p95": 23.353900000000067
+      },
+      "note": ".tran 10u 1m UIC — engine only (WASM solvers injected)"
+    },
+    {
+      "name": "native engine AC (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        42.806000000000495,
+        46.340400000000045,
+        41.101300000000265,
+        41.49229999999989,
+        37.370200000000295
+      ],
+      "stats": {
+        "n": 5,
+        "median": 41.49229999999989,
+        "min": 37.370200000000295,
+        "max": 46.340400000000045,
+        "mean": 41.8220400000002,
+        "p95": 46.340400000000045
+      },
+      "note": ".ac dec 10 1 1meg — engine only (WASM solvers injected)"
+    },
+    {
+      "name": "native analyze TRAN (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        22.750699999999597,
+        29.539999999999964,
+        20.326500000000124,
+        18.715000000000146,
+        18.69459999999981
+      ],
+      "stats": {
+        "n": 5,
+        "median": 20.326500000000124,
+        "min": 18.69459999999981,
+        "max": 29.539999999999964,
+        "mean": 22.00535999999993,
+        "p95": 29.539999999999964
+      },
+      "note": ".tran 10u 1m UIC — parse+engine+metrics"
+    },
+    {
+      "name": "native analyze AC (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        49.66579999999976,
+        48.17580000000089,
+        44.41949999999997,
+        45.07309999999961,
+        47.89419999999973
+      ],
+      "stats": {
+        "n": 5,
+        "median": 47.89419999999973,
+        "min": 44.41949999999997,
+        "max": 49.66579999999976,
+        "mean": 47.04567999999999,
+        "p95": 49.66579999999976
+      },
+      "note": ".ac dec 10 1 1meg — parse+engine+metrics"
+    },
+    {
+      "name": "native simulate TRAN end-to-end (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        39.018200000000434,
+        45.85030000000006,
+        30.324899999999616,
+        30.27299999999923,
+        30.42749999999978
+      ],
+      "stats": {
+        "n": 5,
+        "median": 30.42749999999978,
+        "min": 30.27299999999923,
+        "max": 45.85030000000006,
+        "mean": 35.178779999999826,
+        "p95": 45.85030000000006
+      },
+      "note": "full SimResult contract: plan + temp root + WASM load + run"
+    },
+    {
+      "name": "native simulate AC end-to-end (RC 1000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        56.69800000000032,
+        57.28180000000066,
+        54.83890000000065,
+        60.30249999999978,
+        58.114800000001196
+      ],
+      "stats": {
+        "n": 5,
+        "median": 57.28180000000066,
+        "min": 54.83890000000065,
+        "max": 60.30249999999978,
+        "mean": 57.44720000000052,
+        "p95": 60.30249999999978
+      },
+      "note": "full SimResult contract: plan + temp root + WASM load + run"
+    },
+    {
+      "name": "native parse (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        11.183999999999287,
+        8.173399999999674,
+        11.704200000000128,
+        7.921900000001187,
+        12.943699999999808
+      ],
+      "stats": {
+        "n": 5,
+        "median": 11.183999999999287,
+        "min": 7.921900000001187,
+        "max": 12.943699999999808,
+        "mean": 10.385440000000017,
+        "p95": 12.943699999999808
+      },
+      "note": "10001 elements / .ac dec 10 1 1meg; .tran 50u 1m UIC"
+    },
+    {
+      "name": "native engine TRAN (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        42.88789999999972,
+        42.18019999999888,
+        72.28889999999956
+      ],
+      "stats": {
+        "n": 3,
+        "median": 42.88789999999972,
+        "min": 42.18019999999888,
+        "max": 72.28889999999956,
+        "mean": 52.45233333333272,
+        "p95": 72.28889999999956
+      },
+      "note": ".tran 50u 1m UIC — engine only (WASM solvers injected)"
+    },
+    {
+      "name": "native engine AC (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        267.2497999999996,
+        255.1831999999995,
+        240.63600000000042
+      ],
+      "stats": {
+        "n": 3,
+        "median": 255.1831999999995,
+        "min": 240.63600000000042,
+        "max": 267.2497999999996,
+        "mean": 254.35633333333317,
+        "p95": 267.2497999999996
+      },
+      "note": ".ac dec 10 1 1meg — engine only (WASM solvers injected)"
+    },
+    {
+      "name": "native analyze TRAN (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        54.27150000000074,
+        52.36439999999857,
+        52.118500000000495
+      ],
+      "stats": {
+        "n": 3,
+        "median": 52.36439999999857,
+        "min": 52.118500000000495,
+        "max": 54.27150000000074,
+        "mean": 52.918133333333266,
+        "p95": 54.27150000000074
+      },
+      "note": ".tran 50u 1m UIC — parse+engine+metrics"
+    },
+    {
+      "name": "native analyze AC (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        268.4506000000001,
+        294.98419999999896,
+        268.3119999999999
+      ],
+      "stats": {
+        "n": 3,
+        "median": 268.4506000000001,
+        "min": 268.3119999999999,
+        "max": 294.98419999999896,
+        "mean": 277.248933333333,
+        "p95": 294.98419999999896
+      },
+      "note": ".ac dec 10 1 1meg — parse+engine+metrics"
+    },
+    {
+      "name": "native simulate TRAN end-to-end (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        71.69750000000022,
+        65.1273000000001,
+        52.09009999999944
+      ],
+      "stats": {
+        "n": 3,
+        "median": 65.1273000000001,
+        "min": 52.09009999999944,
+        "max": 71.69750000000022,
+        "mean": 62.97163333333325,
+        "p95": 71.69750000000022
+      },
+      "note": "full SimResult contract: plan + temp root + WASM load + run"
+    },
+    {
+      "name": "native simulate AC end-to-end (RC 5000 nodes)",
+      "group": "native",
+      "unit": "ms",
+      "samples": [
+        290.77629999999954,
+        331.28149999999914,
+        282.2530000000006
+      ],
+      "stats": {
+        "n": 3,
+        "median": 290.77629999999954,
+        "min": 282.2530000000006,
+        "max": 331.28149999999914,
+        "mean": 301.4369333333331,
+        "p95": 331.28149999999914
+      },
+      "note": "full SimResult contract: plan + temp root + WASM load + run"
+    },
+    {
+      "name": "external ngspice floor.cir",
+      "group": "external",
+      "unit": "ms",
+      "samples": [
+        59.92859999999928,
+        59.453300000001036,
+        60.564000000000306
+      ],
+      "stats": {
+        "n": 3,
+        "median": 59.92859999999928,
+        "min": 59.453300000001036,
+        "max": 60.564000000000306,
+        "mean": 59.98196666666687,
+        "p95": 60.564000000000306
+      },
+      "note": "minimal .op — interpreter start floor (ngspice_con -b)"
+    },
+    {
+      "name": "external ngspice rc_ac.net",
+      "group": "external",
+      "unit": "ms",
+      "samples": [
+        63.69180000000051,
+        59.94549999999981,
+        62.92550000000119
+      ],
+      "stats": {
+        "n": 3,
+        "median": 62.92550000000119,
+        "min": 59.94549999999981,
+        "max": 63.69180000000051,
+        "mean": 62.18760000000051,
+        "p95": 63.69180000000051
+      },
+      "note": "RC lowpass .ac — small circuit end-to-end"
+    },
+    {
+      "name": "external ngspice rc_tran.net",
+      "group": "external",
+      "unit": "ms",
+      "samples": [
+        192.90479999999843,
+        196.78119999999944,
+        192.32840000000033
+      ],
+      "stats": {
+        "n": 3,
+        "median": 192.90479999999843,
+        "min": 192.32840000000033,
+        "max": 196.78119999999944,
+        "mean": 194.0047999999994,
+        "p95": 196.78119999999944
+      },
+      "note": "RC transient — small circuit end-to-end"
+    },
+    {
+      "name": "external ltspice floor.net",
+      "group": "external",
+      "unit": "ms",
+      "samples": [
+        552.5681999999997,
+        668.7435000000005,
+        655.0725000000002
+      ],
+      "stats": {
+        "n": 3,
+        "median": 655.0725000000002,
+        "min": 552.5681999999997,
+        "max": 668.7435000000005,
+        "mean": 625.4614000000001,
+        "p95": 668.7435000000005
+      },
+      "note": "minimal .op — LTspice -Run -b start floor"
+    },
+    {
+      "name": "external ltspice rc_ac.net",
+      "group": "external",
+      "unit": "ms",
+      "samples": [
+        647.5154000000002,
+        631.073900000003,
+        705.7596000000012
+      ],
+      "stats": {
+        "n": 3,
+        "median": 647.5154000000002,
+        "min": 631.073900000003,
+        "max": 705.7596000000012,
+        "mean": 661.4496333333349,
+        "p95": 705.7596000000012
+      },
+      "note": "RC lowpass .ac — small circuit end-to-end"
+    },
+    {
+      "name": "native Monte Carlo 100 samples (.op divider)",
+      "group": "sweep",
+      "unit": "ms",
+      "samples": [
+        2.603900000001886,
+        1.3945999999996275
+      ],
+      "stats": {
+        "n": 2,
+        "median": 2.603900000001886,
+        "min": 1.3945999999996275,
+        "max": 2.603900000001886,
+        "mean": 1.9992500000007567,
+        "p95": 2.603900000001886
+      },
+      "note": "native engine has no .step; native 100-point parameter sweep is this MC path"
+    },
+    {
+      "name": "external ngspice sweep 100 points",
+      "group": "sweep",
+      "unit": "ms",
+      "samples": [
+        13956.150099999999
+      ],
+      "stats": {
+        "n": 1,
+        "median": 13956.150099999999,
+        "min": 13956.150099999999,
+        "max": 13956.150099999999,
+        "mean": 13956.150099999999,
+        "p95": 13956.150099999999
+      },
+      "note": "100-point linear R sweep = 100 independent ngspice invocations (external expansion; ngspice has no .step)"
+    },
+    {
+      "name": "MCP spawn→initialize response (cold)",
+      "group": "mcp",
+      "unit": "ms",
+      "samples": [
+        371.2888000000021
+      ],
+      "stats": {
+        "n": 1,
+        "median": 371.2888000000021,
+        "min": 371.2888000000021,
+        "max": 371.2888000000021,
+        "mean": 371.2888000000021,
+        "p95": 371.2888000000021
+      },
+      "note": "node dist/cli/index.js mcp: process spawn + JSON-RPC initialize round-trip"
+    },
+    {
+      "name": "MCP tools/list round-trip",
+      "group": "mcp",
+      "unit": "ms",
+      "samples": [
+        8.268299999999726,
+        2.646499999998923,
+        2.181700000001001,
+        1.7124000000003434,
+        1.1726999999991676
+      ],
+      "stats": {
+        "n": 5,
+        "median": 2.181700000001001,
+        "min": 1.1726999999991676,
+        "max": 8.268299999999726,
+        "mean": 3.196319999999832,
+        "p95": 8.268299999999726
+      },
+      "note": "5 calls after initialize; 5 exposed tools"
+    }
+  ],
+  "notes": [
+    "ASC import (feat/asc-import) not in this tree — ASC bench skipped"
+  ]
+}
