@@ -1,8 +1,8 @@
-import path from 'node:path';
 import { loadConfig } from '../config.js';
 import { cleanupWorkDir } from '../core/sim/workdir.js';
 import { runSweep } from '../core/sweep/run-sweep.js';
 import type { SweepSpec } from '../core/sweep/sweep.js';
+import { prepareNetlistInput } from './netlist-input.js';
 import {
   MAX_MC_RUNS,
   parseDistribution,
@@ -89,15 +89,21 @@ export async function sweepCommand(netlist: string, opts: SweepCliOptions): Prom
   const mc = opts.mc ? parseMcSpec(opts.mc, runs, seed, distribution) : undefined;
   const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });
 
-  const res = await runSweep(path.resolve(netlist), {
-    solver: solverId,
-    ...(sweeps ? { sweeps } : {}),
-    ...(mc ? { mc } : {}),
-    ...(opts.external ? { forceExternal: true } : {}),
-    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-    ...(opts.keep ? { keep: true } : {}),
-    config,
-  });
+  const prepared = await prepareNetlistInput(netlist);
+  let res: Awaited<ReturnType<typeof runSweep>>;
+  try {
+    res = await runSweep(prepared.path, {
+      solver: solverId,
+      ...(sweeps ? { sweeps } : {}),
+      ...(mc ? { mc } : {}),
+      ...(opts.external ? { forceExternal: true } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(opts.keep ? { keep: true } : {}),
+      config,
+    });
+  } finally {
+    await prepared.cleanup();
+  }
 
   try {
     if (opts.json) console.log(JSON.stringify(res, null, 2));
