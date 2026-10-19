@@ -27,7 +27,7 @@
 | 扫描/MC 结果奇怪 | 同上（采样器设计与可复现性） |
 | 求解器路径找不到 | [`../HANDOVER.md`](../HANDOVER.md) §3 + `spicehappy doctor` |
 | TINA 自动化失败 | [`tina-automation.md`](tina-automation.md)（实现要点与三个坑） |
-| TINA 有什么遗留问题 | [`tina-issues.md`](tina-issues.md)（16 项清单 + 处理顺序） |
+| TINA 有什么遗留问题 | [`tina-issues.md`](tina-issues.md)（17 项清单 + 处理顺序） |
 
 ## 我要做 MCP
 
