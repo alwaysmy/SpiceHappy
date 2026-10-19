@@ -23,12 +23,37 @@ export function isTscBuffer(buf: Buffer): boolean {
 /**
  * Heuristic extraction of text from a .TSC buffer: pull every run of printable
  * characters (>= 4 chars; .ENDS is only 5) out of the length-prefixed record
- * stream. The record framing is not fully decoded, but all embedded PSpice
- * text survives as whole printable runs, which is what we need.
+ * stream. Retained as a fallback for blocks whose record framing is odd.
  */
 export function extractTextRecords(buf: Buffer): string[] {
   const latin = buf.toString('latin1');
   return [...latin.matchAll(/[\x20-\x7e\t]{4,}/g)].map((m) => m[0]);
+}
+
+export interface TscTextRecord {
+  offset: number;
+  text: string;
+}
+
+/**
+ * 严格解码 TSC 文本记录：`5×NUL + u8 len(含结尾 NUL) + text + NUL`。
+ * 模型文本（.SUBCKT/.MODEL/注释）就是这种记录，长度字节不会污染正文。
+ */
+export function parseTscTextRecords(buf: Buffer): TscTextRecord[] {
+  const out: TscTextRecord[] = [];
+  for (let i = 0; i + 7 <= buf.length; i++) {
+    if (buf[i] !== 0 || buf[i + 1] !== 0 || buf[i + 2] !== 0 || buf[i + 3] !== 0 || buf[i + 4] !== 0) continue;
+    const len = buf[i + 5]!;
+    if (len < 1 || len > 250 || i + 6 + len > buf.length) continue;
+    const body = buf.subarray(i + 6, i + 6 + len);
+    if (body[len - 1] !== 0) continue;
+    const text = body.subarray(0, len - 1).toString('latin1');
+    if (!/^[\x09\x0a\x0d\x20-\x7e]*$/.test(text)) continue;
+    out.push({ offset: i, text });
+    // 记录的结尾 NUL 与下一条的 5×NUL 重叠：下一条起点 = i + 5 + len。
+    i += 4 + len; // 循环还会 +1
+  }
+  return out;
 }
 
 const STANDALONE_SPICE_LINE = /^\s*[.*][A-Za-z*\\\/]/;
@@ -51,7 +76,8 @@ function stripLengthByte(line: string): string {
 export async function extractSpiceFromTsc(file: string): Promise<{ file: string; lines: string[] }> {
   const buf = await readFile(file);
   if (!isTscBuffer(buf)) throw new Error(`Not a TSC file (bad magic): ${file}`);
-  const records = extractTextRecords(buf);
+  const strict = parseTscTextRecords(buf);
+  const records = strict.length >= 3 ? strict.map((r) => r.text) : extractTextRecords(buf);
   const lines: string[] = [];
   let inBlock = false;
   for (const rec of records) {
