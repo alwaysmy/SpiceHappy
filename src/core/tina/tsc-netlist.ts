@@ -1,13 +1,15 @@
 /**
- * TSC → SPICE 网表（纯静态，原型）。
+ * TSC → SPICE 网表（纯静态）。
  *
  * 输入：tsc-reader 的组件/导线/引脚 inventory + 原始字节（取值/模型名）。
- * 输出：单份 SPICE 网表文本（不含分析卡；调用方可用 export.ts 的分析拆分）。
+ * 输出：单份 SPICE 网表文本 + 从 TSC 尾部记录解码出的分析卡（.AC/.TRAN；
+ * 见 tsc.ts `readTscAnalysis`）。调用方可用 export.ts 的分析拆分。
  *
  * 当前支持：地、网络标签、V/R/C/L/I/D、子电路、type16 SIN/PULSE/PWL/方波/三角波。
  * 电流/电压表（typeId 5/6）只在其 flags2!=0 时输出 0V 源（TINA 的 ammeter 表示）；
  * 未覆盖的波形/类型进入 errors，生产 CLI 必须失败而不是静默生成错网表。
  */
+import { readTscAnalysis, type TscDecodedAnalysis } from './tsc.js';
 import { TSC_VALUE_FIELD_OFFSET, type TscComponentRecord, type TscInventory } from './tsc-reader.js';
 
 interface Pt { x: number; y: number; }
@@ -15,8 +17,10 @@ interface Pt { x: number; y: number; }
 export interface TscNetlistOptions {
   /** 追加的模型文本（通常来自 tina-extract 的 lines）。 */
   modelLines?: string[];
-  /** 追加的原始分析/测量卡。 */
+  /** 追加的原始分析/测量卡（用户显式指定，优先于 TSC 解码结果）。 */
   extraLines?: string[];
+  /** 是否从 TSC 尾部记录解码分析卡（默认 true）。 */
+  decodeAnalysis?: boolean;
 }
 
 export interface TscNetlistResult {
@@ -24,12 +28,43 @@ export interface TscNetlistResult {
   warnings: string[];
   /** 会导致网表电气含义错误的问题；生产 CLI 必须拒绝输出。 */
   errors: string[];
+  /** 本次写入网表的分析卡（用户显式卡 + TSC 解码卡）。 */
+  analyses: string[];
+  /** TSC 解码出的分析参数（可能含未成卡的 DC 数值）。 */
+  decodedAnalysis: TscDecodedAnalysis;
   /** 每个组件引脚的最终节点名（调试/回归用）。 */
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
 }
 
 const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 67]);
 const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
+
+/**
+ * TINA 不会写进 SPICE 网表的符号（仪器/虚拟测试符号）。
+ * 依据：20 个 tina-export oracle 样本里，这些 typeId 的组件均不出现在网表中
+ * （示波器/信号发生器/测试探头这类符号只参与 GUI 仿真，不产生器件行）。
+ */
+const SKIP_TYPE_IDS = new Set([32, 61, 64, 83, 87, 88]);
+
+/** 已被显式处理/可安全跳过的 typeId（用于抑制“unsupported” warning）。 */
+const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67]);
+
+/**
+ * typeId 20 = 电压控制电压源（VCVS，SPICE `E` 器件），TINA 菱形符号四个引脚。
+ * 默认布局取自 oracle 对齐（THS4509：Ein1/Ein2 的引脚都落在 pos+{±40,0}/{0,±40}）。
+ * `TSC_E_PINS` 环境变量（`dx,dy;dx,dy;dx,dy;dx,dy`）可在研究阶段覆盖做顺序拟合。
+ */
+function eSourcePins(): Pt[] {
+  const env = process.env['TSC_E_PINS'];
+  if (env) {
+    const pts = env.split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
+      const [x, y] = s.split(',').map(Number);
+      return { x: Number.isFinite(x) ? x! : 0, y: Number.isFinite(y) ? y! : 0 };
+    });
+    if (pts.length === 4) return pts;
+  }
+  return [{ x: -40, y: 0 }, { x: 40, y: 0 }, { x: 0, y: -40 }, { x: 0, y: 40 }];
+}
 
 function twoPinCandidates(): Pt[][] {
   const out: Pt[][] = [];
@@ -50,6 +85,10 @@ function key(p: Pt): string {
 function baseOffsets(c: TscComponentRecord): Pt[] {
   if (c.typeId === 57) return (c.pins ?? []).map((p) => ({ x: p.dx, y: p.dy }));
   if (c.typeId === 2 || c.typeId === 3 || c.typeId === 4 || c.typeId === 58) return [{ x: 0, y: 0 }];
+  // typeId 20 已识别为 VCVS（E 器件），但 20 个 oracle 样本里每个实例的朝向/引脚顺序
+  // 不能仅凭组件记录可靠判定（两实例镜像方向不同）——默认 fail-closed 跳过，
+  // 不生成可能接错节点的器件；研究阶段可用 TSC_E_EXPERIMENTAL=1 打开候选布局。
+  if (c.typeId === 20) return process.env['TSC_E_EXPERIMENTAL'] === '1' ? eSourcePins() : [];
   if (TWO_PIN_TYPES.has(c.typeId)) return [{ x: 0, y: 0 }, { x: 0, y: 40 }];
   return [];
 }
@@ -81,19 +120,30 @@ function parseSpiceNumber(raw: string): number | undefined {
   return n * (mult[(m[2] ?? '').toLowerCase()] ?? 1);
 }
 
-function analysisInfo(extraLines: string[]): { stop?: number; hasAnalysis: boolean } {
+function analysisInfo(
+  extraLines: string[],
+  decoded?: TscDecodedAnalysis,
+): { stop?: number; hasAnalysis: boolean } {
   let stop: number | undefined;
   let hasAnalysis = false;
+  let userTran = false;
   for (const line of extraLines) {
     const t = line.trim();
     if (/^\.tran\b/i.test(t)) {
       hasAnalysis = true;
+      userTran = true;
       const tokens = t.split(/\s+/);
       const value = tokens[2] ? parseSpiceNumber(tokens[2]) : undefined;
       if (value !== undefined && value > 0) stop = stop === undefined ? value : Math.max(stop, value);
     } else if (/^\.(ac|noise|dc|op|tf|pz)\b/i.test(t)) {
       hasAnalysis = true;
     }
+  }
+  // TSC 解码出的分析：用户显式 .TRAN 优先，否则用解码 stop 展开周期波形。
+  if (decoded?.ac) hasAnalysis = true;
+  if (!userTran && decoded?.tran) {
+    hasAnalysis = true;
+    stop = decoded.tran.stop;
   }
   return { hasAnalysis, ...(stop !== undefined ? { stop } : {}) };
 }
@@ -276,7 +326,8 @@ export function buildTscNetlist(
 ): TscNetlistResult {
   const warnings: string[] = [];
   const errors: string[] = [];
-  const analysis = analysisInfo(opts.extraLines ?? []);
+  const decoded = opts.decodeAnalysis === false ? undefined : readTscAnalysis(buf);
+  const analysis = analysisInfo(opts.extraLines ?? [], decoded);
   const designators = new Map<TscComponentRecord, string>();
   const nameCounts = new Map<string, number>();
   for (const c of inv.components) {
@@ -339,7 +390,11 @@ export function buildTscNetlist(
     const id = idOf(c);
     if (base.length === 0) {
       pinMap.set(id, []);
-      if (![2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 57, 58, 67].includes(c.typeId)) {
+      if (SKIP_TYPE_IDS.has(c.typeId)) {
+        warnings.push(`TINA 未导出符号（仪器/虚拟测试符号）typeId=${c.typeId} (${id}) — 与 tina-export 行为一致，跳过`);
+      } else if (c.typeId === 20) {
+        warnings.push(`VCVS(E) ${id}：typeId=20 已识别（4 引脚、增益已解码），但每实例引脚顺序未能可靠解码——fail-closed 跳过`);
+      } else if (!HANDLED_TYPE_IDS.has(c.typeId)) {
         warnings.push(`unsupported component typeId=${c.typeId} (${id})`);
       }
       continue;
@@ -483,6 +538,12 @@ export function buildTscNetlist(
         lines.push(`${name} ${nodes[0]} ${mid} DC 0 AC 1 ${wave}`);
         lines.push(`${name}_DC ${mid} ${nodes[1]} DC ${dc} AC 0`);
       }
+    } else if (c.typeId === 20) {
+      // VCVS（E 器件）：out+ out- in+ in- gain
+      if (nodes.length < 4) { warnings.push(`VCVS ${id} has <4 pins`); continue; }
+      const gain = valueOrError('VCVS');
+      if (gain === undefined) continue;
+      lines.push(`${deviceName(id, 'E')} ${nodes[0]} ${nodes[1]} ${nodes[2]} ${nodes[3]} ${gain}`);
     } else if (c.typeId === 9) {
       if (nodes.length < 2) { warnings.push(`resistor ${id} has <2 pins`); continue; }
       const value = valueOrError('resistor');
@@ -526,10 +587,35 @@ export function buildTscNetlist(
   if (opts.modelLines && opts.modelLines.length > 0) {
     lines.push(...isolateSubcktBlocks(opts.modelLines));
   }
-  if (opts.extraLines && opts.extraLines.length > 0) {
-    lines.push(...opts.extraLines);
+  const userLines = opts.extraLines ?? [];
+  if (userLines.length > 0) {
+    lines.push(...userLines);
+  }
+  // 分析卡：用户显式卡优先；其余从 TSC 尾部记录解码补上（AC/TRAN）。
+  const analyses: string[] = userLines.filter((l) => /^\.(ac|tran|dc|noise|op|tf|pz)\b/i.test(l.trim()));
+  const hasUserCard = (re: RegExp): boolean => userLines.some((l) => re.test(l.trim()));
+  if (decoded?.warnings && decoded.warnings.length > 0) warnings.push(...decoded.warnings);
+  if (decoded?.ac && !hasUserCard(/^\.ac\b/i)) {
+    lines.push(decoded.ac.card);
+    analyses.push(decoded.ac.card);
+  }
+  if (decoded?.tran && !hasUserCard(/^\.tran\b/i)) {
+    lines.push(decoded.tran.card);
+    analyses.push(decoded.tran.card);
+  }
+  if (decoded?.dc) {
+    warnings.push(
+      `DC 扫描参数已从 TSC 解码（start=${decoded.dc.start}, stop=${decoded.dc.stop}），但扫描源/启用标志未解码，未生成 .DC 卡`,
+    );
   }
   lines.push('.END');
 
-  return { text: `${lines.join('\n')}\n`, warnings, errors, componentPins };
+  return {
+    text: `${lines.join('\n')}\n`,
+    warnings,
+    errors,
+    analyses,
+    decodedAnalysis: decoded ?? { warnings: [] },
+    componentPins,
+  };
 }
