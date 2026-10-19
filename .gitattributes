@@ -1,0 +1,5 @@
+# Keep the committed WASM artifacts byte-exact on every checkout platform.
+# Windows Git would otherwise convert LF -> CRLF in the generated JS glue,
+# changing its size/hash and breaking wasm/verify-pins.mjs (CI v0.6.1 first run).
+wasm/dist/** -text
+wasm/dist/*.wasm binary
