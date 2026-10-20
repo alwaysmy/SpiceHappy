@@ -36,7 +36,7 @@ export interface TscNetlistResult {
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
 }
 
-const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 67]);
+const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 37, 67]);
 const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
 
 /**
@@ -48,6 +48,25 @@ const SKIP_TYPE_IDS = new Set([12, 32, 35, 43, 44, 46, 47, 52, 59, 60, 61, 64, 8
 
 /** 已被显式处理/可安全跳过的 typeId（用于抑制“unsupported” warning）。 */
 const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67]);
+
+/**
+ * typeId 36 = TINA Potmeter/LongPotmeter（宏 `PotMeter A B C`：R1=A-C=Res*Percent，
+ * R2=B-C=Res*(1-Percent)）。Res = 属性块值字段（+0x34@ver0x36），Percent = 值字段后
+ * 0x0e 处的 double / 100（oracle 对账：块内 1.0 → `Percent=10M`=0.01；0.25 → 2.5M）。
+ * 引脚几何按 oracle 拟合，默认 fail-closed；`TSC_POT_PINS` 可覆盖（`dx,dy;dx,dy;dx,dy`，
+ * 顺序 A,B,C），用于研究阶段拟合。
+ */
+function potmeterPins(): Pt[] {
+  const env = process.env['TSC_POT_PINS'];
+  if (env) {
+    const pts = env.split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
+      const [x, y] = s.split(',').map(Number);
+      return { x: Number.isFinite(x) ? x! : 0, y: Number.isFinite(y) ? y! : 0 };
+    });
+    if (pts.length === 3) return pts;
+  }
+  return [];
+}
 
 /**
  * typeId 20 = 电压控制电压源（VCVS，SPICE `E` 器件），TINA 菱形符号四个引脚。
@@ -89,6 +108,8 @@ function baseOffsets(c: TscComponentRecord): Pt[] {
   // 不能仅凭组件记录可靠判定（两实例镜像方向不同）——默认 fail-closed 跳过，
   // 不生成可能接错节点的器件；研究阶段可用 TSC_E_EXPERIMENTAL=1 打开候选布局。
   if (c.typeId === 20) return process.env['TSC_E_EXPERIMENTAL'] === '1' ? eSourcePins() : [];
+  // Potmeter（typeId36）引脚几何尚未定案：默认 fail-closed；研究阶段用 TSC_POT_PINS 覆盖。
+  if (c.typeId === 36) return potmeterPins();
   if (TWO_PIN_TYPES.has(c.typeId)) return [{ x: 0, y: 0 }, { x: 0, y: 40 }];
   return [];
 }
@@ -161,6 +182,35 @@ function componentValueOffset(buf: Buffer, c: TscComponentRecord): number | unde
   const descLen = buf[idEnd]!;
   if (descLen > 200) return undefined;
   return idEnd + 1 + descLen + baseOffset;
+}
+
+/** 组件属性块起始偏移（值字段偏移 = 块起始 + 版本基准偏移）。 */
+function componentBlockStart(buf: Buffer, c: TscComponentRecord): number | undefined {
+  const baseOffset = TSC_VALUE_FIELD_OFFSET[buf[c.offset + 1]!];
+  if (baseOffset === undefined) return undefined;
+  const idEnd = c.endOffset + c.symbolIdLength;
+  if (idEnd + 1 > buf.length) return undefined;
+  const descLen = buf[idEnd]!;
+  if (descLen > 200) return undefined;
+  return idEnd + 1 + descLen;
+}
+
+/** 读属性块里 NUL 分隔的“长度前缀字符串”（如 typeId85 的模型名/描述）。 */
+function blockStrings(buf: Buffer, blockStart: number, max = 6): string[] {
+  const out: string[] = [];
+  let p = blockStart;
+  const end = Math.min(buf.length, blockStart + 0x100);
+  while (p < end && out.length < max) {
+    const len = buf[p]!;
+    if (len < 2 || len > 48 || p + 1 + len > end) { p++; continue; }
+    const bytes = buf.subarray(p + 1, p + 1 + len);
+    const printable = bytes.every((b) => b >= 32 && b < 127);
+    if (printable && buf[p + 1 + len] === 0) {
+      out.push(bytes.toString('latin1'));
+      p = p + 2 + len;
+    } else p++;
+  }
+  return out;
 }
 
 /** 周期波形按 .TRAN stop 展开成有限 PWL；不依赖 TINA 的 REPEAT FOREVER 语法。 */
@@ -408,14 +458,30 @@ export function buildTscNetlist(
       } else if (c.typeId === 36) {
         const resOffset = componentValueOffset(buf, c);
         const res = resOffset !== undefined && resOffset + 8 <= buf.length ? buf.readDoubleLE(resOffset) : undefined;
+        const pctRaw = resOffset !== undefined && resOffset + 0xe + 8 <= buf.length ? buf.readDoubleLE(resOffset + 0xe) : undefined;
+        const pct = pctRaw !== undefined && Number.isFinite(pctRaw) && pctRaw > 0 ? pctRaw / 100 : undefined;
         warnings.push(
-          `电位器宏 ${id}：typeId=36（TINA PotMeter 宏）Res=${res !== undefined && Number.isFinite(res) ? formatNumber(res) : '?'} 已解码；` +
-          'Percent 在全部 oracle 样本中恒为 10M(0.01) 且 TSC 内无稳定字段、3 引脚顺序无法与 oracle 对齐——fail-closed 跳过（不生成错接的 R/抽头）',
+          `电位器宏 ${id}：typeId=36（TINA PotMeter 宏）Res=${res !== undefined && Number.isFinite(res) ? formatNumber(res) : '?'}、` +
+          `Percent=${pct !== undefined ? formatNumber(pct) : '?'} 已解码；3 引脚顺序未定——fail-closed 跳过（不生成错接的 R/抽头）`,
         );
       } else if (c.typeId === 37) {
         warnings.push(`带模型电容 ${id}：typeId=37（oracle 为 C 器件 + TINA 内部模型名如 C_CAP_2，TSC 未保存模型名）——fail-closed 跳过`);
       } else if (c.typeId === 85) {
-        warnings.push(`运放宏 ${id}：typeId=85（模型名如 OP-07C 在属性块，但无引脚记录、5 引脚顺序不可靠）——fail-closed 跳过`);
+        const blockStart = componentBlockStart(buf, c);
+        const strings = blockStart !== undefined ? blockStrings(buf, blockStart).filter((s) => !/^(OP|IC|U)\d/i.test(s)) : [];
+        const model = strings[0] ?? '?';
+        const desc = strings[1] ?? '';
+        warnings.push(
+          `运放宏 ${id}：typeId=85（TINA IC741 符号，模型="${model}"${desc ? ` / "${desc}"` : ''} 已从属性块解出）；` +
+          'TSC 无引脚记录、5 引脚顺序不可解，且模型子电路只在 TINA 模型库（如 TI.LIB 的 OP-07C/301，与本行引用的名字不同）——fail-closed 跳过',
+        );
+      } else if (c.typeId === 17) {
+        const valueOffset = componentValueOffset(buf, c);
+        const gain = valueOffset !== undefined && valueOffset + 8 <= buf.length ? buf.readDoubleLE(valueOffset) : undefined;
+        warnings.push(
+          `CCCS ${id}：typeId=17（电流控制电流源，4 引脚，增益=${gain !== undefined && Number.isFinite(gain) ? formatNumber(gain) : '?'} 已解码）；` +
+          'SPICE F 器件需要“控制电压源名”，TSC 未保存该引用——fail-closed 跳过',
+        );
       } else if (!HANDLED_TYPE_IDS.has(c.typeId)) {
         warnings.push(`unsupported component typeId=${c.typeId} (${id})`);
       }
@@ -566,11 +632,32 @@ export function buildTscNetlist(
       const gain = valueOrError('VCVS');
       if (gain === undefined) continue;
       lines.push(`${deviceName(id, 'E')} ${nodes[0]} ${nodes[1]} ${nodes[2]} ${nodes[3]} ${gain}`);
+    } else if (c.typeId === 36) {
+      // PotMeter 宏展开：R1=A-C=Res*Percent，R2=B-C=Res*(1-Percent)（与 TSPICE.LIB 定义一致）
+      if (nodes.length < 3) { warnings.push(`potmeter ${id} has <3 pins`); continue; }
+      const resOffset = componentValueOffset(buf, c);
+      const res = resOffset !== undefined && resOffset + 8 <= buf.length ? buf.readDoubleLE(resOffset) : undefined;
+      const pctRaw = resOffset !== undefined && resOffset + 0xe + 8 <= buf.length ? buf.readDoubleLE(resOffset + 0xe) : undefined;
+      if (res === undefined || !Number.isFinite(res) || res <= 0) { errors.push(`potmeter ${id}: Res 字段非法`); continue; }
+      if (pctRaw === undefined || !Number.isFinite(pctRaw) || pctRaw <= 0 || pctRaw > 100) { errors.push(`potmeter ${id}: Percent 字段非法`); continue; }
+      const pct = pctRaw / 100;
+      const base = deviceName(id, 'R');
+      lines.push(`${base}_1 ${nodes[0]} ${nodes[2]} ${formatNumber(res * pct)}`);
+      lines.push(`${base}_2 ${nodes[1]} ${nodes[2]} ${formatNumber(res * (1 - pct))}`);
     } else if (c.typeId === 9) {
       if (nodes.length < 2) { warnings.push(`resistor ${id} has <2 pins`); continue; }
       const value = valueOrError('resistor');
       if (value === undefined) continue;
       lines.push(`${deviceName(id, 'R')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 37) {
+      // 带 TINA 内部模型名的电容（oracle: `C3 V+ 0 C_CAP_2 47U IC=0`）。
+      // C_CAP_* 的模型参数是惰性 TC（≈1.4e-293，等效为 0），按纯 C + 容值导出；
+      // 模型名本身由 TINA 模型库在导出时生成，TSC 未保存字符串。
+      if (nodes.length < 2) { warnings.push(`capacitor(typeId37) ${id} has <2 pins`); continue; }
+      const value = valueOrError('capacitor');
+      if (value === undefined) continue;
+      lines.push(`${deviceName(id, 'C')} ${nodes[0]} ${nodes[1]} ${value}`);
+      warnings.push(`typeId37 ${id}: TINA 内部模型 C_CAP_* 的 TC 参数为惰性值（≈0），按纯电容 + 容值导出`);
     } else if (c.typeId === 10) {
       if (nodes.length < 2) { warnings.push(`capacitor ${id} has <2 pins`); continue; }
       const value = valueOrError('capacitor');
@@ -641,5 +728,6 @@ export function buildTscNetlist(
     componentPins,
   };
 }
+
 
 
