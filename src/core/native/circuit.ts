@@ -15,7 +15,7 @@
  */
 
 import { DenseComplexSolver, DenseSolver, type ComplexSparseSolver, type SparseSolver } from '../sim/sparse-solver.js';
-import type { NativeElement, NativeModel, NativeNetlist } from './netlist.js';
+import type { NativeElement, NativeInitialConditions, NativeModel, NativeNetlist } from './netlist.js';
 
 const VT = 0.025852;
 const DEFAULT_IS = 1e-14;
@@ -165,6 +165,11 @@ export interface DcResult {
   voltages: Record<string, number>;
   branchCurrents: Record<string, number>;
   nodeOrder: string[];
+  /**
+   * Newton 迭代次数（诊断用：`.nodeset` 初值猜测会改变收敛路径但不改变线性系统的
+   * 唯一解；测试用这个计数证明猜测真的被使用）。
+   */
+  iterations: number;
 }
 
 export interface TranResult {
@@ -383,6 +388,8 @@ export class NativeCircuit {
   private readonly mosfets: NativeElement[];
   private readonly caps: NativeElement[];
   private readonly inds: NativeElement[];
+  private readonly ic: NativeInitialConditions;
+  private readonly nodeset: Map<string, number>;
   private readonly capIdx = new Map<NativeElement, number>();
   private readonly indIdx = new Map<NativeElement, number>();
   private readonly realFactory: () => SparseSolver;
@@ -435,6 +442,8 @@ export class NativeCircuit {
     this.mosfets = this.elements.filter((e) => e.kind === 'M');
     this.caps = this.elements.filter((e) => e.kind === 'C');
     this.inds = this.elements.filter((e) => e.kind === 'L');
+    this.ic = netlist.ic;
+    this.nodeset = netlist.nodeset;
     this.caps.forEach((e, i) => this.capIdx.set(e, i));
     this.inds.forEach((e, i) => this.indIdx.set(e, i));
     this.realFactory = opts.createRealSolver ?? (() => new DenseSolver());
@@ -480,6 +489,12 @@ export class NativeCircuit {
     if (name === '') return 0;
     const i = this.index.get(name);
     return i === undefined ? 0 : v[i]!;
+  }
+
+  /** `.ic v(node)=x` 指定的节点电压（未指定/地为 0）。 */
+  private icVoltage(name: string): number {
+    if (name === '') return 0;
+    return this.ic.nodeVoltages.get(name) ?? 0;
   }
 
   private paramsOf(e: NativeElement): Record<string, number> {
@@ -617,10 +632,12 @@ export class NativeCircuit {
           break;
         case 'C':
           if (mode === 'init') {
-            // UIC 一致性初值：电容 = 按其初值（0 V）钉住的理想电压源。
+            // UIC 一致性初值：电容 = 按 `.ic v(node)=x` 的电压差钉住的理想电压源
+            // （未指定的节点按 0 V；无 `.ic` 时即原来的 0 V 初值）。
             const k = bidx.get(e.name);
             if (k === undefined) throw new Error(`capacitor ${e.name} has no initial-condition row`);
-            branch(i, j, k, 0);
+            const vcap = this.icVoltage(i) - this.icVoltage(j);
+            branch(i, j, k, vcap);
           } else if (mode === 'tran') {
             if (!(dt > 0)) throw new Error('transient step dt must be positive');
             const y = (method === 'trap' ? 2 : 1) * e.value / dt;
@@ -631,8 +648,14 @@ export class NativeCircuit {
           }
           break;
         case 'L': {
-          // UIC：电感初电流 0 A → t=0 等效开路（无支路行）。
-          if (mode === 'init') break;
+          // UIC：电感初电流来自 `.ic i(L)=y`，以电流源形式进入初始状态求解
+          // （正方向 = 首节点→第二节点，与 MNA 支路电流一致）；无 `.ic` 时 0 A
+          // 等效开路。
+          if (mode === 'init') {
+            const icCurrent = this.ic.inductorCurrents.get(e.name);
+            if (icCurrent !== undefined && icCurrent !== 0) cur(i, j, icCurrent);
+            break;
+          }
           const k = bidx.get(e.name);
           if (k === undefined) throw new Error(`inductor ${e.name} has no branch row`);
           if (mode === 'dc') {
@@ -1182,10 +1205,37 @@ export class NativeCircuit {
     }
     let vb = new Float64Array(this.bjts.length * 2);
     let vm = new Float64Array(this.mosfets.length * 2);
+    // `.nodeset v(node)=x`：DC 工作点 Newton 的初值猜测（只影响收敛路径/多解选择）。
+    // 把节点猜测换算成非线性器件的初始结电压/端电压；与节点相关的才覆盖默认猜测
+    // （例如齐纳二极管默认从击穿点起步，未指定节点的 nodeset 不破坏它）。
+    if (mode === 'dc' && this.nodeset.size > 0) {
+      const guess = (name: string): number => (name === '' ? 0 : (this.nodeset.get(name) ?? 0));
+      const touched = (names: string[]): boolean => names.some((n) => n !== '' && this.nodeset.has(n));
+      this.diodes.forEach((e, d) => {
+        const [i, j] = e.nodes as [string, string];
+        if (touched([i, j])) vd[d] = guess(i) - guess(j);
+      });
+      this.bjts.forEach((e, q) => {
+        const [c, b, em] = e.nodes as [string, string, string];
+        if (touched([c, b, em])) {
+          vb[2 * q] = guess(b) - guess(em);
+          vb[2 * q + 1] = guess(b) - guess(c);
+        }
+      });
+      this.mosfets.forEach((e, m) => {
+        const [d, gate, s] = e.nodes as [string, string, string];
+        if (touched([d, gate, s])) {
+          vm[2 * m] = guess(gate) - guess(s);
+          vm[2 * m + 1] = guess(d) - guess(s);
+        }
+      });
+    }
     let x: Float64Array = new Float64Array(n);
 
     let converged = false;
+    let iterations = 0;
     for (let iter = 0; iter < this.maxNewton; iter++) {
+      iterations = iter + 1;
       const { A, z } = this.assembleReal(mode, { vd, vb, vm, ...(override ? { sourceOverride: override } : {}) });
       x = this.solveReal(A, z);
       const v = x.subarray(0, n);
@@ -1229,7 +1279,7 @@ export class NativeCircuit {
     this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
     const branchCurrents: Record<string, number> = {};
     this.lastBranches.forEach((e, i) => (branchCurrents[e.name] = x[n + i]!));
-    return { voltages, branchCurrents, nodeOrder: [...this.nodes] };
+    return { voltages, branchCurrents, nodeOrder: [...this.nodes], iterations };
   }
 
   /**
@@ -1277,7 +1327,7 @@ export class NativeCircuit {
     this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
     const branchCurrents: Record<string, number> = {};
     this.lastBranches.forEach((e, i) => (branchCurrents[e.name] = x[n + i]!));
-    return { voltages, branchCurrents, nodeOrder: [...this.nodes] };
+    return { voltages, branchCurrents, nodeOrder: [...this.nodes], iterations: 1 };
   }
 
   /**
@@ -1328,7 +1378,12 @@ export class NativeCircuit {
     } else {
       const initial = this.solveInitialStateUic(dtEff, warnings);
       this.nodes.forEach((name, i) => (stateV[i] = initial.voltages[name] ?? 0));
-      branches.forEach((e, i) => (stateI[i] = initial.branchCurrents[e.name] ?? 0));
+      // `.ic i(L)=y` 直接指定电感初流（正方向 = 首节点→第二节点，与支路电流一致）；
+      // 初始状态求解里电感以电流源参与，但 `.ic` 的设定值才是精确的 t=0 支路电流。
+      branches.forEach((e, i) => {
+        const icCurrent = e.kind === 'L' ? this.ic.inductorCurrents.get(e.name) : undefined;
+        stateI[i] = icCurrent ?? initial.branchCurrents[e.name] ?? 0;
+      });
     }
     let stateIc = new Float64Array(this.caps.length);
     let stateVl = new Float64Array(this.inds.length);

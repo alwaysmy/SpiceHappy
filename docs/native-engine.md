@@ -29,7 +29,8 @@
 | 卡片 | 支持 | 备注 |
 |---|---|---|
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
-| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初值 0、电感初电流 0，t=0 采样取满足源/网络约束的一致性初值 |
+| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
+| `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性电路；非线性器件的 AC 尚未实现 |
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
@@ -38,8 +39,9 @@
 | `.subckt/.include/.lib` | ❌ | 明确报错，先展平或用外部求解器 |
 
 **瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流）；
-`UIC` 才从初值起步：电容 0 V、电感 0 A，独立源按 t=0 求值，其余器件按 DC 求解——
-即 t=0 采样满足电路代数约束（5 V 源节点的 `v(in)` 是 5 V，而不是全零状态）。
+`UIC` 才从初值起步：电容 0 V、电感 0 A（或由 `.ic` 指定，见 §1.2），独立源按 t=0 求值，
+其余器件按 DC 求解——即 t=0 采样满足电路代数约束（5 V 源节点的 `v(in)` 是 5 V，而不是
+全零状态）。
 若"电容初值钉住"的方程奇异（例如去耦电容直接并在理想电压源两端、或同节点并联电容
 造成冗余约束），t=0 采样退化为极短步长 BE 首步的极限（源值胜出、电容保持初值附近）
 并在 `warnings` 里说明。这是与早期 Python 原型（总是零状态）不同的地方。
@@ -96,6 +98,55 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 `VAL=` 形式可跑）；ngspice 的 TRIG/TARG 成功行形如 `trise = … targ= … trig= …`，
 `parseNgspiceMeasLog` 目前不解析该尾缀（外部测量会缺失）。以上不影响 native 求值，
 属外部日志解析/改写的既有边界，未在本次修改。
+
+### 1.2 初始条件 `.ic` / `.nodeset` 与振荡器验证（2026-10-21）
+
+#### 语法与语义
+
+```spice
+.ic v(out)=1 v(in)=0 i(L1)=1m      ; UIC 瞬态初值：节点电压 + 电感初流
+.nodeset v(out)=0.7 v(base)=0.8    ; DC 工作点 Newton 初值猜测（只影响收敛路径/多解选择）
+```
+
+| 形式 | 作用 | 规则 |
+|---|---|---|
+| `.ic v(node)=x` | UIC 瞬态初值 | 电容初压 = 两端节点 `.ic` 电压差（未指定节点按 0 V）；无电容连接的节点给 warning（不会"悄悄生效"） |
+| `.ic i(Lname)=y` | UIC 瞬态初值 | 电感初流；正方向 = 首节点→第二节点（与 MNA 支路电流一致）；native 扩展（ngspice 的 `.ic` 不支持 `i(L)`，会报 syntax error） |
+| `.nodeset v(node)=x` | DC 初值猜测 | 换算成非线性器件初始结电压/端电压，只影响 Newton 收敛路径与多解选择，**不改变**唯一解；线性电路无效果 |
+
+支持大小写混写、`=` 两侧空格、一行多条目、多行/`+` 续行累加。解析期 **fail-closed**：
+未知节点、未知电感名、地节点电压、差分 `v(a,b)`、非法数值/未解析残留、`.nodeset i(...)`
+全部直接报错（ngspice 对未知节点的 `.ic` 只是 warning 后忽略，native 不照抄这种静默行为）。
+`.ic` 必须配 `.tran ... UIC`（无 UIC 报错并提示加 `UIC`；`.ic` 用于 `.op` 只给 warning）；
+`.nodeset` 在 UIC 瞬态里不参与（warning）。
+
+#### 实测：两个外部 LC/RC 振荡器
+
+| 电路 | 起振方式 | 解析频率 | native | ngspice | 相对误差 |
+|---|---|---|---|---|---|
+| LC tank（L=1 mH, C=1 µF） | `.ic v(out)=1` + `.tran 10n 500u uic` | 5032.921 Hz | **5032.966 Hz** | 5032.966 Hz | native vs 解析 **+8.9e-6**；native vs ngspice < 1e-9 |
+| LC tank（同上） | `.ic i(L1)=1` | 5032.921 Hz | 5032.966 Hz | n/a（ngspice `.ic` 不支持 `i(L)`） | 幅度 = I·√(L/C) = **31.6228 V**（实测 31.6228） |
+| RC 相移（R=1 kΩ, C=10 nF ×3，理想 VCVS 反向增益 −29） | `.ic v(n1)=0.1` + `.tran 50n 1m uic` | 38984.84 Hz | **38983.43 Hz** | 38983.54 Hz | native vs 解析 **−3.6e-5**；vs ngspice **2.9e-6** |
+
+- **无 `.ic` 的 UIC 对照**：两电路所有节点波形恒为 0（`max|v| = 0`，线性网络零初值无扰动）。
+- 幅度只作 sanity check：LC tank 幅度与初值一致（理想无损）；RC 相移是临界线性振荡器，
+  两引擎的数值阻尼/增益误差不同 → 幅度不参与对拍，只验证频率。
+- 频率估计：25%–95% 窗口内的峰间距平均（对初相位不敏感），见 `tests/native-ic.test.ts`。
+
+#### `.nodeset` 生效证据
+
+| 场景 | 无 `.nodeset` | 有 `.nodeset` |
+|---|---|---|
+| 1 A 强制流过二极管（`v(d)≈0.83337 V`） | Newton **11 次**迭代 | 好初值 `v(d)=0.83` → **4 次**；差初值 `0.5` → 9 次；最终电压相同 |
+| 交叉耦合 BJT 锁存器（两解） | 收敛到对称解 `c1=c2=1.132 V` | `v(c1)=5 v(c2)=0.2 v(b1)=0.8 v(b2)=0` → `0.073/4.614 V`；反号初值得到镜像解 `4.614/0.073 V` |
+
+#### 范围声明（重要）
+
+native 器件仍是简化模型：**二极管/BJT/MOS 没有结电容、扩散电荷、Early 效应等寄生物理**。
+因此上面的验证只说明"**外部 LC/RC + 理想源/简化器件**能按解析频率起振"，**不代表**可用于
+真实晶体管振荡器（Colpitts/皮尔斯/环形振荡器等依赖器件电容与跨导的设计）——后者的
+起振条件/频率/幅度由器件寄生参数决定，native 不建模，外部求解器（LTspice/ngspice）仍是
+正确工具。所有振荡器/`.ic` 结论仅限本文表格中的两个电路与参数。
 
 ### 指标种类（`metrics.plots[].kind`）
 
@@ -173,6 +224,8 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 | RC UIC 瞬态（native↔ngspice） | 同一次 `sim_compare` 实测：DC/AC/UIC 均 verdict=pass，瞬态终值差 ~2e-6 V |
 | `.dc` 扫频 | native↔ngspice 逐位一致、kind=dc |
 | `.meas`（native↔ngspice） | tran `vmax/vavg/t10/FIND AT`、ac `f3db/gain_dc` 1% 内一致（`tests/native-meas.test.ts`） |
+| LC tank 振荡（`.ic v(out)=1`, UIC） | 频率 native 5032.966 Hz vs ngspice 5032.966 Hz（解析 5032.921；相对差 <1e-9） |
+| RC 相移振荡（`.ic v(n1)=0.1`, UIC） | 频率 native 38983.43 Hz vs ngspice 38983.54 Hz（相对差 2.9e-6；解析 38984.84） |
 | 零对角系统 | 可解（TINA 无主元路径会返回 102） |
 
 > 说明：M2 计划里的"≥30 电路 ngspice 对拍门禁"**尚未单独建立**；当前覆盖为 23 项解析/自测 + native↔ngspice 契约/容差测试 + `.dc`/UIC 回归。外部求解器对拍场景见 `tests/compare-native-tolerance.test.ts`（真实 ngspice）。
@@ -225,6 +278,10 @@ spicehappy mc rc.cir \
 - `.noise/.tf/.pz`、`.control`。
 - 自适应步长/LTE 控制；瞬态是固定步长。
 - 传输线、开关、JFET、耦合电感、行为源。
+- **器件寄生**：二极管/BJT/MOS 无结电容/扩散电荷/RS/Early/体效应；因此 `.ic` 振荡器验证
+  只覆盖外部 LC/RC（§1.2），真实晶体管振荡器仍不在可信范围。
+- `.ic` 只支持 `v(node)`/`i(Lname)` 且必须配 UIC；`.nodeset` 只支持 `v(node)`；
+  差分 `v(a,b)`、参数表达式与未列出的 `.ic` 形式 fail-closed。
 
 这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似。
 
@@ -232,8 +289,8 @@ spicehappy mc rc.cir \
 
 | 文件 | 作用 |
 |---|---|
-| `src/core/native/netlist.ts` | 网表/器件/模型/波形解析（保留 `.meas` 卡片） |
-| `src/core/native/circuit.ts` | MNA 装配、Newton、DC/TRAN/AC |
+| `src/core/native/netlist.ts` | 网表/器件/模型/波形解析（保留 `.meas`；`.ic`/`.nodeset` 解析与 fail-closed 校验） |
+| `src/core/native/circuit.ts` | MNA 装配、Newton、DC/TRAN/AC（UIC 初值、nodeset 初值猜测） |
 | `src/core/native/analyze.ts` | 分析卡 → 引擎 → RawFile/metrics + `.meas` 求值接线 |
 | `src/core/native/meas.ts` | `.meas` 解析/求值（tran/ac/dc 常用子集，fail-closed） |
 | `src/core/native/montecarlo.ts` | MC/LHS 采样、统计、良率 |

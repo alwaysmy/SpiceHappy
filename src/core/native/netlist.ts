@@ -55,6 +55,23 @@ export interface NativeModel {
   params: Record<string, number>;
 }
 
+/**
+ * Initial conditions parsed from `.ic` / `.nodeset` directives.
+ *
+ * - `.ic v(node)=x` / `.ic i(Lname)=y`：UIC 瞬态初始条件（电容初压由两端节点电压差
+ *   决定，电感初流直接给出）。
+ * - `.nodeset v(node)=x`：DC 工作点 Newton 的初值猜测（只影响收敛路径/多解选择）。
+ *
+ * 两者都按首节点→第二节点为正方向（与 MNA 支路电流约定一致）；未知节点/电感名与
+ * 非法语法在解析期 fail-closed（不静默忽略）。
+ */
+export interface NativeInitialConditions {
+  /** node（小写） → 初始电压（V） */
+  nodeVoltages: Map<string, number>;
+  /** 电感实例名（大写，如 L1） → 初始电流（A），正方向 = 首节点→第二节点 */
+  inductorCurrents: Map<string, number>;
+}
+
 export interface NativeNetlist {
   elements: NativeElement[];
   models: Map<string, NativeModel>;
@@ -63,6 +80,8 @@ export interface NativeNetlist {
   meas: string[];
   /** Circuit temperature from `.temp` / `.options temp` (default 27 °C). */
   temperatureC: number;
+  ic: NativeInitialConditions;
+  nodeset: Map<string, number>;
 }
 
 const SCALE: Record<string, number> = {
@@ -161,6 +180,49 @@ const UNSUPPORTED: Record<string, string> = {  X: 'subcircuits (.subckt / X devi
   Z: 'MESFETs (Z devices)',
 };
 
+interface ParsedIcEntry {
+  kind: 'v' | 'i';
+  target: string;
+  value: number;
+}
+
+/**
+ * 解析 `.ic` / `.nodeset` 的 body（允许多项、任意大小写/空格；
+ * 多项之间用空白或逗号分隔，`+` 续行在扫描前已拼接）。
+ */
+function parseInitialConditionEntries(line: string, directive: 'ic' | 'nodeset'): ParsedIcEntry[] {
+  const body = line.replace(/^\.(?:ic|nodeset)\b/i, '');
+  const entries: ParsedIcEntry[] = [];
+  const re = /([vi])\s*\(\s*([^()]*?)\s*\)\s*=\s*([^\s,]+)/gi;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) !== null) {
+    const gap = body.slice(last, m.index);
+    if (gap.trim().length > 0 && !/^[,\s]+$/.test(gap)) {
+      throw new Error(`malformed .${directive} directive (unparsed '${gap.trim()}'): ${line}`);
+    }
+    const kind = m[1]!.toLowerCase() as 'v' | 'i';
+    const targetRaw = m[2]!.trim();
+    if (!targetRaw) throw new Error(`malformed .${directive} directive (empty target): ${line}`);
+    if (targetRaw.includes(',')) {
+      throw new Error(
+        `native backend does not support differential ${kind}(${targetRaw}) in .${directive}; set both node voltages explicitly (v(a)=x v(b)=y)`,
+      );
+    }
+    if (directive === 'nodeset' && kind === 'i') {
+      throw new Error(`native .nodeset only supports v(node)=value, got i(${targetRaw}): ${line}`);
+    }
+    entries.push({ kind, target: targetRaw, value: parseSpiceNumber(m[3]!) });
+    last = re.lastIndex;
+  }
+  const tail = body.slice(last).trim();
+  if (tail.length > 0) throw new Error(`malformed .${directive} directive (unparsed '${tail}'): ${line}`);
+  if (entries.length === 0) {
+    throw new Error(`malformed .${directive} directive (expected v(node)=value${directive === 'ic' ? ' or i(Lname)=value' : ''}): ${line}`);
+  }
+  return entries;
+}
+
 /** Parse netlist text into the native engine's element list. Throws on unsupported input. */
 export function parseNativeNetlist(text: string): NativeNetlist {
   const warnings: string[] = [];
@@ -168,6 +230,8 @@ export function parseNativeNetlist(text: string): NativeNetlist {
   const elements: NativeElement[] = [];
   const meas: string[] = [];
   let temperatureC = 27;
+  const ic: NativeInitialConditions = { nodeVoltages: new Map(), inductorCurrents: new Map() };
+  const nodeset = new Map<string, number>();
 
   // Join continuation lines before scanning.
   const joined: string[] = [];
@@ -242,8 +306,29 @@ export function parseNativeNetlist(text: string): NativeNetlist {
         meas.push(line);
         continue;
       }
-      if (/^\.(ic|nodeset|param)\b/i.test(line)) {
+      if (/^\.(param)\b/i.test(line)) {
         warnings.push(`directive ignored by native backend: ${line}`);
+        continue;
+      }
+      if (/^\.ic\b/i.test(line)) {
+        for (const entry of parseInitialConditionEntries(line, 'ic')) {
+          if (entry.kind === 'v') {
+            const n = node(entry.target);
+            if (n === '') throw new Error(`.ic cannot set the ground node voltage: ${line}`);
+            ic.nodeVoltages.set(n, entry.value);
+          } else {
+            const name = entry.target.toUpperCase();
+            ic.inductorCurrents.set(name, entry.value);
+          }
+        }
+        continue;
+      }
+      if (/^\.nodeset\b/i.test(line)) {
+        for (const entry of parseInitialConditionEntries(line, 'nodeset')) {
+          const n = node(entry.target);
+          if (n === '') throw new Error(`.nodeset cannot set the ground node voltage: ${line}`);
+          nodeset.set(n, entry.value);
+        }
         continue;
       }
       // Analysis cards are handled by the caller; anything else is unsupported.
@@ -391,11 +476,39 @@ export function parseNativeNetlist(text: string): NativeNetlist {
     }
   }
 
+  // `.ic` / `.nodeset` 的目标必须在电路里真实存在（fail-closed，不静默忽略）。
+  // 注意 `+` 续行已在扫描前拼接，多行 `.ic` 的每个条目都会在这里校验。
+  const knownNodes = new Set<string>();
+  for (const e of elements) {
+    for (const n of e.nodes) if (n !== '') knownNodes.add(n);
+    for (const n of e.ctrlNodes ?? []) if (n !== '') knownNodes.add(n);
+  }
+  const capNodes = new Set<string>();
+  for (const e of elements) {
+    if (e.kind !== 'C') continue;
+    for (const n of e.nodes) if (n !== '') capNodes.add(n);
+  }
+  const inductors = new Set(elements.filter((e) => e.kind === 'L').map((e) => e.name));
+  for (const n of ic.nodeVoltages.keys()) {
+    if (!knownNodes.has(n)) throw new Error(`.ic references unknown node '${n}' (not used by any element)`);
+    if (!capNodes.has(n)) {
+      warnings.push(`.ic v(${n}) has no effect: node '${n}' is not connected to a capacitor (native .ic pins capacitor voltages)`);
+    }
+  }
+  for (const name of ic.inductorCurrents.keys()) {
+    if (!inductors.has(name)) {
+      throw new Error(`.ic references unknown inductor '${name}' (expected one of: ${[...inductors].join(', ') || '(no inductors in circuit)'})`);
+    }
+  }
+  for (const n of nodeset.keys()) {
+    if (!knownNodes.has(n)) throw new Error(`.nodeset references unknown node '${n}' (not used by any element)`);
+  }
+
   if (elements.length === 0) throw new Error('native backend found no supported elements in the netlist');
   if (Math.abs(temperatureC - 27) > 1e-9) {
     throw new Error(
       `native backend does not model temperature dependence yet (.temp ${temperatureC} °C) — use an external solver rather than silently simulating at 27 °C`,
     );
   }
-  return { elements, models, warnings, meas, temperatureC };
+  return { elements, models, warnings, meas, temperatureC, ic, nodeset };
 }

@@ -220,6 +220,12 @@ function cloneNetlist(nl: NativeNetlist): NativeNetlist {
     // .meas 与拓扑无关；保留以便每轮后处理语义一致（MC 本身读 metrics）。
     meas: [...nl.meas],
     temperatureC: nl.temperatureC,
+    // `.ic` / `.nodeset` 属于分析初值语义，与参数扰动无关，原样保留。
+    ic: {
+      nodeVoltages: new Map(nl.ic.nodeVoltages),
+      inductorCurrents: new Map(nl.ic.inductorCurrents),
+    },
+    nodeset: new Map(nl.nodeset),
     elements: nl.elements.map((e) => ({
       ...e,
       nodes: [...e.nodes],
