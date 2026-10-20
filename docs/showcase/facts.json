@@ -1,0 +1,100 @@
+{
+  "version": "0.11.0-dev",
+  "ci": "Windows + Ubuntu 绿（v0.10.0）",
+  "tests": {
+    "files": 58,
+    "total": 623,
+    "passed": 622,
+    "skipped": 1
+  },
+  "performance": {
+    "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10.0 符号复用）"
+  },
+  "tsc": {
+    "buildOk": 1380,
+    "errors": 90,
+    "uncoveredTypeIdFiles": 10,
+    "note": "v0.11 正在收尾：typeId36 PotMeter / 37 / 85 / 17；.DC 源/启用位保持只解 start/stop。"
+  },
+  "convergenceNote": "本基准的失败不是被忽略：native 在 MOS 差分对 .op 与部分 MOSFET 大信号扫描上不收敛，已在原始数据与报告中保留。",
+  "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
+  "limitations": [
+    "TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。",
+    "HSPICE 兼容是'方言网表 → 行级预处理 → 单引擎 ngspice'，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。",
+    "native 引擎当前器件集：R/C/L、独立 V/I、E/G/F/H、D、Q、M；不支持齐纳击穿、HSPICE 专有模型与行为级宏。",
+    "TSC 静态导出仍有未覆盖 typeId（v0.11 收尾中）；.DC 扫描源/启用位暂不解码，不生成 .DC 卡。",
+    "所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。"
+  ],
+  "roadmap": [
+    {
+      "version": "v0.11",
+      "title": "TSC 最后 10 文件 + 导入边界收口",
+      "detail": "typeId36 PotMeter（Percent/引脚顺序）、37、85、17；.DC 源/启用位给出可复核结论；未覆盖 typeId 文件清零或逐项证据化。"
+    },
+    {
+      "version": "v0.12",
+      "title": "native 收敛与模型可信度",
+      "detail": "MOS 差分对 .op 失败、MOSFET 大信号扫描 18/20、齐纳击穿缺失——按基准失败项逐个补模型/gmin/continuation，并把每一项加入回归。"
+    },
+    {
+      "version": "v0.13",
+      "title": "真实求解器矩阵与跨机基准",
+      "detail": "在装有 LTspice 26 的机器复跑输出形态与对比基准；TINA 引擎接入自动化（Frida 环境 + .TSC→网表→TINA 原生跑）后补齐 TINA 列。"
+    },
+    {
+      "version": "v1.0",
+      "title": "可发布发行版",
+      "detail": "npm 发布、GitHub Release notes、干净机安装回归、跨平台 CI（含真实求解器 smoke）、设计示例库与 Agent playbook 完整化。"
+    }
+  ],
+  "hspice": {
+    "route": "HSPICE 方言 → 行级预处理 → 单引擎 ngspice；模型原样交 ngspice，不转换",
+    "tests": 13,
+    "syntheticSamples": 44,
+    "routed": 36,
+    "rejected": 8,
+    "realVendorNetlists": 0,
+    "knownSilentRisks": [
+      ".FUNC 被 ngspice 静默忽略",
+      ".MACRO 不展开但 run 仍 ok",
+      "未知 .OPTIONS 行为不一"
+    ]
+  },
+  "implementation": [
+    {
+      "capability": "native MNA 求解",
+      "code": "src/core/native/circuit.ts / sparse-solver.ts",
+      "proof": "tests/native-engine.test.ts（37 项）；bench/solver-comparison/results.json 对拍"
+    },
+    {
+      "capability": "WASM 复数 LU 符号复用",
+      "code": "wasm/sparse_solver.cpp；src/core/sim/sparse-solver.ts",
+      "proof": "tests/wasm-symbolic-reuse.test.ts；5k AC engine 121.4→82.2ms（1.48×，PINS 固定产物）"
+    },
+    {
+      "capability": "LTspice .asc 导入（含层次）",
+      "code": "src/core/import/ltspice-asc.ts",
+      "proof": "tests/asc-import/e2e；真实 AD4000 e2e 指标相对差 0"
+    },
+    {
+      "capability": "TSC 静态导出",
+      "code": "src/core/tina/tsc*.ts",
+      "proof": "tests/tsc-*.test.ts；1482 文件 survey；oracle 对账"
+    },
+    {
+      "capability": "TINA 加密库/私有模型",
+      "code": "src/core/tina/crypto.ts；tools/tina-private-convert",
+      "proof": "485/485 解密；TPS61020_AVG 8/8 blocks（默认 fail-closed）"
+    },
+    {
+      "capability": "HSPICE 方言路由",
+      "code": "src/core/compat/hspice.ts",
+      "proof": "13 测试（含 2 ngspice e2e）；44 合成样例（36 routed/8 rejected）"
+    },
+    {
+      "capability": "MCP 渐进式发现 / 契约",
+      "code": "src/mcp/；src/core/sim/contract.ts",
+      "proof": "5 暴露/16 catalog；MCP 34 项测试；schema 命令"
+    }
+  ]
+}

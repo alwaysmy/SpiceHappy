@@ -3,429 +3,271 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>SpiceHappy 能力总览 · v0.10.0</title>
+<title>SpiceHappy · 开源多求解器 SPICE — 可验证的电路仿真</title>
 <style>
-  :root {
-    --bg: #0b1020;
-    --bg-2: #111a33;
-    --panel: rgba(255,255,255,.045);
-    --panel-solid: #16223f;
-    --line: rgba(255,255,255,.12);
-    --text: #e8eefc;
-    --muted: #9fb0d0;
-    --cyan: #4fd1ff;
-    --green: #54e6a4;
-    --amber: #ffc857;
-    --red: #ff7a90;
-    --violet: #a78bfa;
-    --radius: 16px;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    background:
-      radial-gradient(1200px 700px at 85% -10%, rgba(79,209,255,.18), transparent 60%),
-      radial-gradient(900px 600px at 0% 10%, rgba(167,139,250,.12), transparent 55%),
-      var(--bg);
-    color: var(--text);
-    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-    line-height: 1.65;
-  }
-  a { color: var(--cyan); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 26px; }
-
-  header.top {
-    position: sticky; top: 0; z-index: 20;
-    backdrop-filter: blur(14px);
-    background: rgba(11,16,32,.82);
-    border-bottom: 1px solid var(--line);
-  }
-  .top-inner { display: flex; align-items: center; gap: 18px; height: 58px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2px; }
-  .brand .dot { width: 11px; height: 11px; border-radius: 50%; background: linear-gradient(135deg, var(--cyan), var(--violet)); box-shadow: 0 0 16px rgba(79,209,255,.8); }
-  .nav { display: flex; gap: 18px; margin-left: auto; flex-wrap: wrap; }
-  .nav a { color: var(--muted); font-size: 13.5px; }
-  .nav a:hover { color: var(--cyan); text-decoration: none; }
-
-  .hero { padding: 74px 0 34px; }
-  .eyebrow { color: var(--cyan); font-size: 13px; letter-spacing: .18em; text-transform: uppercase; margin: 0 0 12px; }
-  h1 { margin: 0 0 14px; font-size: clamp(30px, 4.6vw, 52px); line-height: 1.1; letter-spacing: -.6px; }
-  .lead { color: var(--muted); font-size: 17px; max-width: 820px; margin: 0 0 22px; }
-  .badges { display: flex; gap: 10px; flex-wrap: wrap; }
-  .badge { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--muted); }
-  .badge b { color: var(--text); font-weight: 600; }
-
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 30px 0 6px; }
-  .stat { border: 1px solid var(--line); background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.015)); border-radius: var(--radius); padding: 16px 18px; }
-  .stat .k { color: var(--muted); font-size: 12.5px; }
-  .stat .v { font-size: 26px; font-weight: 700; letter-spacing: -.4px; margin-top: 2px; }
-  .stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; }
-  .stat.a .v { color: var(--cyan); }
-  .stat.b .v { color: var(--green); }
-  .stat.c .v { color: var(--amber); }
-  .stat.d .v { color: var(--violet); }
-
-  section { padding: 46px 0 6px; }
-  .sec-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
-  h2 { margin: 0; font-size: clamp(22px, 2.6vw, 30px); letter-spacing: -.3px; }
-  .sec-sub { color: var(--muted); font-size: 14px; margin: 4px 0 20px; max-width: 860px; }
-
-  .grid { display: grid; gap: 14px; }
-  .grid-4 { grid-template-columns: repeat(4, 1fr); }
-  .grid-3 { grid-template-columns: repeat(3, 1fr); }
-  .grid-2 { grid-template-columns: repeat(2, 1fr); }
-  .card { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 18px 18px 16px; }
-  .card h3 { margin: 0 0 6px; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
-  .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-weight: 500; }
-  .tag.ok { color: var(--green); border-color: rgba(84,230,164,.35); background: rgba(84,230,164,.08); }
-  .tag.beta { color: var(--amber); border-color: rgba(255,200,87,.35); background: rgba(255,200,87,.08); }
-  .tag.plan { color: var(--violet); border-color: rgba(167,139,250,.35); background: rgba(167,139,250,.08); }
-  .card p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
-  .card ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
-  .card li { margin: 3px 0; }
-
-  .solver-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
-  .pill { font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; color: var(--muted); }
-
-  table.matrix { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-  table.matrix th, table.matrix td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  table.matrix th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; }
-  table.matrix tr:last-child td { border-bottom: none; }
-  .s-ok { color: var(--green); font-weight: 600; }
-  .s-beta { color: var(--amber); font-weight: 600; }
-  .s-no { color: var(--red); font-weight: 600; }
-  .muted { color: var(--muted); }
-
-  .chart { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 20px; }
-  .chart h3 { margin: 0 0 2px; font-size: 15.5px; }
-  .chart .note { color: var(--muted); font-size: 12.5px; margin: 0 0 16px; }
-  .bar-group { margin: 0 0 14px; }
-  .bar-label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
-  .bar-label .num { color: var(--text); font-variant-numeric: tabular-nums; }
-  .bar-track { height: 10px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; }
-  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan), #7ad6ff); }
-  .bar-fill.green { background: linear-gradient(90deg, var(--green), #9cf3c8); }
-  .bar-fill.amber { background: linear-gradient(90deg, var(--amber), #ffe0a1); }
-  .bar-fill.dim { background: linear-gradient(90deg, #6b7fa8, #9db3d8); }
-  .chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-
-  .arch { display: grid; gap: 12px; }
-  .arch-row { display: grid; grid-template-columns: 210px 1fr; gap: 14px; align-items: stretch; }
-  .arch-side { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 12px 14px; color: var(--muted); font-size: 12.5px; }
-  .arch-side b { color: var(--text); display: block; font-size: 14px; margin-bottom: 3px; }
-  .arch-main { border: 1px solid var(--line); background: linear-gradient(180deg, rgba(79,209,255,.08), rgba(255,255,255,.02)); border-radius: 12px; padding: 12px 14px; }
-  .arch-main .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-  .chip { border: 1px solid var(--line); background: rgba(255,255,255,.04); border-radius: 8px; padding: 5px 9px; font-size: 12.5px; color: var(--text); }
-
-  .roadmap { position: relative; margin: 8px 0 0; padding-left: 24px; }
-  .roadmap::before { content: ""; position: absolute; left: 7px; top: 6px; bottom: 6px; width: 2px; background: linear-gradient(180deg, var(--cyan), rgba(167,139,250,.45), rgba(255,255,255,.08)); }
-  .ms { position: relative; padding: 0 0 22px 8px; }
-  .ms::before { content: ""; position: absolute; left: -24px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid var(--cyan); box-shadow: 0 0 10px rgba(79,209,255,.6); }
-  .ms.done::before { border-color: var(--green); box-shadow: 0 0 10px rgba(84,230,164,.55); }
-  .ms.next::before { border-color: var(--amber); box-shadow: 0 0 10px rgba(255,200,87,.55); }
-  .ms .mh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .ms .mh b { font-size: 15px; }
-  .ms .mh .ver { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; }
-  .ms p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
-
-  .foot { margin-top: 42px; border-top: 1px solid var(--line); padding: 22px 0 40px; color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
-
-  @media (max-width: 980px) {
-    .stats { grid-template-columns: repeat(2, 1fr); }
-    .grid-4 { grid-template-columns: repeat(2, 1fr); }
-    .grid-3 { grid-template-columns: repeat(2, 1fr); }
-    .chart-grid { grid-template-columns: 1fr; }
-    .arch-row { grid-template-columns: 1fr; }
-  }
-  @media (max-width: 640px) {
-    .stats, .grid-4, .grid-3, .grid-2 { grid-template-columns: 1fr; }
-    .nav { display: none; }
-    .hero { padding-top: 46px; }
-  }
-  @media print {
-    body { background: #fff; color: #111; }
-    header.top { display: none; }
-    .card, .chart, .stat, .arch-side, .arch-main { border-color: #ccc; background: #fff; }
-    .lead, .sec-sub, .card p, .card ul, .muted, .foot { color: #444; }
-  }
+  :root{--bg:#070b16;--bg2:#0d1426;--panel:rgba(255,255,255,.045);--line:rgba(255,255,255,.11);--text:#e9eefb;--muted:#94a5c6;--cyan:#56d6ff;--green:#54e6a4;--amber:#ffc857;--red:#ff7b8f;--violet:#b39bff;--radius:18px}
+  *{box-sizing:border-box}html{scroll-behavior:smooth}
+  body{margin:0;background:radial-gradient(1100px 650px at 90% -10%,rgba(86,214,255,.16),transparent 62%),radial-gradient(900px 600px at 0% 5%,rgba(179,155,255,.13),transparent 58%),var(--bg);color:var(--text);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;line-height:1.65}
+  a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 26px}
+  header.top{position:sticky;top:0;z-index:30;background:rgba(7,11,22,.84);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  .top-inner{display:flex;align-items:center;gap:18px;height:58px}.brand{display:flex;align-items:center;gap:10px;font-weight:700}
+  .brand .dot{width:11px;height:11px;border-radius:50%;background:linear-gradient(135deg,var(--cyan),var(--violet));box-shadow:0 0 16px rgba(86,214,255,.85)}
+  .nav{display:flex;gap:16px;margin-left:auto;flex-wrap:wrap}.nav a{color:var(--muted);font-size:13px}.nav a:hover{color:var(--cyan);text-decoration:none}
+  .hero{padding:78px 0 40px;position:relative;overflow:hidden}
+  .hero .circuit{position:absolute;right:-40px;top:30px;width:620px;opacity:.55;pointer-events:none}
+  .eyebrow{color:var(--cyan);letter-spacing:.18em;text-transform:uppercase;font-size:12.5px;margin:0 0 12px}
+  h1{margin:0 0 16px;font-size:clamp(30px,4.8vw,54px);line-height:1.08;letter-spacing:-.8px}
+  h1 em{font-style:normal;background:linear-gradient(90deg,var(--cyan),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{max-width:800px;color:var(--muted);font-size:17px;margin:0 0 22px}
+  .badges{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:26px}.badge{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 12px;font-size:12.5px;color:var(--muted)}
+  .badge b{color:var(--text)}.badge.positive b{color:var(--green)}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:24px}
+  .stat{border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.015));border-radius:var(--radius);padding:16px 18px}
+  .stat .v{font-size:25px;font-weight:700;letter-spacing:-.5px}.stat .k{color:var(--muted);font-size:12.5px;margin-top:2px}
+  .stat.a .v{color:var(--cyan)}.stat.b .v{color:var(--green)}.stat.c .v{color:var(--amber)}.stat.d .v{color:var(--violet)}
+  section{padding:48px 0 8px}.sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:6px}
+  h2{margin:0;font-size:clamp(22px,2.6vw,30px);letter-spacing:-.3px}.sec-sub{color:var(--muted);font-size:14px;max-width:880px;margin:4px 0 18px}
+  .callout{border:1px solid rgba(255,200,87,.35);background:rgba(255,200,87,.07);border-radius:14px;padding:14px 18px;color:#ffe4ad;font-size:13.5px;margin:16px 0}
+  .callout b{color:var(--amber)}
+  .grid2{display:grid;grid-template-columns:1.15fr .85fr;gap:16px}
+  .card{border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);padding:18px}
+  .card h3{margin:0 0 4px;font-size:15.5px}.card .note{color:var(--muted);font-size:12.5px;margin:0 0 12px}
+  table.data{width:100%;border-collapse:collapse;font-size:12.8px}table.data th,table.data td{padding:8px 9px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  table.data th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+  table.data th:first-child,table.data td:first-child,table.data th:nth-child(2),table.data td:nth-child(2){text-align:left}
+  table.data td.mono,table.data .mono{font-variant-numeric:tabular-nums}
+  table.data tr:hover td{background:rgba(255,255,255,.025)}
+  td.good{color:var(--green)}td.warn{color:var(--amber)}td.bad{color:var(--red);font-weight:600}td.na{color:#5c6b8a}
+  .tag{font-size:10.5px;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--muted)}
+  .cat-linear{color:var(--green);border-color:rgba(84,230,164,.35)}.cat-nonlinear{color:var(--amber);border-color:rgba(255,200,87,.35)}
+  .cat-switching{color:var(--red);border-color:rgba(255,123,143,.35)}.cat-opamp{color:var(--violet);border-color:rgba(179,155,255,.35)}
+  .speed-row{display:flex;align-items:center;gap:12px;margin:5px 0;font-size:12px}
+  .speed-row .cname{width:128px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
+  .speed-bars{flex:1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}
+  .speed-bar{position:relative;height:20px;background:rgba(255,255,255,.05);border-radius:5px;overflow:hidden}
+  .speed-bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:5px;opacity:.9}
+  .fill.s-ltspice{background:linear-gradient(90deg,#8a7dff,#b9a8ff)}.fill.s-ngspice{background:linear-gradient(90deg,#2ba7d8,#67dcff)}.fill.s-native{background:linear-gradient(90deg,#37c98b,#8ff3c6)}
+  .speed-bar .val{position:absolute;right:6px;top:0;line-height:20px;font-size:10.5px;color:#eef5ff;text-shadow:0 1px 2px #000}
+  .speed-bar.none{background:transparent;border:1px dashed rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;color:#5c6b8a;font-size:10.5px}
+  .roadmap{display:grid;gap:12px;margin-top:10px}
+  .road-item{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:14px 18px}
+  .road-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.road-head b{font-size:14.5px}.road-head .ver{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:1px 7px;color:var(--muted)}
+  .road-item p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  ul.honest{margin:8px 0 0;padding-left:18px;color:#ffd2d9;font-size:13px}ul.honest li{margin:3px 0}
+  ul.facts{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}ul.facts li{margin:3px 0}
+  .method{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+  .method .m{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px 14px;font-size:12.7px;color:var(--muted)}
+  .method .m b{display:block;color:var(--text);font-size:13.5px;margin-bottom:2px}
+  code{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12px}
+  pre{background:#060a13;border:1px solid var(--line);border-radius:12px;padding:14px;overflow:auto;font-size:12px;color:#c8d8f2;line-height:1.55}
+  .foot{margin-top:44px;border-top:1px solid var(--line);padding:22px 0 40px;color:var(--muted);font-size:12.5px;display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
+  .note-small{font-size:12px;color:var(--muted)}
+  .pill-ok{color:var(--green)}.pill-bad{color:var(--red)}
+  @media(max-width:980px){.stats{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}.method{grid-template-columns:1fr}.hero .circuit{display:none}}
+  @media(max-width:640px){.stats{grid-template-columns:1fr}.nav{display:none}.speed-bar .val{display:none}}
+  @media print{body{background:#fff;color:#111}header.top{display:none}.card,.stat,.road-item,.method .m{background:#fff;border-color:#ccc}.lead,.sec-sub,.card .note,.road-item p,.method .m{color:#444}}
 </style>
 </head>
 <body>
-
-<header class="top">
-  <div class="wrap top-inner">
-    <div class="brand"><span class="dot"></span> SpiceHappy</div>
-    <nav class="nav">
-      <a href="#features">功能</a>
-      <a href="#compat">兼容性</a>
-      <a href="#perf">性能</a>
-      <a href="#arch">架构</a>
-      <a href="#roadmap">路线图</a>
-      <a href="#evidence">证据</a>
-    </nav>
-  </div>
-</header>
+<svg class="circuit" viewBox="0 0 640 300" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M10 150 H120 M120 150 V60 H230 M120 150 V240 H230 M230 60 H330 M230 240 H330 M330 60 V240 M330 150 H430" stroke="url(#g1)" stroke-width="2" stroke-opacity=".5"/>
+  <path d="M430 150 H520 M520 150 V90 H600 M520 150 V210 H600" stroke="url(#g1)" stroke-width="2" stroke-opacity=".3"/>
+  <circle cx="120" cy="150" r="5" fill="#56d6ff"/><circle cx="330" cy="150" r="5" fill="#b39bff"/><circle cx="520" cy="150" r="5" fill="#54e6a4"/>
+  <rect x="240" y="48" width="70" height="24" rx="5" stroke="#56d6ff" stroke-opacity=".5"/><rect x="240" y="228" width="70" height="24" rx="5" stroke="#56d6ff" stroke-opacity=".5"/>
+  <defs><linearGradient id="g1" x1="0" x2="1"><stop stop-color="#56d6ff"/><stop offset="1" stop-color="#b39bff"/></linearGradient></defs>
+</svg>
+<header class="top"><div class="wrap top-inner"><div class="brand"><span class="dot"></span>SpiceHappy</div>
+<nav class="nav"><a href="#evidence">证据</a><a href="#speed">速度</a><a href="#accuracy">准确度</a><a href="#convergence">收敛</a><a href="#scope">覆盖</a><a href="#impl">实现</a><a href="#limits">不可信处</a><a href="#roadmap">路线图</a><a href="#repro">复现</a></nav></div></header>
 
 <main class="wrap">
+<section class="hero">
+  <p class="eyebrow">Open-source multi-solver SPICE · 可验证优先</p>
+  <h1>电路仿真，<br/>先把<em>可信度</em>摆到桌面上</h1>
+  <p class="lead">SpiceHappy 是开源的多求解器 SPICE 工具链：native（TS MNA + WASM Eigen）、LTspice、ngspice 统一契约，支持 LTspice <code>.asc</code> 与 TINA <code>.tsc</code> 导入。这个页面不罗列功能清单——它给出同机、可复现的<strong>速度 / 准确度 / 收敛性</strong>数据，以及我们明确做不到的地方。</p>
+  <div class="badges">
+    <span class="badge">实测 <b>15 电路 × 3 求解器 × 225 原始样本</b></span>
+    <span class="badge">测试 <b>58 文件 / 623 用例</b></span>
+    <span class="badge">native 5k AC engine <b>82.2 ms（5k RC，61 频点，v0.10.0 符号复用）</b></span>
+    <span class="badge">CI <b>Windows + Ubuntu 绿（v0.10.0）</b></span>
+  </div>
+  <div class="stats">
+    <div class="stat c"><div class="v">98.40%</div><div class="k">native 最大相对误差（本基准）</div></div>
+    <div class="stat a"><div class="v">14/15</div><div class="k">native 收敛成功（本基准）</div></div>
+    <div class="stat d"><div class="v">95.6 ms</div><div class="k">ngspice 端到端中位（含启动）</div></div>
+    <div class="stat b"><div class="v">11.3 ms</div><div class="k">native 端到端中位（进程内）</div></div>
+  </div>
+  <div class="callout"><b>先看限制：</b>这些数字只在本机、本版本成立（win32 10.0.19045 (x64) / Node v24.16.0 / LTspice 24.1.3.0 / ngspice-46）。本页面把&#39;不占优&#39;与&#39;不可用&#39;一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。</div>
+</section>
 
-  <section class="hero">
-    <p class="eyebrow">Multi-solver SPICE Toolkit</p>
-    <h1>一个入口，<br />跑通 LTspice / ngspice / TINA / native</h1>
-    <p class="lead">
-      SpiceHappy 把原理图导入、网表整理、多求解器仿真、测量、扫描/蒙特卡洛与 Agent 调用收进同一条工具链：
-      明确的结构化输入输出、可解释的失败边界、可复现的性能基线。
-    </p>
-    <div class="badges">
-      <span class="badge">当前版本 <b>v0.10.0</b></span>
-      <span class="badge">测试 <b>58 文件 / 623 用例</b></span>
-      <span class="badge">CLI <b>20 命令</b></span>
-      <span class="badge">MCP <b>5 暴露 / 16 catalog</b></span>
-      <span class="badge">CI <b>Windows + Ubuntu 绿</b></span>
+<section id="evidence">
+  <div class="sec-head"><h2>证据从哪来</h2></div>
+  <p class="sec-sub">页面数字由 <code>bench/solver-comparison/results.json</code> 与 <code>docs/showcase/facts.json</code> 在构建时注入，页面里没有手写的性能数字；失败样本保留在原始数据里。</p>
+  <div class="method">
+    <div class="m"><b>同一网表，多引擎</b>同一份 SPICE 网表分别交给 LTspice <code>-Run -b</code>、<code>ngspice_con -b</code>、native；TINA 单独探针并如实记录不可用原因。</div>
+    <div class="m"><b>准确度怎么算</b>线性/运放电路对解析传递函数；非线性/开关以 LTspice 为交叉参考。相对误差逐指标计算，中位/最大都展示。</div>
+    <div class="m"><b>速度怎么算</b>端到端 5 次样本取中位数；外部求解器包含进程启动，并单列进程地板；native 另给 engine 层。</div>
+    <div class="m"><b>收敛怎么算</b>每个电路×分析×求解器记录成功/失败与警告数；另跑 20 点幅度扫描统计成功率。失败样本不剔除。</div>
+    <div class="m"><b>可重复性</b>每个组合重复 3 次，比较指标最大相对差；native 期望位级一致。</div>
+    <div class="m"><b>如何审计</b><code>results.json</code> 含 225 条逐次原始样本与 probe 输出；<code>report.md</code> 由脚本自动生成，禁止手改数字。</div>
+  </div>
+</section>
+
+<section id="speed">
+  <div class="sec-head"><h2>速度：同机实测</h2></div>
+  <p class="sec-sub">端到端耗时（5 次中位）。外部求解器含进程启动成本，不能直接当"求解快慢"；native 是进程内调用。</p>
+  <div class="grid2">
+    <div class="card"><h3>逐电路端到端耗时</h3><p class="note">条形长度按每行最大耗时归一化；数值为毫秒。LTspice = 紫，ngspice = 青，native = 绿。</p>
+      <div class="speed-row"><span class="cname">rc_lowpass</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">695.0 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:11.34%"></span><span class="val">78.8 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.20%"></span><span class="val">0.6 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">rc_step</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">674.8 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:13.95%"></span><span class="val">94.1 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.68%"></span><span class="val">11.3 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">rl_step</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">766.7 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:17.38%"></span><span class="val">133.3 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.89%"></span><span class="val">14.5 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">rlc_bandpass</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">861.8 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:11.91%"></span><span class="val">102.6 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.75%"></span><span class="val">15.1 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">divider_op</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">822.8 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:11.61%"></span><span class="val">95.6 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.20%"></span><span class="val">0.0 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">opamp_inverting</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">701.0 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:10.97%"></span><span class="val">76.9 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.20%"></span><span class="val">0.5 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">sallen_key</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">711.2 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:15.14%"></span><span class="val">107.7 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.42%"></span><span class="val">10.1 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">diode_rectifier</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">736.0 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:11.04%"></span><span class="val">81.3 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:2.69%"></span><span class="val">19.8 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">diode_clipper</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">741.6 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:13.03%"></span><span class="val">96.6 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:4.38%"></span><span class="val">32.5 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">bjt_ce</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">782.7 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:8.53%"></span><span class="val">66.7 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.20%"></span><span class="val">0.2 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">bjt_switch</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">1325.9 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:71.68%"></span><span class="val">950.3 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:46.76%"></span><span class="val">620.0 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">mos_inverter</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">763.4 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:19.99%"></span><span class="val">152.6 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:7.41%"></span><span class="val">56.6 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">mos_diffpair</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">706.0 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:9.15%"></span><span class="val">64.6 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.20%"></span><span class="val">0.1 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">zener_clamp</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">648.8 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:11.55%"></span><span class="val">75.0 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:1.20%"></span><span class="val">0.2 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div><div class="speed-row"><span class="cname">buck_converter</span><div class="speed-bars"><div class="speed-bar"><span class="fill s-ltspice" style="width:100.00%"></span><span class="val">766.4 ms</span></div><div class="speed-bar"><span class="fill s-ngspice" style="width:21.40%"></span><span class="val">164.0 ms</span></div><div class="speed-bar"><span class="fill s-native" style="width:79.92%"></span><span class="val">612.5 ms</span></div><div class="speed-bar none"><span>TINA 不可用</span></div></div></div>
     </div>
-    <div class="stats">
-      <div class="stat a"><div class="k">native 5k AC engine</div><div class="v">82 <small>ms</small></div></div>
-      <div class="stat b"><div class="k">MCP 冷启动 initialize</div><div class="v">~200 <small>ms</small></div></div>
-      <div class="stat c"><div class="k">TSC 静态导出 build ok</div><div class="v">1380 <small>/ 1482</small></div></div>
-      <div class="stat d"><div class="k">ASC 导入 ↔ LTspice 直跑</div><div class="v">0 <small>相对差</small></div></div>
+    <div class="card"><h3>汇总（中位 / 范围）</h3><p class="note">端到端中位；外部求解器的进程地板见下方。</p>
+      <table class="data"><thead><tr><th>求解器</th><th>中位</th><th>最小</th><th>最大</th></tr></thead><tbody>
+      <tr><td>LTspice</td><td class="mono">741.6 ms</td><td class="mono">648.8 ms</td><td class="mono">1325.9 ms</td></tr><tr><td>ngspice</td><td class="mono">95.6 ms</td><td class="mono">64.6 ms</td><td class="mono">950.3 ms</td></tr><tr><td>SpiceHappy native</td><td class="mono">11.3 ms</td><td class="mono">0.0 ms</td><td class="mono">620.0 ms</td></tr>
+      </tbody></table>
+      <h3 style="margin-top:16px">进程启动地板</h3><p class="note">小电路上外部求解器几乎全是进程启动成本。</p>
+      <table class="data"><thead><tr><th>引擎</th><th>地板</th><th>说明</th></tr></thead><tbody>
+      <tr><td>LTspice</td><td class="mono">721.5 ms</td><td class="note-small"></td></tr><tr><td>ngspice</td><td class="mono">72.2 ms</td><td class="note-small"></td></tr><tr><td>SpiceHappy native</td><td class="mono">0.0 ms</td><td class="note-small"></td></tr>
+      </tbody></table>
+      <p class="note-small">native 的 engine 5k AC：82.2 ms（5k RC，61 频点，v0.10.0 符号复用）（bench/baseline.json，v0.10.0 符号复用后）。</p>
     </div>
-  </section>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>逐电路表格</h3><p class="note">端到端中位（ms）。</p>
+    <table class="data"><thead><tr><th>电路</th><th>类别</th><th>LTspice</th><th>ngspice</th><th>native</th></tr></thead><tbody><tr><td class="mono">rc_lowpass</td><td><span class="tag cat-linear">linear</span></td>
+    <td class="mono">695.0 ms</td><td class="mono">78.8 ms</td><td class="mono">0.6 ms</td></tr>
+<tr><td class="mono">rc_step</td><td><span class="tag cat-linear">linear</span></td>
+    <td class="mono">674.8 ms</td><td class="mono">94.1 ms</td><td class="mono">11.3 ms</td></tr>
+<tr><td class="mono">rl_step</td><td><span class="tag cat-linear">linear</span></td>
+    <td class="mono">766.7 ms</td><td class="mono">133.3 ms</td><td class="mono">14.5 ms</td></tr>
+<tr><td class="mono">rlc_bandpass</td><td><span class="tag cat-linear">linear</span></td>
+    <td class="mono">861.8 ms</td><td class="mono">102.6 ms</td><td class="mono">15.1 ms</td></tr>
+<tr><td class="mono">divider_op</td><td><span class="tag cat-linear">linear</span></td>
+    <td class="mono">822.8 ms</td><td class="mono">95.6 ms</td><td class="mono">0.0 ms</td></tr>
+<tr><td class="mono">opamp_inverting</td><td><span class="tag cat-opamp">opamp</span></td>
+    <td class="mono">701.0 ms</td><td class="mono">76.9 ms</td><td class="mono">0.5 ms</td></tr>
+<tr><td class="mono">sallen_key</td><td><span class="tag cat-opamp">opamp</span></td>
+    <td class="mono">711.2 ms</td><td class="mono">107.7 ms</td><td class="mono">10.1 ms</td></tr>
+<tr><td class="mono">diode_rectifier</td><td><span class="tag cat-nonlinear">nonlinear</span></td>
+    <td class="mono">736.0 ms</td><td class="mono">81.3 ms</td><td class="mono">19.8 ms</td></tr>
+<tr><td class="mono">diode_clipper</td><td><span class="tag cat-nonlinear">nonlinear</span></td>
+    <td class="mono">741.6 ms</td><td class="mono">96.6 ms</td><td class="mono">32.5 ms</td></tr>
+<tr><td class="mono">bjt_ce</td><td><span class="tag cat-nonlinear">nonlinear</span></td>
+    <td class="mono">782.7 ms</td><td class="mono">66.7 ms</td><td class="mono">0.2 ms</td></tr>
+<tr><td class="mono">bjt_switch</td><td><span class="tag cat-switching">switching</span></td>
+    <td class="mono">1325.9 ms</td><td class="mono">950.3 ms</td><td class="mono">620.0 ms</td></tr>
+<tr><td class="mono">mos_inverter</td><td><span class="tag cat-nonlinear">nonlinear</span></td>
+    <td class="mono">763.4 ms</td><td class="mono">152.6 ms</td><td class="mono">56.6 ms</td></tr>
+<tr><td class="mono">mos_diffpair</td><td><span class="tag cat-nonlinear">nonlinear</span></td>
+    <td class="mono">706.0 ms</td><td class="mono">64.6 ms</td><td class="mono">0.1 ms</td></tr>
+<tr><td class="mono">zener_clamp</td><td><span class="tag cat-nonlinear">nonlinear</span></td>
+    <td class="mono">648.8 ms</td><td class="mono">75.0 ms</td><td class="mono">0.2 ms</td></tr>
+<tr><td class="mono">buck_converter</td><td><span class="tag cat-switching">switching</span></td>
+    <td class="mono">766.4 ms</td><td class="mono">164.0 ms</td><td class="mono">612.5 ms</td></tr></tbody></table>
+  </div>
+</section>
 
-  <section id="features">
-    <div class="sec-head"><h2>核心功能</h2></div>
-    <p class="sec-sub">从「拿来一个原理图/网表」到「拿到可比较的仿真结论」，每一层都有结构化结果和明确的失败边界。</p>
-    <div class="grid grid-4">
-      <div class="card">
-        <h3>原理图与网表导入 <span class="tag ok">v1.1</span></h3>
-        <ul>
-          <li>LTspice <b>.asc</b>：平面图、Prefix X 子电路、总线、同文件多页、<b>跨文件层次图</b>（IOPIN 端口 → X + .subckt）</li>
-          <li>自动识别：<code>run / sim / compare / sweep</code> 直接吃 .asc</li>
-          <li>失败即停：未知符号、循环/深度/端口不匹配、悬空引脚不产假网表</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>TINA 线 <span class="tag beta">beta</span></h3>
-        <ul>
-          <li>加密库解密：<b>485/485</b>（Blowfish + RIPEMD-256 + CFB8 尾）</li>
-          <li><code>.tsc</code> 静态导出：1482 文件 survey，build ok 1380，分析卡解码 1482/1482</li>
-          <li>私有引擎模型转换：<code>models convert</code>，pspice/ngspice 双方言，默认 fail-closed</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>多求解器统一契约 <span class="tag ok">SimRequest / SimResult</span></h3>
-        <ul>
-          <li>求解器：LTspice · ngspice · QSPICE · native（TS + WASM Eigen）</li>
-          <li>分析拆分并行、内联/外部 <code>.meas</code>、逐分析指标与 warnings</li>
-          <li>交叉验证：<code>compare</code> 给出容差判定与冲突裁决</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>设计与探索</h3>
-        <ul>
-          <li><b>Monte Carlo / LHS</b>：容差、分位数、良率</li>
-          <li><b>参数扫描</b>：native 或外部求解器，目录隔离、任务对账</li>
-          <li>HSPICE 方言 → ngspice 自动预处理，路由可追溯</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>Agent 化调用 <span class="tag ok">渐进式发现</span></h3>
-        <ul>
-          <li>MCP 只暴露 <b>5</b> 个工具，catalog <b>16</b> 项按需 search / describe / call</li>
-          <li>错误带 <code>code</code> / <code>issues</code>，可直接纠错</li>
-          <li><code>spicehappy schema</code> 输出契约 JSON Schema</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>CLI 与 HTTP</h3>
-        <ul>
-          <li>20 个命令覆盖 run/sim/compare/sweep/mc/schematic/tsc-export/models/decrypt/doctor</li>
-          <li>HTTP <code>/sim</code> 等路由与 CLI 共享校验</li>
-          <li><code>doctor</code> 显示求解器/解密提供者状态与路径来源</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>可复现性能基线</h3>
-        <ul>
-          <li><code>bench/</code> 覆盖 CLI 冷启动、native 分层、外部求解器地板、MCP 冷启动</li>
-          <li><code>baseline.json</code> 回归门控；改动前后 A/B 留档</li>
-          <li>性能主张均带实测数据与测试环境说明</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h3>可解释的失败</h3>
-        <ul>
-          <li>失败码：<code>PARSE / UNKNOWN_SYMBOL / HIERARCHY / BUS / SUBSTRATE_MISSING…</code></li>
-          <li>warnings 进入 <code>SimResult</code> 与导入报告，不静默降级</li>
-          <li>不支持的 TSC 记录/模型明确 fail-closed</li>
-        </ul>
-      </div>
+<section id="accuracy">
+  <div class="sec-head"><h2>准确度：相对误差，中位与最大</h2></div>
+  <p class="sec-sub">线性/运放用解析解；非线性/开关用 LTspice 交叉参考（LTspice 自身误差记 0）。绿色 &lt;0.5%，黄色 0.5–5%，红色 &gt;5%。</p>
+  <div class="grid2">
+    <div class="card"><h3>求解器汇总</h3><p class="note">所有指标上的相对误差。</p>
+      <table class="data"><thead><tr><th>求解器</th><th>中位</th><th>最大</th></tr></thead><tbody>
+      <tr><td>LTspice</td><td class="good">0.00%</td><td class="good">0.02%</td></tr><tr><td>ngspice</td><td class="good">0.00%</td><td class="warn">2.50%</td></tr><tr><td>SpiceHappy native</td><td class="good">0.00%</td><td class="bad">98.40%</td></tr>
+      </tbody></table>
+      <p class="note-small">最大误差来自单一指标，不代表整体精度；逐指标见 <code>bench/solver-comparison/report.md</code>。</p>
     </div>
-  </section>
-
-  <section id="compat">
-    <div class="sec-head"><h2>兼容性矩阵</h2></div>
-    <p class="sec-sub">✅ 已交付并验证 · 🟡 有边界/部分支持 · ⛔ 明确 fail-closed（不是静默跳过）</p>
-    <div class="card" style="padding: 6px 6px;">
-      <table class="matrix">
-        <thead><tr><th style="width:24%">能力</th><th style="width:10%">状态</th><th>边界与说明</th></tr></thead>
-        <tbody>
-          <tr><td>LTspice 网表</td><td class="s-ok">✅</td><td>run/sim/compare/sweep 原生支持；netlist 自动识别。</td></tr>
-          <tr><td>LTspice <code>.asc</code> 平面图</td><td class="s-ok">✅</td><td>R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令；8 朝向；符号按本机 <code>lib/sym</code> 解析。</td></tr>
-          <tr><td><code>.asc</code> v1.1 扩展</td><td class="s-ok">✅</td><td>Prefix X 子电路、总线 <code>B[0:7]</code>+BUSTAP、同文件多页；e2e 指标相对差 0。</td></tr>
-          <tr><td><code>.asc</code> 跨文件层次</td><td class="s-ok">✅</td><td>IOPIN 端口 → X 实例 + .subckt；递归/嵌套/多实例；循环、深度、端口不匹配 fail-closed。</td></tr>
-          <tr><td>TINA <code>.tsc</code> → 网表</td><td class="s-beta">🟡</td><td>1482 文件 build ok 1380（93.1%）；分析卡解码 1482/1482；剩余 10 文件为 typeId36/37/17/85（专用 fail-closed）。</td></tr>
-          <tr><td>TINA 加密库</td><td class="s-ok">✅</td><td>485/485 解密；<code>--check</code> + <code>--baseline</code> 可信哈希校验。</td></tr>
-          <tr><td>TINA 私有模型</td><td class="s-beta">🟡</td><td><code>models convert</code>：TPS61020_AVG 8/8；TINA_SMPSM 16/21 默认 fail-closed（VCO/CNTN 无等效）。</td></tr>
-          <tr><td>PSpice / HSPICE 方言</td><td class="s-ok">✅</td><td>PSpice 补丁流水线（A/B/C/D 分级）；HSPICE 自动预处理 → ngspice，可追溯。</td></tr>
-          <tr><td>QSPICE</td><td class="s-beta">🟡</td><td>适配已完成；本机 beta 过期时自动 skip（环境限制，不是代码失败）。</td></tr>
-          <tr><td>native 引擎</td><td class="s-ok">✅</td><td>DC/TRAN/AC/MC/常用 <code>.meas</code>；Eigen WASM；数值与外部求解器对拍。</td></tr>
-        </tbody>
-      </table>
+    <div class="card"><h3>逐电路最大相对误差</h3><p class="note">每个电路所有指标里最差的一项。</p>
+      <table class="data"><thead><tr><th>电路</th><th>LTspice</th><th>ngspice</th><th>native</th></tr></thead><tbody>
+      <tr><td class="mono">rc_lowpass</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">rc_step</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">rl_step</td><td class="good">0.02%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">rlc_bandpass</td><td class="good">0.01%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">divider_op</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">opamp_inverting</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">sallen_key</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">diode_rectifier</td><td class="good">0.00%</td><td class="good">0.33%</td><td class="warn">0.58%</td></tr><tr><td class="mono">diode_clipper</td><td class="good">0.00%</td><td class="good">0.33%</td><td class="warn">0.58%</td></tr><tr><td class="mono">bjt_ce</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.02%</td></tr><tr><td class="mono">bjt_switch</td><td class="good">0.00%</td><td class="good">0.01%</td><td class="good">0.05%</td></tr><tr><td class="mono">mos_inverter</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="good">0.00%</td></tr><tr><td class="mono">mos_diffpair</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="na">—</td></tr><tr><td class="mono">zener_clamp</td><td class="good">0.00%</td><td class="good">0.00%</td><td class="bad">98.40%</td></tr><tr><td class="mono">buck_converter</td><td class="good">0.00%</td><td class="warn">2.50%</td><td class="good">0.16%</td></tr>
+      </tbody></table>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section id="perf">
-    <div class="sec-head"><h2>性能</h2></div>
-    <p class="sec-sub">同机实测（Windows 10 / Node 24 / v0.9.0），基准脚本与报告随仓库维护；外部求解器含进程启动地板。</p>
-    <div class="chart-grid">
-      <div class="chart">
-        <h3>native 5k 节点 RC：优化前后</h3>
-        <p class="note">engine 层；AC 为 61 个频点，TRAN 20 步。</p>
-        <div class="bar-group">
-          <div class="bar-label"><span>AC engine（v0.5 → v0.10）</span><span class="num">536 → <b>82 ms</b></span></div>
-          <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
-          <div class="bar-track" style="margin-top:6px"><div class="bar-fill green" style="width:21.5%"></div></div>
-        </div>
-        <div class="bar-group">
-          <div class="bar-label"><span>TRAN engine（v0.5 → v0.6）</span><span class="num">99 → <b>29 ms</b></span></div>
-          <div class="bar-track"><div class="bar-fill dim" style="width:100%"></div></div>
-          <div class="bar-track" style="margin-top:6px"><div class="bar-fill green" style="width:29%"></div></div>
-        </div>
-        <div class="bar-group" style="margin-bottom:0">
-          <div class="bar-label"><span>CLI --version 冷启动（v0.6）</span><span class="num">317 → <b>116 ms</b></span></div>
-          <div class="bar-track"><div class="bar-fill dim" style="width:100%"></div></div>
-          <div class="bar-track" style="margin-top:6px"><div class="bar-fill green" style="width:36.6%"></div></div>
-        </div>
-      </div>
-      <div class="chart">
-        <h3>交互与外部求解器：量级对比</h3>
-        <p class="note">native 指 native 5k AC；其余为小电路最小运行（含进程启动地板）。</p>
-        <div class="bar-group">
-          <div class="bar-label"><span>native 5k AC engine</span><span class="num">82 ms</span></div>
-          <div class="bar-track"><div class="bar-fill green" style="width:13%"></div></div>
-        </div>
-        <div class="bar-group">
-          <div class="bar-label"><span>MCP initialize</span><span class="num">193 ms</span></div>
-          <div class="bar-track"><div class="bar-fill" style="width:30%"></div></div>
-        </div>
-        <div class="bar-group">
-          <div class="bar-label"><span>ngspice 小电路（-b）</span><span class="num">~57–63 ms</span></div>
-          <div class="bar-track"><div class="bar-fill dim" style="width:10%"></div></div>
-        </div>
-        <div class="bar-group">
-          <div class="bar-label"><span>LTspice 小电路（-Run -b）</span><span class="num">~630–650 ms</span></div>
-          <div class="bar-track"><div class="bar-fill amber" style="width:100%"></div></div>
-        </div>
-        <div class="bar-group" style="margin-bottom:0">
-          <div class="bar-label"><span>.asc → 网表转换</span><span class="num">3–6 ms</span></div>
-          <div class="bar-track"><div class="bar-fill green" style="width:2.5%"></div></div>
-        </div>
-      </div>
+<section id="convergence">
+  <div class="sec-head"><h2>收敛性：成功不是默认的</h2></div>
+  <p class="sec-sub">每个电路×分析×求解器记录 ok / 警告 / 失败；20 点幅度扫描单独统计。失败样本保留在 results.json 的 convergence / rawRuns 中。</p>
+  <div class="grid2">
+    <div class="card"><h3>逐电路收敛</h3><p class="note">LT / NG / native，括号为警告数。</p>
+      <table class="data"><thead><tr><th>电路</th><th>分析</th><th>LTspice</th><th>ngspice</th><th>native</th></tr></thead><tbody>
+      <tr><td class="mono">rc_lowpass</td><td>ac</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">rc_step</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">rl_step</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">rlc_bandpass</td><td>ac</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">divider_op</td><td>op</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">opamp_inverting</td><td>ac</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">sallen_key</td><td>ac</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">diode_rectifier</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">diode_clipper</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">bjt_ce</td><td>op</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">bjt_switch</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">mos_inverter</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">mos_diffpair</td><td>op</td><td class="good">ok (5w)</td><td class="good">ok</td><td class="bad">FAIL</td></tr><tr><td class="mono">zener_clamp</td><td>op</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr><tr><td class="mono">buck_converter</td><td>tran</td><td class="good">ok</td><td class="good">ok</td><td class="good">ok</td></tr>
+      </tbody></table>
     </div>
-  </section>
-
-  <section id="arch">
-    <div class="sec-head"><h2>架构</h2></div>
-    <p class="sec-sub">统一契约在核心，入口与求解器解耦；新增入口/求解器不改仿真语义。</p>
-    <div class="arch">
-      <div class="arch-row">
-        <div class="arch-side"><b>入口</b>CLI · HTTP · MCP · Node API</div>
-        <div class="arch-main">
-          <div class="chips"><span class="chip">20 个 CLI 命令</span><span class="chip">/sim · /compare · /sweep</span><span class="chip">MCP 5 暴露 / 16 catalog</span><span class="chip">schema 命令</span></div>
-        </div>
-      </div>
-      <div class="arch-row">
-        <div class="arch-side"><b>统一契约</b>SimRequest / SimResult</div>
-        <div class="arch-main">
-          <div class="chips"><span class="chip">circuit: path / text / .asc</span><span class="chip">solvers · analyses · measures</span><span class="chip">runs · metrics · measurements · warnings</span><span class="chip">schemaVersion 1</span></div>
-        </div>
-      </div>
-      <div class="arch-row">
-        <div class="arch-side"><b>导入与转换</b>原理图 → 网表</div>
-        <div class="arch-main">
-          <div class="chips"><span class="chip">LTspice .asc（v1.1 + 层次）</span><span class="chip">TINA .tsc 静态导出</span><span class="chip">TINA 解密 + 私有模型转换</span><span class="chip">HSPICE 方言预处理</span></div>
-        </div>
-      </div>
-      <div class="arch-row">
-        <div class="arch-side"><b>求解器</b>可替换后端</div>
-        <div class="arch-main">
-          <div class="chips"><span class="chip">LTspice（-Run -b）</span><span class="chip">ngspice（ngspice_con -b）</span><span class="chip">QSPICE</span><span class="chip">native TS + WASM Eigen</span></div>
-        </div>
-      </div>
-      <div class="arch-row">
-        <div class="arch-side"><b>产物与度量</b>可比较的结果</div>
-        <div class="arch-main">
-          <div class="chips"><span class="chip">raw 解析</span><span class="chip">.meas 求值</span><span class="chip">交叉验证容差</span><span class="chip">扫描/MC 统计</span><span class="chip">artifacts manifest</span></div>
-        </div>
-      </div>
+    <div class="card"><h3>20 点幅度扫描成功率</h3><p class="note">每种求解器在扫描中的成功点数 / 总点数。</p>
+      <table class="data"><thead><tr><th>求解器</th><th>成功 / 总</th></tr></thead><tbody>
+      <tr><td>LTspice</td><td class="mono good">60/60</td></tr><tr><td>ngspice</td><td class="mono good">60/60</td></tr><tr><td>SpiceHappy native</td><td class="mono warn">58/60</td></tr><tr><td>TINA</td><td class="mono na">—</td></tr>
+      </tbody></table>
+      <p class="note-small">本基准的失败不是被忽略：native 在 MOS 差分对 .op 与部分 MOSFET 大信号扫描上不收敛，已在原始数据与报告中保留。</p>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section id="roadmap">
-    <div class="sec-head"><h2>路线图</h2></div>
-    <p class="sec-sub">已完成版本以实测数据收口；下一步围绕兼容性、性能与发布工程。</p>
-    <div class="roadmap">
-      <div class="ms done">
-        <div class="mh"><b>统一仿真契约 + 多求解器</b><span class="ver">v0.3–v0.5</span><span class="tag ok">已完成</span></div>
-        <p>分析拆分、交叉验证、native DC/TRAN/AC/MC/.meas；TINA 解密与 TSC 静态导出 beta；PWL/比较器归一。</p>
-      </div>
-      <div class="ms done">
-        <div class="mh"><b>可交付化：.asc 导入 + 性能基线</b><span class="ver">v0.6</span><span class="tag ok">已完成</span></div>
-        <p>LTspice .asc v1、CLI/core/HTTP/MCP 直吃 .asc、bench 套件；CLI 冷启动 2.65×、native 5k AC 2.42×、TRAN 3.40×。</p>
-      </div>
-      <div class="ms done">
-        <div class="mh"><b>覆盖率与性能二阶段</b><span class="ver">v0.7</span><span class="tag ok">已完成</span></div>
-        <p>TSC 分析属性解码（survey error 206→90、periodic 116→0）；native AC 位置表 1.73×；MCP catalog 16 项；schema 命令。</p>
-      </div>
-      <div class="ms done">
-        <div class="mh"><b>模型转换产品化 + ASC v1.1</b><span class="ver">v0.8</span><span class="tag ok">已完成</span></div>
-        <p>models convert（pspice/ngspice）；Prefix X/总线/多页；TSC TRAN 全参数；远程 LTspice 26 输出形态健壮性。</p>
-      </div>
-      <div class="ms done">
-        <div class="mh"><b>层次图 + TSC 收官 + 冷启动</b><span class="ver">v0.9</span><span class="tag ok">已发布</span></div>
-        <p>ASC 跨文件层次图；TSC 未覆盖 typeId 21→10；MCP 冷启动 −20.6%；WASM 符号复用 ABI 设计/patch（artifact 未动）。</p>
-      </div>
-      <div class="ms done">
-        <div class="mh"><b>WASM LU 符号复用落地</b><span class="ver">v0.10</span><span class="tag ok">已发布</span></div>
-        <p>GitHub Actions（emsdk 6.0.12 + Eigen 3.4.0）构建新 ABI 产物 → PINS 校验 → wasm/dist；5k AC engine 121.4→82.2ms（1.48×）；真实产物暴露并修复 2 处 ABI 问题。</p>
-      </div>
-      <div class="ms next">
-        <div class="mh"><b>兼容性矩阵收尾</b><span class="ver">v0.11</span><span class="tag plan">进行中</span></div>
-        <p>TSC 剩余 10 文件（typeId36/37/17/85）；LTspice 26 真实环境矩阵（本机 24.1.3，远程待跑）；ASC 边界（.meas 块内语义、块名冲突自动改名）。</p>
-      </div>
-      <div class="ms">
-        <div class="mh"><b>发布工程 v1.0</b><span class="ver">v1.0</span><span class="tag plan">计划</span></div>
-        <p>npm 发布、GitHub Release、跨平台 CI（含真实求解器 smoke）、设计示例库与 Agent playbook 完整化。</p>
-      </div>
-    </div>
-  </section>
+<section id="limits">
+  <div class="sec-head"><h2>我们明确做不到 / 不可信的地方</h2></div>
+  <p class="sec-sub">这一节比功能列表重要：如果工具在这些情况下没有如实失败，就会误导电路设计。</p>
+  <div class="card"><h3>由本次实测自动生成</h3><ul class="honest"><li>SpiceHappy native 最大准确度偏差：<code>zener_clamp.v_out</code> 98.40%（测得 10，参考 5.04023）</li><li>ngspice 最大准确度偏差：<code>buck_converter.v_out_ripple</code> 2.50%（测得 0.0363983，参考 0.0355115）</li><li>SpiceHappy native 收敛失败：<code>mos_diffpair</code> / op</li><li>native 端到端慢于 ngspice：<code>buck_converter</code>（612.5 ms vs 164.0 ms）</li><li>SpiceHappy native 20 点扫描不收敛：<code>mos_inverter</code> 18/20</li><li>TINA 不可用于本对比：tina-run needs Frida (<code>Frida environment not found</code>; run <code>spicehappy setup</code> or set SPICEHAPPY_FRIDA_PY); tina-run only batch-executes .TSC TINA schematics; this benchmark feeds plain SPICE .cir netlists, which are not accepted as tina-run input；所有 TINA 数值为 null，未伪造</li></ul>
+    <h3 style="margin-top:16px">已知设计边界（维护者声明）</h3><ul class="facts"><li>TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。</li><li>HSPICE 兼容是&#39;方言网表 → 行级预处理 → 单引擎 ngspice&#39;，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。</li><li>native 引擎当前器件集：R/C/L、独立 V/I、E/G/F/H、D、Q、M；不支持齐纳击穿、HSPICE 专有模型与行为级宏。</li><li>TSC 静态导出仍有未覆盖 typeId（v0.11 收尾中）；.DC 扫描源/启用位暂不解码，不生成 .DC 卡。</li><li>所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。</li></ul>
+  </div>
+</section>
 
-  <section id="evidence">
-    <div class="sec-head"><h2>证据与文档</h2></div>
-    <p class="sec-sub">所有性能/兼容性结论均有报告与测试；仓库内文档为唯一事实来源。</p>
-    <div class="grid grid-3">
-      <div class="card"><h3>核心文档</h3><p><a href="../architecture.md">architecture.md</a> · <a href="../deliverable-design.md">deliverable-design.md</a> · <a href="../agent-playbook.md">agent-playbook.md</a> · <a href="../mcp-design.md">mcp-design.md</a></p></div>
-      <div class="card"><h3>性能报告</h3><p><a href="../../audit/exec/perf-baseline.md">perf-baseline</a> · <a href="../../audit/exec/perf-phase2.md">perf-phase2</a> · <a href="../../audit/exec/perf-mcp-coldstart.md">perf-mcp-coldstart</a> · <a href="../../audit/exec/perf-wasm-lu-spike.md">perf-wasm-lu-spike</a></p></div>
-      <div class="card"><h3>验证报告</h3><p><a href="../../audit/exec/verify-v080.md">verify-v080</a> · <a href="../../audit/exec/verify-v090.md">verify-v090</a> · <a href="../../audit/exec/fix-asc-hierarchy.md">asc-hierarchy</a> · <a href="../../audit/exec/fix-tsc-finish.md">tsc-finish</a></p></div>
-    </div>
-  </section>
+<section id="scope">
+  <div class="sec-head"><h2>覆盖范围与架构（不夸大）</h2></div>
+  <p class="sec-sub">native 不是"所有 SPICE 电路的替代品"；它是自研的 TS MNA + WASM Eigen 引擎，覆盖下表器件与线性/常见非线性分析。复杂模型仍交给外部求解器。</p>
+  <div class="grid2">
+    <div class="card"><h3>native 引擎</h3><ul class="facts">
+      <li><b>器件</b>：R/C/L、独立 V/I、E/G/F/H 受控源、D 二极管、Q BJT、M MOSFET。</li>
+      <li><b>分析</b>：DC/OP、TRAN、AC、MC/LHS；常用 <code>.meas</code> 子集；<code>.tran tstart/tmax</code> 窗口。</li>
+      <li><b>数值</b>：改进节点分析（MNA）+ 稀疏 LU（Eigen SparseLU/WASM）；AC 符号复用（v0.10）。</li>
+      <li><b>不做</b>：齐纳击穿、HSPICE 专有模型、行为级宏（.FUNC/.MACRO 等）。</li>
+    </ul></div>
+    <div class="card"><h3>外部求解器与导入</h3><ul class="facts">
+      <li><b>LTspice</b>：网表与 <code>.asc</code> v1.1（含层次图）；<code>-Run -b</code> 无头。</li>
+      <li><b>ngspice</b>：<code>ngspice_con -b</code>；HSPICE 方言是"预处理 → 单引擎 ngspice"路由，不是模型混合仿真。</li>
+      <li><b>TINA</b>：加密库/私有模型离线转换 + <code>.tsc</code> 静态导出；TINA 引擎本身未接入自动对比（原因见上）。</li>
+      <li><b>MCP/CLI/HTTP</b>：同一 SimRequest/SimResult 契约；<code>spicehappy schema</code> 提供 JSON Schema。</li>
+    </ul></div>
+  </div>
+  <div class="callout"><b>TSC 导入</b>：v0.11 收尾中——此前 1482 文件静态 survey：build ok 1380 / error 90；未覆盖 typeId 文件 10。v0.11 正在收尾：typeId36 PotMeter / 37 / 85 / 17；.DC 源/启用位保持只解 start/stop。</div>
+</section>
 
-  <footer class="foot">
-    <span>SpiceHappy · Multi-solver SPICE toolkit</span>
-    <span>数据来源：CHANGELOG / HANDOVER / bench baseline / 独立验证报告（2026-10-20）</span>
-  </footer>
+<section id="impl">
+  <div class="sec-head"><h2>功能不是摆设：实现与验证映射</h2></div>
+  <p class="sec-sub">每个对外能力都对应到代码与可执行测试/数据；"算法落实"以测试与对拍为准，不以页面描述为准。</p>
+  <div class="card"><table class="data"><thead><tr><th>能力</th><th style="text-align:left">实现位置</th><th style="text-align:left">验证证据</th></tr></thead><tbody>
+  <tr><td>native MNA 求解</td><td style="text-align:left"><code>src/core/native/circuit.ts / sparse-solver.ts</code></td><td style="text-align:left">tests/native-engine.test.ts（37 项）；bench/solver-comparison/results.json 对拍</td></tr><tr><td>WASM 复数 LU 符号复用</td><td style="text-align:left"><code>wasm/sparse_solver.cpp；src/core/sim/sparse-solver.ts</code></td><td style="text-align:left">tests/wasm-symbolic-reuse.test.ts；5k AC engine 121.4→82.2ms（1.48×，PINS 固定产物）</td></tr><tr><td>LTspice .asc 导入（含层次）</td><td style="text-align:left"><code>src/core/import/ltspice-asc.ts</code></td><td style="text-align:left">tests/asc-import/e2e；真实 AD4000 e2e 指标相对差 0</td></tr><tr><td>TSC 静态导出</td><td style="text-align:left"><code>src/core/tina/tsc*.ts</code></td><td style="text-align:left">tests/tsc-*.test.ts；1482 文件 survey；oracle 对账</td></tr><tr><td>TINA 加密库/私有模型</td><td style="text-align:left"><code>src/core/tina/crypto.ts；tools/tina-private-convert</code></td><td style="text-align:left">485/485 解密；TPS61020_AVG 8/8 blocks（默认 fail-closed）</td></tr><tr><td>HSPICE 方言路由</td><td style="text-align:left"><code>src/core/compat/hspice.ts</code></td><td style="text-align:left">13 测试（含 2 ngspice e2e）；44 合成样例（36 routed/8 rejected）</td></tr><tr><td>MCP 渐进式发现 / 契约</td><td style="text-align:left"><code>src/mcp/；src/core/sim/contract.ts</code></td><td style="text-align:left">5 暴露/16 catalog；MCP 34 项测试；schema 命令</td></tr>
+  </tbody></table></div>
+  <div class="callout"><b>HSPICE 澄清：</b>不是"模型混合仿真"——HSPICE 方言 → 行级预处理 → 单引擎 ngspice；模型原样交 ngspice，不转换。13 项测试、44 个合成样例（36 routed / 8 rejected）、真实厂商网表 0 个；已知静默风险：.FUNC 被 ngspice 静默忽略；.MACRO 不展开但 run 仍 ok；未知 .OPTIONS 行为不一。详见 <a href="../../docs/hspice-coverage.md">hspice-coverage.md</a>。</div>
+</section>
 
+<section id="roadmap">
+  <div class="sec-head"><h2>路线图：接下来要做什么</h2></div>
+  <p class="sec-sub">只写未来工作，不把"已发布内容"混进来当路线图。</p>
+  <div class="roadmap"><div class="road-item"><div class="road-head"><b>TSC 最后 10 文件 + 导入边界收口</b><span class="ver">v0.11</span></div>
+      <p>typeId36 PotMeter（Percent/引脚顺序）、37、85、17；.DC 源/启用位给出可复核结论；未覆盖 typeId 文件清零或逐项证据化。</p></div><div class="road-item"><div class="road-head"><b>native 收敛与模型可信度</b><span class="ver">v0.12</span></div>
+      <p>MOS 差分对 .op 失败、MOSFET 大信号扫描 18/20、齐纳击穿缺失——按基准失败项逐个补模型/gmin/continuation，并把每一项加入回归。</p></div><div class="road-item"><div class="road-head"><b>真实求解器矩阵与跨机基准</b><span class="ver">v0.13</span></div>
+      <p>在装有 LTspice 26 的机器复跑输出形态与对比基准；TINA 引擎接入自动化（Frida 环境 + .TSC→网表→TINA 原生跑）后补齐 TINA 列。</p></div><div class="road-item"><div class="road-head"><b>可发布发行版</b><span class="ver">v1.0</span></div>
+      <p>npm 发布、GitHub Release notes、干净机安装回归、跨平台 CI（含真实求解器 smoke）、设计示例库与 Agent playbook 完整化。</p></div></div>
+</section>
+
+<section id="repro">
+  <div class="sec-head"><h2>复现</h2></div>
+  <p class="sec-sub">任何数字都可以在这台机器上重新生成；如需跨机结论，请在新机器重跑并替换环境字段。</p>
+  <pre># 求解器对比（约 3 分钟；写 results.json）
+node bench/solver-comparison/run.mjs
+
+# 由原始数据重新生成对比报告与展示页
+node bench/solver-comparison/report.mjs
+node docs/showcase/build-showcase.mjs
+
+# 查看原始数据 / 报告
+bench/solver-comparison/results.json
+bench/solver-comparison/report.md</pre>
+  <div class="grid2" style="margin-top:14px">
+    <div class="card"><h3>证据文件</h3><p><a href="../../bench/solver-comparison/report.md">solver-comparison/report.md</a> · <a href="../../bench/solver-comparison/results.json">results.json</a> · <a href="../../bench/baseline.json">bench/baseline.json</a> · <a href="../../docs/architecture.md">architecture.md</a></p></div>
+    <div class="card"><h3>源码与验证</h3><p><a href="https://github.com/alwaysmy/SpiceHappy">github.com/alwaysmy/SpiceHappy</a> · <a href="../../audit/exec/solver-comparison.md">solver-comparison.md</a> · <a href="../../audit/exec/verify-v0100.md">verify-v0100.md</a> · <a href="../../audit/exec/hspice-coverage-audit.md">hspice coverage</a></p></div>
+  </div>
+</section>
+
+<footer class="foot"><span>SpiceHappy · 开源多求解器 SPICE 工具链 · v0.11.0-dev</span><span>数据：同一台机器、同一版本；页面由 build-showcase.mjs 从 results.json 生成</span></footer>
 </main>
 </body>
 </html>

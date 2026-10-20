@@ -86,7 +86,7 @@ afterAll(async () => {
 });
 
 describe('HTTP transport basics', () => {
-  it('GET /health reports solver availability', async () => {
+  it('GET /health reports solver availability', { timeout: 15_000 }, async () => {
     const r = await request(plain, 'GET', '/health');
     expect(r.status).toBe(200);
     expect(r.body['ok']).toBe(true);

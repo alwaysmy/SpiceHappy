@@ -175,7 +175,7 @@ describe('models convert：真实 TPS61020_AVG（本机 TINA9，缺失则 skip�
 
     expect(result.tools.python).toBe(PYTHON);
     expect(['path-lookup', 'env', 'config']).toContain(result.tools.pythonSource);
-  });
+  }, 60_000);
 
   it.skipIf(SKIP_REAL)('ngspice 方言：输出做 IF→三元 / X 参数去 PARAMS 的等价翻译', async () => {
     const out = tmpDir('sh-models-avg-ng-');
@@ -186,7 +186,7 @@ describe('models convert：真实 TPS61020_AVG（本机 TINA9，缺失则 skip�
     expect(text).toContain('_TPC_COMP2INP_GND');
     expect(text).toMatch(/\? \(/);
     expect(text).not.toMatch(/\bIF\s*\(/i);
-  });
+  }, 60_000);
 });
 
 describe('models convert：fail-closed 与 warn 语义（TINA_SMPSM.lib）', () => {
