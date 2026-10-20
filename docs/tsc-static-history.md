@@ -366,3 +366,39 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
    对这些内置宏执行“保存/转宏”，即可把 pin 表物化进 TSC（当前 tina-run 不支持保存命令）。
 3. 若得到符号 pin 表，直接复用本仓库 `baseOffsets`/生成分支即可（36 的 XP/R 生成逻辑、89 的 M 卡、
    12 的 L+K、17 的 F+0V、85 的 X 都已就绪）。
+
+## 17. task-58：TINA 符号 pin 物化调查（命令 ID / COM / 保存实验），2026-10-21
+
+目标：让 TINA 自己把内置宏 pin 写进 TSC（路径 A）。结论：**保存命令不物化 pin**；
+命令 ID 与 COM 结论如下，供下一轮直接使用。
+
+### 菜单命令 ID（TINA 9.3.150 实测，GetMenu/GetMenuItemInfo）
+
+- 文件(&F) id=4：新建 5 / 打开 6 / **保存 9** / **另存为 10** / 关闭 12；
+- 导出(&E) id=22：子项 **Tina CIR 24 / PSpice CIR 25 / 图形 26 / XML 28**；
+- 导入(&I) id=38：XML 39 / “导入TINA符号库” 40 / PSpice网表 44；
+- 编辑(&E) id=56：全选 64；工具(&O) id=260：**新建宏 275 / 编辑宏 276 / 保存宏 277**。
+
+### 保存实验（Diff Amp CMRR Trim，36 PotMeter）
+
+- WM_COMMAND 9（File/Save）发送成功、无对话框；文件被重写：
+  size 105060 → **105808**，PIN_PREFIX 计数 12 → **12**，P1 块内 pin 记录 **0 → 0**。
+- diff：变化只是文件头 **TINA 7.0.26.22 → TINA 9.3.150.328** 的格式升级与记录偏移重排，
+  **没有新增符号 pin 记录**（161 式 PIN_PREFIX 未出现）。
+- 结论：文件保存/格式升级≠符号 pin 物化；内置宏仍以库引用形式存在。
+
+### COM/ActiveX 调查
+
+- TINA 注册了两个 ProgID：`Tina.Schematic`（仅文件关联，无 CLSID）与 **`Tina.TINA_AO`**；
+  `TINA_AO` 的 CLSID = `{6BFF2907-3847-4F13-BF30-B6510568115B}`，LocalServer32 = `tina.exe`（无参数）。
+- 64-bit pwsh 与 32-bit Windows PowerShell 均 `New-Object -ComObject Tina.TINA_AO` 失败
+  （NullReference；服务器进程被启动但未完成激活，已按记录的 PID 清理）。
+  无注册 TypeLib 条目 → 需要 `/Automation` 类命令行开关或注册修正；不对本机注册表做修改。
+
+### 下一轮可执行步骤（按顺序）
+
+1. 用已实测的菜单 ID：选中组件（编辑/全选 64）→ 工具/**新建宏 275**（或 编辑宏 276/保存宏 277），
+   观察是否生成含 pin 定义的宏/TSC 段；这是“让 TINA 物化符号”的最短剩余路径。
+2. 若宏路径仍不物化：从 `tina.exe` 字符串/导出表找自动化启动开关（`TINA_AO` 已见类型字符串），
+   或解析 `CLCF.CAT` 符号模板二进制（目录项已解，符号记录未解）。
+3. 拿到 pin 表后直接复用现有生成分支（36 XP/R、89 M、12 L+K、17 F+0V、85 X）。
