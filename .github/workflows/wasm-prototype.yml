@@ -1,0 +1,40 @@
+name: wasm-prototype
+
+# Builds the symbolic-reuse WASM prototype on GitHub-hosted Ubuntu (fast network),
+# so the local machine does not need to download the 668 MB emsdk Windows SDK.
+# Artifact: wasm-proto (sparse_solver.mjs + sparse_solver.wasm).
+on:
+  push:
+    branches:
+      - ci/wasm-build
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Emscripten (pinned 6.0.12)
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 6.0.12
+          actions-cache-folder: emsdk-cache
+
+      - name: Clone Eigen (pinned 3.4.0)
+        run: |
+          git clone --depth 1 --branch 3.4.0 https://gitlab.com/libeigen/eigen.git wasm/third_party/eigen
+
+      - name: Build prototype
+        run: bash wasm/build-prototype-ci.sh
+
+      - name: Show artifact sizes
+        run: ls -l wasm/proto/dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-proto
+          path: wasm/proto/dist/*
+          if-no-files-found: error
+          retention-days: 7
