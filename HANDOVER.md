@@ -59,19 +59,23 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > 非模型混合）；**P0 修复 TSC 跳过集误分类**：真实器件 12/43/44/64/87/88/89/161 不再静默
 > 跳过，typeId64 二极管已映射（19 文件修复），其余显式 fail-closed；survey 从"ok 1380/error 90"
 > 变为"ok 1285/error 185"，用可见失败替代假覆盖；TSC typeId36 Res/Percent、37 已解码。
-> v0.12.0（进行中）：**可信边界收口**——native 齐纳反向击穿连续模型落地（zener_clamp
+> v0.12.0：**可信边界收口**——native 齐纳反向击穿连续模型落地（zener_clamp
 > 5.04026V vs LTspice 5.0402V；基准 native 最大误差 98.4%→0.58%，20 点扫描 20/20）；补齐
 > `.tran/.dc` 齐纳结构性收敛（DC OP 初值/limiter/迭代）、缺省 IBV=1e-3、温度非 27°C
 > fail-closed、忽略模型参数 warning；native `.ic`/`.nodeset` 已实现并验证两个**外部**
 > LC/RC 振荡器（LC 5032.966Hz vs 解析 5032.921/ngspice 5032.966；RC 相移 38983.43Hz vs
 > 解析 38984.84/ngspice 38983.54；器件仍无结电容/电荷模型，真实晶体管振荡器不在可信范围，
 > 见 `docs/native-engine.md` §1.2）；复杂场景对照（开关电源/Bode/FFT/FRA/振荡器/PA88）
-> 12 案例：可信 7 / 不可信 4 / 不可用 1；**TSC 43/44/64 二极管 + 87/88 BJT + 20 VCVS 已实际生成**
-> （survey ok 1285→1355，error 185→115），剩余 25 文件阻塞于内置符号引脚坐标（89/161/12/36/17/85），
-> 正在做 pin 几何标定；算法调研 `docs/solver-algorithms.md` + 引擎架构/重构规划
-> `docs/native-engine-architecture.md` 已入库。
-> 明确 native 不支持非线性 AC/Bode/稳定性、FFT、时域 FRA、真实器件振荡器、开关电源定量精度；
-> 速度页区分进程地板与净计算。**TSC 仍不算完成**：不以 fail-closed 充当完成。
+> 12 案例：可信 7 / 不可信 4 / 不可用 1；**TSC 43/44/64/87/88/20 已实际生成**
+> （survey ok 1285→1355，error 185→115）；算法调研 `docs/solver-algorithms.md` + 引擎
+> 架构/重构规划 `docs/native-engine-architecture.md` 已入库。
+> v0.13.0（开发中）：**非线性 AC / .four / TSC 继续**——D/Q/M 在 DC 工作点线性化的低频
+> 小信号 AC（二极管/BJT/MOS 对 ngspice ≤0.05dB），`.four` 谐波后处理（DC/h1..h9/THD，
+> 测量结果可见）；复杂场景能力矩阵 **8 可信 / 4 不可信 / 0 不可用**（开关电源与 FFT/THD
+> 仍因无器件电荷模型而不可定量）；TSC 161 E/G 13/13 已生成，survey ok 1355→1368、
+> error 115→102、未覆盖 25→12（剩余 36/89/12/17/85，差分 pin 标定中）。
+> 明确 native 不支持高频器件寄生/开关电源定量/时域 FRA/通用 FFT 频谱；**TSC 仍不算完成**：
+> 不以 fail-closed 充当完成。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
