@@ -100,7 +100,8 @@ function metricsDelta(a: Record<string, number>, b: Record<string, number>): { r
 function measValues(log: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const line of log.split(/\r?\n/)) {
-    const tmp = /^tmp: MAX\(.*\)=\(([-+0-9.eE]+)dB/.exec(line.trim());
+    // tmp 同样做大小写不敏感（LTspice 26 已把 .measure 名规范化小写输出，防版本再变）
+    const tmp = /^tmp: MAX\(.*\)=\(([-+0-9.eE]+)dB/i.exec(line.trim());
     if (tmp) out['tmp_dB'] = Number(tmp[1]);
     // LTspice 26.0.2.1 实测：.measure 结果行输出小写名（bw=…），旧版为大写——
     // 大小写不敏感，避免把 LTspice 输出形态变化误判为测量缺失
@@ -109,6 +110,34 @@ function measValues(log: string): Record<string, number> {
   }
   return out;
 }
+
+describe('measValues 解析边界（纯函数，无 LTspice 依赖）', () => {
+  it('新版小写 bw=（LTspice 26.0.2.1 实测形态）', () => {
+    const v = measValues('bw=81931.6686766 FROM 73.2978633313 TO 82004.9665399\r\n');
+    expect(v['BW']).toBeCloseTo(81931.6686766, 6);
+  });
+  it('旧版大写 BW= 兼容（放宽不破坏既有形态）', () => {
+    expect(measValues('BW=81931.668\n')['BW']).toBeCloseTo(81931.668, 3);
+    expect(measValues('Bw=81931.668\n')['BW']).toBeCloseTo(81931.668, 3);
+  });
+  it('tmp 两种大小写 + dB 值提取', () => {
+    expect(measValues('tmp: MAX(mag(V(out)))=(43.276180511dB,0°) FROM 1 TO 10000000\n')['tmp_dB']).toBeCloseTo(43.276180511, 6);
+    expect(measValues('TMP: MAX(mag(V(out)))=(-3.5e+01dB,0°) FROM 1 TO 2\n')['tmp_dB']).toBeCloseTo(-35, 6);
+  });
+  it('行首锚定：行中出现的 bw= 不误匹配', () => {
+    expect(measValues('see bw=123 in the log\n')['BW']).toBeUndefined();
+    expect(measValues('.measure BW trig mag(V(out))\n')['BW']).toBeUndefined();
+  });
+  it('已知边界（刻意不支持）：等号带空格的 bw = 123 形态不提取——两代正则一致，若未来 LTspice 出现该形态需连同 tmp 正则一起调整', () => {
+    expect(measValues('bw = 123\n')['BW']).toBeUndefined();
+  });
+  it('无测量行 → 空对象', () => {
+    expect(measValues('Circuit: x\r\nTotal elapsed time: 0.1s\r\n')).toEqual({});
+  });
+  it('已知边界（刻意不支持）：等号带空格的 bw = 123 形态不提取——两代正则一致，若未来 LTspice 出现该形态需连同 tmp 正则一起调整', () => {
+    expect(measValues('bw = 123\n')['BW']).toBeUndefined();
+  });
+});
 
 function measDelta(a: Record<string, number>, b: Record<string, number>): { rel: number; key: string } {
   return metricsDelta(a, b);
