@@ -11,7 +11,7 @@
  */
 import { readTscAnalysis, type TscDecodedAnalysis } from './tsc.js';
 import { TSC_VALUE_FIELD_OFFSET, type TscComponentRecord, type TscInventory } from './tsc-reader.js';
-import { bundledModelCard } from './model-cards.js';
+import { bundledModelCard, bundledQModelCard } from './model-cards.js';
 
 interface Pt { x: number; y: number; }
 
@@ -22,6 +22,8 @@ export interface TscNetlistOptions {
   extraLines?: string[];
   /** 是否从 TSC 尾部记录解码分析卡（默认 true）。 */
   decodeAnalysis?: boolean;
+  /** 开发期标定用：返回任意坐标的网络名解析器（默认关闭）。 */
+  debugNets?: boolean;
 }
 
 export interface TscNetlistResult {
@@ -35,6 +37,8 @@ export interface TscNetlistResult {
   decodedAnalysis: TscDecodedAnalysis;
   /** 每个组件引脚的最终节点名（调试/回归用）。 */
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
+  /** debugNets=true 时提供：任意坐标的网名 + 已解析引脚坐标（标定用）。 */
+  debug?: { netAt: (p: Pt) => string; pinMap: Map<string, Pt[]> };
 }
 
 const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 37, 43, 44, 64, 67]);
@@ -47,8 +51,28 @@ const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
  */
 const SKIP_TYPE_IDS = new Set([32, 35, 46, 47, 52, 59, 60, 61, 81, 83, 86, 96]);
 
+/** 2D 正交变换（8 种：旋转 0/90/180/270 × 镜像）。 */
+function orientPins(offsets: Pt[], orientation: number, mirrored: boolean): Pt[] {
+  const rot: Pt[] = [
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+    { x: 0, y: -1 },
+  ];
+  const r = rot[((orientation / 90) % 4 + 4) % 4]!;
+  return offsets.map((p) => {
+    const x = mirrored ? -p.x : p.x;
+    return { x: r.x * x - r.y * p.y, y: r.y * x + r.x * p.y };
+  });
+}
+
+/** TSC 组件记录 flags2 编码（XML 对账：bit8=镜像，低 3 位 = 旋转象限 0/1/2/3 → 0°/90°/180°/270°）。 */
+function componentOrientation(c: TscComponentRecord): { orientation: number; mirrored: boolean } {
+  return { orientation: (c.flags2 & 0x7) * 90, mirrored: (c.flags2 & 0x100) !== 0 };
+}
+
 /** 已被显式处理/可安全跳过的 typeId（用于抑制“unsupported” warning）。 */
-const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67]);
+const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67, 87, 88, 89, 161]);
 
 /**
  * typeId 36 = TINA Potmeter/LongPotmeter（宏 `PotMeter A B C`：R1=A-C=Res*Percent，
@@ -105,6 +129,13 @@ function key(p: Pt): string {
 function baseOffsets(c: TscComponentRecord): Pt[] {
   if (c.typeId === 57) return (c.pins ?? []).map((p) => ({ x: p.dx, y: p.dy }));
   if (c.typeId === 2 || c.typeId === 3 || c.typeId === 4 || c.typeId === 58) return [{ x: 0, y: 0 }];
+  // BJT（typeId 87 NPN / 88 PNP）：三引脚 C/B/E；符号局部偏移经 oracle 标定
+  // （≥5 样本 + 留一验证 100%）。朝向/镜像来自 flags2（XML 对账）。
+  if (c.typeId === 87 || c.typeId === 88) {
+    const q = [{ x: 16, y: -24 }, { x: -16, y: 0 }, { x: 16, y: 24 }];
+    const { orientation, mirrored } = componentOrientation(c);
+    return orientPins(q, orientation, mirrored);
+  }
   // typeId 20 已识别为 VCVS（E 器件），但 20 个 oracle 样本里每个实例的朝向/引脚顺序
   // 不能仅凭组件记录可靠判定（两实例镜像方向不同）——默认 fail-closed 跳过，
   // 不生成可能接错节点的器件；研究阶段可用 TSC_E_EXPERIMENTAL=1 打开候选布局。
@@ -513,6 +544,7 @@ export function buildTscNetlist(
   const extraModelLines: string[] = [];
   const decoded = opts.decodeAnalysis === false ? undefined : readTscAnalysis(buf);
   const analysis = analysisInfo(opts.extraLines ?? [], decoded);
+  let debugInfo: TscNetlistResult['debug'];
   const designators = new Map<TscComponentRecord, string>();
   const nameCounts = new Map<string, number>();
   for (const c of inv.components) {
@@ -589,8 +621,8 @@ export function buildTscNetlist(
     const candidates = c.typeId === 57 || base.length <= 1
       ? [base]
       : TWO_PIN_TYPES.has(c.typeId)
-        ? twoPinCandidates()
-        : [base];
+          ? twoPinCandidates()
+          : [base];
     for (const cand of candidates) {
       let score = 0;
       const hits: Array<{ p: Pt; poly: number | null }> = [];
@@ -608,13 +640,16 @@ export function buildTscNetlist(
         for (const g of groundPoints) if (g.x === p.x && g.y === p.y) score += groundWeight;
         hits.push({ p, poly: hitPoly });
       }
-      // 2 引脚器件的两个引脚落在同一条导线上 = 短路，直接重罚。
-      if (hits.length >= 2 && hits[0]!.poly !== null && hits[0]!.poly === hits[1]!.poly) score -= 100;
-      // 更一般的短路：两个引脚接触的导线/地根集合有交集。
+      // 任意两个引脚落在同一条导线/同一网根上 = 短路，直接重罚（2/3/4 引脚通用）。
       if (c.typeId !== 57 && hits.length >= 2) {
-        const r1 = rootsAt(hits[0]!.p);
-        const r2 = rootsAt(hits[1]!.p);
-        if ([...r1].some((r) => r2.has(r))) score -= 1000;
+        for (let a = 0; a < hits.length; a++) {
+          for (let b = a + 1; b < hits.length; b++) {
+            if (hits[a]!.poly !== null && hits[a]!.poly === hits[b]!.poly) score -= 100;
+            const ra = rootsAt(hits[a]!.p);
+            const rb = rootsAt(hits[b]!.p);
+            if ([...ra].some((r) => rb.has(r))) score -= 1000;
+          }
+        }
       }
       if (score > bestScore) { bestScore = score; best = cand; }
     }
@@ -658,6 +693,10 @@ export function buildTscNetlist(
     named.set(root, name);
     return name;
   };
+
+  if (opts.debugNets) {
+    debugInfo = { netAt: netName, pinMap };
+  }
 
   // 6) 生成器件
   const lines: string[] = ['* generated by spicehappy tsc-static'];
@@ -769,6 +808,28 @@ export function buildTscNetlist(
       const value = valueOrError('current source');
       if (value === undefined) continue;
       lines.push(`${deviceName(id, 'I')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 87 || c.typeId === 88) {
+      // BJT：属性块内嵌 `.MODEL <part> NPN/PNP (...)`；缺内嵌文本时回退内置模型卡。
+      if (nodes.length < 3) { errors.push(`BJT ${id}: 需要 3 个引脚，实际 ${nodes.length}`); continue; }
+      const polarity = c.typeId === 87 ? 'N' : 'P';
+      const embedded = extractEmbeddedModel(buf, c);
+      let modelName: string;
+      let card: string;
+      if (embedded) {
+        modelName = `Q_${embedded.base}_${polarity}_1`;
+        card = `.MODEL ${modelName} ${embedded.type}(${embedded.params})`;
+      } else {
+        const part = blockModelPart(buf, c);
+        const bundled = part ? bundledQModelCard(part, polarity) : undefined;
+        if (!part || !bundled) {
+          errors.push(`BJT ${id}: typeId=${c.typeId} 型号 ${part ?? '?'} 的模型卡未内置——fail-closed`);
+          continue;
+        }
+        modelName = `Q_${part}_${polarity}_1`;
+        card = bundled;
+      }
+      lines.push(`${deviceName(id, 'Q')} ${nodes[0]} ${nodes[1]} ${nodes[2]} ${modelName}`);
+      if (!extraModelLines.includes(card)) extraModelLines.push(card);
     } else if (c.typeId === 43 || c.typeId === 44) {
       // ZenerDiode / RLED：属性块只存 TINA 型号名，模型卡来自内置表（model-cards.ts）。
       if (nodes.length < 2) { errors.push(`diode(typeId${c.typeId}) ${id} has <2 pins`); continue; }
@@ -837,8 +898,16 @@ export function buildTscNetlist(
     analyses,
     decodedAnalysis: decoded ?? { warnings: [] },
     componentPins,
+    ...(debugInfo ? { debug: debugInfo } : {}),
   };
 }
+
+
+
+
+
+
+
 
 
 

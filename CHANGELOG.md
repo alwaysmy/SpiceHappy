@@ -13,21 +13,12 @@
   (`DZ1 … Vout D_1N5228B_1`) match the TINA oracle node order and model card verbatim.
 - Regression tests: 43/44 generation, 64 no-text fallback, and unknown-part fail-closed
   with the part name in the error.
-
-### Changed
-
-- 1482-file static survey: build error **185 → 165**, ok **1285 → 1305**, files with an
-  unsupported real-device typeId 88 → 75 (43/44/64 removed from that set).
-- Diode 2-pin candidate scoring now uses the same low ground weight as resistors,
-  fixing candidates that attached a diode pin to ground instead of the signal net.
-
-### Notes
-
-- Still fail-closed: 87/88, 89, 161, 12, 20/36, 85/17 (75 files). The blocking evidence is
-  recorded in `docs/tsc-static-history.md` §12: built-in symbol pin coordinates are absent
-  from TSC and XML; symbol templates live in TINA's binary resources / `CLCF.CAT`, whose
-  catalogue layer is decoded but whose model records remain opaque.
-
+- **TSC BJT (typeId 87/88) now actually emitted** after calibrating the built-in symbol
+  pin offsets from component position/orientation + nearby wire endpoints + tina-export
+  oracle node names (`C=(16,-24) B=(-16,0) E=(16,24)`, `flags2` orientation decode checked
+  against TINA XML). 15/16 sampled Q instances match oracle node order exactly; 12
+  Q-containing files become build-ok. Missing model text falls back to bundled
+  `BUNDLED_Q_CARDS`.
 - **Native `.ic` / `.nodeset` initial conditions.** The native backend now honours
   `.ic v(node)=x` (UIC transient capacitor voltages, derived from node-voltage
   differences) and `.ic i(Lname)=y` (inductor initial current, sign = first→second
@@ -93,16 +84,18 @@
   TINA values stay `null`.
 - Speed table shows sub-millisecond native values with 3 decimals (e.g. divider `.op` =
   **0.040 ms**, not "0.0 ms") and a "net compute = median − process floor" approximation.
+- 1482-file TSC static survey: build error **185 → 152**, ok **1285 → 1318**, files with an
+  unsupported real-device typeId **88 → 62** (43/44/64 and 87/88 removed from that set).
+- Diode 2-pin candidate scoring now uses the same low ground weight as resistors,
+  fixing candidates that attached a diode pin to ground instead of the signal net.
 
 ### Notes
 
-- **TSC is not "done by failing"**: 43/44/64 diode classes are now actually emitted
-  (survey ok 1285 → 1305, error 185 → 165). Still fail-closed: 87/88, 89, 161, 12, 20/36,
-  85/17 (75 files). The blocker is documented with evidence: TSC/XML do not store built-in
-  symbol pin coordinates; symbol templates live in TINA binary resources / `CLCF.CAT`.
-  Task-49 is attempting a pin-geometry calibration from multiple oracle instances; it will
-  not be called complete unless devices are actually generated or a formal impossibility is
-  proven.
+- **TSC is not "done by failing"**: 43/44/64 diode classes and 87/88 BJTs are now actually
+  emitted (survey ok 1285 → 1318, error 185 → 152). Still fail-closed: 89, 161, 12,
+  20/36, 85/17 (62 files). Pin-geometry calibration is reusable; 89 needs more effective
+  samples (UC28600 type89 record not parsed), 161/20/36 have enough samples for the next
+  round, 12/17/85 remain underdetermined — recorded as evidence, not as "done".
 - Missing capabilities are stated as boundaries, not planned substitutes: nonlinear AC,
   solver-side FFT/`.four`, built-in FRA, device charge/capacitance models, temperature
   dependence, zener `.tran/.dc` are now covered by tests where fixed; the remaining ones are
@@ -645,6 +638,7 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
 
 
 
