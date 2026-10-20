@@ -376,15 +376,16 @@ MCP `initialize`+`tools/list`。每个场景校验运行成功后才计时；结
    从静态 import 改为 handler 内动态 import（type-only import 保留类型），`registry` 模块加载
    27.8→2.2 ms，工具实现延迟到首次调用（15.7 ms 一次性）；暴露面与 schema 不变（仍 5 工具）。
    冷启动剩余为结构性地板：Node ~100 + MCP SDK ~86 + zod ~63 ms。
-6. **下一步（spike 已完成，构建待联网环境）**：5k AC 复测中 WASM 复数 LU 仍占 engine
-   墙钟 ~74.6%（141.6/105.6 ms）。**符号复用 ABI spike**（2026-10-20，`perf/wasm-lu-abi`）已
-   完成：C ABI 增加 `slu_analyze_c`/`slu_factor_c`/`slu_pattern_*`，TS 侧
+6. **符号复用 ABI 已落地（v0.10.0）**：5k AC 复测中 WASM 复数 LU 占 engine 墙钟 ~74.6%。
+   C ABI 增加 `slu_analyze_c`/`slu_factor_c`/`slu_pattern_*`，TS 侧
    `analyzePatternComplex?`/`factorizeNumericComplex?` + `NativeCircuit.solveAc()` 快路径，
-   ABI 失败一次性回退；A/B 用 `SPICEHAPPY_WASM_DIST` 指向 `wasm/proto/dist`（构建脚本
-   `wasm/build-symbolic-prototype.ps1`，不碰 `wasm/dist`/PINS）。本机**无 emsdk 且下载被网络
-   阻断**，故未重编 wasm；原生 Eigen 代理 A/B：kernel 166→126 ms（**1.32×**，解逐位相同），
-   按符号阶段占比投影 engine 约 1.20–1.25×，是否达 1.2× 需真实重编验证。详见
-   `audit/exec/perf-wasm-lu-spike.md` 与 `docs/wasm-solver-design.md §9`。
+   ABI 失败一次性回退。本机 emsdk 下载被网络阻断，改为 **GitHub Actions 构建**
+   （`.github/workflows/wasm-prototype.yml` + `wasm/build-prototype-ci.sh`，runner 上
+   setup-emsdk 6.0.12 + Eigen 3.4.0），产物校验后落入 `wasm/dist` 并更新 `wasm/PINS.json`。
+   同机 A/B：5k `.ac` engine **121.4→82.2 ms（1.48×）**、analyze **178.8→118.6 ms（1.51×）**。
+   真实产物暴露并修复了两处 ABI 问题（`info()` 需先 factorize 设置 `m_isInitialized`；
+   caller→Eigen 值位置必须用 compressed-column 全局索引，`InnerIterator::index()` 是行号）。
+   详见 `audit/exec/perf-wasm-lu-spike.md`、`docs/wasm-solver-design.md §9`。
 
 #### 三阶段（2026-10-20，task-35）：MCP 冷启动 243.5→193.4 ms（−20.6%）
 
@@ -403,6 +404,26 @@ catalog 不变：
    5.5→8.4 ms（JSON Schema 延迟到首次 list 生成；后续调用缓存）；describe/call 首次持平。
    进一步压缩需自研 JSON-RPC/stdin 解析层（收益有限、协议风险高），本版不做。详见
    `audit/exec/perf-mcp-coldstart.md` 与 `bench/profile-mcp-cold.mjs`。
+
+#### 四阶段（2026-10-20，v0.10.0）：WASM 复数 LU 符号复用落地
+
+符号复用 ABI 从设计/patch 走向**真实产物**：本机 emsdk 网络受阻，改用 GitHub-hosted
+Ubuntu runner 构建（`mymindstorm/setup-emsdk@v14` 固定 6.0.12 + Eigen 3.4.0 tag，产物经
+`wasm/verify-pins.mjs` 校验）。原型产物先以 `SPICEHAPPY_WASM_DIST` A/B，确认正确性后落入
+`wasm/dist` 并更新 `wasm/PINS.json`（新增 exports 与 bytes/sha256）。
+
+- **同机 A/B（v0.9 基线 vs v0.10）**：5k RC `.ac` engine **121.4→82.2 ms（1.48×）**；
+  analyze **178.8→118.6 ms（1.51×）**；全套 58 files / 623 tests 保持绿。
+- **真实产物暴露的 ABI 修复**（spike 的原生 Eigen 代理未覆盖）：
+  1. `SparseLU::info()` 断言 `m_isInitialized`，而该标志由 `factorize()` 设置——`analyzePattern`
+     后必须先做一次 numeric factorization（首频点值）再查 `info()`，否则 abort；
+  2. caller CSC 位置→Eigen value 位置必须用 **compressed-column 全局索引**
+     （`outerIndexPtr()[j] + 列内 offset`）；`InnerIterator::index()` 返回的是行号，会让多列
+     矩阵值错位（表现为 `f3db=NaN`、2×2 探针 x0=0.2 而非 0.25）；
+  3. 首频点显式零不进入 Eigen 存储：`g_pos` 记录映射，先前零位置后变非零时 `slu_factor_c`
+     返回 5，调用层一次性回退完整分解（`complexSymbolicBroken`），保证不产生错误结果。
+- **构建可复现**：`.github/workflows/wasm-prototype.yml` + `wasm/build-prototype-ci.sh`；
+  `wasm/build-symbolic-prototype.ps1` 保留给本机有 emsdk 的环境。
 
 ## 7. 里程碑设计与实测（M2/M3）
 

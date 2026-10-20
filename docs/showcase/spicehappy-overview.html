@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SpiceHappy 能力总览 · v0.10.0</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg-2: #111a33;
+    --panel: rgba(255,255,255,.045);
+    --panel-solid: #16223f;
+    --line: rgba(255,255,255,.12);
+    --text: #e8eefc;
+    --muted: #9fb0d0;
+    --cyan: #4fd1ff;
+    --green: #54e6a4;
+    --amber: #ffc857;
+    --red: #ff7a90;
+    --violet: #a78bfa;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 700px at 85% -10%, rgba(79,209,255,.18), transparent 60%),
+      radial-gradient(900px 600px at 0% 10%, rgba(167,139,250,.12), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    line-height: 1.65;
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 26px; }
+
+  header.top {
+    position: sticky; top: 0; z-index: 20;
+    backdrop-filter: blur(14px);
+    background: rgba(11,16,32,.82);
+    border-bottom: 1px solid var(--line);
+  }
+  .top-inner { display: flex; align-items: center; gap: 18px; height: 58px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2px; }
+  .brand .dot { width: 11px; height: 11px; border-radius: 50%; background: linear-gradient(135deg, var(--cyan), var(--violet)); box-shadow: 0 0 16px rgba(79,209,255,.8); }
+  .nav { display: flex; gap: 18px; margin-left: auto; flex-wrap: wrap; }
+  .nav a { color: var(--muted); font-size: 13.5px; }
+  .nav a:hover { color: var(--cyan); text-decoration: none; }
+
+  .hero { padding: 74px 0 34px; }
+  .eyebrow { color: var(--cyan); font-size: 13px; letter-spacing: .18em; text-transform: uppercase; margin: 0 0 12px; }
+  h1 { margin: 0 0 14px; font-size: clamp(30px, 4.6vw, 52px); line-height: 1.1; letter-spacing: -.6px; }
+  .lead { color: var(--muted); font-size: 17px; max-width: 820px; margin: 0 0 22px; }
+  .badges { display: flex; gap: 10px; flex-wrap: wrap; }
+  .badge { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--muted); }
+  .badge b { color: var(--text); font-weight: 600; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 30px 0 6px; }
+  .stat { border: 1px solid var(--line); background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.015)); border-radius: var(--radius); padding: 16px 18px; }
+  .stat .k { color: var(--muted); font-size: 12.5px; }
+  .stat .v { font-size: 26px; font-weight: 700; letter-spacing: -.4px; margin-top: 2px; }
+  .stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .stat.a .v { color: var(--cyan); }
+  .stat.b .v { color: var(--green); }
+  .stat.c .v { color: var(--amber); }
+  .stat.d .v { color: var(--violet); }
+
+  section { padding: 46px 0 6px; }
+  .sec-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
+  h2 { margin: 0; font-size: clamp(22px, 2.6vw, 30px); letter-spacing: -.3px; }
+  .sec-sub { color: var(--muted); font-size: 14px; margin: 4px 0 20px; max-width: 860px; }
+
+  .grid { display: grid; gap: 14px; }
+  .grid-4 { grid-template-columns: repeat(4, 1fr); }
+  .grid-3 { grid-template-columns: repeat(3, 1fr); }
+  .grid-2 { grid-template-columns: repeat(2, 1fr); }
+  .card { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 18px 18px 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
+  .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-weight: 500; }
+  .tag.ok { color: var(--green); border-color: rgba(84,230,164,.35); background: rgba(84,230,164,.08); }
+  .tag.beta { color: var(--amber); border-color: rgba(255,200,87,.35); background: rgba(255,200,87,.08); }
+  .tag.plan { color: var(--violet); border-color: rgba(167,139,250,.35); background: rgba(167,139,250,.08); }
+  .card p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+  .card ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+  .card li { margin: 3px 0; }
+
+  .solver-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  .pill { font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; color: var(--muted); }
+
+  table.matrix { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.matrix th, table.matrix td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.matrix th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; }
+  table.matrix tr:last-child td { border-bottom: none; }
+  .s-ok { color: var(--green); font-weight: 600; }
+  .s-beta { color: var(--amber); font-weight: 600; }
+  .s-no { color: var(--red); font-weight: 600; }
+  .muted { color: var(--muted); }
+
+  .chart { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 20px; }
+  .chart h3 { margin: 0 0 2px; font-size: 15.5px; }
+  .chart .note { color: var(--muted); font-size: 12.5px; margin: 0 0 16px; }
+  .bar-group { margin: 0 0 14px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
+  .bar-label .num { color: var(--text); font-variant-numeric: tabular-nums; }
+  .bar-track { height: 10px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan), #7ad6ff); }
+  .bar-fill.green { background: linear-gradient(90deg, var(--green), #9cf3c8); }
+  .bar-fill.amber { background: linear-gradient(90deg, var(--amber), #ffe0a1); }
+  .bar-fill.dim { background: linear-gradient(90deg, #6b7fa8, #9db3d8); }
+  .chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+  .arch { display: grid; gap: 12px; }
+  .arch-row { display: grid; grid-template-columns: 210px 1fr; gap: 14px; align-items: stretch; }
+  .arch-side { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 12px 14px; color: var(--muted); font-size: 12.5px; }
+  .arch-side b { color: var(--text); display: block; font-size: 14px; margin-bottom: 3px; }
+  .arch-main { border: 1px solid var(--line); background: linear-gradient(180deg, rgba(79,209,255,.08), rgba(255,255,255,.02)); border-radius: 12px; padding: 12px 14px; }
+  .arch-main .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .chip { border: 1px solid var(--line); background: rgba(255,255,255,.04); border-radius: 8px; padding: 5px 9px; font-size: 12.5px; color: var(--text); }
+
+  .roadmap { position: relative; margin: 8px 0 0; padding-left: 24px; }
+  .roadmap::before { content: ""; position: absolute; left: 7px; top: 6px; bottom: 6px; width: 2px; background: linear-gradient(180deg, var(--cyan), rgba(167,139,250,.45), rgba(255,255,255,.08)); }
+  .ms { position: relative; padding: 0 0 22px 8px; }
+  .ms::before { content: ""; position: absolute; left: -24px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid var(--cyan); box-shadow: 0 0 10px rgba(79,209,255,.6); }
+  .ms.done::before { border-color: var(--green); box-shadow: 0 0 10px rgba(84,230,164,.55); }
+  .ms.next::before { border-color: var(--amber); box-shadow: 0 0 10px rgba(255,200,87,.55); }
+  .ms .mh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ms .mh b { font-size: 15px; }
+  .ms .mh .ver { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; }
+  .ms p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+
+  .foot { margin-top: 42px; border-top: 1px solid var(--line); padding: 22px 0 40px; color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+
+  @media (max-width: 980px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: repeat(2, 1fr); }
+    .chart-grid { grid-template-columns: 1fr; }
+    .arch-row { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .stats, .grid-4, .grid-3, .grid-2 { grid-template-columns: 1fr; }
+    .nav { display: none; }
+    .hero { padding-top: 46px; }
+  }
+  @media print {
+    body { background: #fff; color: #111; }
+    header.top { display: none; }
+    .card, .chart, .stat, .arch-side, .arch-main { border-color: #ccc; background: #fff; }
+    .lead, .sec-sub, .card p, .card ul, .muted, .foot { color: #444; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand"><span class="dot"></span> SpiceHappy</div>
+    <nav class="nav">
+      <a href="#features">功能</a>
+      <a href="#compat">兼容性</a>
+      <a href="#perf">性能</a>
+      <a href="#arch">架构</a>
+      <a href="#roadmap">路线图</a>
+      <a href="#evidence">证据</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero">
+    <p class="eyebrow">Multi-solver SPICE Toolkit</p>
+    <h1>一个入口，<br />跑通 LTspice / ngspice / TINA / native</h1>
+    <p class="lead">
+      SpiceHappy 把原理图导入、网表整理、多求解器仿真、测量、扫描/蒙特卡洛与 Agent 调用收进同一条工具链：
+      明确的结构化输入输出、可解释的失败边界、可复现的性能基线。
+    </p>
+    <div class="badges">
+      <span class="badge">当前版本 <b>v0.10.0</b></span>
+      <span class="badge">测试 <b>58 文件 / 623 用例</b></span>
+      <span class="badge">CLI <b>20 命令</b></span>
+      <span class="badge">MCP <b>5 暴露 / 16 catalog</b></span>
+      <span class="badge">CI <b>Windows + Ubuntu 绿</b></span>
+    </div>
+    <div class="stats">
+      <div class="stat a"><div class="k">native 5k AC engine</div><div class="v">82 <small>ms</small></div></div>
+      <div class="stat b"><div class="k">MCP 冷启动 initialize</div><div class="v">~200 <small>ms</small></div></div>
+      <div class="stat c"><div class="k">TSC 静态导出 build ok</div><div class="v">1380 <small>/ 1482</small></div></div>
+      <div class="stat d"><div class="k">ASC 导入 ↔ LTspice 直跑</div><div class="v">0 <small>相对差</small></div></div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="sec-head"><h2>核心功能</h2></div>
+    <p class="sec-sub">从「拿来一个原理图/网表」到「拿到可比较的仿真结论」，每一层都有结构化结果和明确的失败边界。</p>
+    <div class="grid grid-4">
+      <div class="card">
+        <h3>原理图与网表导入 <span class="tag ok">v1.1</span></h3>
+        <ul>
+          <li>LTspice <b>.asc</b>：平面图、Prefix X 子电路、总线、同文件多页、<b>跨文件层次图</b>（IOPIN 端口 → X + .subckt）</li>
+          <li>自动识别：<code>run / sim / compare / sweep</code> 直接吃 .asc</li>
+          <li>失败即停：未知符号、循环/深度/端口不匹配、悬空引脚不产假网表</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>TINA 线 <span class="tag beta">beta</span></h3>
+        <ul>
+          <li>加密库解密：<b>485/485</b>（Blowfish + RIPEMD-256 + CFB8 尾）</li>
+          <li><code>.tsc</code> 静态导出：1482 文件 survey，build ok 1380，分析卡解码 1482/1482</li>
+          <li>私有引擎模型转换：<code>models convert</code>，pspice/ngspice 双方言，默认 fail-closed</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>多求解器统一契约 <span class="tag ok">SimRequest / SimResult</span></h3>
+        <ul>
+          <li>求解器：LTspice · ngspice · QSPICE · native（TS + WASM Eigen）</li>
+          <li>分析拆分并行、内联/外部 <code>.meas</code>、逐分析指标与 warnings</li>
+          <li>交叉验证：<code>compare</code> 给出容差判定与冲突裁决</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>设计与探索</h3>
+        <ul>
+          <li><b>Monte Carlo / LHS</b>：容差、分位数、良率</li>
+          <li><b>参数扫描</b>：native 或外部求解器，目录隔离、任务对账</li>
+          <li>HSPICE 方言 → ngspice 自动预处理，路由可追溯</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Agent 化调用 <span class="tag ok">渐进式发现</span></h3>
+        <ul>
+          <li>MCP 只暴露 <b>5</b> 个工具，catalog <b>16</b> 项按需 search / describe / call</li>
+          <li>错误带 <code>code</code> / <code>issues</code>，可直接纠错</li>
+          <li><code>spicehappy schema</code> 输出契约 JSON Schema</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>CLI 与 HTTP</h3>
+        <ul>
+          <li>20 个命令覆盖 run/sim/compare/sweep/mc/schematic/tsc-export/models/decrypt/doctor</li>
+          <li>HTTP <code>/sim</code> 等路由与 CLI 共享校验</li>
+          <li><code>doctor</code> 显示求解器/解密提供者状态与路径来源</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>可复现性能基线</h3>
+        <ul>
+          <li><code>bench/</code> 覆盖 CLI 冷启动、native 分层、外部求解器地板、MCP 冷启动</li>
+          <li><code>baseline.json</code> 回归门控；改动前后 A/B 留档</li>
+          <li>性能主张均带实测数据与测试环境说明</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>可解释的失败</h3>
+        <ul>
+          <li>失败码：<code>PARSE / UNKNOWN_SYMBOL / HIERARCHY / BUS / SUBSTRATE_MISSING…</code></li>
+          <li>warnings 进入 <code>SimResult</code> 与导入报告，不静默降级</li>
+          <li>不支持的 TSC 记录/模型明确 fail-closed</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="compat">
+    <div class="sec-head"><h2>兼容性矩阵</h2></div>
+    <p class="sec-sub">✅ 已交付并验证 · 🟡 有边界/部分支持 · ⛔ 明确 fail-closed（不是静默跳过）</p>
+    <div class="card" style="padding: 6px 6px;">
+      <table class="matrix">
+        <thead><tr><th style="width:24%">能力</th><th style="width:10%">状态</th><th>边界与说明</th></tr></thead>
+        <tbody>
+          <tr><td>LTspice 网表</td><td class="s-ok">✅</td><td>run/sim/compare/sweep 原生支持；netlist 自动识别。</td></tr>
+          <tr><td>LTspice <code>.asc</code> 平面图</td><td class="s-ok">✅</td><td>R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令；8 朝向；符号按本机 <code>lib/sym</code> 解析。</td></tr>
+          <tr><td><code>.asc</code> v1.1 扩展</td><td class="s-ok">✅</td><td>Prefix X 子电路、总线 <code>B[0:7]</code>+BUSTAP、同文件多页；e2e 指标相对差 0。</td></tr>
+          <tr><td><code>.asc</code> 跨文件层次</td><td class="s-ok">✅</td><td>IOPIN 端口 → X 实例 + .subckt；递归/嵌套/多实例；循环、深度、端口不匹配 fail-closed。</td></tr>
+          <tr><td>TINA <code>.tsc</code> → 网表</td><td class="s-beta">🟡</td><td>1482 文件 build ok 1380（93.1%）；分析卡解码 1482/1482；剩余 10 文件为 typeId36/37/17/85（专用 fail-closed）。</td></tr>
+          <tr><td>TINA 加密库</td><td class="s-ok">✅</td><td>485/485 解密；<code>--check</code> + <code>--baseline</code> 可信哈希校验。</td></tr>
+          <tr><td>TINA 私有模型</td><td class="s-beta">🟡</td><td><code>models convert</code>：TPS61020_AVG 8/8；TINA_SMPSM 16/21 默认 fail-closed（VCO/CNTN 无等效）。</td></tr>
+          <tr><td>PSpice / HSPICE 方言</td><td class="s-ok">✅</td><td>PSpice 补丁流水线（A/B/C/D 分级）；HSPICE 自动预处理 → ngspice，可追溯。</td></tr>
+          <tr><td>QSPICE</td><td class="s-beta">🟡</td><td>适配已完成；本机 beta 过期时自动 skip（环境限制，不是代码失败）。</td></tr>
+          <tr><td>native 引擎</td><td class="s-ok">✅</td><td>DC/TRAN/AC/MC/常用 <code>.meas</code>；Eigen WASM；数值与外部求解器对拍。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="perf">
+    <div class="sec-head"><h2>性能</h2></div>
+    <p class="sec-sub">同机实测（Windows 10 / Node 24 / v0.9.0），基准脚本与报告随仓库维护；外部求解器含进程启动地板。</p>
+    <div class="chart-grid">
+      <div class="chart">
+        <h3>native 5k 节点 RC：优化前后</h3>
+        <p class="note">engine 层；AC 为 61 个频点，TRAN 20 步。</p>
+        <div class="bar-group">
+          <div class="bar-label"><span>AC engine（v0.5 → v0.10）</span><span class="num">536 → <b>82 ms</b></span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+          <div class="bar-track" style="margin-top:6px"><div class="bar-fill green" style="width:21.5%"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>TRAN engine（v0.5 → v0.6）</span><span class="num">99 → <b>29 ms</b></span></div>
+          <div class="bar-track"><div class="bar-fill dim" style="width:100%"></div></div>
+          <div class="bar-track" style="margin-top:6px"><div class="bar-fill green" style="width:29%"></div></div>
+        </div>
+        <div class="bar-group" style="margin-bottom:0">
+          <div class="bar-label"><span>CLI --version 冷启动（v0.6）</span><span class="num">317 → <b>116 ms</b></span></div>
+          <div class="bar-track"><div class="bar-fill dim" style="width:100%"></div></div>
+          <div class="bar-track" style="margin-top:6px"><div class="bar-fill green" style="width:36.6%"></div></div>
+        </div>
+      </div>
+      <div class="chart">
+        <h3>交互与外部求解器：量级对比</h3>
+        <p class="note">native 指 native 5k AC；其余为小电路最小运行（含进程启动地板）。</p>
+        <div class="bar-group">
+          <div class="bar-label"><span>native 5k AC engine</span><span class="num">82 ms</span></div>
+          <div class="bar-track"><div class="bar-fill green" style="width:13%"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>MCP initialize</span><span class="num">193 ms</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>ngspice 小电路（-b）</span><span class="num">~57–63 ms</span></div>
+          <div class="bar-track"><div class="bar-fill dim" style="width:10%"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>LTspice 小电路（-Run -b）</span><span class="num">~630–650 ms</span></div>
+          <div class="bar-track"><div class="bar-fill amber" style="width:100%"></div></div>
+        </div>
+        <div class="bar-group" style="margin-bottom:0">
+          <div class="bar-label"><span>.asc → 网表转换</span><span class="num">3–6 ms</span></div>
+          <div class="bar-track"><div class="bar-fill green" style="width:2.5%"></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="arch">
+    <div class="sec-head"><h2>架构</h2></div>
+    <p class="sec-sub">统一契约在核心，入口与求解器解耦；新增入口/求解器不改仿真语义。</p>
+    <div class="arch">
+      <div class="arch-row">
+        <div class="arch-side"><b>入口</b>CLI · HTTP · MCP · Node API</div>
+        <div class="arch-main">
+          <div class="chips"><span class="chip">20 个 CLI 命令</span><span class="chip">/sim · /compare · /sweep</span><span class="chip">MCP 5 暴露 / 16 catalog</span><span class="chip">schema 命令</span></div>
+        </div>
+      </div>
+      <div class="arch-row">
+        <div class="arch-side"><b>统一契约</b>SimRequest / SimResult</div>
+        <div class="arch-main">
+          <div class="chips"><span class="chip">circuit: path / text / .asc</span><span class="chip">solvers · analyses · measures</span><span class="chip">runs · metrics · measurements · warnings</span><span class="chip">schemaVersion 1</span></div>
+        </div>
+      </div>
+      <div class="arch-row">
+        <div class="arch-side"><b>导入与转换</b>原理图 → 网表</div>
+        <div class="arch-main">
+          <div class="chips"><span class="chip">LTspice .asc（v1.1 + 层次）</span><span class="chip">TINA .tsc 静态导出</span><span class="chip">TINA 解密 + 私有模型转换</span><span class="chip">HSPICE 方言预处理</span></div>
+        </div>
+      </div>
+      <div class="arch-row">
+        <div class="arch-side"><b>求解器</b>可替换后端</div>
+        <div class="arch-main">
+          <div class="chips"><span class="chip">LTspice（-Run -b）</span><span class="chip">ngspice（ngspice_con -b）</span><span class="chip">QSPICE</span><span class="chip">native TS + WASM Eigen</span></div>
+        </div>
+      </div>
+      <div class="arch-row">
+        <div class="arch-side"><b>产物与度量</b>可比较的结果</div>
+        <div class="arch-main">
+          <div class="chips"><span class="chip">raw 解析</span><span class="chip">.meas 求值</span><span class="chip">交叉验证容差</span><span class="chip">扫描/MC 统计</span><span class="chip">artifacts manifest</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="roadmap">
+    <div class="sec-head"><h2>路线图</h2></div>
+    <p class="sec-sub">已完成版本以实测数据收口；下一步围绕兼容性、性能与发布工程。</p>
+    <div class="roadmap">
+      <div class="ms done">
+        <div class="mh"><b>统一仿真契约 + 多求解器</b><span class="ver">v0.3–v0.5</span><span class="tag ok">已完成</span></div>
+        <p>分析拆分、交叉验证、native DC/TRAN/AC/MC/.meas；TINA 解密与 TSC 静态导出 beta；PWL/比较器归一。</p>
+      </div>
+      <div class="ms done">
+        <div class="mh"><b>可交付化：.asc 导入 + 性能基线</b><span class="ver">v0.6</span><span class="tag ok">已完成</span></div>
+        <p>LTspice .asc v1、CLI/core/HTTP/MCP 直吃 .asc、bench 套件；CLI 冷启动 2.65×、native 5k AC 2.42×、TRAN 3.40×。</p>
+      </div>
+      <div class="ms done">
+        <div class="mh"><b>覆盖率与性能二阶段</b><span class="ver">v0.7</span><span class="tag ok">已完成</span></div>
+        <p>TSC 分析属性解码（survey error 206→90、periodic 116→0）；native AC 位置表 1.73×；MCP catalog 16 项；schema 命令。</p>
+      </div>
+      <div class="ms done">
+        <div class="mh"><b>模型转换产品化 + ASC v1.1</b><span class="ver">v0.8</span><span class="tag ok">已完成</span></div>
+        <p>models convert（pspice/ngspice）；Prefix X/总线/多页；TSC TRAN 全参数；远程 LTspice 26 输出形态健壮性。</p>
+      </div>
+      <div class="ms done">
+        <div class="mh"><b>层次图 + TSC 收官 + 冷启动</b><span class="ver">v0.9</span><span class="tag ok">已发布</span></div>
+        <p>ASC 跨文件层次图；TSC 未覆盖 typeId 21→10；MCP 冷启动 −20.6%；WASM 符号复用 ABI 设计/patch（artifact 未动）。</p>
+      </div>
+      <div class="ms done">
+        <div class="mh"><b>WASM LU 符号复用落地</b><span class="ver">v0.10</span><span class="tag ok">已发布</span></div>
+        <p>GitHub Actions（emsdk 6.0.12 + Eigen 3.4.0）构建新 ABI 产物 → PINS 校验 → wasm/dist；5k AC engine 121.4→82.2ms（1.48×）；真实产物暴露并修复 2 处 ABI 问题。</p>
+      </div>
+      <div class="ms next">
+        <div class="mh"><b>兼容性矩阵收尾</b><span class="ver">v0.11</span><span class="tag plan">进行中</span></div>
+        <p>TSC 剩余 10 文件（typeId36/37/17/85）；LTspice 26 真实环境矩阵（本机 24.1.3，远程待跑）；ASC 边界（.meas 块内语义、块名冲突自动改名）。</p>
+      </div>
+      <div class="ms">
+        <div class="mh"><b>发布工程 v1.0</b><span class="ver">v1.0</span><span class="tag plan">计划</span></div>
+        <p>npm 发布、GitHub Release、跨平台 CI（含真实求解器 smoke）、设计示例库与 Agent playbook 完整化。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="evidence">
+    <div class="sec-head"><h2>证据与文档</h2></div>
+    <p class="sec-sub">所有性能/兼容性结论均有报告与测试；仓库内文档为唯一事实来源。</p>
+    <div class="grid grid-3">
+      <div class="card"><h3>核心文档</h3><p><a href="../architecture.md">architecture.md</a> · <a href="../deliverable-design.md">deliverable-design.md</a> · <a href="../agent-playbook.md">agent-playbook.md</a> · <a href="../mcp-design.md">mcp-design.md</a></p></div>
+      <div class="card"><h3>性能报告</h3><p><a href="../../audit/exec/perf-baseline.md">perf-baseline</a> · <a href="../../audit/exec/perf-phase2.md">perf-phase2</a> · <a href="../../audit/exec/perf-mcp-coldstart.md">perf-mcp-coldstart</a> · <a href="../../audit/exec/perf-wasm-lu-spike.md">perf-wasm-lu-spike</a></p></div>
+      <div class="card"><h3>验证报告</h3><p><a href="../../audit/exec/verify-v080.md">verify-v080</a> · <a href="../../audit/exec/verify-v090.md">verify-v090</a> · <a href="../../audit/exec/fix-asc-hierarchy.md">asc-hierarchy</a> · <a href="../../audit/exec/fix-tsc-finish.md">tsc-finish</a></p></div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>SpiceHappy · Multi-solver SPICE toolkit</span>
+    <span>数据来源：CHANGELOG / HANDOVER / bench baseline / 独立验证报告（2026-10-20）</span>
+  </footer>
+
+</main>
+</body>
+</html>

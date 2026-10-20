@@ -25,20 +25,20 @@
       "-sEXPORT_ES6=1",
       "-sALLOW_MEMORY_GROWTH=1",
       "-sENVIRONMENT=node",
-      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c",
+      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c",
       "-sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32"
     ]
   },
   "artifacts": [
     {
       "path": "wasm/dist/sparse_solver.mjs",
-      "bytes": 11093,
-      "sha256": "197a80791810739696392309ee922b776e676055ea13376f3b12dacf6efcedaf"
+      "bytes": 11396,
+      "sha256": "6af5c0868e7f6ce4b2eb9b2962826f93ff2f69e722b082b433d3a9d7389ee179"
     },
     {
       "path": "wasm/dist/sparse_solver.wasm",
-      "bytes": 196622,
-      "sha256": "3da8263e77751987dd55f6d155136749c91724b0ce5392de1f2919045ed74173"
+      "bytes": 168160,
+      "sha256": "f89c15624cd795b0a3a92e8a3f0430b8bbd167b2c34c4bf8a8dc12f35530dcbd"
     }
   ]
 }

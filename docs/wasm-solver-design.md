@@ -135,7 +135,7 @@ int32_t slu_last_error_c(void);
 3. 异常/abort 跨边界：C++ 侧不抛异常，统一返回码；
 4. 构建可复现性：已由 `wasm/PINS.json` 锁定（emsdk 版本、Eigen commit、编译参数、产物 bytes+sha256）；`build.ps1` 校验/检出这些 pin，CI 用 `wasm/verify-pins.mjs` 防止产物悄悄偏离。残余风险是 pin 的 Eigen commit 需在有网络环境用 `git rev-parse` 复核一次（本机审计环境无法访问上游）。
 
-## 9. 符号复用 ABI（spike，2026-10-20）
+## 9. 符号复用 ABI（v0.10.0 已落地）
 
 **动机**：v0.8 5k RC `.ac`（61 频点）实测 WASM 复数 LU 占 engine 墙钟 **74.6%**
 （engine 141.6 ms / LU 105.6 ms，本机 2026-10-20 复测）。当前 ABI 的
@@ -151,24 +151,38 @@ int  slu_factor_c(const double* data_re, const double* data_im);   /* 0 ok / 1 n
 int  slu_pattern_n_c(void); int slu_pattern_nnz_c(void);
 ```
 
-- `slu_analyze_c` 保留**每一个** CSC 项（含显式 0），使调用方 CSC 位置 k 与 Eigen
-  存储索引 k 一一对应；`g_Ac.nonZeros() != nnz`（重复项被合并）时返回 4，调用层回退。
-- `slu_factor_c` 只把 re/im 写入 `g_Ac.valuePtr()` 后调用 `factorize()`；Eigen 复用
-  `analyzePattern` 的 symbolic 结果，不重建 triplet、不排序、不重新分配矩阵。
+- `slu_analyze_c` 以首频点的非零结构建立 `g_Ac`，并记录 **caller CSC 位置 k → Eigen
+  value 全局位置** 的映射（compressed-column：`outerIndexPtr()[j] + 列内 offset`；
+  `InnerIterator::index()` 是行号，不能直接用）。`g_Ac.nonZeros() != triplet 数`（重复项被
+  合并）时返回 4，调用层回退。
+- `slu_factor_c` 只把 re/im 写入映射位置后调用 `factorize()`；Eigen 复用 `analyzePattern`
+  的 symbolic 结果，不重建 triplet、不排序、不重新分配矩阵。首频点为显式零的位置不进入
+  Eigen 存储；若后续频点该位置变为非零（结构变化），返回 5 让调用层一次性回退完整分解。
 - 调用层：`ComplexSparseSolver.analyzePatternComplex?()` / `factorizeNumericComplex?()` /
   `supportsSymbolicReuse`（`src/core/sim/sparse-solver.ts`）；`NativeCircuit.solveAc()`
   的 AC 快路径（`factorizeFastAc()`，`src/core/native/circuit.ts`）在 artifact 支持时
   每电路 analyze 一次，之后每频点 numeric+solve；任何 ABI 失败一次性回退到
   `factorizeComplex()` 全分解（不会留下错误结果）。
 
-**本机状态（构建受阻）**：本机无 emsdk，且 emsdk 6.0.12 的下载被网络阻断
-（storage.googleapis.com 直连 TLS 握手失败/代理传输 ~600 B/s 后 EOF；gitlab 亦不可达）。
-因此**未重新编译 wasm/dist**，PINS 未变；原型构建脚本已就绪：
-`pwsh -File wasm/build-symbolic-prototype.ps1`（输出 `wasm/proto/dist`，不动 `wasm/dist`/PINS），
-用 `SPICEHAPPY_WASM_DIST=wasm/proto/dist` 做 A/B。
+**构建与落地（v0.10.0）**：本机 emsdk 下载受限（668 MB SDK 经代理仅 ~20 KB/s），改为
+**GitHub-hosted Ubuntu 构建**：`.github/workflows/wasm-prototype.yml` 用
+`mymindstorm/setup-emsdk@v14`（6.0.12）+ Eigen 3.4.0 tag，`wasm/build-prototype-ci.sh`
+读取 `wasm/PINS.json` 的编译参数并追加新 exports，产物作为 workflow artifact 下载后
+经 `wasm/verify-pins.mjs` 校验、落入 `wasm/dist` 并更新 PINS（bytes/sha256/flags）。
 
-**原生 Eigen 代理实验**（同一 C++ 代码路径、Eigen 3.2.5 + mingw g++，5k RC AC 61 频点：
-n=5002、nnz=15003、CSC 模式 61 个频点完全一致）：
+真实产物暴露并修复的两处问题（原生 Eigen 代理未覆盖）：
+1. `SparseLU::info()` 断言 `m_isInitialized`，该标志由 `factorize()` 设置；
+   `analyzePattern` 后必须先在 `slu_analyze_c` 内做一次 numeric factorize（首频点值），
+   之后才能安全查 `info()`。
+2. 值位置映射必须用 compressed-column 全局索引；用 `InnerIterator::index()`（行号）会让
+   多列矩阵值错位，表现为 `f3db=NaN`/2×2 探针 x0=0.2（期望 0.25）。
+
+**真实 wasm A/B（同机，v0.9 基线 → v0.10）**：5k RC `.ac` engine **121.4→82.2 ms（1.48×）**，
+analyze **178.8→118.6 ms（1.51×）**；整套 58 files / 623 tests 绿，数值与旧 artifact
+（单元测试 + ngspice 对拍）一致。
+
+**原生 Eigen 代理实验（设计阶段，保留作对照）**（同一 C++ 代码路径、Eigen 3.2.5 + mingw g++，
+5k RC AC 61 频点：n=5002、nnz=15003、CSC 模式 61 个频点完全一致）：
 
 | 路径 | 总时间 | 分解 | 其它 |
 |---|---|---|---|
@@ -177,6 +191,6 @@ n=5002、nnz=15003、CSC 模式 61 个频点完全一致）：
 
 - **kernel 级 1.32×**；两路径解**逐位相同**（max |Δx| = 0），且与 wasm engine 捕获解
   abs diff 1.6e-15（相对差 3.5e-12 由极小分量放大，非 ABI 差异）。
-- 按 native 的符号+重建占比（≈24%）投影到 wasm：engine 141.6 → ~116 ms，**约 1.20–1.25×**，
-  恰在验收线附近——**必须真实重编 wasm 才能判定**是否 ≥1.2×。
+- 设计阶段按符号+重建占比（≈24%）投影 engine 约 1.20–1.25×；真实重编后实测 1.48×，
+  原因是 wasm 侧 triplet 重建/analyze 占比高于原生代理。
 

@@ -1,6 +1,6 @@
 {
   "name": "spicehappy",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Multi-solver SPICE agent toolkit: LTspice / ngspice / QSPICE plus a bundled native engine (TS MNA + WASM LU); unified sim contract, cross-validation, sweep/MC, model decryption, CLI/HTTP/MCP.",
   "type": "module",
   "engines": {

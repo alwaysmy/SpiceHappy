@@ -49,6 +49,10 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > fail-closed；0x83f2 旧布局；`.DC` 源/启用位结论固化不解码）、**MCP 冷启动 243.5→193.4ms
 > （−20.6%）**、**WASM 复数 LU 符号复用 ABI 设计+调用层 patch**（本机无 emsdk 未能重编，
 > 性能为原生 Eigen 代理投影 ~1.20–1.25×，PINS 未动）、合入远程 LTspice 26 输出形态健壮性测试。
+> v0.10.0：**WASM 复数 LU 符号复用真实落地**——GitHub-hosted Ubuntu runner（emsdk 6.0.12 +
+> Eigen 3.4.0）构建新 ABI 产物，经 PINS 校验后落入 `wasm/dist`；5k RC `.ac` engine
+> **121.4→82.2ms（1.48×）**、analyze **178.8→118.6ms（1.51×）**，全套测试绿。真实产物暴露并修复
+> 两处 ABI 问题（`info()` 需先 factorize；值位置须用 compressed-column 全局索引）。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -76,6 +80,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 | LTspice `.asc` 原理图导入 v1（平面图） | ✅ 已实现（v0.6） | `src/core/import/ltspice-asc.ts`；`sim/run/compare/sweep` 自动识别 + `schematic` 命令；core/HTTP/MCP 的 `SimRequest` 也可直接传 `.asc`；e2e 对照见 `audit/exec/fix-asc-import.md`、设计见 `docs/architecture.md` §7c |
 | 性能基线 + 低风险优化（bench 套件） | ✅ | `bench/`（CLI/native/external/sweep/MCP，JSON+`baseline.json`）；CLI 冷启动 307→116 ms、native 5k AC/TRAN 2.3–3.4x；`docs/architecture.md` §5.7、`audit/exec/perf-baseline.md` |
 | 性能二阶段：AC 位置表 + MCP 冷启动 | ✅ | native 5k AC engine 199.8→115.2 ms（1.73x）、simulate 端到端 222.8→161.1 ms，输出与优化前逐位相同（610,244 样本）；MCP 冷 initialize 297.4→275.6 ms、tools/list 仍 5 工具；`audit/exec/perf-phase2.md`、`docs/architecture.md` §5.7 |
+| WASM 复数 LU 符号复用落地（v0.10） | ✅ | CI 构建新 ABI 产物（emsdk 6.0.12/Eigen 3.4.0）→ PINS 校验 → `wasm/dist`；5k `.ac` engine **121.4→82.2ms（1.48×）**、analyze 178.8→118.6ms（1.51×）；两处真实 ABI 修复（`info()` 需先 factorize、compressed-column 全局值索引）；`docs/wasm-solver-design.md` §9、`docs/architecture.md` §5.7 四阶段 |
 
 ### 未完成 / 已知问题
 
@@ -140,31 +145,31 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 
 ## 4. 下一步做什么（推荐顺序）
 
-### 首选：ASC 导入深化 + TSC 覆盖率收尾
+### 首选：TSC 最后 10 文件 + ASC 边界
 
-`.asc` 导入 v1 已交付（平面图；CLI/core/HTTP/MCP 入口都通），e2e 与 LTspice 直接跑指标差 0。
-TSC 分析属性解码与 typeId 映射已在 v0.7.0 落地（静态 survey error 206→90、未覆盖 typeId 文件 241→87）。
-下一步：
-1. ASC 层次图/多页/总线与 `Prefix X` 子电路符号支持（当前 fail-closed）；
-2. TSC 剩余：87 文件未覆盖 typeId（Top 47/161/59/43/81…）、`.DC` 扫描源/启用标志、TRAN tstart/tmax/UIC、
-   1 例 83f2 版本变体；typeId20(VCVS) 引脚顺序待更多镜像 oracle；
-3. 每个新增能力补"与 LTspice 直接跑"的 e2e 对照（ASC 已有 0 差基线）。
+`.asc` v1.1 + 跨文件层次图已交付（平面/层次；CLI/core/HTTP/MCP 入口都通），e2e 与 LTspice 直接跑
+指标差 0。TSC 分析属性/typeId 已在 v0.7–v0.9 大幅收口。下一步：
+1. TSC 剩余 **10 文件**：typeId36 PotMeter（Percent 字段/引脚顺序）、typeId37（内部模型名电容）、
+   typeId85（无 pin 记录的运放宏）、typeId17（5.4MB 单文件）；以及 `.DC` 源/启用位仍是
+   "只解 start/stop、不出卡"（已固化结论，除非有新 oracle）；
+2. ASC 边界：跨文件层次已支持；剩余 `.meas` 块内语义、块名冲突自动改名、厂商符号库；
+3. 真实 LTspice 26 输出形态需在装有 26 的机器跑一次（本机 24.1.3；远程改动已合入并语义断言）。
 
-### 其次：性能继续挖（v0.7 已有二阶段基线）
+### 性能（v0.10 现状）
 
-- native 5k AC 已降至 115ms（v0.7 位置表；剩余 WASM 复数 LU ~68%——需扩 C ABI 复用 symbolic
-  factorization + EMSDK 重编，属高风险/单独项）；
-- MCP 冷启动 ~276ms（Node 地板 ~100 + MCP SDK ~86 + zod ~63）：已惰性加载 catalog，进一步需自研轻量
-  JSON-RPC 层（收益有限）；
+- native 5k AC engine 已降至 **82.2ms**（v0.7 位置表 + v0.10 WASM 符号复用 1.48×）；
+  analyze 118.6ms；剩余是 WASM 分解本身与 JS 装配，继续需评估整段 sweep 单次 ABI/多线程；
+- MCP 冷启动 ~193–212ms（CJS interop + lazy zod + 轻量 Protocol server；剩余 Node/SDK 地板）；
 - 外部求解器启动地板：LTspice ~630ms、ngspice ~57ms（100 点外部扫描 6–14s，native MC 100 样本 2–3ms）。
-- 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`、`perf-phase2.md`）。
+- 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`、`perf-phase2.md`、
+  `perf-wasm-lu-spike.md`、`perf-mcp-coldstart.md`）。
 
-### 发布硬化（v0.7.0 后）
+### 发布硬化（v0.10.0 后）
 
-- `npm pack` 安装冒烟已过；GitHub Actions 已首跑并修复（Windows wasm CRLF→.gitattributes；
-  两平台矩阵绿）。
-- 剩余：release notes、npm registry 发布（需确认）、tag 同步（已 push v0.3.0–v0.7.0 待本轮 push）。
-- `docs/deliverable-design.md` v0.6/v0.7 验收项大部分达成；v1.0：打包/CI/文档完整。
+- `npm pack` 安装冒烟已过；GitHub Actions 两平台矩阵绿；wasm 原型构建 workflow 已落地。
+- 剩余：GitHub Release notes、npm registry 发布（需傅师傅确认）、tag 同步（已 push
+  v0.3.0–v0.9.0，本轮 v0.10.0 待 push）。
+- `docs/deliverable-design.md` v0.6–v0.9 验收项已达成；v1.0：打包/CI/文档完整。
 
 ### TSC 静态导出（beta）覆盖率（M4 延续）
 

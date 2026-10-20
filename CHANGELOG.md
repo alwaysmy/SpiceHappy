@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.10.0 — 2026-10-20
+
+### Added
+
+- **WASM complex-LU symbolic reuse is now shipped**: the committed
+  `wasm/dist/sparse_solver.*` artifact is rebuilt from a CI-built prototype
+  (GitHub-hosted Ubuntu, `mymindstorm/setup-emsdk@v14` pinned 6.0.12, Eigen 3.4.0) with
+  the new C ABI `slu_analyze_c` / `slu_factor_c` / `slu_pattern_*` enabled. AC sweeps
+  analyze the CSC pattern once and run only a numeric factorization per frequency;
+  `wasm/PINS.json` records the new sizes/sha256 and exports. Same-machine A/B against the
+  v0.9.0 baseline: native 5k-node `.ac` engine **121.4 → 82.2 ms (1.48×)**, analyze
+  **178.8 → 118.6 ms (1.51×)**; native/meas/contract suites stay green (58 files / 623
+  tests) and solved values match previous artifacts (unit + ngspice cross-checks).
+  Two real-artifact bugs found and fixed during landing: Eigen `info()` needs
+  `m_isInitialized` (first numeric factorize inside analyze) and the caller→Eigen value
+  mapping must use the compressed-column global index (not `InnerIterator::index()`,
+  which is the row); explicit-zero positions are mapped and a later non-zero triggers a
+  safe fallback (`slu_factor_c` returns 5). New workflow `.github/workflows/wasm-prototype.yml`
+  + `wasm/build-prototype-ci.sh` builds the artifact on GitHub runners, avoiding the
+  668 MB local emsdk SDK download; `wasm/build-symbolic-prototype.ps1` remains for local
+  builds.
+
 ## 0.9.0 — 2026-10-20
 
 ### Added
