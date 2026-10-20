@@ -1,14 +1,17 @@
 /**
- * HSPICE 方言探测器 —— 决定模型路由（HSPICE-only → ngspice，其余 → LTspice）。
+ * HSPICE 方言探测器 + 路由预处理（仅在 `sim -s hspice` 显式请求时使用）。
  *
- * 依据 HSPICE 独有语法特征识别（2026-09 调研结论）：
- *  - `.lib '<file>' <corner>` 角度选择语法（tt/ss/ff）
- *  - AGAUSS/GOOGLE/AVERAGE蒙特卡洛分布关键字
- *  - `.ALTER`、`.PROT/.UNPROT`、`.OPTION`（HSPICE 拼写）、`.TRAN` 里 `SWEEP`
- *  - `$` 行内注释（HSPICE 惯例，与 LTspice 的 `;` 不同）
+ * 检测 6 类 HSPICE 独有语法特征（启发式，均为行首锚定）：
+ *  - `.lib '<file>' <corner>` 角选择语法（tt/ss/ff）
+ *  - AGAUSS/AGAUSSN/GOOGLE/AVERAGE/SD= 蒙特卡洛分布关键字
+ *  - `.ALTER`、`.PROT/.UNPROT`、单数 `.OPTION`、`.TRAN` 里的 `SWEEP`
  *
- * 检测到 HSPICE 方言时建议路由 ngspice（原生支持 .lib 角度选择与多数 HSPICE
- * 构造），LTspice 无角度选择语义、蒙特卡洛分布不支持。
+ * `$` 行内注释/`.PROBE`/`.WIDTH` **不是**检测信号：只有已判定为 HSPICE 方言后，
+ * 整行 `$` 注释才转成 `*` 注释、`.PROBE`/`.WIDTH` 才被剔除（见 routeHspiceToNgspice）。
+ *
+ * 路由语义是"HSPICE 方言 → 单引擎 ngspice"的方言映射（不是模型混合仿真）：
+ * 模型 / `.include` / `.lib` 原样交给 ngspice 解析；不可安全映射的构造 fail-closed。
+ * 支持矩阵、量化与静默风险见 `docs/hspice-coverage.md`。
  */
 
 export interface HspiceCheck {

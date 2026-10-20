@@ -329,6 +329,23 @@ solver 列表、`reference`、`tolerances`、`timeoutMs`、`maxConcurrency`、`k
 实测：最小 HSPICE 网表（`.option post`/`.probe`/`$` 注释/PULSE/`.tran`）经路由后 ngspice 正常出 raw + `.meas`；
 `.ALTER` 在 ngspice 报 "unimplemented dot command"，故必须前置拦截。回归见 `tests/sim-hspice-route.test.ts`。
 
+**边界（2026-10-20 复核，详见 [`hspice-coverage.md`](hspice-coverage.md)）**：
+
+- **单引擎**：`hspice` 是路由请求 id，不是后端；每个 run 只有 ngspice 执行（`run.solver` 只可能
+  `ngspice`，`routedFrom='hspice'`）；native 仅在 `solvers` 显式包含时作为**独立 run**参与；
+  `hspice,ngspice` 同时请求会被去重为一个后端（自比无意义）。**不是模型混合仿真**——模型
+  `.model`/`.subckt`/`.include`/`.lib` 原样交给 ngspice 解析，不转换、不逐模型选引擎。
+- **检测信号 6 类**：`.lib <file> <corner>`、AGAUSS/AGAUSSN/GOOGLE/AVERAGE/SD=、`.ALTER`、
+  `.PROT|.UNPROT`、单数 `.OPTION`、`.TRAN ... SWEEP`（`^` 行首锚定）。`$` 注释/`.PROBE`/`.WIDTH`
+  **不是**检测信号（只在已路由后做整行 `$`→`*` 转换）；`.option` 与 `.options` 同时出现会抑制
+  单数信号（实测假阴性）。
+- **未拦截的静默风险**：`.FUNC`（未求值，参数静默变 0）、`.MACRO`（未展开，X 调用产生奇异
+  节点但 run 仍可能 `ok`）不在拒绝清单；`.STEP`、`.DC ... SWEEP`、行内 `$` 注释靠 ngspice
+  非零退出暴露（可见失败，非统一 fail-closed 文案）。模型 LEVEL 由 ngspice 原生实现
+  （LEVEL=49 → BSIM3.3、LEVEL=54 实测可跑；HSPICE 专有模型/`.PROT` 加密段不支持）。
+- **量化**：`tests/hspice-detect.test.ts` 4 项 + `tests/sim-hspice-route.test.ts` 9 项（含 2 个真实
+  ngspice e2e）；44 个合成样例矩阵 + 15 个定向探针，明细与失败清单见覆盖文档。
+
 ### 5.7 性能基线（2026-10-20，task-22）
 
 `bench/` 是随仓库维护的性能套件（`node bench/run-bench.mjs`，只测 `npm run build` 后的 dist），
