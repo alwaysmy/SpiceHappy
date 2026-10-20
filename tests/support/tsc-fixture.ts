@@ -38,6 +38,8 @@ export interface FixtureComponent {
   waveform?: FixtureWaveform;
   /** 属性块额外补零字节。 */
   blockPad?: number;
+  /** 属性块额外文本（如 type64/87/88 的内嵌 `.MODEL ...` 文本），从块偏移 0x40 写入。 */
+  blockText?: string;
 }
 
 export interface FixturePin {
@@ -133,9 +135,11 @@ function componentRecord(c: FixtureComponent): Buffer {
   if (hasValue) blockLen = Math.max(blockLen, VALUE_BLOCK_OFFSET + 8);
   if (hasModel) blockLen = Math.max(blockLen, 5 + 1 + Buffer.byteLength(c.modelName!, 'latin1') + 1);
   if (waveformPayload) blockLen = Math.max(blockLen, VALUE_BLOCK_OFFSET + waveformOffset + waveformPayload.length);
+  if (c.blockText !== undefined) blockLen = Math.max(blockLen, 0x40 + Buffer.byteLength(c.blockText, 'latin1') + 1);
   blockLen += c.blockPad ?? 0;
   const block = Buffer.alloc(blockLen, 0);
   if (hasValue) block.writeDoubleLE(c.value!, VALUE_BLOCK_OFFSET);
+  if (c.blockText !== undefined) Buffer.from(c.blockText, 'latin1').copy(block, 0x40);
   if (hasModel) {
     const model = Buffer.from(`${c.modelName!}\0`, 'latin1');
     block[5] = model.length;
