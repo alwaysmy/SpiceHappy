@@ -19,6 +19,10 @@
   against TINA XML). 15/16 sampled Q instances match oracle node order exactly; 12
   Q-containing files become build-ok. Missing model text falls back to bundled
   `BUNDLED_Q_CARDS`.
+- **TSC VCVS (typeId 20) now actually emitted** after calibrating the 4-pin rectangle layout
+  (`out+=(40,0) out-=(40,40) in+=(0,0) in-=(0,40)`) and decoding orientation from `flags2`;
+  22/22 sampled `E` lines match the tina-export oracle node order exactly and all 37
+  typeId20 files become build-ok.
 - **Native `.ic` / `.nodeset` initial conditions.** The native backend now honours
   `.ic v(node)=x` (UIC transient capacitor voltages, derived from node-voltage
   differences) and `.ic i(Lname)=y` (inductor initial current, sign = first→second
@@ -84,15 +88,15 @@
   TINA values stay `null`.
 - Speed table shows sub-millisecond native values with 3 decimals (e.g. divider `.op` =
   **0.040 ms**, not "0.0 ms") and a "net compute = median − process floor" approximation.
-- 1482-file TSC static survey: build error **185 → 152**, ok **1285 → 1318**, files with an
-  unsupported real-device typeId **88 → 62** (43/44/64 and 87/88 removed from that set).
+- 1482-file TSC static survey: build error **185 → 115**, ok **1285 → 1355**, files with an
+  unsupported real-device typeId **88 → 25** (43/44/64, 87/88 and 20 removed from that set).
 - Diode 2-pin candidate scoring now uses the same low ground weight as resistors,
   fixing candidates that attached a diode pin to ground instead of the signal net.
 
 ### Notes
 
 - **TSC is not "done by failing"**: 43/44/64 diode classes and 87/88 BJTs are now actually
-  emitted (survey ok 1285 → 1318, error 185 → 152). Still fail-closed: 89, 161, 12,
+  emitted (survey ok 1285 → 1355, error 185 → 115). Still fail-closed: 161, 36, 89, 12, 17, 85,
   20/36, 85/17 (62 files). Pin-geometry calibration is reusable; 89 needs more effective
   samples (UC28600 type89 record not parsed), 161/20/36 have enough samples for the next
   round, 12/17/85 remain underdetermined — recorded as evidence, not as "done".
@@ -638,6 +642,8 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
+
 
 
 
