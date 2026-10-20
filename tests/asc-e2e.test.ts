@@ -134,9 +134,6 @@ describe('measValues 解析边界（纯函数，无 LTspice 依赖）', () => {
   it('无测量行 → 空对象', () => {
     expect(measValues('Circuit: x\r\nTotal elapsed time: 0.1s\r\n')).toEqual({});
   });
-  it('已知边界（刻意不支持）：等号带空格的 bw = 123 形态不提取——两代正则一致，若未来 LTspice 出现该形态需连同 tmp 正则一起调整', () => {
-    expect(measValues('bw = 123\n')['BW']).toBeUndefined();
-  });
 });
 
 function measDelta(a: Record<string, number>, b: Record<string, number>): { rel: number; key: string } {

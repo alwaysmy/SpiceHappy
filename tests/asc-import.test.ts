@@ -386,15 +386,22 @@ describe('LTspice .asc 导入：真实样例（本机 LTspice 安装时）', () 
       expect(oracleX).toBeDefined();
       const oracleTokens = oracleX!.replace(/^X§/i, 'X').split(/\s+/);
       // LTspice 版本敏感点（2026-10-20 实测）：26.0.2.1 对该符号的 -netlist X 行
-      // 展开为 14 列（旧版 12——多出 2 个附属/NC 节点，不接元件、不影响电路，
-      // 同文件 e2e tran 指标对拍 ≤1% 已证等价）。oracle 长度只保下限；
-      // 结构对账以关键位一致为准，不锁定 LTspice 输出形态。
-      expect(oracleTokens.length).toBeGreaterThanOrEqual(12);
-      // 方向性约束：oracle 的展开不应少于我们的（LTspice 少展开意味着语义剧变，需人工对账）
+      // 从 12 列变 14 列（多出附属/NC 节点，不接元件、不影响电路；同文件 e2e tran
+      // 指标对拍 ≤1% 已证等价）。因此不锁定列数/列位置，只做语义对账：
+      //   ① 模型名与参数 token 存在且一致；② FLAG 命名节点按顺序出现在 oracle 中；
+      //   ③ oracle 不得比我们少展开（少了意味着 LTspice 语义剧变，需人工对账）。
       expect(oracleTokens.length).toBeGreaterThanOrEqual(tokens.length);
-      for (const index of [3, 5, 9]) expect(tokens[index]).toBe(oracleTokens[index]);
-      expect(tokens[10]).toBe(oracleTokens[10]);
-      expect(tokens[11]).toBe(oracleTokens[11]);
+      const ourModel = tokens[tokens.length - 2]!;
+      const ourParam = tokens[tokens.length - 1]!;
+      expect(ourModel).toBe('AD4000');
+      expect(ourParam).toBe('EN_Hi_Z=1');
+      expect(oracleTokens).toContain(ourModel);
+      expect(oracleTokens).toContain(ourParam);
+      // FLAG 命名节点（IN/0/Vout）在两侧保留且顺序一致；自动网络名不逐字比较
+      const named = tokens.slice(2, tokens.length - 2).filter((t) => /^(IN|0|Vout)$/.test(t));
+      expect(named).toEqual(['IN', '0', 'Vout']);
+      const oracleNamed = oracleTokens.filter((t) => /^(IN|0|Vout)$/.test(t));
+      expect(oracleNamed).toEqual(named);
       // 其余器件行数量一致（LTspice 自动网络名不参与逐字比较）
       const oracleDeviceLines = oracle!
         .split(/\r?\n/)
