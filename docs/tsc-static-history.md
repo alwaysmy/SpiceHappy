@@ -439,3 +439,14 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   （`dump-blocks-85-89-12-17.ts`）；TSC/PDB 均无符号坐标，需符号模板或布局搜索。
 - 下一轮：89 三样本（M 行 [D,G,S,S] + TSC 端点 + netAt 名称）搜索 4-pin 公共布局（8 朝向），
   85 用 OP-07C 5 pin（In-/In+/V-/V+/Out）同法；唯一则实现生成并用 3 个 oracle 对账。
+
+## 21. task-63：89 MOS 布局搜索（IRFR222 通过，2N6756 失败），2026-10-21
+
+- 端点 4-tuple 交集 0、标准网格布局 0；精选 canonical 变体 12 组结构通过，但按 oracle incident 器件验证：
+  **IRFR222（UC28600）** 用 `D(16,-24) G(-16,8) S=B(16,24)`（恒等朝向）生成
+  `MIRFRC20 Top_Drain Top_OUT n15 n15 ME_IRFR222_N_1 NRD=0 NRS=0`；n15 的 incident 器件 R10/R11
+  与 oracle 节点 19 的 R10/R11 **完全一致** → 该布局成立。
+- **2N6756（PowerSupplyLimit/CurrentSink）** 同一布局的 M 引脚网无其它顶层器件（孤立），
+  与 oracle 的 5/3/1 连接集（C1 E1 R2 R3 VPOS 等）不符 → 2N6756 符号锚点/布局不同。
+- 为避免输出错误网表，本轮 89 生成改动已回滚（仍 fail-closed）；下一轮用 `search89-incidence.ts`
+  按 part 做 incident 匹配布局搜索（2N6756 两样本同时 jaccard=1 才启用）。
