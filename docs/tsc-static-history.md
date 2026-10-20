@@ -450,3 +450,13 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   与 oracle 的 5/3/1 连接集（C1 E1 R2 R3 VPOS 等）不符 → 2N6756 符号锚点/布局不同。
 - 为避免输出错误网表，本轮 89 生成改动已回滚（仍 fail-closed）；下一轮用 `search89-incidence.ts`
   按 part 做 incident 匹配布局搜索（2N6756 两样本同时 jaccard=1 才启用）。
+
+## 22. task-64：89 IRFR222 实际生成（2N6756 仍 fail-closed），2026-10-21
+
+- typeId89：采用已验证布局 `D=(16,-24) G=(-16,8) S=B=(16,24)`，仅对 part=IRFR222 启用生成；
+  UC28600 生成 `MIRFRC20 Top_Drain Top_OUT n15 n15 ME_IRFR222_N_1 NRD=0 NRS=0`，
+  D/G 标签与 oracle 逐字一致，S/B incident R10/R11 == oracle 节点 19，模型卡已加回。
+- 2N6756（PowerSupplyLimit/CurrentSink）同布局引脚孤立（incident 空）→ 保持 fail-closed；
+  下一步用 `search89-incidence.ts` 按 incident jaccard=1 搜索其符号布局。
+- 85/36 本轮未完成：85 用 PDB 名 + oracle X incident 搜索；36 用 TSPICE A/B/C + 已测 A/B + C wiper。
+- 回归：`tests/tsc-typeid.test.ts` 32 passed（新增 IRFR222 M 行断言）。

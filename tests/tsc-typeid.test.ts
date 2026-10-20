@@ -27,6 +27,7 @@ const TPS61000 = tinaExample('Smps', 'QS Manual Circuits', 'Input Step Transient
 const LM7322 = tinaExample('TI Test Circuits', 'LM7322.TSC');
 const BQ25504 = tinaExample('Smps', 'BQ25504', 'BQ25504_TRANS.tsc');
 const LM4702 = tinaExample('TI Test Circuits', 'LM4702.TSC');
+const UC28600 = tinaExample('Smps', 'UC28600', 'UC28600 PMP1905_TRANS.TSC');
 async function buildReal(file: string) {
   const buf = await readFile(file);
   const inv = readTscInventory(buf);
@@ -201,6 +202,15 @@ describe('typeId 映射', () => {
   it('其它未知 typeId 同样 fail-closed error（不静默）', () => {
     const { built } = buildWith([{ typeId: 99, name: 'X1', value: 0, pinCount: 2 }]);
     expect(built.errors.some((e) => e.includes('unsupported component typeId=99'))).toBe(true);
+  });
+
+  it.skipIf(!UC28600)('typeId 89（IRFR222）：oracle 连接集对账 → 生成 M 行 + ME_IRFR222_N_1', async () => {
+    const built = await buildReal(UC28600!);
+    const lines = deviceLines(built.text);
+    const m = lines.find((l) => /^MIRFRC20\b/.test(l));
+    expect(m).toBeDefined();
+    expect(m).toMatch(/^MIRFRC20 Top_Drain Top_OUT (\S+) \1 ME_IRFR222_N_1 NRD=0 NRS=0$/);
+    expect(built.text).toContain('.MODEL ME_IRFR222_N_1 NMOS(');
   });
 
   it.skipIf(!TPS61000)('真实样例 TPS61000：typeId64 生成 DSD1/MBRM120L 模型（与 tina-export 一致）', async () => {
