@@ -7,6 +7,9 @@
 - Showcase TSC callout no longer claims 87/88/89/161/20/36/85/17 are all still being calibrated;
   it now says 43/44/64/87/88/20/161 are generated and the remaining classes are 36/89/12/17/85
   (aligned with the 1368/102/12 survey). No functional change.
+- TSC macro-path investigation: TINA's New Macro wizard (`TfMacroWiz`, WM_COMMAND 64→275) opens
+  but PostMessage BM_CLICK cannot advance it; `tina.exe /Automation` still leaves COM activation
+  broken. Documentation only (docs/tsc-static-history.md §18), no functional change.
 
 ### Added
 
