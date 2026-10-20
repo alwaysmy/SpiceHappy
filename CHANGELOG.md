@@ -2,6 +2,24 @@
 
 ## 0.12.0 — Unreleased
 
+### Added
+
+- **Native `.ic` / `.nodeset` initial conditions.** The native backend now honours
+  `.ic v(node)=x` (UIC transient capacitor voltages, derived from node-voltage
+  differences) and `.ic i(Lname)=y` (inductor initial current, sign = first→second
+  node; native extension — ngspice's `.ic` rejects `i(L)`), plus `.nodeset v(node)=x`
+  as the DC Newton initial guess (convergence path / multi-solution selection only).
+  Unknown nodes/inductors, malformed syntax, `.nodeset i(...)`, differential `v(a,b)`
+  and `.ic` without `UIC` fail closed instead of being silently ignored (previously
+  `.ic`/`.nodeset` were dropped with a warning). Validation: LC tank started with
+  `.ic` oscillates at **5032.966 Hz** (analytic 5032.921; ngspice 5032.966) and an
+  external RC phase-shift oscillator at **38983.43 Hz** (analytic 38984.84; ngspice
+  38983.54); `.nodeset` cuts the diode Newton iterations 11→4 and selects the
+  expected state of a bistable BJT latch. Scope: only external LC/RC oscillators are
+  validated — device junction capacitance/charge models do not exist, so real
+  transistor oscillators remain out of scope (see `docs/native-engine.md` §1.2,
+  `tests/native-ic.test.ts`).
+
 ### Fixed
 
 - **Zener/avalanche reverse breakdown in the native diode model.** The native diode
