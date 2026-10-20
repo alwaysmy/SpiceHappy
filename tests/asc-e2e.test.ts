@@ -225,6 +225,15 @@ describe('ASC e2e：直接跑 .asc vs 转换网表（LTspice headless）', () =>
     await expectStagePair('multipage.asc', ['in']);
   }, 180_000);
 
+  // ---- v0.9：跨文件层次图（整目录复制直跑；转换网表自包含 .subckt） ----
+
+  it('跨文件层次图（hier_divider）：直跑 vs 转换网表 v(IN)/v(OUT) 指标一致', async () => {
+    await expectStagePair('hier_divider/top.asc', ['in', 'out']);
+  }, 180_000);
+
+  it('三层层次图（hier_nested）：直跑 vs 转换网表 v(IN)/v(MID)/v(OUT) 指标一致', async () => {
+    await expectStagePair('hier_nested/top.asc', ['in', 'mid', 'out']);
+  }, 180_000);
   it.skipIf(!existsSync(AD4000_ASC) || !existsSync(AD4000_ASY) || !existsSync(AD4000_SUB))(
     'AD4000（真实 X 子电路样例）：直跑 vs 转换网表 v(in)/v(vout) tran 指标一致（≤1%）',
     async () => {

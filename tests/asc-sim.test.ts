@@ -65,6 +65,15 @@ describe('unified sim contract accepts LTspice .asc schematics', () => {
     expect(result.runs.every((r) => r.ok)).toBe(true);
   }, 60_000);
 
+  it.skipIf(!ngspiceAvailable)('imports a hierarchical .asc (ngspice) as self-contained .subckt blocks', async () => {
+    const result = await simulate({
+      circuit: { kind: 'netlist-path', path: path.join(FIXTURES, 'hier_divider', 'top.asc') },
+      solvers: ['ngspice'],
+    });
+    expect(result.status).toBe('ok');
+    expect(result.circuit.importedFrom).toBe('asc');
+    expect(result.runs.every((run) => run.ok)).toBe(true);
+  }, 60_000);
   it('CLI sim keeps the .asc import metadata (regression: verifier v0.6.0 c)', async () => {
     const result = await simCommand(path.join(FIXTURES, 'rc_sim.asc'), { solver: 'native', json: true });
     expect(result.status).toBe('ok');

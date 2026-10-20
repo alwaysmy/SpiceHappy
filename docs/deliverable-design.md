@@ -90,12 +90,12 @@
 | 测量 | `.meas` 外部解析 + native 求值 | 哨兵/非法测量剔除并 warning |
 | 比较 | 容差档（外部默认 / native 专用） | 失败可见（warnings/status） |
 
-## 4. 兼容性矩阵（v0.7 已达成）
+## 4. 兼容性矩阵（v0.9 已达成）
 
-| 功能 | v0.5.0 | v0.6（已交付） | v0.7（已交付） |
+| 功能 | v0.5.0 | v0.6（已交付） | v0.7（已交付） | v0.9（已交付） |
 |---|---|---|---|
-| LTspice 网表 | ✅ | ✅ | ✅ |
-| LTspice `.asc` 原理图 | ⛔ 未支持 | ✅ 平面图 v1（R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令）；CLI/core/HTTP/MCP 入口均可直接吃 `.asc`；层次/总线 fail-closed | ✅ **v1.1**：+ Prefix X 子电路符号（SpiceModel/Value/SpiceLine/ModelFile、SpiceOrder 空洞）、总线（`B[0:7]` + BUSTAP → 单比特成员网络）、同文件多页平面化；跨文件层次图（IOPIN/`.asc` 子图）明确 fail-closed |
+| LTspice 网表 | ✅ | ✅ | ✅ | ✅ |
+| LTspice `.asc` 原理图 | ⛔ 未支持 | ✅ 平面图 v1（R/C/L/V/I/D/LED/Q/M/E/G/F/H + GND/FLAG/指令）；CLI/core/HTTP/MCP 入口均可直接吃 `.asc`；层次/总线 fail-closed | ✅ **v1.1**：+ Prefix X 子电路符号（SpiceModel/Value/SpiceLine/ModelFile、SpiceOrder 空洞）、总线（`B[0:7]` + BUSTAP → 单比特成员网络）、同文件多页平面化 |
 | TINA `.tsc` → 网表 | ✅ beta（`tsc-export`） | 覆盖率提升（分析属性/typeId）列为 v0.7 | ✅ 分析属性/typeId 解码 |
 | TINA 加密库解密 | ✅ 485/485 | 保持 | ✅ 保持 |
 | TINA 私有模型转换 | 🟡 原型 | 集成进 `spicehappy models convert`（v0.7） | ✅ 已集成（v0.7 收尾） |
@@ -103,7 +103,7 @@
 | HSPICE 路由 | ✅ → ngspice | 保持 | ✅ 保持 |
 | 原生引擎 | ✅ DC/TRAN/AC/MC/`.meas` | ✅ 性能基线 + 5k AC/TRAN 2.3–3.4× 优化 | ✅ AC 二阶段（5k `.ac` 1.73×）+ MCP 冷启动优化 |
 
-> `.asc` v1.1 的 X / 总线 / 多页语义均以本机 LTspice `-netlist` 为 oracle 校准，
+> `.asc` v0.9 的跨文件层次语义以本机 LTspice `-netlist` 为 oracle 校准（两块 .subckt 结构与 oracle 逐行一致）；v1.1 的 X / 总线 / 多页同样；
 > 并用 `-Run -b` 直跑 vs 转换网表做 e2e 指标对拍（全部相对差 0）；
 > 边界与 fail-closed 清单见 `docs/architecture.md` §7c、`audit/exec/fix-asc-v11.md`。
 

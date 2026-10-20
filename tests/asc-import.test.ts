@@ -9,7 +9,7 @@
  *  - 真实 LTspice 样例（本机有安装时）：与 `-netlist` oracle 结构对账。
  */
 import { existsSync, mkdtempSync } from 'node:fs';
-import { cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -239,6 +239,228 @@ describe('LTspice .asc 导入：合成夹具', () => {
   });
 });
 
+describe('LTspice .asc 跨文件层次图（v0.9）', () => {
+  const netLines = (netlist: string): string[] => netlist.trim().split('\n');
+
+  it('hier_divider：块符号 → 子图 IOPIN 端口 → X 实例 + `.subckt`（与 LTspice -netlist 结构一致）', async () => {
+    const r = await importFixture('hier_divider/top.asc');
+    expect(netLines(r.netlist)).toEqual([
+      '* LTspice .asc schematic: top.asc',
+      'XU1 IN OUT child',
+      'V1 IN 0 5',
+      'RL OUT 0 10k',
+      '',
+      '* block symbol definitions',
+      '.subckt child IN OUT',
+      'R1 IN OUT 1k',
+      'R2 OUT 0 2k',
+      '.param CVAL=1u',
+      '.ends child',
+      '',
+      '.op',
+      '.end',
+    ]);
+    expect(r.report.hierarchy).toEqual({
+      maxDepth: 0,
+      instances: [
+        {
+          ref: 'U1',
+          symbol: 'child',
+          child: 'child.asc',
+          block: 'child',
+          depth: 0,
+          ports: [
+            { pin: 'IN', port: 'IN', polarity: 'In' },
+            { pin: 'OUT', port: 'OUT', polarity: 'Out' },
+          ],
+        },
+      ],
+      blocks: [{ name: 'child', ports: ['IN', 'OUT'], componentCount: 2, depth: 1 }],
+    });
+    expect(r.report.warnings).toEqual([]);
+  });
+
+  it('hier_nested：三层递归（top→mid→leaf）+ 同块多实例只生成一份 .subckt', async () => {
+    const r = await importFixture('hier_nested/top.asc');
+    expect(netLines(r.netlist)).toEqual([
+      '* LTspice .asc schematic: top.asc',
+      'XU1 IN MID mid',
+      'XU3 MID OUT mid',
+      'V1 IN 0 5',
+      'RL OUT 0 1k',
+      '',
+      '* block symbol definitions',
+      '.subckt mid IN OUT',
+      'XU2 IN OUT leaf',
+      '.param RMID=2k',
+      '.ends mid',
+      '',
+      '.subckt leaf A B',
+      'R1 A B {RLEAF}',
+      'R2 B 0 {RLEAF}',
+      '.param RLEAF=1k',
+      '.ends leaf',
+      '',
+      '.op',
+      '.end',
+    ]);
+    expect(r.report.hierarchy?.maxDepth).toBe(1);
+    expect(r.report.hierarchy?.blocks.map((b) => b.name)).toEqual(['mid', 'leaf']);
+    expect(r.report.hierarchy?.instances.map((i) => `${i.ref}@${i.depth}`)).toEqual(['U1@0', 'U3@0', 'U2@1']);
+    expect(r.report.hierarchy?.instances.find((i) => i.ref === 'U2')?.ports).toEqual([
+      { pin: 'A', port: 'A', polarity: 'In' },
+      { pin: 'B', port: 'B', polarity: 'Out' },
+    ]);
+  });
+
+  it.skipIf(!existsSync(LTSPICE_EXE))(
+    '与 LTspice -netlist oracle 逐行对账（两个层次夹具，归一化 X§ / .backanno）',
+    async () => {
+      const normalizeOracle = (net: string): string[] =>
+        net
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('*') && !line.startsWith('.backanno') && line !== '.end')
+          .map((line) => line.replace(/^X§/, 'X'));
+      const normalizeOurs = (net: string): string[] =>
+        net
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('*') && line !== '.end');
+      for (const fixture of ['hier_divider/top.asc', 'hier_nested/top.asc']) {
+        const oracle = await ltspiceNetlistOracle(path.join(FIXTURES, fixture));
+        expect(oracle, `${fixture} -netlist`).not.toBeNull();
+        const ours = await importFixture(fixture);
+        expect(normalizeOurs(ours.netlist), fixture).toEqual(normalizeOracle(oracle!));
+      }
+    },
+    120_000,
+  );
+
+  /** 写一个临时层次夹具（files 的 key 为相对路径），返回 top.asc 绝对路径。 */
+  async function writeHierarchyFixture(files: Record<string, string>): Promise<{ dir: string; top: string }> {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'sh-asc-hier-'));
+    for (const [rel, text] of Object.entries(files)) {
+      const target = path.join(dir, rel);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, text, 'latin1');
+    }
+    return { dir, top: path.join(dir, 'top.asc') };
+  }
+
+  const blockAsy = (pins: string[]): string =>
+    `Version 4\nSymbolType BLOCK\nRECTANGLE Normal 48 192 -48 -32 2\n${pins
+      .map((name, index) => `PIN 0 ${index * 64} RIGHT 8\nPINATTR PinName ${name}\nPINATTR SpiceOrder ${index + 1}`)
+      .join('\n')}\n`;
+  const childWithPorts = (ports: Array<{ name: string; polarity: string }>, body = ''): string =>
+    `Version 4\nSHEET 1 880 680\n${ports
+      .map((port, index) => `FLAG 0 ${index * 64} ${port.name}\nIOPIN 0 ${index * 64} ${port.polarity}`)
+      .join('\n')}\nFLAG 0 176 0\nSYMBOL res -16 -16 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\nWIRE 0 80 0 176\n${body}`;
+  const topWithBlock = (block: string, extra = ''): string =>
+    `Version 4\nSHEET 1 880 680\nSYMBOL ${block} 0 0 R0\nSYMATTR InstName U1\n${extra}TEXT 0 300 Left 2 !.op\n`;
+
+  it('fail-closed：循环引用', async () => {
+    const fixture = await writeHierarchyFixture({
+      'a.asy': blockAsy(['P']),
+      'a.asc': `Version 4\nSHEET 1 880 680\nFLAG 0 0 P\nIOPIN 0 0 In\nSYMBOL b 0 0 R0\nSYMATTR InstName U2\n`,
+      'b.asy': blockAsy(['Q']),
+      'b.asc': `Version 4\nSHEET 1 880 680\nFLAG 0 0 Q\nIOPIN 0 0 In\nSYMBOL a 0 0 R0\nSYMATTR InstName U3\n`,
+      'top.asc': topWithBlock('a'),
+    });
+    try {
+      await expect(importLtspiceAscFile(fixture.top)).rejects.toMatchObject({ code: 'HIERARCHY', detail: { kind: 'cycle' } });
+    } finally {
+      await rm(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fail-closed：子图缺失 / 端口不匹配 / IOPIN 无 FLAG / 子图端口未映射 / 父图引脚未连接 / 深度超限', async () => {
+    const cases: Array<{ files: Record<string, string>; code: string; kind?: string; opts?: { maxHierarchyDepth: number } }> = [
+      {
+        files: { 'top.asc': topWithBlock('nothere'), 'nothere.asy': blockAsy(['P']) },
+        code: 'HIERARCHY',
+        kind: 'missing-child',
+      },
+      {
+        files: { 'top.asc': topWithBlock('child'), 'child.asy': blockAsy(['P']), 'child.asc': childWithPorts([{ name: 'Q', polarity: 'In' }]) },
+        code: 'HIERARCHY',
+        kind: 'port-missing',
+      },
+      {
+        files: {
+          'top.asc': topWithBlock('child'),
+          'child.asy': blockAsy(['P']),
+          'child.asc': 'Version 4\nSHEET 1 880 680\nIOPIN 0 0 In\nFLAG 0 176 0\nSYMBOL res -16 -16 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\nWIRE 0 80 0 176\n',
+        },
+        code: 'HIERARCHY',
+        kind: 'iopin-without-flag',
+      },
+      {
+        files: {
+          'top.asc': topWithBlock('child'),
+          'child.asy': blockAsy(['A']),
+          'child.asc': childWithPorts([
+            { name: 'A', polarity: 'In' },
+            { name: 'B', polarity: 'Out' },
+          ]),
+        },
+        code: 'HIERARCHY',
+        kind: 'unused-child-port',
+      },
+      {
+        files: {
+          'top.asc': topWithBlock('child', 'FLAG 0 0 IN\n'),
+          'child.asy': blockAsy(['A', 'B']),
+          'child.asc': childWithPorts([
+            { name: 'A', polarity: 'In' },
+            { name: 'B', polarity: 'Out' },
+          ]),
+        },
+        code: 'UNCONNECTED_PIN',
+      },
+      {
+        files: {
+          'top.asc': `Version 4\nSHEET 1 880 680\nSYMBOL mid 0 0 R0\nSYMATTR InstName U1\nFLAG 0 0 IN\nTEXT 0 300 Left 2 !.op\n`,
+          'mid.asy': blockAsy(['IN', 'OUT']),
+          'mid.asc': `Version 4\nSHEET 1 880 680\nFLAG 0 0 IN\nIOPIN 0 0 In\nFLAG 0 160 OUT\nIOPIN 0 160 Out\nSYMBOL leaf 0 0 R0\nSYMATTR InstName U2\n`,
+          'leaf.asy': blockAsy(['A']),
+          'leaf.asc': childWithPorts([{ name: 'A', polarity: 'In' }]),
+        },
+        code: 'HIERARCHY',
+        kind: 'depth',
+        opts: { maxHierarchyDepth: 1 },
+      },
+    ];
+    for (const testCase of cases) {
+      const fixture = await writeHierarchyFixture(testCase.files);
+      try {
+        const promise = importLtspiceAscFile(fixture.top, testCase.opts ?? {});
+        await expect(promise, JSON.stringify(testCase.files.top)).rejects.toMatchObject({
+          code: testCase.code,
+          ...(testCase.kind ? { detail: expect.objectContaining({ kind: testCase.kind }) } : {}),
+        });
+      } finally {
+        await rm(fixture.dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('实例 `SYMATTR SpiceModel <file.asc>` 可显式指向子图（扩展能力，块名取子图文件名）', async () => {
+    const fixture = await writeHierarchyFixture({
+      'actual.asc': childWithPorts([{ name: 'P', polarity: 'In' }]),
+      'alias.asy': blockAsy(['P']),
+      'top.asc': topWithBlock('alias', 'SYMATTR SpiceModel actual.asc\nFLAG 0 0 IN\n'),
+    });
+    try {
+      const r = await importLtspiceAscFile(fixture.top);
+      expect(netLines(r.netlist)).toContain('XU1 IN actual');
+      expect(r.report.hierarchy?.blocks.map((b) => b.name)).toEqual(['actual']);
+      expect(r.report.hierarchy?.instances[0]?.child).toBe('actual.asc');
+    } finally {
+      await rm(fixture.dir, { recursive: true, force: true });
+    }
+  });
+});
 describe('LTspice .asc 文件级 API / CLI', () => {
   it('isAscFile / materializeAscInput：.asc → 临时网表并可清理；非 .asc 返回 null', async () => {
     expect(isAscFile('x.asc')).toBe(true);
