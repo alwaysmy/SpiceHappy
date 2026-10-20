@@ -317,3 +317,21 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   仅 3/6 命中，需符号 pin 表或 XML 朝向真值）；typeId89（3：4 引脚 D/G/S/S，样本只有 3）；
   typeId12（2：L1/L2/K 配对）；typeId17/85（各 1，单样本欠定）。
 - 下一轮可直接复用标定工具（`struct-fit-36.ts` / `calib-q.ts` / `validate-20.ts`）并补 oracle 样本。
+
+## 15. task-55：161 E/G 生成 + 网络命名/default BJT 收口，2026-10-21，`feat/tsc-complete`
+
+- **typeId161 已生成（13/13 文件 ok）**：块内自带的 pin 记录（`03 01 00 00 2a 00 00 00` + 名称 + dx/dy）
+  直接给出几何：N1/N2 控制、O(...) 输出；别名 `V_N1/V_N2` 映射到 pin 网名，表达式按
+  `V(Nx)`→`V(net,0)` 替换，生成 `E ... VALUE = {...}`；BQ25504 的表达式后 u16 count + doubles
+  解码为 `G ... TABLE {V(net,0)} = (...)`。对账：LM7322/LM1875/LM1876 的 E 行与 oracle
+  **逐字一致**；BQ25504 G 行节点与表值一致（4/4 样本校验）。
+- **网络命名对齐 TINA**：电源/地端口（type3/33/58）与宏（type57）引脚名都参与网络命名
+  （例如 VDD/VSS/VIN_DC），E/G 表达式因此与 oracle 同名；这同时改善其它类型对账可读性。
+- **默认 BJT（SPICE-BJT）**：LM4702/LME49810/LME49811 的 T5/T6 未选型号，TINA 导出
+  `Q__NPN_N_1`/`Q__PNP_P_1` 默认卡；已内置 `DEFAULT_Q_CARDS` 并修复符号 ID 误判为型号名
+  （过滤 `T_<hex>`），3 文件恢复。
+- **1482 survey（相对 task-52 的 115 error / 1355 ok / 25 未覆盖）**：error **102**、ok **1368**、
+  含未覆盖真实器件文件 **12**；161 已移出该口径。
+- **剩余 12 文件**：36（6）、89（3）、12（2）、17/85（1 文件，同属 UC28600）。
+  这些类型的**属性块无内嵌 pin 记录**（不同于 161），几何需符号库/差分标定；证据与下一步见
+  `audit/exec/fix-tsc-final-classes.md`。

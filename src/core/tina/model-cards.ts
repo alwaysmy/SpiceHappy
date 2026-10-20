@@ -75,3 +75,14 @@ export function bundledQModelCard(part: string, polarity: 'N' | 'P'): string | u
 
 
 
+
+/** 未选具体型号的 BJT（TINA "SPICE-BJT" 默认）模型卡；oracle 命名 Q__NPN_N_1 / Q__PNP_P_1。 */
+export const DEFAULT_Q_CARDS: Readonly<Record<'N' | 'P', string>> = {
+  N: '.MODEL Q__NPN_N_1 NPN( IS=12.6F NF=991M NR=991M RE=305M RC=1 RB=10 VAF= 1.00000000000000E+0030 VAR= 1.00000000000000E+0030 ISE=0 ISC=0 ISS=0 NE=1.5 NC=1.5 NS=1 BF=1K BR=5 IKF=0 IKR=0 CJC=10.4P CJE=14.8P CJS=0 VJC=100M VJE=100M VJS=750M MJC=278M MJE=237M MJS=0 TF=531P TR=69N EG=1.11 KF=0 AF=1 )',
+  P: '.MODEL Q__PNP_P_1 PNP( IS=29.85F NF=1 NR=1 RE=3.18 RC=1 RB=10 VAF= 1.00000000000000E+0030 VAR= 1.00000000000000E+0030 ISE=0 ISC=0 ISS=0 NE=1.5 NC=1.5 NS=1 BF=10.567K BR=5 IKF=0 IKR=0 CJC=8.96P CJE=9.35P CJS=0 VJC=615M VJE=991M VJS=750M MJC=330M MJE=426M MJS=0 TF=531P TR=69N EG=1.11 KF=0 AF=1 )',
+};
+
+/** 默认 BJT 卡（未选型号）；缺型号时调用方需先确认块内是 SPICE-BJT。 */
+export function bundledDefaultQCard(polarity: 'N' | 'P'): string {
+  return DEFAULT_Q_CARDS[polarity];
+}
