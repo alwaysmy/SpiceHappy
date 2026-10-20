@@ -7,15 +7,19 @@
 //   slu_analyze_c(n, nnz, indptr, indices, re, im)  -> 0 ok / 2 bad args / 3 symbolic failed / 4 pattern mismatch
 //   slu_factor_c(re, im)                            -> 0 ok / 1 numeric failed / 2 no pattern
 //   slu_pattern_n_c() / slu_pattern_nnz_c()         -> sizes of the cached pattern (0 = none)
-// Pattern identity: the caller keeps the exact same CSC arrays (same values
-// positions, in the same order) and only changes re/im. slu_analyze_c stores
-// every CSC entry, including explicit zeros, so position k in the caller's CSC
-// maps 1:1 to Eigen storage index k (no duplicates allowed in CSC).
+// Pattern identity: the caller keeps the exact same CSC arrays (same positions,
+// in the same order) and only changes re/im. Explicit zeros at the first
+// frequency are *not* stored by Eigen, so slu_analyze_c records a
+// caller-position -> Eigen-value-position map; slu_factor_c updates only mapped
+// values and returns 5 if a previously-zero position becomes non-zero (the
+// caller must then fall back to a full factorization).
 #include <Eigen/Sparse>
 #include <Eigen/SparseLU>
 #include <complex>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 using SpMat = Eigen::SparseMatrix<double>;
@@ -34,6 +38,8 @@ static std::unique_ptr<CSolver> g_luc;
 static int g_nc = 0;
 static int g_statusc = 0;
 static int g_nnz_c = 0;
+/** caller CSC position -> g_Ac value index (-1 = zero at analyze time) */
+static std::vector<int> g_pos;
 
 extern "C" {
 
@@ -110,26 +116,57 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
   g_nc = n;
   g_nnz_c = 0;
   g_statusc = 2;
+  g_pos.assign(static_cast<size_t>(nnz), -1);
   std::vector<Eigen::Triplet<std::complex<double>>> trips;
   trips.reserve(static_cast<size_t>(nnz));
-  // Keep every CSC entry (including explicit zeros) so that storage index k
-  // corresponds exactly to the caller's CSC position k.
+  std::vector<uint64_t> keys; // caller positions that are structurally stored, in insertion order
+  keys.reserve(static_cast<size_t>(nnz));
   for (int j = 0; j < n; ++j) {
     for (int k = indptr[j]; k < indptr[j + 1]; ++k) {
-      trips.emplace_back(indices[k], j, std::complex<double>(data_re[k], data_im[k]));
+      const double re = data_re[k];
+      const double im = data_im[k];
+      if (re == 0.0 && im == 0.0) continue; // Eigen would drop it anyway
+      trips.emplace_back(indices[k], j, std::complex<double>(re, im));
+      keys.push_back((static_cast<uint64_t>(j) << 32) | static_cast<uint32_t>(indices[k]));
     }
   }
+  if (trips.empty()) return 4;
   g_Ac.resize(n, n);
   g_Ac.setFromTriplets(trips.begin(), trips.end());
-  if (g_Ac.nonZeros() != nnz) {
+  if (static_cast<int>(g_Ac.nonZeros()) != static_cast<int>(trips.size())) {
     // duplicate (row,col) entries collapsed: pattern cannot be mapped 1:1
     g_Ac = CSpMat();
     return 4;
   }
+  // Record caller position -> Eigen value index (columns are iterated in order,
+  // inner indices are sorted by Eigen after setFromTriplets).
+  std::unordered_map<uint64_t, int> indexByKey;
+  indexByKey.reserve(static_cast<size_t>(g_Ac.nonZeros()) * 2);
+  for (int j = 0; j < n; ++j) {
+    for (CSpMat::InnerIterator it(g_Ac, j); it; ++it) {
+      const uint64_t key = (static_cast<uint64_t>(j) << 32) | static_cast<uint32_t>(it.row());
+      indexByKey.emplace(key, static_cast<int>(it.index()));
+    }
+  }
+  // Second pass over the caller CSC to fill g_pos (keys vector is aligned with
+  // the trip order; the map lookup above is keyed by (col,row)).
+  size_t t = 0;
+  for (int j = 0; j < n; ++j) {
+    for (int k = indptr[j]; k < indptr[j + 1]; ++k) {
+      if (data_re[k] == 0.0 && data_im[k] == 0.0) continue;
+      const uint64_t key = (static_cast<uint64_t>(j) << 32) | static_cast<uint32_t>(indices[k]);
+      const auto found = indexByKey.find(key);
+      if (found == indexByKey.end()) return 4;
+      g_pos[static_cast<size_t>(k)] = found->second;
+      ++t;
+    }
+  }
+  if (t != keys.size()) return 4;
   g_luc = std::make_unique<CSolver>();
   g_luc->analyzePattern(g_Ac);
   if (g_luc->info() != Eigen::Success) {
     g_luc.reset();
+    g_pos.clear();
     g_statusc = 3;
     return 3;
   }
@@ -140,10 +177,19 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
 
 int slu_factor_c(const double* data_re, const double* data_im) {
   if (!data_re || !data_im || g_nnz_c <= 0 || !g_luc) return 2;
-  // Numeric-only factorization: write values in place, keep the symbolic phase.
+  if (static_cast<int>(g_pos.size()) != g_nnz_c) return 5;
+  // Numeric-only factorization: write mapped values in place, keep the symbolic phase.
   std::complex<double>* values = g_Ac.valuePtr();
+  if (!values) return 5;
   for (int k = 0; k < g_nnz_c; ++k) {
-    values[k] = std::complex<double>(data_re[k], data_im[k]);
+    const int pos = g_pos[static_cast<size_t>(k)];
+    if (pos < 0) {
+      // This position was zero at analyze time and is still not part of the
+      // stored pattern; a later non-zero value would change the structure.
+      if (data_re[k] != 0.0 || data_im[k] != 0.0) { g_statusc = 5; return 5; }
+      continue;
+    }
+    values[pos] = std::complex<double>(data_re[k], data_im[k]);
   }
   g_luc->factorize(g_Ac);
   if (g_luc->info() != Eigen::Success) { g_statusc = 1; return 1; }
