@@ -460,3 +460,12 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   下一步用 `search89-incidence.ts` 按 incident jaccard=1 搜索其符号布局。
 - 85/36 本轮未完成：85 用 PDB 名 + oracle X incident 搜索；36 用 TSPICE A/B/C + 已测 A/B + C wiper。
 - 回归：`tests/tsc-typeid.test.ts` 32 passed（新增 IRFR222 M 行断言）。
+
+## 23. task-65：2N6756 incident 搜索（未收敛），2026-10-21
+
+- 候选=导线端点，incident jaccard 与 oracle 对比：CurrentSink 的 pin0/pin1 有部分命中
+  （D≈(16,-80) incident VILOAD；G≈(-16,8)/(-48,8) incident R2/XU1），pin2/3 无命中；
+  PowerSupplyLimit 三 pin 均无 ≥0.8 候选（本网表器件集/命名与 oracle 差异大）。
+- 结论：2N6756 符号布局与 IRFR222 不同且当前网表覆盖不足，不能唯一确定 → 保持 fail-closed；
+  下一步先修这两样本 incident 覆盖，再做 4-tuple×8 朝向双样本搜索。
+- 85/36 未做；IRFR222 生成已在 task-64 落地（89 未覆盖 12→10）。
