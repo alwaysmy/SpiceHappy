@@ -1,0 +1,21 @@
+* D:\MyProjects\AI\SpiceHappy\audit\scratch\asc-hier\fixtures\hier_nested\top.asc
+X§U1 IN MID mid
+X§U3 MID OUT mid
+V1 IN 0 5
+RL OUT 0 1k
+
+* block symbol definitions
+.subckt mid IN OUT
+X§U2 IN OUT leaf
+.param RMID=2k
+.ends mid
+
+.subckt leaf A B
+R1 A B {RLEAF}
+R2 B 0 {RLEAF}
+.param RLEAF=1k
+.ends leaf
+
+.op
+.backanno
+.end
