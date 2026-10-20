@@ -73,7 +73,11 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > 小信号 AC（二极管/BJT/MOS 对 ngspice ≤0.05dB），`.four` 谐波后处理（DC/h1..h9/THD，
 > 测量结果可见）；复杂场景能力矩阵 **8 可信 / 4 不可信 / 0 不可用**（开关电源与 FFT/THD
 > 仍因无器件电荷模型而不可定量）；TSC 161 E/G 13/13 已生成，survey ok 1355→1368、
-> error 115→102、未覆盖 25→12（剩余 36/89/12/17/85，差分 pin 标定中）。
+> error 115→102、未覆盖 25→12（剩余 36/89/12/17/85）。
+> TSC 最后 12 文件的路径 A（TINA 宏向导/SendInput/COM）已实测终止：`TfMacroWiz` 的“下一步”
+> 始终 disabled，File/Save 不物化 pin，差分标定亦被 32 次导出证伪；下一步为路径 B：解析
+> `SPMACROS.IND`（4B offset+name，OP-07C @164388）、`CLCF.CAT`（IRFR222 @2,043,835）、
+> `TINA.PDB`（OP-07C @145,047）中的符号模板，或 Shaped 导出 pin 表。**不以 fail-closed 当完成**。
 > 明确 native 不支持高频器件寄生/开关电源定量/时域 FRA/通用 FFT 频谱；**TSC 仍不算完成**：
 > 不以 fail-closed 充当完成。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层

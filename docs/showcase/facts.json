@@ -30,7 +30,8 @@
     "native 只支持 NPN/NMOS 极性：`.model PNP`/`PMOS` 显式 fail-closed（旧版会静默当 NPN/NMOS，结果错误）；实例级 `TEMP=`、面积 `m` 等参数会产生 ignored warning。",
     "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）；boost 可收敛但 LTspice 与 ngspice 效率本身差 11.2%，外部参考无法仲裁 → 不可信；非线性 AC 不可用；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现后仅外部 LC/RC 验证通过。",
     "`.four` 仅对瞬态最后整周期做 1–9 次谐波/THD 后处理，不是通用 FFT 分析卡；complex harness 的 FFT 数值是统一后处理，不是 native FFT 功能。",
-    "TSC 剩余的 89/161/12/36/17/85 仍在 pin 几何标定；已生成的 43/44/64/87/88/20 均实际输出 D/Q/E 行，详细 survey 见 docs/tsc-static-history.md。"
+    "TSC 剩余的 89/161/12/36/17/85 仍在 pin 几何标定；已生成的 43/44/64/87/88/20 均实际输出 D/Q/E 行，详细 survey 见 docs/tsc-static-history.md。",
+    "TSC 最后 12 文件（36/89/12/17/85）受 TINA 内置符号模板限制：宏向导路径已实测终止（Next disabled）、File/Save 不物化 pin、差分标定被证伪；路径 B 需解析 SPMACROS.IND/CLCF.CAT/TINA.PDB 符号模板（偏移已定位）。不以 fail-closed 当完成。"
   ],
   "roadmap": [
     {
