@@ -469,3 +469,11 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
 - 结论：2N6756 符号布局与 IRFR222 不同且当前网表覆盖不足，不能唯一确定 → 保持 fail-closed；
   下一步先修这两样本 incident 覆盖，再做 4-tuple×8 朝向双样本搜索。
 - 85/36 未做；IRFR222 生成已在 task-64 落地（89 未覆盖 12→10）。
+
+## 24. task-66：顶层覆盖 diff 与布局搜索（本轮未跑通），2026-10-21
+
+- 已 merge master `7e44870`；本轮未改产品代码、未新增生成（上下文/时间上限）。
+- 既定方向：先对比 PowerSupplyLimit/CurrentSink 与 oracle 的顶层器件集（E1/VPOS/VILOAD/I1 缺失或不同名），
+  再修 typeId 生成/命名，之后 2N6756 4-tuple×8 朝向 incident jaccard≥0.95、85 OP-07C 5pin、36 PotMeter。
+- `diff-top.ts` 已写但本轮 shell 引号损坏未跑通；下一轮用 write 工具落盘后重跑。
+- survey 不变（error 102 / ok 1368 / 未覆盖 10）；IRFR222 仍是本会话唯一 89 增量。
