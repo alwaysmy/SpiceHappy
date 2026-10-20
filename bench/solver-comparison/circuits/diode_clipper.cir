@@ -1,0 +1,10 @@
+* Diode clipper: negative clip at 0 V, positive clip at 2.5 V rail
+V1 in 0 SIN(0 5 1k)
+R1 in out 100
+D1 out 0 DM
+D2 out rail DM
+V2 rail 0 2.5
+.model DM D(Is=1e-14 N=1)
+.tran 1u 3m 0 1u
+.options plotwinsize=0
+.end

@@ -1,0 +1,10 @@
+* Common-emitter bias point (generic NPN)
+VCC vcc 0 12
+Rb1 vcc b 100k
+Rb2 b 0 22k
+Rc vcc c 2.2k
+Re e 0 470
+Q1 c b e 0 NPN
+.model NPN NPN(Is=1e-14 Bf=200)
+.op
+.end

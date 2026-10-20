@@ -1,0 +1,7 @@
+* Series RLC band-pass: f0 = 1/(2*pi*sqrt(L*C)) = 5032.9 Hz, Q = 3.162
+V1 in 0 AC 1
+L1 in mid 1m
+C1 mid out 1u
+R1 out 0 10
+.ac dec 1000 100 100k
+.end

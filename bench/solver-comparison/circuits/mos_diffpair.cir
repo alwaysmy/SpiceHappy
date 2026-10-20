@@ -1,0 +1,12 @@
+* NMOS differential pair with 200 uA tail current
+VDD vdd 0 10
+I1 tail 0 200u
+M1 d1 in1 tail 0 NMOS
+M2 d2 in2 tail 0 NMOS
+R1 vdd d1 10k
+R2 vdd d2 10k
+V1 in1 0 2.5
+V2 in2 0 2.6
+.model NMOS NMOS(Level=1 Vto=1 Kp=1e-3)
+.op
+.end

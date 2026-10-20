@@ -1,0 +1,778 @@
+{
+  "schemaVersion": 1,
+  "circuits": [
+    {
+      "id": "rc_lowpass",
+      "title": "RC low-pass filter (AC)",
+      "category": "linear",
+      "description": "R=1k, C=159.1549431n -> fc=1 kHz. Analytic magnitude/phase of a first-order RC low-pass.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/rc_lowpass.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "H(jw)=1/(1+j f/fc); fc=1/(2*pi*R*C)"
+      },
+      "metrics": [
+        {
+          "id": "gain_100hz",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 100
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "rc_lowpass_mag",
+            "params": {
+              "fc": 1000,
+              "f": 100
+            }
+          }
+        },
+        {
+          "id": "gain_1khz",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 1000
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "rc_lowpass_mag",
+            "params": {
+              "fc": 1000,
+              "f": 1000
+            }
+          }
+        },
+        {
+          "id": "gain_10khz",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 10000
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "rc_lowpass_mag",
+            "params": {
+              "fc": 1000,
+              "f": 10000
+            }
+          }
+        },
+        {
+          "id": "phase_1khz_deg",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "phase_deg",
+          "at": {
+            "freq": 1000
+          },
+          "unit": "deg",
+          "reference": {
+            "formula": "rc_lowpass_phase_deg",
+            "params": {
+              "fc": 1000,
+              "f": 1000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rc_step",
+      "title": "RC step response (transient)",
+      "category": "linear",
+      "description": "R=1k, C=1u -> tau=1 ms; 0->5 V step. Analytic v(t)=5*(1-exp(-t/tau)).",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/rc_step.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "v(t)=Vinf*(1-exp(-t/tau)), tau=1 ms"
+      },
+      "sweep": {
+        "kind": "pulse_amplitude",
+        "values": [
+          0.2,
+          0.4,
+          0.6,
+          0.8,
+          1,
+          1.2,
+          1.4,
+          1.6,
+          1.8,
+          2,
+          2.2,
+          2.4,
+          2.6,
+          2.8,
+          3,
+          3.2,
+          3.4,
+          3.6,
+          3.8,
+          4
+        ],
+        "base": 5
+      },
+      "metrics": [
+        {
+          "id": "v_at_tau",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "value_at",
+          "at": {
+            "time": 0.001
+          },
+          "unit": "V",
+          "reference": {
+            "formula": "rc_step_v",
+            "params": {
+              "vinf": 5,
+              "tau": 0.001,
+              "t": 0.001
+            }
+          }
+        },
+        {
+          "id": "v_at_2tau",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "value_at",
+          "at": {
+            "time": 0.002
+          },
+          "unit": "V",
+          "reference": {
+            "formula": "rc_step_v",
+            "params": {
+              "vinf": 5,
+              "tau": 0.001,
+              "t": 0.002
+            }
+          }
+        },
+        {
+          "id": "v_final",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "final",
+          "unit": "V",
+          "reference": {
+            "formula": "constant",
+            "params": {
+              "value": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rl_step",
+      "title": "RL step response (transient)",
+      "category": "linear",
+      "description": "R=100, L=10mH -> tau=100 us; 0->5 V step, v(out) measured across L. Analytic v(t)=5*exp(-t/tau).",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/rl_step.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "v_L(t)=Vinf*exp(-t/tau), tau=L/R=100 us"
+      },
+      "metrics": [
+        {
+          "id": "v_at_tau",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "value_at",
+          "at": {
+            "time": 0.0001
+          },
+          "unit": "V",
+          "reference": {
+            "formula": "rl_step_v",
+            "params": {
+              "vinf": 5,
+              "tau": 0.0001,
+              "t": 0.0001
+            }
+          }
+        },
+        {
+          "id": "v_at_3tau",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "value_at",
+          "at": {
+            "time": 0.0003
+          },
+          "unit": "V",
+          "reference": {
+            "formula": "rl_step_v",
+            "params": {
+              "vinf": 5,
+              "tau": 0.0001,
+              "t": 0.0003
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rlc_bandpass",
+      "title": "Series RLC band-pass (AC)",
+      "category": "linear",
+      "description": "R=10, L=1mH, C=1uF -> f0=5032.9 Hz, Q=3.162. v(out) across R; analytic |H| at f0 = 1.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/rlc_bandpass.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "H(f)=R/(R+j(2*pi*f*L-1/(2*pi*f*C))), peak at f0=1/(2*pi*sqrt(LC))"
+      },
+      "metrics": [
+        {
+          "id": "peak_gain",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "peak_magnitude",
+          "unit": "ratio",
+          "reference": {
+            "formula": "constant",
+            "params": {
+              "value": 1
+            }
+          }
+        },
+        {
+          "id": "peak_freq",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "peak_frequency",
+          "unit": "Hz",
+          "reference": {
+            "formula": "rlc_f0",
+            "params": {
+              "L": 0.001,
+              "C": 0.000001
+            }
+          }
+        },
+        {
+          "id": "gain_at_f0",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 5032.921
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "rlc_R_gain",
+            "params": {
+              "R": 10,
+              "L": 0.001,
+              "C": 0.000001,
+              "f": 5032.921
+            }
+          }
+        },
+        {
+          "id": "gain_at_10f0",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 50329.21
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "rlc_R_gain",
+            "params": {
+              "R": 10,
+              "L": 0.001,
+              "C": 0.000001,
+              "f": 50329.21
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "divider_op",
+      "title": "Resistive divider (operating point)",
+      "category": "linear",
+      "description": "10 V across two 10k resistors -> v(mid)=5 V.",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/divider_op.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "v=Vin*R2/(R1+R2)"
+      },
+      "metrics": [
+        {
+          "id": "v_mid",
+          "plot": "op",
+          "var": "v(mid)",
+          "kind": "dc_value",
+          "unit": "V",
+          "reference": {
+            "formula": "divider_v",
+            "params": {
+              "vin": 10,
+              "r1": 10000,
+              "r2": 10000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "opamp_inverting",
+      "title": "Ideal op-amp inverting amplifier (AC)",
+      "category": "opamp",
+      "description": "R1=1k, R2=10k, ideal VCVS (A=1e6) -> gain -R2/R1 = -10; |v(out)| at 10 Hz analytic 10.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/opamp_inverting.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "ideal closed-loop |gain| = R2/R1 = 10 (finite A=1e6 -> ~1e-5 deviation)"
+      },
+      "metrics": [
+        {
+          "id": "gain_10hz",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 10
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "inv_gain",
+            "params": {
+              "r1": 1000,
+              "r2": 10000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sallen_key",
+      "title": "Unity-gain Sallen-Key low-pass (AC)",
+      "category": "opamp",
+      "description": "R1=R2=1k, C1=C2=100n, ideal unity buffer -> f0=1591.55 Hz, Q=0.5. Analytic DC gain 1, gain at f0 = 0.5.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/sallen_key.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "w0=1/(R*C), Q=0.5; |H(w)|=w0^2/sqrt((w0^2-w^2)^2+(w0*w/Q)^2)"
+      },
+      "metrics": [
+        {
+          "id": "dc_gain",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 10
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "sk_lp_mag",
+            "params": {
+              "R": 1000,
+              "C": 1e-7,
+              "f": 10,
+              "Q": 0.5
+            }
+          }
+        },
+        {
+          "id": "gain_at_f0",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 1591.549
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "sk_lp_mag",
+            "params": {
+              "R": 1000,
+              "C": 1e-7,
+              "f": 1591.549,
+              "Q": 0.5
+            }
+          }
+        },
+        {
+          "id": "gain_at_10f0",
+          "plot": "ac",
+          "var": "v(out)",
+          "kind": "magnitude",
+          "at": {
+            "freq": 15915.49
+          },
+          "unit": "ratio",
+          "reference": {
+            "formula": "sk_lp_mag",
+            "params": {
+              "R": 1000,
+              "C": 1e-7,
+              "f": 15915.49,
+              "Q": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "diode_rectifier",
+      "title": "Half-wave diode rectifier (transient)",
+      "category": "nonlinear",
+      "description": "1 kHz 5 V sine, silicon diode (Is=1e-14, N=1), 1k load. Cross-solver reference = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/diode_rectifier.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference for ngspice/native"
+      },
+      "sweep": {
+        "kind": "sin_amplitude",
+        "values": [
+          0.2,
+          0.4,
+          0.6,
+          0.8,
+          1,
+          1.2,
+          1.4,
+          1.6,
+          1.8,
+          2,
+          2.2,
+          2.4,
+          2.6,
+          2.8,
+          3,
+          3.2,
+          3.4,
+          3.6,
+          3.8,
+          4
+        ],
+        "base": 5
+      },
+      "metrics": [
+        {
+          "id": "v_max",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "max",
+          "unit": "V"
+        },
+        {
+          "id": "v_min",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "min",
+          "unit": "V",
+          "scale": 5
+        },
+        {
+          "id": "v_mean",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "mean",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "diode_clipper",
+      "title": "Diode clipper (transient)",
+      "category": "nonlinear",
+      "description": "1 kHz 5 V sine through 100 ohm, negative clip at 0 V diode, positive clip at 2.5 V rail. Cross-solver = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/diode_clipper.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_max",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "max",
+          "unit": "V"
+        },
+        {
+          "id": "v_min",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "min",
+          "unit": "V"
+        },
+        {
+          "id": "v_mean",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "mean",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "bjt_ce",
+      "title": "BJT common-emitter bias point",
+      "category": "nonlinear",
+      "description": "Generic NPN (Is=1e-14, Bf=200), 12 V supply, divider bias, Rc=2.2k, Re=470. Cross-solver = LTspice.",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/bjt_ce.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_base",
+          "plot": "op",
+          "var": "v(b)",
+          "kind": "dc_value",
+          "unit": "V"
+        },
+        {
+          "id": "v_collector",
+          "plot": "op",
+          "var": "v(c)",
+          "kind": "dc_value",
+          "unit": "V"
+        },
+        {
+          "id": "v_emitter",
+          "plot": "op",
+          "var": "v(e)",
+          "kind": "dc_value",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "bjt_switch",
+      "title": "BJT inverter / switch (transient)",
+      "category": "switching",
+      "description": "12 V supply, 1k collector load, 1 kHz 0-5 V pulse through 1k base resistor. Cross-solver = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/bjt_switch.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_out_max",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "max",
+          "unit": "V"
+        },
+        {
+          "id": "v_out_min",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "min",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "mos_inverter",
+      "title": "NMOS inverter (transient)",
+      "category": "nonlinear",
+      "description": "Level-1 NMOS (Vto=2, Kp=1e-3), 10 V supply, 1k load, 0-5 V pulse input. Cross-solver = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/mos_inverter.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "sweep": {
+        "kind": "pulse_amplitude",
+        "values": [
+          0.2,
+          0.4,
+          0.6,
+          0.8,
+          1,
+          1.2,
+          1.4,
+          1.6,
+          1.8,
+          2,
+          2.2,
+          2.4,
+          2.6,
+          2.8,
+          3,
+          3.2,
+          3.4,
+          3.6,
+          3.8,
+          4
+        ],
+        "base": 5
+      },
+      "metrics": [
+        {
+          "id": "v_out_max",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "max",
+          "unit": "V"
+        },
+        {
+          "id": "v_out_min",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "min",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "mos_diffpair",
+      "title": "NMOS differential pair (operating point)",
+      "category": "nonlinear",
+      "description": "200 uA tail, 10k loads, inputs 2.5 V / 2.6 V, Level-1 NMOS (Vto=1, Kp=1e-3). Cross-solver = LTspice.",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/mos_diffpair.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_d1",
+          "plot": "op",
+          "var": "v(d1)",
+          "kind": "dc_value",
+          "unit": "V"
+        },
+        {
+          "id": "v_d2",
+          "plot": "op",
+          "var": "v(d2)",
+          "kind": "dc_value",
+          "unit": "V"
+        },
+        {
+          "id": "v_tail",
+          "plot": "op",
+          "var": "v(tail)",
+          "kind": "dc_value",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "zener_clamp",
+      "title": "Zener clamp (operating point)",
+      "category": "nonlinear",
+      "description": "10 V through 1k into a 5.1 V zener (BV=5.1, IBV=0.05). Cross-solver = LTspice; native backend has no breakdown model (expected negative result).",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/zener_clamp.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference; native lacks BV"
+      },
+      "metrics": [
+        {
+          "id": "v_out",
+          "plot": "op",
+          "var": "v(out)",
+          "kind": "dc_value",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "id": "buck_converter",
+      "title": "Buck converter (switching transient)",
+      "category": "switching",
+      "description": "100 kHz 50% duty 10 V pulse, catch diode, L=100u, C=10u, 10 ohm load -> ~5 V output. Cross-solver = LTspice; steady-state mean over t>=1.5 ms.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/buck_converter.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_out_mean_ss",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "mean",
+          "window": {
+            "from": 0.0015
+          },
+          "unit": "V"
+        },
+        {
+          "id": "v_out_ripple",
+          "plot": "tran",
+          "var": "v(out)",
+          "kind": "ripple",
+          "window": {
+            "from": 0.0015
+          },
+          "unit": "V"
+        }
+      ]
+    }
+  ]
+}

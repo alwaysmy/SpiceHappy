@@ -1,0 +1,8 @@
+* Half-wave diode rectifier with 1k load
+V1 in 0 SIN(0 5 1k)
+D1 in out DM
+R1 out 0 1k
+.model DM D(Is=1e-14 N=1)
+.tran 1u 3m 0 1u
+.options plotwinsize=0
+.end
