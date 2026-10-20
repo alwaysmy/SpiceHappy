@@ -164,6 +164,10 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
   if (t != keys.size()) return 4;
   g_luc = std::make_unique<CSolver>();
   g_luc->analyzePattern(g_Ac);
+  // Eigen's info() asserts m_isInitialized, which is only set by factorize();
+  // perform the first numeric factorization here (values = first frequency) so
+  // the object is initialized and symbolic success can be checked safely.
+  g_luc->factorize(g_Ac);
   if (g_luc->info() != Eigen::Success) {
     g_luc.reset();
     g_pos.clear();
