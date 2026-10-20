@@ -43,6 +43,12 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > v0.8.0：**TINA 私有模型转换 CLI 产品化**——`spicehappy models convert <file.lib>`
 > （pspice/ngspice 双方言，默认 fail-closed + `--on-unsupported warn`，输出网表 + 报告；
 > Python 解析 config/env/PATH）；实测 `TPS61020_AVG.lib` 8/8 块，`TINA_SMPSM.lib` 子集显式部分转换。
+> 同时交付 ASC v1.1（Prefix X/总线/同文件多页）、TSC TRAN tstart/tmax/UIC 解码与 typeId 87→21。
+> v0.9.0：**ASC 跨文件层次图**（IOPIN 端口 → X 实例 + `.subckt`，递归/嵌套；夹具对 LTspice
+> `-netlist` 逐行一致、e2e 指标差 0）、**TSC 收官**（未覆盖 typeId 21→10；typeId36/37/85 专用
+> fail-closed；0x83f2 旧布局；`.DC` 源/启用位结论固化不解码）、**MCP 冷启动 243.5→193.4ms
+> （−20.6%）**、**WASM 复数 LU 符号复用 ABI 设计+调用层 patch**（本机无 emsdk 未能重编，
+> 性能为原生 Eigen 代理投影 ~1.20–1.25×，PINS 未动）、合入远程 LTspice 26 输出形态健壮性测试。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -87,7 +93,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **57 个测试文件 / 609 个测试**（`npm run check`：608 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **58 个测试文件 / 623 个测试**（`npm run check`：622 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---

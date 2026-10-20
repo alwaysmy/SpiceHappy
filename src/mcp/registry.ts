@@ -238,7 +238,10 @@ export const CATALOG: readonly CatalogEntry[] = [
     description: 'Convert an LTspice .asc schematic to a SPICE netlist and return the structured ImportReport (components, nets, directives, symbol sources, warnings, netlist sha256).',
     category: 'schematic',
     details:
-      'Fail-closed: unknown symbols, hierarchy, buses, multi-page and unconnected pins raise an AscImportError; upstream errors are reported instead of a partial netlist. ' +
+      'Supports flat schematics plus v1.1 features: Prefix-X subcircuits, buses (`B[0:7]` + BUSTAP), ' +
+      'same-file multi-page, and cross-file hierarchy (IOPIN ports → `X` instance + `.subckt`; recursive, cycles/depth/port mismatches fail closed). ' +
+      'Fail-closed: unknown symbols, missing/ambiguous definitions, hierarchy cycles/depth/port mismatches, bus ambiguity and unconnected pins raise an AscImportError; ' +
+      'upstream errors are reported instead of a partial netlist. ' +
       'Pass allowUnconnected:true to downgrade unconnected pins to warnings. Use this before sim_run to inspect connectivity; sim_run also accepts a `.asc` path directly.',
     shape: lazyShape('schematic_import', (z) => ({
       file: z.string().describe('Path to an LTspice .asc schematic'),

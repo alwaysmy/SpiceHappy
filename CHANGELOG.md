@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v0.9.0
+## 0.9.0 — 2026-10-20
 
 ### Added
 
@@ -34,6 +34,36 @@
   analysis: PotMeter `Res` is decoded (50/50/50K match oracle) but `Percent` is constant `10M`
   with no stable field and the 3-pin order cannot be aligned; typeId17 (one 5.4MB file) stays
   unclassified. Files containing an uncovered typeId drop from 21 to 10.
+- **MCP cold-start optimization**: `src/mcp/interop.ts` loads the MCP SDK and zod through their
+  official CJS builds (single zod instance, less ESM loader work), catalog zod schemas are
+  built lazily and cached (`registry.ts`), and `src/mcp/protocol-server.ts` implements the
+  five-tool server directly on the SDK `Protocol` class (skipping `McpServer`'s AJV/registration
+  overhead). Same-machine A/B: **spawn→initialize 243.5 → 193.4 ms (−20.6 %)**; `tools/list`
+  first call 5.5 → 8.4 ms (JSON Schemas now generated on first list), describe/call unchanged;
+  5 exposed tools and 16 catalog entries unchanged. MCP tests 34/34, full check green.
+  Report `audit/exec/perf-mcp-coldstart.md`; benchmark `bench/profile-mcp-cold.mjs`.
+- **WASM complex-LU symbolic-reuse ABI (gated design + patch, artifact unchanged)**: new C ABI
+  `slu_analyze_c` / `slu_factor_c` / `slu_pattern_*` (keep the full CSC including explicit zeros so
+  positions map 1:1, factorize only writes `valuePtr` and reuses the symbolic pattern), optional
+  TS interface `analyzePatternComplex?/factorizeNumericComplex?/supportsSymbolicReuse` wired into
+  the native AC fast path with a one-shot fallback to full factorization on any ABI error, and
+  a prototype build script `wasm/build-symbolic-prototype.ps1` (writes `wasm/proto/dist`, never
+  touches `wasm/dist` or PINS). 5 mock-module unit tests cover the contract, call sequence,
+  result equality (≤1e-12), fallback and legacy-artifact compatibility. A native-Eigen proxy of the
+  same C++ path gives kernel 1.32× and a projected engine gain of ~1.20–1.25×; the real wasm
+  rebuild was **not possible on this machine** (emsdk download blocked), so `wasm/dist`/PINS stay
+  at v0.8 and performance is reported as a projection. Report `audit/exec/perf-wasm-lu-spike.md`.
+
+### Fixed
+
+- **Solver-output version robustness**: merged the remote `fix/asc-oracle-version` work (LTspice
+  26.0.2.1 emits `-netlist` X rows with different column counts and lower-case `.measure` names).
+  `measValues` is case-insensitive and covered by pure-function unit tests (runs in CI without a
+  solver); the real-sample AD4000 oracle check now compares semantic tokens (model, parameter,
+  FLAG-named nodes in order, oracle must not expand fewer nodes) instead of column positions;
+  removed a duplicated test block from the merged change. Verified locally on LTspice 24.1.3
+  (asc-import 27 + asc-e2e 14 tests green) and documented the strategy in
+  `docs/measurement-playbook.md`.
 
 ### Notes
 

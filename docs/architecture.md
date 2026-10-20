@@ -386,6 +386,24 @@ MCP `initialize`+`tools/list`。每个场景校验运行成功后才计时；结
    按符号阶段占比投影 engine 约 1.20–1.25×，是否达 1.2× 需真实重编验证。详见
    `audit/exec/perf-wasm-lu-spike.md` 与 `docs/wasm-solver-design.md §9`。
 
+#### 三阶段（2026-10-20，task-35）：MCP 冷启动 243.5→193.4 ms（−20.6%）
+
+在二阶段（275.6 ms）基础上继续压缩 `spicehappy mcp` 的启动热路径，保持 5 个暴露工具与 16 项
+catalog 不变：
+
+6. **CJS 互操作层**（`src/mcp/interop.ts`）：用 `createRequire` 加载 SDK 与 zod 的官方 CJS 构建，
+   避开 ESM 逐模块 loader 开销，并保证业务代码与 SDK 共用同一份 zod 实例（避免双份 ~50 ms）。
+7. **catalog zod schema 惰性化**（`src/mcp/registry.ts`）：16 条 schema 改为首次访问构造并缓存；
+   describe 的 JSON Schema 与 call 的 `z.object` 各缓存一次；search 完全不需要 schema。
+8. **轻量 protocol server**（`src/mcp/protocol-server.ts`）：直接基于 SDK `Protocol` 类实现
+   initialize/initialized/tools/list/tools/call，跳过 `McpServer` 的 AJV validator 与注册开销；
+   错误形态（isError/issues/code）、未知工具、tools/list JSON Schema 转换与 McpServer 对齐，
+   由 34 个 MCP 测试覆盖。
+9. **A/B（同机，min-of-medians）**：spawn→initialize **243.5→193.4 ms**；`tools/list` 首次
+   5.5→8.4 ms（JSON Schema 延迟到首次 list 生成；后续调用缓存）；describe/call 首次持平。
+   进一步压缩需自研 JSON-RPC/stdin 解析层（收益有限、协议风险高），本版不做。详见
+   `audit/exec/perf-mcp-coldstart.md` 与 `bench/profile-mcp-cold.mjs`。
+
 ## 7. 里程碑设计与实测（M2/M3）
 
 ### 7.1 交叉验证引擎（M2）
