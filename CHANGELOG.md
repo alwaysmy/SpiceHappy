@@ -17,6 +17,12 @@
   (`four(v(out))_dc`, `_h1`…`_h9`, `_thd`); unsupported/non-transient use is
   warned, not silently dropped. This is intentionally not a general FFT spectrum
   analysis card.
+- **TSC E/G (typeId 161) now actually emitted**: the attribute block contains an
+  embedded pin record (`PIN_PREFIX` + dx/dy) plus `N1/N2/O(...)` names, aliases and
+  the expression; 3-pin cases become `E ... VALUE = {...}`, 4-pin BQ25504 becomes
+  `G ... TABLE`. LM7322/LM1875/LM1876 E lines match tina-export verbatim; all 13
+  typeId161 files build ok. 1482 survey: build ok 1355 → **1368**, error 115 → **102**,
+  files with unsupported real-device types 25 → **12**.
 - Complex-scenario benchmark updated: `nonlinear_ac_probe` is now **trusted**
   (was "unusable"), and the `.four` directive probe passes; capability matrix
   becomes **8 trusted / 4 untrusted / 0 unusable** (remaining untrusted: switching
@@ -28,8 +34,9 @@
 - High-frequency Bode/stability, switching-supply ripple/efficiency and THD remain
   outside the trustworthy native scope until device charge/capacitance models and
   LTE/adaptive step control exist (see `docs/solver-algorithms.md`).
-- TSC remaining classes (89/161/12/36/17/85) still need real generation; this
-  release does not claim TSC completion.
+- TSC remaining classes (36 PotMeter, 89 MOS, 12 transformer, 17 CCCS, 85 IC741;
+  12 files) still need real generation; task-56 is doing differential pin
+  calibration, and this release does not claim TSC completion.
 
 ## 0.12.1 — 2026-10-21
 
