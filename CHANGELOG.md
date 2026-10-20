@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — v0.13.0
+
+### Added
+
+- **TSC real-device completion (43/44/64 diode classes now actually emitted).**
+  Attribute-block part names + bundled model cards (`src/core/tina/model-cards.ts`, 15 parts
+  extracted from tina-export oracles and cross-checked against decrypted SPICELIB) produce
+  `D` lines with inlined `.MODEL` cards; typeId64 falls back to the bundled card when the
+  instance block has no embedded model text. 39 of the 41 example files using these types
+  now build ok; TPS61000 (`DSD1 VSW VOut D_MBRM120L_1`) and VoltageLimiter
+  (`DZ1 … Vout D_1N5228B_1`) match the TINA oracle node order and model card verbatim.
+- Regression tests: 43/44 generation, 64 no-text fallback, and unknown-part fail-closed
+  with the part name in the error.
+
+### Changed
+
+- 1482-file static survey: build error **185 → 165**, ok **1285 → 1305**, files with an
+  unsupported real-device typeId 88 → 75 (43/44/64 removed from that set).
+- Diode 2-pin candidate scoring now uses the same low ground weight as resistors,
+  fixing candidates that attached a diode pin to ground instead of the signal net.
+
+### Notes
+
+- Still fail-closed: 87/88, 89, 161, 12, 20/36, 85/17 (75 files). The blocking evidence is
+  recorded in `docs/tsc-static-history.md` §12: built-in symbol pin coordinates are absent
+  from TSC and XML; symbol templates live in TINA's binary resources / `CLCF.CAT`, whose
+  catalogue layer is decoded but whose model records remain opaque.
+
 ## 0.12.0 — Unreleased
 
 ### Fixed
@@ -572,6 +600,8 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
+
 
 
 

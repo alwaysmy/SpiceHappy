@@ -249,3 +249,28 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   - 仪器符号仍覆盖 128 文件跳过（与 tina-export 一致）。
 - 测试：`tsc-typeid.test.ts` 27 项——仪器 skip 参数化、真实器件 fail-closed 参数化、
   typeId64 合成/真实样例（DSD1+模型卡）、typeId37 导出、未知 typeId fail-closed。
+
+## 12. task-43：真实器件完成映射（43/44/64 二极管类实际生成，2026-10-21，`feat/tsc-complete`）
+
+延续 §11 的 P0 止血：把“真实器件 fail-closed”推进为**实际生成器件行**（不以报错当完成）。
+
+- **模型卡来源（不再依赖 TINA 运行时）**：TINA 内置符号的模型卡在私有模型库 `CLCF.CAT`
+  （二进制，非 SPICELIB 明文），用 `tina-export` oracle 提取 + 解密后的 SPICELIB 交叉核对
+  （如 `MBR340` 在 `TPS54331.lib` 的 `D_MBR340_1`），固化到 `src/core/tina/model-cards.ts`
+  （15 个型号：1N5228B/BZV80/CQX35A/MBRM120L/BAS40/1N4753/BAT17/MBR330/MBR340/1N2810/
+  BZV37/CQX36A/CQY74L/1N4148/2N6756），导出时按型号名内联 `.MODEL`。
+- **typeId43/44/64 已生成**：属性块 `01 <len> <型号+NUL> <descLen> <描述+NUL>` 解析出型号；
+  typeId64 优先用内嵌 `.MODEL`，缺文本时回退内置卡（11 个缺卡文件补齐）。
+  2 引脚 A/K 顺序：oracle 对账（TPS61000 `DSD1 VSW VOut D_MBRM120L_1` 逐字一致；
+  VoltageLimiter `DZ1 … Vout D_1N5228B_1` 与 oracle 同向）；二极管的接地权重与电阻同类
+  （0.5，不再把“碰到地”误当最佳候选）。
+- **验证**：含 43/44/64 的 41 个文件中 **39 个 build ok**（2 个其它原因 error：
+  type1 波形未支持、type23 二极管模型名缺失）；0 个“模型卡未内置”错误；D 行 202 条。
+- **1482 survey（相对 §11 的 185 error / 1285 ok）**：error **185 → 165**、ok **1285 → 1305**、
+  含未覆盖真实器件的文件 **88 → 75**（43/44/64 已移出该口径）。
+- **仍不可解（有证据，不是暂时 fail-closed）**：20/36/87/88/89/12/17/85 的阻塞点是
+  **TSC 不保存内置符号的引脚坐标**（`readTscPins` 仅对 type57 宏有 pin 记录；
+  XML 导出只给 `component position/orientation`，内置符号无 `<pin>`；符号模板在 TINA
+  二进制资源/CLCF.CAT 中，格式仅解到目录项/名字/指针层，模型记录仍不透明）；
+  161 的阻塞点是表达式别名 N1/N2 → 网名映射（块内 `V_N1/V_N2` 与实例引脚名需符号几何），
+  但其块内已见 `(V(N2)+V(N1))*0.5` 与引脚名 N1/N2/O(V)/Out(V)，可作为下一步符号几何标定的入口。
