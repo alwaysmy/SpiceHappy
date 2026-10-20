@@ -1,0 +1,14 @@
+* PA88-like composite op-amp, two-pole macro model, loop-gain injection (AC)
+* A(s)=1e5/((1+jf/10Hz)(1+jf/1MHz)), feedback beta=0.01 -> DC loop gain 1000
+VINJ n_inv fb AC 1
+Rg fb 0 1k
+Rf out fb 99k
+E1 b1 0 0 n_inv 1
+R1 b1 p1 1k
+C1 p1 0 15.9155u
+E2 b2 0 p1 0 1
+R2 b2 p2 1k
+C2 p2 0 159.155p
+E3 out 0 p2 0 100000
+.ac dec 200 1 10meg
+.end

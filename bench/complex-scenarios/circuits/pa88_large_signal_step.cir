@@ -1,0 +1,14 @@
+* PA88-like composite op-amp (two-pole macro), large-signal step, closed-loop gain 100
+V1 in 0 PULSE(0 0.05 0 10n 10n 5m 10m)
+Rg fb 0 1k
+Rf out fb 99k
+E1 b1 0 in fb 1
+R1 b1 p1 1k
+C1 p1 0 15.9155u
+E2 b2 0 p1 0 1
+R2 b2 p2 1k
+C2 p2 0 159.155p
+E3 out 0 p2 0 100000
+.tran 1u 5m 0 1u
+.options plotwinsize=0
+.end

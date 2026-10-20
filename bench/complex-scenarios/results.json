@@ -1,0 +1,3556 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-20T16:58:21.680Z",
+  "environment": {
+    "os": "win32 10.0.19045 (x64)",
+    "node": "v24.16.0",
+    "cpu": "AMD Ryzen 9 7945HX with Radeon Graphics         x32",
+    "versions": {
+      "ltspice": "24.1.3.0",
+      "ngspice": "ngspice-46",
+      "native": "0.11.0",
+      "tina": "TINA-TI (not used)"
+    },
+    "tina": {
+      "included": false,
+      "exe": "D:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe",
+      "reason": "TINA not used for complex-scenario comparison (tina-run needs Frida and only accepts .TSC schematics; this harness feeds SPICE netlists)"
+    },
+    "measurement": "same machine/session; external solvers headless; robust post-processing (DFT/lock-in) applied identically to every solver waveform"
+  },
+  "solvers": {
+    "ltspice": {
+      "available": true,
+      "version": "24.1.3.0",
+      "exe": "C:\\Users\\AlwaysTS\\AppData\\Local\\Programs\\ADI\\LTspice\\LTspice.exe",
+      "problems": []
+    },
+    "ngspice": {
+      "available": true,
+      "version": "ngspice-46",
+      "exe": "D:\\MyProjects\\AI\\SpiceHappy\\_wt\\complex\\tools\\ngspice\\Spice64\\bin\\ngspice_con.exe",
+      "problems": []
+    },
+    "native": {
+      "available": true,
+      "version": "0.11.0",
+      "backend": "dist native engine"
+    }
+  },
+  "cases": [
+    {
+      "id": "buck_open_loop",
+      "category": "switching",
+      "title": "Buck converter open loop (100 kHz, 10 V -> 5 V)",
+      "description": "Pulse-driven buck with catch diode, L=100u, C=10u, 10 ohm load. Steady-state mean/ripple/efficiency measured over t>=1.5 ms.",
+      "circuit": "circuits/buck_open_loop.cir",
+      "analysis": "tran",
+      "analyzer": "switching",
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even when the ideal switch/diode case looks close"
+      },
+      "trustThreshold": 0.05
+    },
+    {
+      "id": "boost_open_loop",
+      "category": "switching",
+      "title": "Boost converter open loop (100 kHz, 10 V -> 18 V)",
+      "description": "MOS-switched boost, L=220u, C=22u, 100 ohm load; 10 V gate drive. Steady-state mean/ripple/efficiency over t>=1.5 ms.",
+      "circuit": "circuits/boost_open_loop.cir",
+      "analysis": "tran",
+      "analyzer": "switching",
+      "nativeExpectation": {
+        "status": "unusable",
+        "basis": "native has no device charge/capacitance models; a MOS-switched boost is expected to fail or be quantitatively wrong"
+      },
+      "trustThreshold": 0.05
+    },
+    {
+      "id": "pa88_loop_gain",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: loop gain / phase margin (AC)",
+      "description": "Two-pole PA88-like macro (A0=1e5, poles 10 Hz / 1 MHz, beta=0.01) with series injection VINJ; T(s) = -v(fb)/v(n_inv). Metrics: DC loop gain, crossover, phase margin.",
+      "circuit": "circuits/pa88_loop_gain.cir",
+      "analysis": "ac",
+      "analyzer": "loop_gain",
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved in this macro"
+      },
+      "trustThreshold": 0.01
+    },
+    {
+      "id": "pa88_undercompensated_step",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: under-compensated closed-loop step (ringing)",
+      "description": "Same macro with second pole moved to 5 kHz (PM ~35 deg); closed-loop step 0.1 V -> 10 V. Overshoot/settling quantify the stability loss.",
+      "circuit": "circuits/pa88_undercompensated_step.cir",
+      "analysis": "tran",
+      "analyzer": "step",
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements"
+      },
+      "trustThreshold": 0.05
+    },
+    {
+      "id": "nonlinear_ac_probe",
+      "category": "stability",
+      "title": "Nonlinear AC probe (diode clipper small-signal AC)",
+      "description": "AC analysis of a diode-clipped node: external solvers linearize at the operating point, native must reject nonlinear AC (documented M3 gap).",
+      "circuit": "circuits/nonlinear_ac_probe.cir",
+      "analysis": "ac",
+      "analyzer": "ac_gain",
+      "nativeExpectation": {
+        "status": "unusable",
+        "basis": "native AC explicitly rejects nonlinear devices: 'AC analysis with nonlinear device ... is not supported by the native backend yet (M3)'"
+      },
+      "trustThreshold": 0.02
+    },
+    {
+      "id": "buck_switch_node_fft",
+      "category": "fft",
+      "title": "Buck switch-node spectrum (FFT of v(sw), 100 kHz)",
+      "description": "FFT post-processing of the buck switch-node waveform (steady window t>=1.5 ms): fundamental amplitude and odd-harmonic ratios. No solver-side FFT; the harness computes the same DFT for every solver.",
+      "circuit": "circuits/buck_open_loop.cir",
+      "analysis": "tran",
+      "analyzer": "fft",
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models native lacks => not quantitatively trustworthy"
+      },
+      "trustThreshold": 0.2
+    },
+    {
+      "id": "bjt_amp_fft",
+      "category": "fft",
+      "title": "BJT amplifier THD (FFT of v(out), 1 kHz sine)",
+      "description": "1 kHz 0.3 V sine into a BJT common-emitter stage; FFT post-processing of v(out) over the last 4 ms: fundamental amplitude and THD (h2..h5).",
+      "circuit": "circuits/bjt_amp_fft.cir",
+      "analysis": "tran",
+      "analyzer": "fft",
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .four)"
+      },
+      "trustThreshold": 0.1
+    },
+    {
+      "id": "fra_rc",
+      "category": "fra",
+      "title": "Time-domain FRA on an RC low-pass",
+      "description": "Stepped-sine time-domain FRA at 1 kHz / 10 kHz (lock-in on v(out)/v(in)); reference is the analytic RC transfer function. Native has no FRA tool, but its transient is post-processed identically.",
+      "circuit": "circuits/fra_rc.cir",
+      "analysis": "tran",
+      "analyzer": "fra",
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "linear RC transient + harness lock-in; no device charge models involved. Native has no built-in FRA, but time-domain post-processing is solver-agnostic"
+      },
+      "trustThreshold": 0.02
+    },
+    {
+      "id": "fra_pa88_loop",
+      "category": "fra",
+      "title": "Time-domain FRA on the PA88-like composite loop",
+      "description": "Stepped-sine injection into the loop at 100 Hz / 1 kHz (lock-in T=-v(fb)/v(n_inv)), compared to the analytic two-pole loop gain. Native has no FRA tool; its transient is post-processed identically.",
+      "circuit": "circuits/fra_pa88.cir",
+      "analysis": "tran",
+      "analyzer": "fra_loop",
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "linear E/R/C loop; native transient + harness lock-in; no device charge models involved"
+      },
+      "trustThreshold": 0.02
+    },
+    {
+      "id": "lc_oscillator",
+      "category": "oscillator",
+      "title": "LC oscillator startup via .ic (~503 kHz)",
+      "description": "LC tank with a negative-resistance VCCS, started with `.ic V(out)=1` + `uic`. Measures oscillation frequency/amplitude from the transient; native ignores .ic (warning) and starts at zero.",
+      "circuit": "circuits/lc_oscillator.cir",
+      "analysis": "tran",
+      "analyzer": "oscillator",
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior"
+      },
+      "trustThreshold": 0.05
+    },
+    {
+      "id": "rc_phase_shift_osc",
+      "category": "oscillator",
+      "title": "RC phase-shift oscillator startup via .ic (~380 Hz measured)",
+      "description": "Inverting -33 amplifier with a three-section RC ladder (limiter diodes at the output), started with `.ic V(n1)=0.5` + `uic`. External solvers measure ~380 Hz oscillation; native ignores .ic and never starts.",
+      "circuit": "circuits/rc_phase_shift_osc.cir",
+      "analysis": "tran",
+      "analyzer": "oscillator",
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result"
+      },
+      "trustThreshold": 0.05
+    },
+    {
+      "id": "pa88_large_signal_step",
+      "category": "pa88-composite",
+      "title": "PA88-like composite op-amp: large-signal step (closed-loop gain 100)",
+      "description": "Two-pole PA88-like macro in a non-inverting closed loop (beta=1/100), 0.05 V -> 5 V step. Overshoot/settling/rise time compared across solvers; the linear macro is exact for E/R/C.",
+      "circuit": "circuits/pa88_large_signal_step.cir",
+      "analysis": "tran",
+      "analyzer": "step",
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "linear PA88-like macro: explicit R/C/E only, no device charge models; native transient implements the same elements"
+      },
+      "trustThreshold": 0.02
+    }
+  ],
+  "results": [
+    {
+      "case": "buck_open_loop",
+      "category": "switching",
+      "title": "Buck converter open loop (100 kHz, 10 V -> 5 V)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-56nc4a\\buck_open_loop-base.cir\nStart Time: Wed Oct 21 00:58:22 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.070 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 549.5
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * buck converter, open loop, 100 khz, 10 v -> ~5 v, l=100u, c=10u, r=10\n\nASCII raw file \"buck_open_loop-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 5  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 223.3
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 1193.8
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "vout_mean": {
+                "value": 5.00960431491175,
+                "unit": "V"
+              },
+              "vout_ripple": {
+                "value": 0.03551149368286133,
+                "unit": "V"
+              },
+              "efficiency": {
+                "value": 0.9825095370448788,
+                "unit": "ratio"
+              },
+              "switch_max": {
+                "value": 10,
+                "unit": "V"
+              },
+              "switch_min": {
+                "value": 0,
+                "unit": "V"
+              }
+            },
+            "ngspice": {
+              "vout_mean": {
+                "value": 5.0101275841731425,
+                "unit": "V"
+              },
+              "vout_ripple": {
+                "value": 0.03639829920416382,
+                "unit": "V"
+              },
+              "efficiency": {
+                "value": 0.9768960319557344,
+                "unit": "ratio"
+              },
+              "switch_max": {
+                "value": 10,
+                "unit": "V"
+              },
+              "switch_min": {
+                "value": 0,
+                "unit": "V"
+              }
+            },
+            "native": {
+              "vout_mean": {
+                "value": 5.0100965112836695,
+                "unit": "V"
+              },
+              "vout_ripple": {
+                "value": 0.035569141771934376,
+                "unit": "V"
+              },
+              "efficiency": {
+                "value": 0.9566834615625441,
+                "unit": "ratio"
+              },
+              "switch_max": {
+                "value": 10,
+                "unit": "V"
+              },
+              "switch_min": {
+                "value": 0,
+                "unit": "V"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "vout_mean": {
+            "value": 5.00960431491175,
+            "unit": "V"
+          },
+          "vout_ripple": {
+            "value": 0.03551149368286133,
+            "unit": "V"
+          },
+          "efficiency": {
+            "value": 0.9825095370448788,
+            "unit": "ratio"
+          },
+          "switch_max": {
+            "value": 10,
+            "unit": "V"
+          },
+          "switch_min": {
+            "value": 0,
+            "unit": "V"
+          }
+        },
+        "ngspice": {
+          "vout_mean": {
+            "value": 5.0101275841731425,
+            "unit": "V"
+          },
+          "vout_ripple": {
+            "value": 0.03639829920416382,
+            "unit": "V"
+          },
+          "efficiency": {
+            "value": 0.9768960319557344,
+            "unit": "ratio"
+          },
+          "switch_max": {
+            "value": 10,
+            "unit": "V"
+          },
+          "switch_min": {
+            "value": 0,
+            "unit": "V"
+          }
+        },
+        "native": {
+          "vout_mean": {
+            "value": 5.0100965112836695,
+            "unit": "V"
+          },
+          "vout_ripple": {
+            "value": 0.035569141771934376,
+            "unit": "V"
+          },
+          "efficiency": {
+            "value": 0.9566834615625441,
+            "unit": "ratio"
+          },
+          "switch_max": {
+            "value": 10,
+            "unit": "V"
+          },
+          "switch_min": {
+            "value": 0,
+            "unit": "V"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "vout_mean": {
+          "value": 5.00960431491175,
+          "unit": "V"
+        },
+        "vout_ripple": {
+          "value": 0.03551149368286133,
+          "unit": "V"
+        },
+        "efficiency": {
+          "value": 0.9825095370448788,
+          "unit": "ratio"
+        },
+        "switch_max": {
+          "value": 10,
+          "unit": "V"
+        },
+        "switch_min": {
+          "value": 0,
+          "unit": "V"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "buck_open_loop",
+          "metric": "vout_mean",
+          "unit": "V",
+          "referenceValue": 5.00960431491175,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 5.00960431491175,
+            "ngspice": 5.0101275841731425,
+            "native": 5.0100965112836695
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.00010445321197016356,
+            "native": 0.00009825054854213121
+          }
+        },
+        {
+          "case": "buck_open_loop",
+          "metric": "vout_ripple",
+          "unit": "V",
+          "referenceValue": 0.03551149368286133,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.03551149368286133,
+            "ngspice": 0.03639829920416382,
+            "native": 0.035569141771934376
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.024972352028393686,
+            "native": 0.0016233642433596163
+          }
+        },
+        {
+          "case": "buck_open_loop",
+          "metric": "efficiency",
+          "unit": "ratio",
+          "referenceValue": 0.9825095370448788,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.9825095370448788,
+            "ngspice": 0.9768960319557344,
+            "native": 0.9566834615625441
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.005713435725039649,
+            "native": 0.026285826761552285
+          }
+        },
+        {
+          "case": "buck_open_loop",
+          "metric": "switch_max",
+          "unit": "V",
+          "referenceValue": 10,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 10,
+            "ngspice": 10,
+            "native": 10
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": 0
+          }
+        },
+        {
+          "case": "buck_open_loop",
+          "metric": "switch_min",
+          "unit": "V",
+          "referenceValue": 0,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": 0
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": 0
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 0.026285826761552285,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "untrusted",
+          "basis": "native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even when the ideal switch/diode case looks close"
+        },
+        "externalAgreementMax": 0.024972352028393686,
+        "status": "untrusted",
+        "reason": "native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even when the ideal switch/diode case looks close); max measured deviation = 2.63%"
+      }
+    },
+    {
+      "case": "boost_open_loop",
+      "category": "switching",
+      "title": "Boost converter open loop (100 kHz, 10 V -> 18 V)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-s2fmtd\\boost_open_loop-base.cir\nStart Time: Wed Oct 21 00:58:24 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.185 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 708.4
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * boost converter, open loop, 100 khz, 10 v -> ~18 v, l=220u, c=22u, r=100\n\nASCII raw file \"boost_open_loop-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 8  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 299.2
+            },
+            "native": {
+              "ok": false,
+              "error": "transient Newton did not converge at t=0.00020002",
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 232
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "vout_mean": {
+                "value": 17.253420262328902,
+                "unit": "V"
+              },
+              "vout_ripple": {
+                "value": 0.7032146453857422,
+                "unit": "V"
+              },
+              "efficiency": {
+                "value": 0.8693523308019793,
+                "unit": "ratio"
+              },
+              "switch_max": {
+                "value": 18.417280197143555,
+                "unit": "V"
+              },
+              "switch_min": {
+                "value": 0.07500920444726944,
+                "unit": "V"
+              }
+            },
+            "ngspice": {
+              "vout_mean": {
+                "value": 17.25936211101519,
+                "unit": "V"
+              },
+              "vout_ripple": {
+                "value": 0.6930589781553316,
+                "unit": "V"
+              },
+              "efficiency": {
+                "value": 0.7722187671310411,
+                "unit": "ratio"
+              },
+              "switch_max": {
+                "value": 18.42350126565227,
+                "unit": "V"
+              },
+              "switch_min": {
+                "value": 0.07550021680619572,
+                "unit": "V"
+              }
+            },
+            "native": null
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "vout_mean": {
+            "value": 17.253420262328902,
+            "unit": "V"
+          },
+          "vout_ripple": {
+            "value": 0.7032146453857422,
+            "unit": "V"
+          },
+          "efficiency": {
+            "value": 0.8693523308019793,
+            "unit": "ratio"
+          },
+          "switch_max": {
+            "value": 18.417280197143555,
+            "unit": "V"
+          },
+          "switch_min": {
+            "value": 0.07500920444726944,
+            "unit": "V"
+          }
+        },
+        "ngspice": {
+          "vout_mean": {
+            "value": 17.25936211101519,
+            "unit": "V"
+          },
+          "vout_ripple": {
+            "value": 0.6930589781553316,
+            "unit": "V"
+          },
+          "efficiency": {
+            "value": 0.7722187671310411,
+            "unit": "ratio"
+          },
+          "switch_max": {
+            "value": 18.42350126565227,
+            "unit": "V"
+          },
+          "switch_min": {
+            "value": 0.07550021680619572,
+            "unit": "V"
+          }
+        },
+        "native": null
+      },
+      "referenceMetrics": {
+        "vout_mean": {
+          "value": 17.253420262328902,
+          "unit": "V"
+        },
+        "vout_ripple": {
+          "value": 0.7032146453857422,
+          "unit": "V"
+        },
+        "efficiency": {
+          "value": 0.8693523308019793,
+          "unit": "ratio"
+        },
+        "switch_max": {
+          "value": 18.417280197143555,
+          "unit": "V"
+        },
+        "switch_min": {
+          "value": 0.07500920444726944,
+          "unit": "V"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "boost_open_loop",
+          "metric": "vout_mean",
+          "unit": "V",
+          "referenceValue": 17.253420262328902,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 17.253420262328902,
+            "ngspice": 17.25936211101519,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.00034438671266014825,
+            "native": null
+          }
+        },
+        {
+          "case": "boost_open_loop",
+          "metric": "vout_ripple",
+          "unit": "V",
+          "referenceValue": 0.7032146453857422,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.7032146453857422,
+            "ngspice": 0.6930589781553316,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.014441774353035286,
+            "native": null
+          }
+        },
+        {
+          "case": "boost_open_loop",
+          "metric": "efficiency",
+          "unit": "ratio",
+          "referenceValue": 0.8693523308019793,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.8693523308019793,
+            "ngspice": 0.7722187671310411,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.11173095214610199,
+            "native": null
+          }
+        },
+        {
+          "case": "boost_open_loop",
+          "metric": "switch_max",
+          "unit": "V",
+          "referenceValue": 18.417280197143555,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 18.417280197143555,
+            "ngspice": 18.42350126565227,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0003377843222301651,
+            "native": null
+          }
+        },
+        {
+          "case": "boost_open_loop",
+          "metric": "switch_min",
+          "unit": "V",
+          "referenceValue": 0.07500920444726944,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.07500920444726944,
+            "ngspice": 0.07550021680619572,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0065460280847459505,
+            "native": null
+          }
+        }
+      ],
+      "native": {
+        "ok": false,
+        "error": "transient Newton did not converge at t=0.00020002",
+        "warnings": [],
+        "maxDeviation": null,
+        "measuredStatus": "unusable",
+        "expectation": {
+          "status": "unusable",
+          "basis": "native has no device charge/capacitance models; a MOS-switched boost is expected to fail or be quantitatively wrong"
+        },
+        "externalAgreementMax": 0.11173095214610199,
+        "status": "unusable",
+        "reason": "native failed / feature unsupported: transient Newton did not converge at t=0.00020002"
+      }
+    },
+    {
+      "case": "pa88_loop_gain",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: loop gain / phase margin (AC)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-ocqo8u\\pa88_loop_gain-base.cir\nStart Time: Wed Oct 21 00:58:25 2026\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.016 seconds.\n\nFiles loaded:",
+              "stdoutExcerpt": "",
+              "ms": 610.8
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "Note: vinj: has no value, DC 0 assumed\n\nNote: Compatibility modes selected: hs\n\n\nCircuit: * pa88-like composite op-amp, two-pole macro model, loop-gain injection (ac)\n\nASCII raw file \"pa88_loop_gain-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  ",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 115.9
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 19.9
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "dc_gain": {
+                "value": 995.0371866868213,
+                "unit": "ratio"
+              },
+              "crossover_freq": {
+                "value": 9999.491511684137,
+                "unit": "Hz"
+              },
+              "phase_margin_deg": {
+                "value": 89.48438873277435,
+                "unit": "deg"
+              },
+              "gain_margin_db": {
+                "value": null,
+                "unit": "dB"
+              }
+            },
+            "ngspice": {
+              "dc_gain": {
+                "value": 995.0371866869294,
+                "unit": "ratio"
+              },
+              "crossover_freq": {
+                "value": 9999.491511684137,
+                "unit": "Hz"
+              },
+              "phase_margin_deg": {
+                "value": 89.48438873277435,
+                "unit": "deg"
+              },
+              "gain_margin_db": {
+                "value": null,
+                "unit": "dB"
+              }
+            },
+            "native": {
+              "dc_gain": {
+                "value": 995.0371866869289,
+                "unit": "ratio"
+              },
+              "crossover_freq": {
+                "value": 9999.491511684118,
+                "unit": "Hz"
+              },
+              "phase_margin_deg": {
+                "value": 89.48438873277436,
+                "unit": "deg"
+              },
+              "gain_margin_db": {
+                "value": null,
+                "unit": "dB"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "dc_gain": {
+            "value": 995.0371866868213,
+            "unit": "ratio"
+          },
+          "crossover_freq": {
+            "value": 9999.491511684137,
+            "unit": "Hz"
+          },
+          "phase_margin_deg": {
+            "value": 89.48438873277435,
+            "unit": "deg"
+          },
+          "gain_margin_db": {
+            "value": null,
+            "unit": "dB"
+          }
+        },
+        "ngspice": {
+          "dc_gain": {
+            "value": 995.0371866869294,
+            "unit": "ratio"
+          },
+          "crossover_freq": {
+            "value": 9999.491511684137,
+            "unit": "Hz"
+          },
+          "phase_margin_deg": {
+            "value": 89.48438873277435,
+            "unit": "deg"
+          },
+          "gain_margin_db": {
+            "value": null,
+            "unit": "dB"
+          }
+        },
+        "native": {
+          "dc_gain": {
+            "value": 995.0371866869289,
+            "unit": "ratio"
+          },
+          "crossover_freq": {
+            "value": 9999.491511684118,
+            "unit": "Hz"
+          },
+          "phase_margin_deg": {
+            "value": 89.48438873277436,
+            "unit": "deg"
+          },
+          "gain_margin_db": {
+            "value": null,
+            "unit": "dB"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "dc_gain": {
+          "value": 995.0371902094917,
+          "unit": "ratio"
+        },
+        "crossover_freq": {
+          "value": 9999.495087148089,
+          "unit": "Hz"
+        },
+        "phase_margin_deg": {
+          "value": 89.4843887338209,
+          "unit": "deg"
+        },
+        "gain_margin_db": {
+          "value": null,
+          "unit": "dB"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "pa88_loop_gain",
+          "metric": "dc_gain",
+          "unit": "ratio",
+          "referenceValue": 995.0371902094917,
+          "referenceSource": "analytic:loop_gain_two_pole",
+          "values": {
+            "ltspice": 995.0371866868213,
+            "ngspice": 995.0371866869294,
+            "native": 995.0371866869289
+          },
+          "deviation": {
+            "ltspice": 3.5402398774413497e-9,
+            "ngspice": 3.5401312220225e-9,
+            "native": 3.5401317932917894e-9
+          }
+        },
+        {
+          "case": "pa88_loop_gain",
+          "metric": "crossover_freq",
+          "unit": "Hz",
+          "referenceValue": 9999.495087148089,
+          "referenceSource": "analytic:loop_gain_two_pole",
+          "values": {
+            "ltspice": 9999.491511684137,
+            "ngspice": 9999.491511684137,
+            "native": 9999.491511684118
+          },
+          "deviation": {
+            "ltspice": 3.5756444909603773e-7,
+            "ngspice": 3.5756444909603773e-7,
+            "native": 3.57564450915119e-7
+          }
+        },
+        {
+          "case": "pa88_loop_gain",
+          "metric": "phase_margin_deg",
+          "unit": "deg",
+          "referenceValue": 89.4843887338209,
+          "referenceSource": "analytic:loop_gain_two_pole",
+          "values": {
+            "ltspice": 89.48438873277435,
+            "ngspice": 89.48438873277435,
+            "native": 89.48438873277436
+          },
+          "deviation": {
+            "ltspice": 1.1695271090909199e-11,
+            "ngspice": 1.1695271090909199e-11,
+            "native": 1.1695112282709062e-11
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 3.57564450915119e-7,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "trusted",
+          "basis": "pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved in this macro"
+        },
+        "externalAgreementMax": 3.5756444909603773e-7,
+        "status": "trusted",
+        "reason": "native matches the reference within 1.0% (max deviation 0.00%); pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved in this macro"
+      }
+    },
+    {
+      "case": "pa88_undercompensated_step",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: under-compensated closed-loop step (ringing)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-ihnhwe\\pa88_undercompensated_step-base.cir\nStart Time: Wed Oct 21 00:58:26 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.054 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 660.5
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * pa88-like composite op-amp, under-compensated (second pole 5 khz), closed-loop step\n\nASCII raw file \"pa88_undercompensated_step-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 185.8
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 28.3
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "final": {
+                "value": 9.990010261535645,
+                "unit": "V"
+              },
+              "overshoot_pct": {
+                "value": 30.430704272007876,
+                "unit": "%"
+              },
+              "settling_time": {
+                "value": 0.00024718061200837904,
+                "unit": "s"
+              },
+              "rise_time": {
+                "value": 0.000030999999999999974,
+                "unit": "s"
+              }
+            },
+            "ngspice": {
+              "final": {
+                "value": 9.990009990009984,
+                "unit": "V"
+              },
+              "overshoot_pct": {
+                "value": 30.444193164679568,
+                "unit": "%"
+              },
+              "settling_time": {
+                "value": 0.0002470495119999995,
+                "unit": "s"
+              },
+              "rise_time": {
+                "value": 0.000031999999999999965,
+                "unit": "s"
+              }
+            },
+            "native": {
+              "final": {
+                "value": 9.990009990009927,
+                "unit": "V"
+              },
+              "overshoot_pct": {
+                "value": 30.416453381141228,
+                "unit": "%"
+              },
+              "settling_time": {
+                "value": 0.000247,
+                "unit": "s"
+              },
+              "rise_time": {
+                "value": 0.00003199999999999999,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "final": {
+            "value": 9.990010261535645,
+            "unit": "V"
+          },
+          "overshoot_pct": {
+            "value": 30.430704272007876,
+            "unit": "%"
+          },
+          "settling_time": {
+            "value": 0.00024718061200837904,
+            "unit": "s"
+          },
+          "rise_time": {
+            "value": 0.000030999999999999974,
+            "unit": "s"
+          }
+        },
+        "ngspice": {
+          "final": {
+            "value": 9.990009990009984,
+            "unit": "V"
+          },
+          "overshoot_pct": {
+            "value": 30.444193164679568,
+            "unit": "%"
+          },
+          "settling_time": {
+            "value": 0.0002470495119999995,
+            "unit": "s"
+          },
+          "rise_time": {
+            "value": 0.000031999999999999965,
+            "unit": "s"
+          }
+        },
+        "native": {
+          "final": {
+            "value": 9.990009990009927,
+            "unit": "V"
+          },
+          "overshoot_pct": {
+            "value": 30.416453381141228,
+            "unit": "%"
+          },
+          "settling_time": {
+            "value": 0.000247,
+            "unit": "s"
+          },
+          "rise_time": {
+            "value": 0.00003199999999999999,
+            "unit": "s"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "final": {
+          "value": 9.990010261535645,
+          "unit": "V"
+        },
+        "overshoot_pct": {
+          "value": 30.430704272007876,
+          "unit": "%"
+        },
+        "settling_time": {
+          "value": 0.00024718061200837904,
+          "unit": "s"
+        },
+        "rise_time": {
+          "value": 0.000030999999999999974,
+          "unit": "s"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "pa88_undercompensated_step",
+          "metric": "final",
+          "unit": "V",
+          "referenceValue": 9.990010261535645,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 9.990010261535645,
+            "ngspice": 9.990009990009984,
+            "native": 9.990009990009927
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 2.7179717889552537e-8,
+            "native": 2.7179723579578612e-8
+          }
+        },
+        {
+          "case": "pa88_undercompensated_step",
+          "metric": "overshoot_pct",
+          "unit": "%",
+          "referenceValue": 30.430704272007876,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 30.430704272007876,
+            "ngspice": 30.444193164679568,
+            "native": 30.416453381141228
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0004432658722295756,
+            "native": 0.00046830631125936294
+          }
+        },
+        {
+          "case": "pa88_undercompensated_step",
+          "metric": "settling_time",
+          "unit": "s",
+          "referenceValue": 0.00024718061200837904,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.00024718061200837904,
+            "ngspice": 0.0002470495119999995,
+            "native": 0.000247
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0005303814377442596,
+            "native": 0.0007306884100316348
+          }
+        },
+        {
+          "case": "pa88_undercompensated_step",
+          "metric": "rise_time",
+          "unit": "s",
+          "referenceValue": 0.000030999999999999974,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.000030999999999999974,
+            "ngspice": 0.000031999999999999965,
+            "native": 0.00003199999999999999
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.03225806451612875,
+            "native": 0.03225806451612962
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 0.03225806451612962,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "trusted",
+          "basis": "all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements"
+        },
+        "externalAgreementMax": 0.03225806451612875,
+        "status": "trusted",
+        "reason": "native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements"
+      }
+    },
+    {
+      "case": "nonlinear_ac_probe",
+      "category": "stability",
+      "title": "Nonlinear AC probe (diode clipper small-signal AC)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-1vwt7q\\nonlinear_ac_probe-base.cir\nStart Time: Wed Oct 21 00:58:27 2026\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.013 seconds.\n\nFiles loaded:",
+              "stdoutExcerpt": "",
+              "ms": 518.8
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "Note: v1: has no value, DC 0 assumed\n\nNote: Compatibility modes selected: hs\n\n\nCircuit: * nonlinear ac probe: diode clipper biased at its operating point (native must reject)\n\nASCII raw file \"nonlinear_ac_probe-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 6  ",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 95.5
+            },
+            "native": {
+              "ok": false,
+              "error": "AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver",
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 0.2
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "gain_at_freq": {
+                "value": 0.9999999997613377,
+                "unit": "ratio"
+              },
+              "phase_at_freq_deg": {
+                "value": 0,
+                "unit": "deg"
+              }
+            },
+            "ngspice": {
+              "gain_at_freq": {
+                "value": 0.9999999997613377,
+                "unit": "ratio"
+              },
+              "phase_at_freq_deg": {
+                "value": 0,
+                "unit": "deg"
+              }
+            },
+            "native": null
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "gain_at_freq": {
+            "value": 0.9999999997613377,
+            "unit": "ratio"
+          },
+          "phase_at_freq_deg": {
+            "value": 0,
+            "unit": "deg"
+          }
+        },
+        "ngspice": {
+          "gain_at_freq": {
+            "value": 0.9999999997613377,
+            "unit": "ratio"
+          },
+          "phase_at_freq_deg": {
+            "value": 0,
+            "unit": "deg"
+          }
+        },
+        "native": null
+      },
+      "referenceMetrics": {
+        "gain_at_freq": {
+          "value": 0.9999999997613377,
+          "unit": "ratio"
+        },
+        "phase_at_freq_deg": {
+          "value": 0,
+          "unit": "deg"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "nonlinear_ac_probe",
+          "metric": "gain_at_freq",
+          "unit": "ratio",
+          "referenceValue": 0.9999999997613377,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.9999999997613377,
+            "ngspice": 0.9999999997613377,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": null
+          }
+        },
+        {
+          "case": "nonlinear_ac_probe",
+          "metric": "phase_at_freq_deg",
+          "unit": "deg",
+          "referenceValue": 0,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": null
+          }
+        }
+      ],
+      "native": {
+        "ok": false,
+        "error": "AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver",
+        "warnings": [],
+        "maxDeviation": null,
+        "measuredStatus": "unusable",
+        "expectation": {
+          "status": "unusable",
+          "basis": "native AC explicitly rejects nonlinear devices: 'AC analysis with nonlinear device ... is not supported by the native backend yet (M3)'"
+        },
+        "externalAgreementMax": 0,
+        "status": "unusable",
+        "reason": "native failed / feature unsupported: AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver"
+      }
+    },
+    {
+      "case": "buck_switch_node_fft",
+      "category": "fft",
+      "title": "Buck switch-node spectrum (FFT of v(sw), 100 kHz)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-w1b8ir\\buck_switch_node_fft-base.cir\nStart Time: Wed Oct 21 00:58:27 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.076 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 596
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * buck converter, open loop, 100 khz, 10 v -> ~5 v, l=100u, c=10u, r=10\n\nASCII raw file \"buck_switch_node_fft-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 5  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 173.7
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 706
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "fundamental_amp": {
+                "value": 6.366179281081439,
+                "unit": "V"
+              },
+              "thd": {
+                "value": 0.3887332641899945,
+                "unit": "ratio"
+              },
+              "h2_rel": {
+                "value": 0.0025642739438837816,
+                "unit": "ratio"
+              },
+              "h3_rel": {
+                "value": 0.3333256084429864,
+                "unit": "ratio"
+              },
+              "h4_rel": {
+                "value": 0.0025642202497741483,
+                "unit": "ratio"
+              },
+              "h5_rel": {
+                "value": 0.19998609631064942,
+                "unit": "ratio"
+              }
+            },
+            "ngspice": {
+              "fundamental_amp": {
+                "value": 6.3661792810814415,
+                "unit": "V"
+              },
+              "thd": {
+                "value": 0.3887332641899924,
+                "unit": "ratio"
+              },
+              "h2_rel": {
+                "value": 0.0025642739439702728,
+                "unit": "ratio"
+              },
+              "h3_rel": {
+                "value": 0.3333256084429848,
+                "unit": "ratio"
+              },
+              "h4_rel": {
+                "value": 0.0025642202498606095,
+                "unit": "ratio"
+              },
+              "h5_rel": {
+                "value": 0.19998609631064565,
+                "unit": "ratio"
+              }
+            },
+            "native": {
+              "fundamental_amp": {
+                "value": 6.3661792810814415,
+                "unit": "V"
+              },
+              "thd": {
+                "value": 0.38873326418999155,
+                "unit": "ratio"
+              },
+              "h2_rel": {
+                "value": 0.00256427394392523,
+                "unit": "ratio"
+              },
+              "h3_rel": {
+                "value": 0.33332560844298453,
+                "unit": "ratio"
+              },
+              "h4_rel": {
+                "value": 0.002564220249815597,
+                "unit": "ratio"
+              },
+              "h5_rel": {
+                "value": 0.1999860963106456,
+                "unit": "ratio"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "fundamental_amp": {
+            "value": 6.366179281081439,
+            "unit": "V"
+          },
+          "thd": {
+            "value": 0.3887332641899945,
+            "unit": "ratio"
+          },
+          "h2_rel": {
+            "value": 0.0025642739438837816,
+            "unit": "ratio"
+          },
+          "h3_rel": {
+            "value": 0.3333256084429864,
+            "unit": "ratio"
+          },
+          "h4_rel": {
+            "value": 0.0025642202497741483,
+            "unit": "ratio"
+          },
+          "h5_rel": {
+            "value": 0.19998609631064942,
+            "unit": "ratio"
+          }
+        },
+        "ngspice": {
+          "fundamental_amp": {
+            "value": 6.3661792810814415,
+            "unit": "V"
+          },
+          "thd": {
+            "value": 0.3887332641899924,
+            "unit": "ratio"
+          },
+          "h2_rel": {
+            "value": 0.0025642739439702728,
+            "unit": "ratio"
+          },
+          "h3_rel": {
+            "value": 0.3333256084429848,
+            "unit": "ratio"
+          },
+          "h4_rel": {
+            "value": 0.0025642202498606095,
+            "unit": "ratio"
+          },
+          "h5_rel": {
+            "value": 0.19998609631064565,
+            "unit": "ratio"
+          }
+        },
+        "native": {
+          "fundamental_amp": {
+            "value": 6.3661792810814415,
+            "unit": "V"
+          },
+          "thd": {
+            "value": 0.38873326418999155,
+            "unit": "ratio"
+          },
+          "h2_rel": {
+            "value": 0.00256427394392523,
+            "unit": "ratio"
+          },
+          "h3_rel": {
+            "value": 0.33332560844298453,
+            "unit": "ratio"
+          },
+          "h4_rel": {
+            "value": 0.002564220249815597,
+            "unit": "ratio"
+          },
+          "h5_rel": {
+            "value": 0.1999860963106456,
+            "unit": "ratio"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "fundamental_amp": {
+          "value": 6.366179281081439,
+          "unit": "V"
+        },
+        "thd": {
+          "value": 0.3887332641899945,
+          "unit": "ratio"
+        },
+        "h2_rel": {
+          "value": 0.0025642739438837816,
+          "unit": "ratio"
+        },
+        "h3_rel": {
+          "value": 0.3333256084429864,
+          "unit": "ratio"
+        },
+        "h4_rel": {
+          "value": 0.0025642202497741483,
+          "unit": "ratio"
+        },
+        "h5_rel": {
+          "value": 0.19998609631064942,
+          "unit": "ratio"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "buck_switch_node_fft",
+          "metric": "fundamental_amp",
+          "unit": "V",
+          "referenceValue": 6.366179281081439,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 6.366179281081439,
+            "ngspice": 6.3661792810814415,
+            "native": 6.3661792810814415
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 4.185454322687162e-16,
+            "native": 4.185454322687162e-16
+          }
+        },
+        {
+          "case": "buck_switch_node_fft",
+          "metric": "thd",
+          "unit": "ratio",
+          "referenceValue": 0.3887332641899945,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.3887332641899945,
+            "ngspice": 0.3887332641899924,
+            "native": 0.38873326418999155
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 5.426404018146516e-15,
+            "native": 7.568405604256983e-15
+          }
+        },
+        {
+          "case": "buck_switch_node_fft",
+          "metric": "h2_rel",
+          "unit": "ratio",
+          "referenceValue": 0.0025642739438837816,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.0025642739438837816,
+            "ngspice": 0.0025642739439702728,
+            "native": 0.00256427394392523
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 3.372929179979165e-11,
+            "native": 1.6163710508092798e-11
+          }
+        },
+        {
+          "case": "buck_switch_node_fft",
+          "metric": "h3_rel",
+          "unit": "ratio",
+          "referenceValue": 0.3333256084429864,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.3333256084429864,
+            "ngspice": 0.3333256084429848,
+            "native": 0.33332560844298453
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 4.829582081095424e-15,
+            "native": 5.6622686468015325e-15
+          }
+        },
+        {
+          "case": "buck_switch_node_fft",
+          "metric": "h4_rel",
+          "unit": "ratio",
+          "referenceValue": 0.0025642202497741483,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.0025642202497741483,
+            "ngspice": 0.0025642202498606095,
+            "native": 0.002564220249815597
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 3.3718328265878634e-11,
+            "native": 1.616421809979176e-11
+          }
+        },
+        {
+          "case": "buck_switch_node_fft",
+          "metric": "h5_rel",
+          "unit": "ratio",
+          "referenceValue": 0.19998609631064942,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.19998609631064942,
+            "ngspice": 0.19998609631064565,
+            "native": 0.1999860963106456
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 1.8875103586511295e-14,
+            "native": 1.915267863925411e-14
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 1.616421809979176e-11,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "untrusted",
+          "basis": "native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models native lacks => not quantitatively trustworthy"
+        },
+        "externalAgreementMax": 3.372929179979165e-11,
+        "status": "untrusted",
+        "reason": "native ran but is not trustworthy here (native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models native lacks => not quantitatively trustworthy); max measured deviation = 0.00%"
+      }
+    },
+    {
+      "case": "bjt_amp_fft",
+      "category": "fft",
+      "title": "BJT amplifier THD (FFT of v(out), 1 kHz sine)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-ib5o3v\\bjt_amp_fft-base.cir\nStart Time: Wed Oct 21 00:58:29 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.047 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 513.2
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * bjt common-emitter amplifier, 1 khz sine, fft/thd probe\n\nASCII raw file \"bjt_amp_fft-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 8  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 126.4
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 230.5
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "fundamental_amp": {
+                "value": 0.6226544631810851,
+                "unit": "V"
+              },
+              "thd": {
+                "value": 0.0011185381726655566,
+                "unit": "ratio"
+              },
+              "h2_rel": {
+                "value": 0.001115503001752473,
+                "unit": "ratio"
+              },
+              "h3_rel": {
+                "value": 0.0000820664717177731,
+                "unit": "ratio"
+              },
+              "h4_rel": {
+                "value": 0.000006745777149398868,
+                "unit": "ratio"
+              },
+              "h5_rel": {
+                "value": 5.343235640967688e-7,
+                "unit": "ratio"
+              }
+            },
+            "ngspice": {
+              "fundamental_amp": {
+                "value": 0.6226606023101467,
+                "unit": "V"
+              },
+              "thd": {
+                "value": 0.0011186409692309593,
+                "unit": "ratio"
+              },
+              "h2_rel": {
+                "value": 0.001115602264212691,
+                "unit": "ratio"
+              },
+              "h3_rel": {
+                "value": 0.00008211756912281795,
+                "unit": "ratio"
+              },
+              "h4_rel": {
+                "value": 0.000006750445238878515,
+                "unit": "ratio"
+              },
+              "h5_rel": {
+                "value": 5.851973458529514e-7,
+                "unit": "ratio"
+              }
+            },
+            "native": {
+              "fundamental_amp": {
+                "value": 0.6226696286438982,
+                "unit": "V"
+              },
+              "thd": {
+                "value": 0.0011175333957672664,
+                "unit": "ratio"
+              },
+              "h2_rel": {
+                "value": 0.0011144994137715187,
+                "unit": "ratio"
+              },
+              "h3_rel": {
+                "value": 0.00008201330974511018,
+                "unit": "ratio"
+              },
+              "h4_rel": {
+                "value": 0.000006739678241833903,
+                "unit": "ratio"
+              },
+              "h5_rel": {
+                "value": 5.84054713323558e-7,
+                "unit": "ratio"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "fundamental_amp": {
+            "value": 0.6226544631810851,
+            "unit": "V"
+          },
+          "thd": {
+            "value": 0.0011185381726655566,
+            "unit": "ratio"
+          },
+          "h2_rel": {
+            "value": 0.001115503001752473,
+            "unit": "ratio"
+          },
+          "h3_rel": {
+            "value": 0.0000820664717177731,
+            "unit": "ratio"
+          },
+          "h4_rel": {
+            "value": 0.000006745777149398868,
+            "unit": "ratio"
+          },
+          "h5_rel": {
+            "value": 5.343235640967688e-7,
+            "unit": "ratio"
+          }
+        },
+        "ngspice": {
+          "fundamental_amp": {
+            "value": 0.6226606023101467,
+            "unit": "V"
+          },
+          "thd": {
+            "value": 0.0011186409692309593,
+            "unit": "ratio"
+          },
+          "h2_rel": {
+            "value": 0.001115602264212691,
+            "unit": "ratio"
+          },
+          "h3_rel": {
+            "value": 0.00008211756912281795,
+            "unit": "ratio"
+          },
+          "h4_rel": {
+            "value": 0.000006750445238878515,
+            "unit": "ratio"
+          },
+          "h5_rel": {
+            "value": 5.851973458529514e-7,
+            "unit": "ratio"
+          }
+        },
+        "native": {
+          "fundamental_amp": {
+            "value": 0.6226696286438982,
+            "unit": "V"
+          },
+          "thd": {
+            "value": 0.0011175333957672664,
+            "unit": "ratio"
+          },
+          "h2_rel": {
+            "value": 0.0011144994137715187,
+            "unit": "ratio"
+          },
+          "h3_rel": {
+            "value": 0.00008201330974511018,
+            "unit": "ratio"
+          },
+          "h4_rel": {
+            "value": 0.000006739678241833903,
+            "unit": "ratio"
+          },
+          "h5_rel": {
+            "value": 5.84054713323558e-7,
+            "unit": "ratio"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "fundamental_amp": {
+          "value": 0.6226544631810851,
+          "unit": "V"
+        },
+        "thd": {
+          "value": 0.0011185381726655566,
+          "unit": "ratio"
+        },
+        "h2_rel": {
+          "value": 0.001115503001752473,
+          "unit": "ratio"
+        },
+        "h3_rel": {
+          "value": 0.0000820664717177731,
+          "unit": "ratio"
+        },
+        "h4_rel": {
+          "value": 0.000006745777149398868,
+          "unit": "ratio"
+        },
+        "h5_rel": {
+          "value": 5.343235640967688e-7,
+          "unit": "ratio"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "bjt_amp_fft",
+          "metric": "fundamental_amp",
+          "unit": "V",
+          "referenceValue": 0.6226544631810851,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.6226544631810851,
+            "ngspice": 0.6226606023101467,
+            "native": 0.6226696286438982
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.000009859608217215865,
+            "native": 0.000024356145679299965
+          }
+        },
+        {
+          "case": "bjt_amp_fft",
+          "metric": "thd",
+          "unit": "ratio",
+          "referenceValue": 0.0011185381726655566,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.0011185381726655566,
+            "ngspice": 0.0011186409692309593,
+            "native": 0.0011175333957672664
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.00009190259922710639,
+            "native": 0.0008982946875168312
+          }
+        },
+        {
+          "case": "bjt_amp_fft",
+          "metric": "h2_rel",
+          "unit": "ratio",
+          "referenceValue": 0.001115503001752473,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.001115503001752473,
+            "ngspice": 0.001115602264212691,
+            "native": 0.0011144994137715187
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0000889844850816583,
+            "native": 0.0008996730437997106
+          }
+        },
+        {
+          "case": "bjt_amp_fft",
+          "metric": "h3_rel",
+          "unit": "ratio",
+          "referenceValue": 0.0000820664717177731,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.0000820664717177731,
+            "ngspice": 0.00008211756912281795,
+            "native": 0.00008201330974511018
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0006226343593833655,
+            "native": 0.0006477916200144205
+          }
+        },
+        {
+          "case": "bjt_amp_fft",
+          "metric": "h4_rel",
+          "unit": "ratio",
+          "referenceValue": 0.000006745777149398868,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.000006745777149398868,
+            "ngspice": 0.000006750445238878515,
+            "native": 0.000006739678241833903
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.000692001733271538,
+            "native": 0.0009041074778919857
+          }
+        },
+        {
+          "case": "bjt_amp_fft",
+          "metric": "h5_rel",
+          "unit": "ratio",
+          "referenceValue": 5.343235640967688e-7,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 5.343235640967688e-7,
+            "ngspice": 5.851973458529514e-7,
+            "native": 5.84054713323558e-7
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0952115631325013,
+            "native": 0.0930730975918229
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 0.0930730975918229,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "untrusted",
+          "basis": "native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .four)"
+        },
+        "externalAgreementMax": 0.0952115631325013,
+        "status": "untrusted",
+        "reason": "native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .four)); max measured deviation = 9.31%"
+      }
+    },
+    {
+      "case": "fra_rc",
+      "category": "fra",
+      "title": "Time-domain FRA on an RC low-pass",
+      "variants": [
+        {
+          "variant": "f_1000",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-o2gdim\\fra_rc-f_1000.cir\nStart Time: Wed Oct 21 00:58:30 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.058 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 559.8
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe: rc low-pass, sine excitation at the tested frequency\n\nASCII raw file \"fra_rc-f_1000.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 4  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 143.2
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 31.5
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "gain_1000hz": {
+                "value": 0.7070986383647855,
+                "unit": "ratio"
+              },
+              "phase_1000hz": {
+                "value": -45.00009419284915,
+                "unit": "deg"
+              }
+            },
+            "ngspice": {
+              "gain_1000hz": {
+                "value": 0.7071056180139726,
+                "unit": "ratio"
+              },
+              "phase_1000hz": {
+                "value": -45.00009425023222,
+                "unit": "deg"
+              }
+            },
+            "native": {
+              "gain_1000hz": {
+                "value": 0.7071056180125166,
+                "unit": "ratio"
+              },
+              "phase_1000hz": {
+                "value": -45.00009424877814,
+                "unit": "deg"
+              }
+            }
+          }
+        },
+        {
+          "variant": "f_10000",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-dcozfy\\fra_rc-f_10000.cir\nStart Time: Wed Oct 21 00:58:30 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.052 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 555.4
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe: rc low-pass, sine excitation at the tested frequency\n\nASCII raw file \"fra_rc-f_10000.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 4  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 140.8
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 48.9
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "gain_10000hz": {
+                "value": 0.09937316372781266,
+                "unit": "ratio"
+              },
+              "phase_10000hz": {
+                "value": -84.29127321185695,
+                "unit": "deg"
+              }
+            },
+            "ngspice": {
+              "gain_10000hz": {
+                "value": 0.09947130550323148,
+                "unit": "ratio"
+              },
+              "phase_10000hz": {
+                "value": -84.2912732800906,
+                "unit": "deg"
+              }
+            },
+            "native": {
+              "gain_10000hz": {
+                "value": 0.0994713057353156,
+                "unit": "ratio"
+              },
+              "phase_10000hz": {
+                "value": -84.29127330213106,
+                "unit": "deg"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "gain_1000hz": {
+            "value": 0.7070986383647855,
+            "unit": "ratio"
+          },
+          "phase_1000hz": {
+            "value": -45.00009419284915,
+            "unit": "deg"
+          },
+          "gain_10000hz": {
+            "value": 0.09937316372781266,
+            "unit": "ratio"
+          },
+          "phase_10000hz": {
+            "value": -84.29127321185695,
+            "unit": "deg"
+          }
+        },
+        "ngspice": {
+          "gain_1000hz": {
+            "value": 0.7071056180139726,
+            "unit": "ratio"
+          },
+          "phase_1000hz": {
+            "value": -45.00009425023222,
+            "unit": "deg"
+          },
+          "gain_10000hz": {
+            "value": 0.09947130550323148,
+            "unit": "ratio"
+          },
+          "phase_10000hz": {
+            "value": -84.2912732800906,
+            "unit": "deg"
+          }
+        },
+        "native": {
+          "gain_1000hz": {
+            "value": 0.7071056180125166,
+            "unit": "ratio"
+          },
+          "phase_1000hz": {
+            "value": -45.00009424877814,
+            "unit": "deg"
+          },
+          "gain_10000hz": {
+            "value": 0.0994713057353156,
+            "unit": "ratio"
+          },
+          "phase_10000hz": {
+            "value": -84.29127330213106,
+            "unit": "deg"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "gain_1000hz": {
+          "value": 0.7071067811685435,
+          "unit": "ratio"
+        },
+        "phase_1000hz": {
+          "value": -45.00000000145884,
+          "unit": "deg"
+        },
+        "gain_10000hz": {
+          "value": 0.09950371901598204,
+          "unit": "ratio"
+        },
+        "phase_10000hz": {
+          "value": -84.28940686278924,
+          "unit": "deg"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "fra_rc",
+          "metric": "gain_1000hz",
+          "unit": "ratio",
+          "referenceValue": 0.7071067811685435,
+          "referenceSource": "analytic:rc_fra",
+          "values": {
+            "ltspice": 0.7070986383647855,
+            "ngspice": 0.7071056180139726,
+            "native": 0.7071056180125166
+          },
+          "deviation": {
+            "ltspice": 0.000011515663510668535,
+            "ngspice": 0.000001644948969319947,
+            "native": 0.0000016449510284962067
+          }
+        },
+        {
+          "case": "fra_rc",
+          "metric": "phase_1000hz",
+          "unit": "deg",
+          "referenceValue": -45.00000000145884,
+          "referenceSource": "analytic:rc_fra",
+          "values": {
+            "ltspice": -45.00009419284915,
+            "ngspice": -45.00009425023222,
+            "native": -45.00009424877814
+          },
+          "deviation": {
+            "ltspice": 0.0000020931420068327516,
+            "ngspice": 0.0000020944171863009018,
+            "native": 0.0000020943848733436543
+          }
+        },
+        {
+          "case": "fra_rc",
+          "metric": "gain_10000hz",
+          "unit": "ratio",
+          "referenceValue": 0.09950371901598204,
+          "referenceSource": "analytic:rc_fra",
+          "values": {
+            "ltspice": 0.09937316372781266,
+            "ngspice": 0.09947130550323148,
+            "native": 0.0994713057353156
+          },
+          "deviation": {
+            "ltspice": 0.0013120644078480344,
+            "ngspice": 0.0003257517716031607,
+            "native": 0.000325749439186663
+          }
+        },
+        {
+          "case": "fra_rc",
+          "metric": "phase_10000hz",
+          "unit": "deg",
+          "referenceValue": -84.28940686278924,
+          "referenceSource": "analytic:rc_fra",
+          "values": {
+            "ltspice": -84.29127321185695,
+            "ngspice": -84.2912732800906,
+            "native": -84.29127330213106
+          },
+          "deviation": {
+            "ltspice": 0.000022142154479144312,
+            "ngspice": 0.000022142963995583438,
+            "native": 0.000022143225481027914
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 0.000325749439186663,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "trusted",
+          "basis": "linear RC transient + harness lock-in; no device charge models involved. Native has no built-in FRA, but time-domain post-processing is solver-agnostic"
+        },
+        "externalAgreementMax": 0.0003257517716031607,
+        "status": "trusted",
+        "reason": "native matches the reference within 2.0% (max deviation 0.03%); linear RC transient + harness lock-in; no device charge models involved. Native has no built-in FRA, but time-domain post-processing is solver-agnostic"
+      }
+    },
+    {
+      "case": "fra_pa88_loop",
+      "category": "fra",
+      "title": "Time-domain FRA on the PA88-like composite loop",
+      "variants": [
+        {
+          "variant": "f_100",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-rus221\\fra_pa88_loop-f_100.cir\nStart Time: Wed Oct 21 00:58:31 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.337 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 866.9
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe on the pa88-like composite loop, sine at the tested frequency\n\nASCII raw file \"fra_pa88_loop-f_100.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 916.7
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 299.6
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "gain_100hz": {
+                "value": 99.50367016805573,
+                "unit": "ratio"
+              },
+              "phase_100hz": {
+                "value": -84.29513917929114,
+                "unit": "deg"
+              }
+            },
+            "ngspice": {
+              "gain_100hz": {
+                "value": 99.50367033216223,
+                "unit": "ratio"
+              },
+              "phase_100hz": {
+                "value": -84.29513921819671,
+                "unit": "deg"
+              }
+            },
+            "native": {
+              "gain_100hz": {
+                "value": 99.50367033216472,
+                "unit": "ratio"
+              },
+              "phase_100hz": {
+                "value": -84.29513921817016,
+                "unit": "deg"
+              }
+            }
+          }
+        },
+        {
+          "variant": "f_1000",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-khor2z\\fra_pa88_loop-f_1000.cir\nStart Time: Wed Oct 21 00:58:33 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.413 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 1051.5
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe on the pa88-like composite loop, sine at the tested frequency\n\nASCII raw file \"fra_pa88_loop-f_1000.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 1259.2
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 1078.6
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "gain_1000hz": {
+                "value": 9.999359920972573,
+                "unit": "ratio"
+              },
+              "phase_1000hz": {
+                "value": -89.48436562520055,
+                "unit": "deg"
+              }
+            },
+            "ngspice": {
+              "gain_1000hz": {
+                "value": 9.999359893170375,
+                "unit": "ratio"
+              },
+              "phase_1000hz": {
+                "value": -89.48436554415588,
+                "unit": "deg"
+              }
+            },
+            "native": {
+              "gain_1000hz": {
+                "value": 9.999359878224846,
+                "unit": "ratio"
+              },
+              "phase_1000hz": {
+                "value": -89.48436559211859,
+                "unit": "deg"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "gain_100hz": {
+            "value": 99.50367016805573,
+            "unit": "ratio"
+          },
+          "phase_100hz": {
+            "value": -84.29513917929114,
+            "unit": "deg"
+          },
+          "gain_1000hz": {
+            "value": 9.999359920972573,
+            "unit": "ratio"
+          },
+          "phase_1000hz": {
+            "value": -89.48436562520055,
+            "unit": "deg"
+          }
+        },
+        "ngspice": {
+          "gain_100hz": {
+            "value": 99.50367033216223,
+            "unit": "ratio"
+          },
+          "phase_100hz": {
+            "value": -84.29513921819671,
+            "unit": "deg"
+          },
+          "gain_1000hz": {
+            "value": 9.999359893170375,
+            "unit": "ratio"
+          },
+          "phase_1000hz": {
+            "value": -89.48436554415588,
+            "unit": "deg"
+          }
+        },
+        "native": {
+          "gain_100hz": {
+            "value": 99.50367033216472,
+            "unit": "ratio"
+          },
+          "phase_100hz": {
+            "value": -84.29513921817016,
+            "unit": "deg"
+          },
+          "gain_1000hz": {
+            "value": 9.999359878224846,
+            "unit": "ratio"
+          },
+          "phase_1000hz": {
+            "value": -89.48436559211859,
+            "unit": "deg"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "gain_100hz": {
+          "value": 99.50371852348033,
+          "unit": "ratio"
+        },
+        "phase_100hz": {
+          "value": -84.29513644043256,
+          "unit": "deg"
+        },
+        "gain_1000hz": {
+          "value": 9.999495037750604,
+          "unit": "ratio"
+        },
+        "phase_1000hz": {
+          "value": -89.48435706273102,
+          "unit": "deg"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "fra_pa88_loop",
+          "metric": "gain_100hz",
+          "unit": "ratio",
+          "referenceValue": 99.50371852348033,
+          "referenceSource": "analytic:loop_gain_at_freqs",
+          "values": {
+            "ltspice": 99.50367016805573,
+            "ngspice": 99.50367033216223,
+            "native": 99.50367033216472
+          },
+          "deviation": {
+            "ltspice": 4.859660052263704e-7,
+            "ngspice": 4.843167553496929e-7,
+            "native": 4.843167303566614e-7
+          }
+        },
+        {
+          "case": "fra_pa88_loop",
+          "metric": "phase_100hz",
+          "unit": "deg",
+          "referenceValue": -84.29513644043256,
+          "referenceSource": "analytic:loop_gain_at_freqs",
+          "values": {
+            "ltspice": -84.29513917929114,
+            "ngspice": -84.29513921819671,
+            "native": -84.29513921817016
+          },
+          "deviation": {
+            "ltspice": 3.24913001999782e-8,
+            "ngspice": 3.295284009643559e-8,
+            "native": 3.295252518056109e-8
+          }
+        },
+        {
+          "case": "fra_pa88_loop",
+          "metric": "gain_1000hz",
+          "unit": "ratio",
+          "referenceValue": 9.999495037750604,
+          "referenceSource": "analytic:loop_gain_at_freqs",
+          "values": {
+            "ltspice": 9.999359920972573,
+            "ngspice": 9.999359893170375,
+            "native": 9.999359878224846
+          },
+          "deviation": {
+            "ltspice": 0.00001351236012627832,
+            "ngspice": 0.000013515140486463737,
+            "native": 0.00001351663511486269
+          }
+        },
+        {
+          "case": "fra_pa88_loop",
+          "metric": "phase_1000hz",
+          "unit": "deg",
+          "referenceValue": -89.48435706273102,
+          "referenceSource": "analytic:loop_gain_at_freqs",
+          "values": {
+            "ltspice": -89.48436562520055,
+            "ngspice": -89.48436554415588,
+            "native": -89.48436559211859
+          },
+          "deviation": {
+            "ltspice": 9.568677490327174e-8,
+            "ngspice": 9.478108951164247e-8,
+            "native": 9.531707944623117e-8
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 0.00001351663511486269,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "trusted",
+          "basis": "linear E/R/C loop; native transient + harness lock-in; no device charge models involved"
+        },
+        "externalAgreementMax": 0.000013515140486463737,
+        "status": "trusted",
+        "reason": "native matches the reference within 2.0% (max deviation 0.00%); linear E/R/C loop; native transient + harness lock-in; no device charge models involved"
+      }
+    },
+    {
+      "case": "lc_oscillator",
+      "category": "oscillator",
+      "title": "LC oscillator startup via .ic (~503 kHz)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-4xof2p\\lc_oscillator-base.cir\nStart Time: Wed Oct 21 00:58:37 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nPer .tran options, skipping operating point for transient analysis.\nTotal elapsed time: 0.076 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 1100.9
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * lc oscillator (~503 khz) with negative-resistance vccs, startup via .ic\n\nASCII raw file \"lc_oscillator-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 3  \nOperating point simulation skipped by 'uic',",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 225.7
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [
+                "directive ignored by native backend: .ic V(out)=1"
+              ],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 270.1
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "oscillation_freq": {
+                "value": 503250.17215747206,
+                "unit": "Hz"
+              },
+              "amplitude_pp": {
+                "value": 1.99384605884552,
+                "unit": "V"
+              },
+              "rms": {
+                "value": 0.7020861791491472,
+                "unit": "V"
+              }
+            },
+            "ngspice": {
+              "oscillation_freq": {
+                "value": 503250.1728550677,
+                "unit": "Hz"
+              },
+              "amplitude_pp": {
+                "value": 1.9999955292752971,
+                "unit": "V"
+              },
+              "rms": {
+                "value": 0.7051549111024911,
+                "unit": "V"
+              }
+            },
+            "native": {
+              "oscillation_freq": {
+                "value": null,
+                "unit": "Hz"
+              },
+              "amplitude_pp": {
+                "value": 0,
+                "unit": "V"
+              },
+              "rms": {
+                "value": 0,
+                "unit": "V"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "oscillation_freq": {
+            "value": 503250.17215747206,
+            "unit": "Hz"
+          },
+          "amplitude_pp": {
+            "value": 1.99384605884552,
+            "unit": "V"
+          },
+          "rms": {
+            "value": 0.7020861791491472,
+            "unit": "V"
+          }
+        },
+        "ngspice": {
+          "oscillation_freq": {
+            "value": 503250.1728550677,
+            "unit": "Hz"
+          },
+          "amplitude_pp": {
+            "value": 1.9999955292752971,
+            "unit": "V"
+          },
+          "rms": {
+            "value": 0.7051549111024911,
+            "unit": "V"
+          }
+        },
+        "native": {
+          "oscillation_freq": {
+            "value": null,
+            "unit": "Hz"
+          },
+          "amplitude_pp": {
+            "value": 0,
+            "unit": "V"
+          },
+          "rms": {
+            "value": 0,
+            "unit": "V"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "oscillation_freq": {
+          "value": 503250.17215747206,
+          "unit": "Hz"
+        },
+        "amplitude_pp": {
+          "value": 1.99384605884552,
+          "unit": "V"
+        },
+        "rms": {
+          "value": 0.7020861791491472,
+          "unit": "V"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "lc_oscillator",
+          "metric": "oscillation_freq",
+          "unit": "Hz",
+          "referenceValue": 503250.17215747206,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 503250.17215747206,
+            "ngspice": 503250.1728550677,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 1.3861806473075156e-9,
+            "native": null
+          }
+        },
+        {
+          "case": "lc_oscillator",
+          "metric": "amplitude_pp",
+          "unit": "V",
+          "referenceValue": 1.99384605884552,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 1.99384605884552,
+            "ngspice": 1.9999955292752971,
+            "native": 0
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0030842252853451333,
+            "native": 1
+          }
+        },
+        {
+          "case": "lc_oscillator",
+          "metric": "rms",
+          "unit": "V",
+          "referenceValue": 0.7020861791491472,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.7020861791491472,
+            "ngspice": 0.7051549111024911,
+            "native": 0
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.004370876460013595,
+            "native": 1
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [
+          "directive ignored by native backend: .ic V(out)=1"
+        ],
+        "maxDeviation": 1,
+        "measuredStatus": "untrusted",
+        "expectation": {
+          "status": "untrusted",
+          "basis": "native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior"
+        },
+        "externalAgreementMax": 0.004370876460013595,
+        "status": "untrusted",
+        "reason": "native ran but is not trustworthy here (native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior); max measured deviation = 100.00%"
+      }
+    },
+    {
+      "case": "rc_phase_shift_osc",
+      "category": "oscillator",
+      "title": "RC phase-shift oscillator startup via .ic (~380 Hz measured)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-h7tzyy\\rc_phase_shift_osc-base.cir\nStart Time: Wed Oct 21 00:58:39 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nPer .tran options, skipping operating point for transient analysis.\nTotal elapsed time: 0.057 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 967.8
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * rc phase-shift oscillator (~65 hz), diode limiter, startup via .ic\n\nASCII raw file \"rc_phase_shift_osc-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 7  \nOperating point simulation skipped by 'uic',",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 153.8
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [
+                "directive ignored by native backend: .ic V(n1)=0.5"
+              ],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 36.6
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "oscillation_freq": {
+                "value": 379.58217354760626,
+                "unit": "Hz"
+              },
+              "amplitude_pp": {
+                "value": 1.3246967792510986,
+                "unit": "V"
+              },
+              "rms": {
+                "value": 0.5060096804501554,
+                "unit": "V"
+              }
+            },
+            "ngspice": {
+              "oscillation_freq": {
+                "value": 379.5831179634376,
+                "unit": "Hz"
+              },
+              "amplitude_pp": {
+                "value": 1.328756254472298,
+                "unit": "V"
+              },
+              "rms": {
+                "value": 0.5135748923153042,
+                "unit": "V"
+              }
+            },
+            "native": {
+              "oscillation_freq": {
+                "value": null,
+                "unit": "Hz"
+              },
+              "amplitude_pp": {
+                "value": 0,
+                "unit": "V"
+              },
+              "rms": {
+                "value": 0,
+                "unit": "V"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "oscillation_freq": {
+            "value": 379.58217354760626,
+            "unit": "Hz"
+          },
+          "amplitude_pp": {
+            "value": 1.3246967792510986,
+            "unit": "V"
+          },
+          "rms": {
+            "value": 0.5060096804501554,
+            "unit": "V"
+          }
+        },
+        "ngspice": {
+          "oscillation_freq": {
+            "value": 379.5831179634376,
+            "unit": "Hz"
+          },
+          "amplitude_pp": {
+            "value": 1.328756254472298,
+            "unit": "V"
+          },
+          "rms": {
+            "value": 0.5135748923153042,
+            "unit": "V"
+          }
+        },
+        "native": {
+          "oscillation_freq": {
+            "value": null,
+            "unit": "Hz"
+          },
+          "amplitude_pp": {
+            "value": 0,
+            "unit": "V"
+          },
+          "rms": {
+            "value": 0,
+            "unit": "V"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "oscillation_freq": {
+          "value": 379.58217354760626,
+          "unit": "Hz"
+        },
+        "amplitude_pp": {
+          "value": 1.3246967792510986,
+          "unit": "V"
+        },
+        "rms": {
+          "value": 0.5060096804501554,
+          "unit": "V"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "rc_phase_shift_osc",
+          "metric": "oscillation_freq",
+          "unit": "Hz",
+          "referenceValue": 379.58217354760626,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 379.58217354760626,
+            "ngspice": 379.5831179634376,
+            "native": null
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.0000024880405275638142,
+            "native": null
+          }
+        },
+        {
+          "case": "rc_phase_shift_osc",
+          "metric": "amplitude_pp",
+          "unit": "V",
+          "referenceValue": 1.3246967792510986,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 1.3246967792510986,
+            "ngspice": 1.328756254472298,
+            "native": 0
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.003064456171996048,
+            "native": 1
+          }
+        },
+        {
+          "case": "rc_phase_shift_osc",
+          "metric": "rms",
+          "unit": "V",
+          "referenceValue": 0.5060096804501554,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.5060096804501554,
+            "ngspice": 0.5135748923153042,
+            "native": 0
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.01495072556402212,
+            "native": 1
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [
+          "directive ignored by native backend: .ic V(n1)=0.5"
+        ],
+        "maxDeviation": 1,
+        "measuredStatus": "untrusted",
+        "expectation": {
+          "status": "untrusted",
+          "basis": "native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result"
+        },
+        "externalAgreementMax": 0.01495072556402212,
+        "status": "untrusted",
+        "reason": "native ran but is not trustworthy here (native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result); max measured deviation = 100.00%"
+      }
+    },
+    {
+      "case": "pa88_large_signal_step",
+      "category": "pa88-composite",
+      "title": "PA88-like composite op-amp: large-signal step (closed-loop gain 100)",
+      "variants": [
+        {
+          "variant": "base",
+          "runs": {
+            "ltspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-pufsro\\pa88_large_signal_step-base.cir\nStart Time: Wed Oct 21 00:58:40 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.067 seconds.\n",
+              "stdoutExcerpt": "",
+              "ms": 756.1
+            },
+            "ngspice": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * pa88-like composite op-amp (two-pole macro), large-signal step, closed-loop gain 100\n\nASCII raw file \"pa88_large_signal_step-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
+              "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
+              "ms": 140.7
+            },
+            "native": {
+              "ok": true,
+              "error": null,
+              "warnings": [],
+              "logExcerpt": "",
+              "stdoutExcerpt": "",
+              "ms": 43
+            }
+          },
+          "metrics": {
+            "ltspice": {
+              "final": {
+                "value": 4.995005130767822,
+                "unit": "V"
+              },
+              "overshoot_pct": {
+                "value": 0,
+                "unit": "%"
+              },
+              "settling_time": {
+                "value": 0.00006200836000837769,
+                "unit": "s"
+              },
+              "rise_time": {
+                "value": 0.00003499999999999999,
+                "unit": "s"
+              }
+            },
+            "ngspice": {
+              "final": {
+                "value": 4.995004995004961,
+                "unit": "V"
+              },
+              "overshoot_pct": {
+                "value": 0,
+                "unit": "%"
+              },
+              "settling_time": {
+                "value": 0.00006232007999999992,
+                "unit": "s"
+              },
+              "rise_time": {
+                "value": 0.00003499999999999999,
+                "unit": "s"
+              }
+            },
+            "native": {
+              "final": {
+                "value": 4.9950049950049635,
+                "unit": "V"
+              },
+              "overshoot_pct": {
+                "value": 0,
+                "unit": "%"
+              },
+              "settling_time": {
+                "value": 0.000062,
+                "unit": "s"
+              },
+              "rise_time": {
+                "value": 0.000035,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      ],
+      "solverMetrics": {
+        "ltspice": {
+          "final": {
+            "value": 4.995005130767822,
+            "unit": "V"
+          },
+          "overshoot_pct": {
+            "value": 0,
+            "unit": "%"
+          },
+          "settling_time": {
+            "value": 0.00006200836000837769,
+            "unit": "s"
+          },
+          "rise_time": {
+            "value": 0.00003499999999999999,
+            "unit": "s"
+          }
+        },
+        "ngspice": {
+          "final": {
+            "value": 4.995004995004961,
+            "unit": "V"
+          },
+          "overshoot_pct": {
+            "value": 0,
+            "unit": "%"
+          },
+          "settling_time": {
+            "value": 0.00006232007999999992,
+            "unit": "s"
+          },
+          "rise_time": {
+            "value": 0.00003499999999999999,
+            "unit": "s"
+          }
+        },
+        "native": {
+          "final": {
+            "value": 4.9950049950049635,
+            "unit": "V"
+          },
+          "overshoot_pct": {
+            "value": 0,
+            "unit": "%"
+          },
+          "settling_time": {
+            "value": 0.000062,
+            "unit": "s"
+          },
+          "rise_time": {
+            "value": 0.000035,
+            "unit": "s"
+          }
+        }
+      },
+      "referenceMetrics": {
+        "final": {
+          "value": 4.995005130767822,
+          "unit": "V"
+        },
+        "overshoot_pct": {
+          "value": 0,
+          "unit": "%"
+        },
+        "settling_time": {
+          "value": 0.00006200836000837769,
+          "unit": "s"
+        },
+        "rise_time": {
+          "value": 0.00003499999999999999,
+          "unit": "s"
+        }
+      },
+      "comparisons": [
+        {
+          "case": "pa88_large_signal_step",
+          "metric": "final",
+          "unit": "V",
+          "referenceValue": 4.995005130767822,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 4.995005130767822,
+            "ngspice": 4.995004995004961,
+            "native": 4.9950049950049635
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 2.7179724113018555e-8,
+            "native": 2.7179723579578612e-8
+          }
+        },
+        {
+          "case": "pa88_large_signal_step",
+          "metric": "overshoot_pct",
+          "unit": "%",
+          "referenceValue": 0,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": 0
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": 0
+          }
+        },
+        {
+          "case": "pa88_large_signal_step",
+          "metric": "settling_time",
+          "unit": "s",
+          "referenceValue": 0.00006200836000837769,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.00006200836000837769,
+            "ngspice": 0.00006232007999999992,
+            "native": 0.000062
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0.005027063956861939,
+            "native": 0.00013482066573857106
+          }
+        },
+        {
+          "case": "pa88_large_signal_step",
+          "metric": "rise_time",
+          "unit": "s",
+          "referenceValue": 0.00003499999999999999,
+          "referenceSource": "ltspice",
+          "values": {
+            "ltspice": 0.00003499999999999999,
+            "ngspice": 0.00003499999999999999,
+            "native": 0.000035
+          },
+          "deviation": {
+            "ltspice": 0,
+            "ngspice": 0,
+            "native": 1.93607530800983e-16
+          }
+        }
+      ],
+      "native": {
+        "ok": true,
+        "error": null,
+        "warnings": [],
+        "maxDeviation": 0.00013482066573857106,
+        "measuredStatus": "trusted",
+        "expectation": {
+          "status": "trusted",
+          "basis": "linear PA88-like macro: explicit R/C/E only, no device charge models; native transient implements the same elements"
+        },
+        "externalAgreementMax": 0.005027063956861939,
+        "status": "trusted",
+        "reason": "native matches the reference within 2.0% (max deviation 0.01%); linear PA88-like macro: explicit R/C/E only, no device charge models; native transient implements the same elements"
+      }
+    }
+  ],
+  "capabilityMatrix": [
+    {
+      "case": "buck_open_loop",
+      "category": "switching",
+      "title": "Buck converter open loop (100 kHz, 10 V -> 5 V)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "untrusted",
+      "nativeReason": "native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even when the ideal switch/diode case looks close); max measured deviation = 2.63%",
+      "maxNativeDeviation": 0.026285826761552285,
+      "nativeError": null,
+      "expectationStatus": "untrusted"
+    },
+    {
+      "case": "boost_open_loop",
+      "category": "switching",
+      "title": "Boost converter open loop (100 kHz, 10 V -> 18 V)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "unusable",
+      "nativeReason": "native failed / feature unsupported: transient Newton did not converge at t=0.00020002",
+      "maxNativeDeviation": null,
+      "nativeError": "transient Newton did not converge at t=0.00020002",
+      "expectationStatus": "unusable"
+    },
+    {
+      "case": "pa88_loop_gain",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: loop gain / phase margin (AC)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "trusted",
+      "nativeReason": "native matches the reference within 1.0% (max deviation 0.00%); pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved in this macro",
+      "maxNativeDeviation": 3.57564450915119e-7,
+      "nativeError": null,
+      "expectationStatus": "trusted"
+    },
+    {
+      "case": "pa88_undercompensated_step",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: under-compensated closed-loop step (ringing)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "trusted",
+      "nativeReason": "native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements",
+      "maxNativeDeviation": 0.03225806451612962,
+      "nativeError": null,
+      "expectationStatus": "trusted"
+    },
+    {
+      "case": "nonlinear_ac_probe",
+      "category": "stability",
+      "title": "Nonlinear AC probe (diode clipper small-signal AC)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "unusable",
+      "nativeReason": "native failed / feature unsupported: AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver",
+      "maxNativeDeviation": null,
+      "nativeError": "AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver",
+      "expectationStatus": "unusable"
+    },
+    {
+      "case": "buck_switch_node_fft",
+      "category": "fft",
+      "title": "Buck switch-node spectrum (FFT of v(sw), 100 kHz)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "untrusted",
+      "nativeReason": "native ran but is not trustworthy here (native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models native lacks => not quantitatively trustworthy); max measured deviation = 0.00%",
+      "maxNativeDeviation": 1.616421809979176e-11,
+      "nativeError": null,
+      "expectationStatus": "untrusted"
+    },
+    {
+      "case": "bjt_amp_fft",
+      "category": "fft",
+      "title": "BJT amplifier THD (FFT of v(out), 1 kHz sine)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "untrusted",
+      "nativeReason": "native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .four)); max measured deviation = 9.31%",
+      "maxNativeDeviation": 0.0930730975918229,
+      "nativeError": null,
+      "expectationStatus": "untrusted"
+    },
+    {
+      "case": "fra_rc",
+      "category": "fra",
+      "title": "Time-domain FRA on an RC low-pass",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "trusted",
+      "nativeReason": "native matches the reference within 2.0% (max deviation 0.03%); linear RC transient + harness lock-in; no device charge models involved. Native has no built-in FRA, but time-domain post-processing is solver-agnostic",
+      "maxNativeDeviation": 0.000325749439186663,
+      "nativeError": null,
+      "expectationStatus": "trusted"
+    },
+    {
+      "case": "fra_pa88_loop",
+      "category": "fra",
+      "title": "Time-domain FRA on the PA88-like composite loop",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "trusted",
+      "nativeReason": "native matches the reference within 2.0% (max deviation 0.00%); linear E/R/C loop; native transient + harness lock-in; no device charge models involved",
+      "maxNativeDeviation": 0.00001351663511486269,
+      "nativeError": null,
+      "expectationStatus": "trusted"
+    },
+    {
+      "case": "lc_oscillator",
+      "category": "oscillator",
+      "title": "LC oscillator startup via .ic (~503 kHz)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "untrusted",
+      "nativeReason": "native ran but is not trustworthy here (native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior); max measured deviation = 100.00%",
+      "maxNativeDeviation": 1,
+      "nativeError": null,
+      "expectationStatus": "untrusted"
+    },
+    {
+      "case": "rc_phase_shift_osc",
+      "category": "oscillator",
+      "title": "RC phase-shift oscillator startup via .ic (~380 Hz measured)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "untrusted",
+      "nativeReason": "native ran but is not trustworthy here (native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result); max measured deviation = 100.00%",
+      "maxNativeDeviation": 1,
+      "nativeError": null,
+      "expectationStatus": "untrusted"
+    },
+    {
+      "case": "pa88_large_signal_step",
+      "category": "pa88-composite",
+      "title": "PA88-like composite op-amp: large-signal step (closed-loop gain 100)",
+      "externalSolvers": [
+        "ltspice",
+        "ngspice"
+      ],
+      "externalReferenceOk": true,
+      "nativeStatus": "trusted",
+      "nativeReason": "native matches the reference within 2.0% (max deviation 0.01%); linear PA88-like macro: explicit R/C/E only, no device charge models; native transient implements the same elements",
+      "maxNativeDeviation": 0.00013482066573857106,
+      "nativeError": null,
+      "expectationStatus": "trusted"
+    }
+  ],
+  "probes": [
+    {
+      "id": "four_directive_probe",
+      "title": ".four FFT directive support probe",
+      "directive": ".four 1k v(out)",
+      "runs": {
+        "ltspice": {
+          "ok": true,
+          "error": null,
+          "logFourierExcerpt": [
+            "Fourier components of v(out)",
+            "Harmonic\tFrequency\t Fourier \tNormalized\t Phase  \tNormalized",
+            "Partial Harmonic Distortion: 0.111834%",
+            "Total Harmonic Distortion:   0.111827%"
+          ]
+        },
+        "ngspice": {
+          "ok": true,
+          "error": null,
+          "logFourierExcerpt": [
+            "Circuit: * bjt common-emitter amplifier, 1 khz sine, fft/thd probe",
+            ".fourier line ignored since rawfile was produced."
+          ]
+        },
+        "native": {
+          "ok": false,
+          "error": "unsupported directive for native backend: .four 1k v(out)",
+          "logFourierExcerpt": []
+        }
+      }
+    }
+  ],
+  "nativeCapabilities": [
+    {
+      "feature": "nonlinear AC analysis (.ac with D/Q/M)",
+      "supported": false,
+      "evidence": "AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver"
+    },
+    {
+      "feature": ".ic / .nodeset initial conditions (oscillator startup)",
+      "supported": false,
+      "evidence": "directive ignored by native backend: .ic V(out)=1"
+    },
+    {
+      "feature": "solver-side FFT / .four",
+      "supported": false,
+      "evidence": "unsupported directive for native backend: .four 1k v(out)"
+    },
+    {
+      "feature": "built-in time-domain FRA tool",
+      "supported": false,
+      "evidence": "no FRA API in the native engine or SpiceHappy; the benchmark applies the same lock-in post-processing to every solver waveform"
+    },
+    {
+      "feature": "device charge / capacitance models (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd)",
+      "supported": false,
+      "evidence": "native device equations are pure DC Is/N, Bf, Vto/Kp models with no charge terms; switching-supply and distortion scenarios cannot be quantitatively trusted in real circuits"
+    }
+  ],
+  "limitations": [
+    "Device-level charge/capacitance models are absent in the native engine (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd); any scenario whose dynamics depend on them cannot be quantitatively trusted even if a simplified circuit happens to match.",
+    "Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported.",
+    "Native ignores .ic/.nodeset directives (recorded warnings); oscillator startup scenarios therefore cannot be reproduced.",
+    "Native has no solver-side FFT/.four or FRA tool; this harness computes DFT/lock-in post-processing on every solver waveform, so \"native FFT numbers\" are harness-computed from native transient data, not a native feature.",
+    "All external references are LTspice/ngspice from the same machine and solver versions; results are not portable across versions/hardware.",
+    "Reported status = worse of measured evidence and the documented capability expectation, so a small accidental deviation cannot upgrade a fundamentally unsupported feature to \"trusted\"."
+  ]
+}

@@ -1,0 +1,321 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "buck_open_loop",
+      "category": "switching",
+      "title": "Buck converter open loop (100 kHz, 10 V -> 5 V)",
+      "description": "Pulse-driven buck with catch diode, L=100u, C=10u, 10 ohm load. Steady-state mean/ripple/efficiency measured over t>=1.5 ms.",
+      "circuit": "circuits/buck_open_loop.cir",
+      "analysis": "tran",
+      "analyzer": "switching",
+      "params": {
+        "window": {
+          "from": 0.0015
+        },
+        "outVar": "v(out)",
+        "switchVar": "v(sw)",
+        "loadOhm": 10,
+        "inputVoltageVar": "v(sw)",
+        "inputCurrentVar": "i(v1)"
+      },
+      "trustThreshold": 0.05,
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even when the ideal switch/diode case looks close"
+      }
+    },
+    {
+      "id": "boost_open_loop",
+      "category": "switching",
+      "title": "Boost converter open loop (100 kHz, 10 V -> 18 V)",
+      "description": "MOS-switched boost, L=220u, C=22u, 100 ohm load; 10 V gate drive. Steady-state mean/ripple/efficiency over t>=1.5 ms.",
+      "circuit": "circuits/boost_open_loop.cir",
+      "analysis": "tran",
+      "analyzer": "switching",
+      "params": {
+        "window": {
+          "from": 0.0015
+        },
+        "outVar": "v(out)",
+        "switchVar": "v(sw)",
+        "loadOhm": 100,
+        "inputVoltageVar": "v(in)",
+        "inputCurrentVar": "i(v1)"
+      },
+      "trustThreshold": 0.05,
+      "nativeExpectation": {
+        "status": "unusable",
+        "basis": "native has no device charge/capacitance models; a MOS-switched boost is expected to fail or be quantitatively wrong"
+      }
+    },
+    {
+      "id": "pa88_loop_gain",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: loop gain / phase margin (AC)",
+      "description": "Two-pole PA88-like macro (A0=1e5, poles 10 Hz / 1 MHz, beta=0.01) with series injection VINJ; T(s) = -v(fb)/v(n_inv). Metrics: DC loop gain, crossover, phase margin.",
+      "circuit": "circuits/pa88_loop_gain.cir",
+      "analysis": "ac",
+      "analyzer": "loop_gain",
+      "params": {
+        "forwardVar": "v(fb)",
+        "inputVar": "v(n_inv)",
+        "sign": -1
+      },
+      "reference": {
+        "kind": "analytic",
+        "formula": "loop_gain_two_pole",
+        "params": {
+          "A0": 100000,
+          "beta": 0.01,
+          "fp1": 10,
+          "fp2": 1000000
+        }
+      },
+      "trustThreshold": 0.01,
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved in this macro"
+      }
+    },
+    {
+      "id": "pa88_undercompensated_step",
+      "category": "stability",
+      "title": "PA88-like composite op-amp: under-compensated closed-loop step (ringing)",
+      "description": "Same macro with second pole moved to 5 kHz (PM ~35 deg); closed-loop step 0.1 V -> 10 V. Overshoot/settling quantify the stability loss.",
+      "circuit": "circuits/pa88_undercompensated_step.cir",
+      "analysis": "tran",
+      "analyzer": "step",
+      "params": {
+        "outVar": "v(out)",
+        "window": {
+          "from": 0.004
+        }
+      },
+      "trustThreshold": 0.05,
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements"
+      }
+    },
+    {
+      "id": "nonlinear_ac_probe",
+      "category": "stability",
+      "title": "Nonlinear AC probe (diode clipper small-signal AC)",
+      "description": "AC analysis of a diode-clipped node: external solvers linearize at the operating point, native must reject nonlinear AC (documented M3 gap).",
+      "circuit": "circuits/nonlinear_ac_probe.cir",
+      "analysis": "ac",
+      "analyzer": "ac_gain",
+      "params": {
+        "outVar": "v(out)",
+        "freq": 1000
+      },
+      "trustThreshold": 0.02,
+      "nativeExpectation": {
+        "status": "unusable",
+        "basis": "native AC explicitly rejects nonlinear devices: 'AC analysis with nonlinear device ... is not supported by the native backend yet (M3)'"
+      }
+    },
+    {
+      "id": "buck_switch_node_fft",
+      "category": "fft",
+      "title": "Buck switch-node spectrum (FFT of v(sw), 100 kHz)",
+      "description": "FFT post-processing of the buck switch-node waveform (steady window t>=1.5 ms): fundamental amplitude and odd-harmonic ratios. No solver-side FFT; the harness computes the same DFT for every solver.",
+      "circuit": "circuits/buck_open_loop.cir",
+      "analysis": "tran",
+      "analyzer": "fft",
+      "params": {
+        "var": "v(sw)",
+        "fundamental": 100000,
+        "harmonics": 5,
+        "window": {
+          "from": 0.0015,
+          "to": 0.002
+        },
+        "samples": 4096
+      },
+      "trustThreshold": 0.2,
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models native lacks => not quantitatively trustworthy"
+      }
+    },
+    {
+      "id": "bjt_amp_fft",
+      "category": "fft",
+      "title": "BJT amplifier THD (FFT of v(out), 1 kHz sine)",
+      "description": "1 kHz 0.3 V sine into a BJT common-emitter stage; FFT post-processing of v(out) over the last 4 ms: fundamental amplitude and THD (h2..h5).",
+      "circuit": "circuits/bjt_amp_fft.cir",
+      "analysis": "tran",
+      "analyzer": "fft",
+      "params": {
+        "var": "v(out)",
+        "fundamental": 1000,
+        "harmonics": 5,
+        "window": {
+          "from": 0.008,
+          "to": 0.012
+        },
+        "samples": 4096
+      },
+      "trustThreshold": 0.1,
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .four)"
+      }
+    },
+    {
+      "id": "fra_rc",
+      "category": "fra",
+      "title": "Time-domain FRA on an RC low-pass",
+      "description": "Stepped-sine time-domain FRA at 1 kHz / 10 kHz (lock-in on v(out)/v(in)); reference is the analytic RC transfer function. Native has no FRA tool, but its transient is post-processed identically.",
+      "circuit": "circuits/fra_rc.cir",
+      "analysis": "tran",
+      "analyzer": "fra",
+      "params": {
+        "inputVar": "v(in)",
+        "outputVar": "v(out)",
+        "freqs": [
+          1000,
+          10000
+        ],
+        "window": {
+          "from": 0.012,
+          "to": 0.02
+        },
+        "amplitude": 1
+      },
+      "reference": {
+        "kind": "analytic",
+        "formula": "rc_fra",
+        "params": {
+          "R": 1000,
+          "C": 1.591549431e-7,
+          "freqs": [
+            1000,
+            10000
+          ]
+        }
+      },
+      "trustThreshold": 0.02,
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "linear RC transient + harness lock-in; no device charge models involved. Native has no built-in FRA, but time-domain post-processing is solver-agnostic"
+      }
+    },
+    {
+      "id": "fra_pa88_loop",
+      "category": "fra",
+      "title": "Time-domain FRA on the PA88-like composite loop",
+      "description": "Stepped-sine injection into the loop at 100 Hz / 1 kHz (lock-in T=-v(fb)/v(n_inv)), compared to the analytic two-pole loop gain. Native has no FRA tool; its transient is post-processed identically.",
+      "circuit": "circuits/fra_pa88.cir",
+      "analysis": "tran",
+      "analyzer": "fra_loop",
+      "params": {
+        "forwardVar": "v(fb)",
+        "inputVar": "v(n_inv)",
+        "sign": -1,
+        "freqs": [
+          100,
+          1000
+        ],
+        "window": {
+          "from": 0.1,
+          "to": 0.2
+        }
+      },
+      "reference": {
+        "kind": "analytic",
+        "formula": "loop_gain_at_freqs",
+        "params": {
+          "A0": 100000,
+          "beta": 0.01,
+          "fp1": 10,
+          "fp2": 1000000,
+          "freqs": [
+            100,
+            1000
+          ]
+        }
+      },
+      "trustThreshold": 0.02,
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "linear E/R/C loop; native transient + harness lock-in; no device charge models involved"
+      }
+    },
+    {
+      "id": "lc_oscillator",
+      "category": "oscillator",
+      "title": "LC oscillator startup via .ic (~503 kHz)",
+      "description": "LC tank with a negative-resistance VCCS, started with `.ic V(out)=1` + `uic`. Measures oscillation frequency/amplitude from the transient; native ignores .ic (warning) and starts at zero.",
+      "circuit": "circuits/lc_oscillator.cir",
+      "analysis": "tran",
+      "analyzer": "oscillator",
+      "params": {
+        "var": "v(out)",
+        "window": {
+          "from": 0.00005
+        },
+        "expectedFreq": 503292,
+        "requiresIc": true
+      },
+      "trustThreshold": 0.05,
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior"
+      }
+    },
+    {
+      "id": "rc_phase_shift_osc",
+      "category": "oscillator",
+      "title": "RC phase-shift oscillator startup via .ic (~380 Hz measured)",
+      "description": "Inverting -33 amplifier with a three-section RC ladder (limiter diodes at the output), started with `.ic V(n1)=0.5` + `uic`. External solvers measure ~380 Hz oscillation; native ignores .ic and never starts.",
+      "circuit": "circuits/rc_phase_shift_osc.cir",
+      "analysis": "tran",
+      "analyzer": "oscillator",
+      "params": {
+        "var": "v(out)",
+        "window": {
+          "from": 0.1
+        },
+        "expectedFreq": 380,
+        "requiresIc": true
+      },
+      "trustThreshold": 0.05,
+      "nativeExpectation": {
+        "status": "untrusted",
+        "basis": "native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result"
+      }
+    },
+    {
+      "id": "pa88_large_signal_step",
+      "category": "pa88-composite",
+      "title": "PA88-like composite op-amp: large-signal step (closed-loop gain 100)",
+      "description": "Two-pole PA88-like macro in a non-inverting closed loop (beta=1/100), 0.05 V -> 5 V step. Overshoot/settling/rise time compared across solvers; the linear macro is exact for E/R/C.",
+      "circuit": "circuits/pa88_large_signal_step.cir",
+      "analysis": "tran",
+      "analyzer": "step",
+      "params": {
+        "outVar": "v(out)",
+        "window": {
+          "from": 0.004
+        }
+      },
+      "trustThreshold": 0.02,
+      "nativeExpectation": {
+        "status": "trusted",
+        "basis": "linear PA88-like macro: explicit R/C/E only, no device charge models; native transient implements the same elements"
+      }
+    }
+  ],
+  "probes": [
+    {
+      "id": "four_directive_probe",
+      "title": ".four FFT directive support probe",
+      "description": "Append `.four 1k v(out)` to the BJT amplifier netlist. LTspice/ngspice execute it in their logs; native must reject the unsupported directive.",
+      "circuit": "circuits/bjt_amp_fft.cir",
+      "appendDirective": ".four 1k v(out)"
+    }
+  ]
+}

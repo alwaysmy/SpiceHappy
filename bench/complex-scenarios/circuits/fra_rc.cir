@@ -1,0 +1,7 @@
+* Time-domain FRA probe: RC low-pass, sine excitation at the tested frequency
+V1 in 0 SIN(0 1 1000)
+R1 in out 1k
+C1 out 0 159.1549431n
+.tran 1u 20m 0 1u
+.options plotwinsize=0
+.end
