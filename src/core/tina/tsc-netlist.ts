@@ -146,6 +146,10 @@ function baseOffsets(c: TscComponentRecord): Pt[] {
   }
   // Potmeter（typeId36）引脚几何尚未定案：默认 fail-closed；研究阶段用 TSC_POT_PINS 覆盖。
   if (c.typeId === 36) return potmeterPins();
+  // MOSFET（typeId89）：IRFR222 符号布局经 UC28600 oracle incident 对账
+  // （D=(16,-24)、G=(-16,8)、S=B=(16,24)；S/B incident R10/R11 == oracle 节点 19）。
+  // 2N6756 符号锚点不同（PowerSupplyLimit/CurrentSink 同布局引脚孤立），生成分支仍 fail-closed。
+  if (c.typeId === 89) return [{ x: 16, y: -24 }, { x: -16, y: 8 }, { x: 16, y: 24 }, { x: 16, y: 24 }];
   if (TWO_PIN_TYPES.has(c.typeId)) return [{ x: 0, y: 0 }, { x: 0, y: 40 }];
   return [];
 }
@@ -983,6 +987,21 @@ export function buildTscNetlist(
       if (nodes.length < c.pinCount) warnings.push(`subckt ${id}: ${nodes.length}/${c.pinCount} pins resolved`);
       if (!c.modelName) { errors.push(`subckt ${id}: 未识别到模型名字段`); continue; }
       lines.push(`${deviceName(id, 'X')} ${nodes.join(' ')} ${c.modelName}`);
+    } else if (c.typeId === 89) {
+      // MOSFET（typeId89）：4 引脚 D/G/S/B（符号上 S 与 B 同点）。仅 IRFR222 布局已验证
+      // （UC28600 oracle：D=Top_Drain、G=Top_OUT、S/B=19，本网 incident R10/R11 一致）；
+      // 2N6756 的符号锚点尚未标定 → 保持 fail-closed，不输出错误网表。
+      const part = blockModelPart(buf, c);
+      if (part !== 'IRFR222') {
+        errors.push(`MOSFET ${id}: typeId=89 型号 ${part ?? '?'} 的符号布局未标定（仅 IRFR222 已验证）——fail-closed`);
+        continue;
+      }
+      if (nodes.length < 4) { errors.push(`MOSFET ${id}: 需要 4 个引脚，实际 ${nodes.length}——fail-closed`); continue; }
+      const card = bundledModelCard('IRFR222');
+      if (!card) { errors.push(`MOSFET ${id}: IRFR222 模型卡未内置——fail-closed`); continue; }
+      const modelName = /^\.MODEL\s+(\S+)/i.exec(card)?.[1] ?? 'ME_IRFR222_N_1';
+      lines.push(`${deviceName(id, 'M')} ${nodes[0]} ${nodes[1]} ${nodes[2]} ${nodes[3]} ${modelName} NRD=0 NRS=0`);
+      if (!extraModelLines.includes(card)) extraModelLines.push(card);
     } else if (c.typeId === 5 || c.typeId === 6 || c.typeId === 34) {
       // 5/6=表头，34=电流箭头；TINA 网表里都表示为 0V 源（测点）。
       if (nodes.length >= 2 && (c.typeId === 34 || c.flags2 !== 0)) {
