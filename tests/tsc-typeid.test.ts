@@ -55,12 +55,41 @@ describe('typeId 映射', () => {
     expect(deviceLines(built.text).some((l) => l.startsWith('INST1'))).toBe(false);
   });
 
-  it.each([12, 87, 88, 89, 161])('真实器件 typeId=%i 不得静默跳过 → fail-closed error', (typeId) => {
+  it.each([12, 89, 161])('真实器件 typeId=%i 不得静默跳过 → fail-closed error', (typeId) => {
     const { built } = buildWith([{ typeId, name: 'X1', value: 0, pinCount: 2 }]);
     expect(built.errors.some((e) => e.includes(`typeId=${typeId}`) && e.includes('fail-closed'))).toBe(true);
     expect(deviceLines(built.text).some((l) => /^X?X1\b/.test(l))).toBe(false);
   });
 
+  it('typeId 87（NPN）：内嵌 .MODEL → Q 行 + Q_<part>_N_1 模型卡（pin 表来自标定）', () => {
+    const { built } = buildWith([{
+      typeId: 87,
+      name: 'T1',
+      value: 0,
+      pinCount: 3,
+      blockText: '.MODEL QN2222A NPN (IS=51.6f BF=367)',
+    }]);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^QT1\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line!.split(/\s+/)).toHaveLength(5); // name + C/B/E + model
+    expect(line).toContain('Q_QN2222A_N_1');
+    expect(built.text).toContain('.MODEL Q_QN2222A_N_1 NPN(');
+  });
+
+  it('typeId 88（PNP）：内嵌 .MODEL → Q 行 + Q_<part>_P_1 模型卡', () => {
+    const { built } = buildWith([{
+      typeId: 88,
+      name: 'T2',
+      value: 0,
+      pinCount: 3,
+      blockText: '.MODEL QN2907A PNP (IS=51.6f BF=367)',
+    }]);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^QT2\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line).toContain('Q_QN2907A_P_1');
+  });
   it('typeId 64：内嵌 .MODEL 文本 → D 行 + 重命名模型卡', () => {
     const { built } = buildWith([{
       typeId: 64,
@@ -168,4 +197,5 @@ describe('typeId 映射', () => {
     expect(built.text).toContain('.MODEL D_MBRM120L_1 D(IS=1.52E-8 N=0.638 BV=20');
   });
 });
+
 
