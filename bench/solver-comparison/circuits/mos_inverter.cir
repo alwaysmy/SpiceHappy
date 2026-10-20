@@ -1,0 +1,9 @@
+* NMOS inverter (Level 1), VDD = 10 V, 1 k load
+VDD vdd 0 10
+Rd vdd out 1k
+M1 out in 0 0 NMOS
+V1 in 0 PULSE(0 5 0 10n 10n 0.5m 1m)
+.model NMOS NMOS(Level=1 Vto=2 Kp=1e-3)
+.tran 1u 2m 0 100n
+.options plotwinsize=0
+.end

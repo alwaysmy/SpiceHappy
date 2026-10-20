@@ -1,0 +1,7 @@
+* RC step response: tau = R*C = 1 ms
+V1 in 0 PULSE(0 5 0 1n 1n 50m 100m)
+R1 in out 1k
+C1 out 0 1u
+.tran 1u 10m 0 1u
+.options plotwinsize=0
+.end

@@ -1,0 +1,7 @@
+* Zener clamp: 10 V through 1 k into a 5.1 V zener
+V1 in 0 10
+R1 in out 1k
+D1 0 out DZ
+.model DZ D(Is=1e-14 N=1 BV=5.1 IBV=0.05)
+.op
+.end

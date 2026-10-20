@@ -1,0 +1,10 @@
+* BJT inverter / switch driven by a 1 kHz 0-5 V pulse
+VCC vcc 0 12
+Rc vcc out 1k
+Q1 out base 0 0 NPN
+Rb in base 1k
+V1 in 0 PULSE(0 5 0 10n 10n 0.5m 1m)
+.model NPN NPN(Is=1e-14 Bf=200)
+.tran 1u 2m 0 10n
+.options plotwinsize=0
+.end

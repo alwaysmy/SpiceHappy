@@ -1,0 +1,7 @@
+* RL step response: tau = L/R = 100 us (v(out) = v_L)
+V1 in 0 PULSE(0 5 0 1n 1n 5m 10m)
+R1 in out 100
+L1 out 0 10m
+.tran 0.1u 1m 0 0.1u
+.options plotwinsize=0
+.end

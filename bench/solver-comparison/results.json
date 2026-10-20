@@ -1,0 +1,6839 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-20T16:02:05.569Z",
+  "environment": {
+    "os": "win32 10.0.19045 (x64)",
+    "node": "v24.16.0",
+    "cpu": "AMD Ryzen 9 7945HX with Radeon Graphics         x32",
+    "memoryGb": 63.2,
+    "versions": {
+      "ltspice": "24.1.3.0",
+      "ngspice": "ngspice-46",
+      "tina": "TINA-TI 9.0.0.0",
+      "spicehappy": "0.10.0"
+    },
+    "measurement": "same machine, same process invocation style, files under the repository; external solver wall time includes process start",
+    "command": "node bench/solver-comparison/run.mjs"
+  },
+  "solvers": {
+    "ltspice": {
+      "available": true,
+      "version": "24.1.3.0",
+      "exe": "C:\\Users\\AlwaysTS\\AppData\\Local\\Programs\\ADI\\LTspice\\LTspice.exe",
+      "problems": []
+    },
+    "ngspice": {
+      "available": true,
+      "version": "ngspice-46",
+      "exe": "D:\\MyProjects\\AI\\SpiceHappy\\_wt\\compare\\tools\\ngspice\\Spice64\\bin\\ngspice_con.exe",
+      "problems": []
+    },
+    "native": {
+      "available": true,
+      "version": "0.10.0",
+      "backend": "dist native engine (JS/WASM hybrid)",
+      "problems": []
+    },
+    "tina": {
+      "available": false,
+      "version": "9.0.0.0",
+      "exe": "D:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe",
+      "reason": "tina-run needs Frida (`Frida environment not found`; run `spicehappy setup` or set SPICEHAPPY_FRIDA_PY); tina-run only batch-executes .TSC TINA schematics; this benchmark feeds plain SPICE .cir netlists, which are not accepted as tina-run input",
+      "runner": true,
+      "fridaPython": null,
+      "probe": {
+        "command": "node dist/cli/index.js tina-run tests/fixtures/drv632.tsc --export <tmp>.cir",
+        "exitCode": 1,
+        "error": "Error: Frida environment not found (needed for the file-dialog interaction). Run `spicehappy setup` or set decrypt.tina.fridaPython / SPICEHAPPY_FRIDA_PY.\n    at runTinaRunner (file:///D:/MyProjects/AI/SpiceHappy/_wt/compare/dist/cli/tina-run.js:17:15)\n    at async tinaRunCommand (file:///D:/MyProjects/AI/SpiceHappy/_wt/compare/dist/cli/tina-run.js:46:20)"
+      }
+    }
+  },
+  "circuits": [
+    {
+      "id": "rc_lowpass",
+      "title": "RC low-pass filter (AC)",
+      "category": "linear",
+      "description": "R=1k, C=159.1549431n -> fc=1 kHz. Analytic magnitude/phase of a first-order RC low-pass.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/rc_lowpass.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "H(jw)=1/(1+j f/fc); fc=1/(2*pi*R*C)"
+      },
+      "metrics": [
+        {
+          "id": "gain_100hz",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 100
+          }
+        },
+        {
+          "id": "gain_1khz",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 1000
+          }
+        },
+        {
+          "id": "gain_10khz",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 10000
+          }
+        },
+        {
+          "id": "phase_1khz_deg",
+          "kind": "phase_deg",
+          "unit": "deg",
+          "var": "v(out)",
+          "at": {
+            "freq": 1000
+          }
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "rc_step",
+      "title": "RC step response (transient)",
+      "category": "linear",
+      "description": "R=1k, C=1u -> tau=1 ms; 0->5 V step. Analytic v(t)=5*(1-exp(-t/tau)).",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/rc_step.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "v(t)=Vinf*(1-exp(-t/tau)), tau=1 ms"
+      },
+      "metrics": [
+        {
+          "id": "v_at_tau",
+          "kind": "value_at",
+          "unit": "V",
+          "var": "v(out)",
+          "at": {
+            "time": 0.001
+          }
+        },
+        {
+          "id": "v_at_2tau",
+          "kind": "value_at",
+          "unit": "V",
+          "var": "v(out)",
+          "at": {
+            "time": 0.002
+          }
+        },
+        {
+          "id": "v_final",
+          "kind": "final",
+          "unit": "V",
+          "var": "v(out)"
+        }
+      ],
+      "sweep": {
+        "kind": "pulse_amplitude",
+        "points": 20
+      }
+    },
+    {
+      "id": "rl_step",
+      "title": "RL step response (transient)",
+      "category": "linear",
+      "description": "R=100, L=10mH -> tau=100 us; 0->5 V step, v(out) measured across L. Analytic v(t)=5*exp(-t/tau).",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/rl_step.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "v_L(t)=Vinf*exp(-t/tau), tau=L/R=100 us"
+      },
+      "metrics": [
+        {
+          "id": "v_at_tau",
+          "kind": "value_at",
+          "unit": "V",
+          "var": "v(out)",
+          "at": {
+            "time": 0.0001
+          }
+        },
+        {
+          "id": "v_at_3tau",
+          "kind": "value_at",
+          "unit": "V",
+          "var": "v(out)",
+          "at": {
+            "time": 0.0003
+          }
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "rlc_bandpass",
+      "title": "Series RLC band-pass (AC)",
+      "category": "linear",
+      "description": "R=10, L=1mH, C=1uF -> f0=5032.9 Hz, Q=3.162. v(out) across R; analytic |H| at f0 = 1.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/rlc_bandpass.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "H(f)=R/(R+j(2*pi*f*L-1/(2*pi*f*C))), peak at f0=1/(2*pi*sqrt(LC))"
+      },
+      "metrics": [
+        {
+          "id": "peak_gain",
+          "kind": "peak_magnitude",
+          "unit": "ratio",
+          "var": "v(out)"
+        },
+        {
+          "id": "peak_freq",
+          "kind": "peak_frequency",
+          "unit": "Hz",
+          "var": "v(out)"
+        },
+        {
+          "id": "gain_at_f0",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 5032.921
+          }
+        },
+        {
+          "id": "gain_at_10f0",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 50329.21
+          }
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "divider_op",
+      "title": "Resistive divider (operating point)",
+      "category": "linear",
+      "description": "10 V across two 10k resistors -> v(mid)=5 V.",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/divider_op.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "v=Vin*R2/(R1+R2)"
+      },
+      "metrics": [
+        {
+          "id": "v_mid",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(mid)"
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "opamp_inverting",
+      "title": "Ideal op-amp inverting amplifier (AC)",
+      "category": "opamp",
+      "description": "R1=1k, R2=10k, ideal VCVS (A=1e6) -> gain -R2/R1 = -10; |v(out)| at 10 Hz analytic 10.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/opamp_inverting.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "ideal closed-loop |gain| = R2/R1 = 10 (finite A=1e6 -> ~1e-5 deviation)"
+      },
+      "metrics": [
+        {
+          "id": "gain_10hz",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 10
+          }
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "sallen_key",
+      "title": "Unity-gain Sallen-Key low-pass (AC)",
+      "category": "opamp",
+      "description": "R1=R2=1k, C1=C2=100n, ideal unity buffer -> f0=1591.55 Hz, Q=0.5. Analytic DC gain 1, gain at f0 = 0.5.",
+      "analysis": [
+        "ac"
+      ],
+      "netlist": "circuits/sallen_key.cir",
+      "reference": {
+        "kind": "analytic",
+        "note": "w0=1/(R*C), Q=0.5; |H(w)|=w0^2/sqrt((w0^2-w^2)^2+(w0*w/Q)^2)"
+      },
+      "metrics": [
+        {
+          "id": "dc_gain",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 10
+          }
+        },
+        {
+          "id": "gain_at_f0",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 1591.549
+          }
+        },
+        {
+          "id": "gain_at_10f0",
+          "kind": "magnitude",
+          "unit": "ratio",
+          "var": "v(out)",
+          "at": {
+            "freq": 15915.49
+          }
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "diode_rectifier",
+      "title": "Half-wave diode rectifier (transient)",
+      "category": "nonlinear",
+      "description": "1 kHz 5 V sine, silicon diode (Is=1e-14, N=1), 1k load. Cross-solver reference = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/diode_rectifier.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference for ngspice/native"
+      },
+      "metrics": [
+        {
+          "id": "v_max",
+          "kind": "max",
+          "unit": "V",
+          "var": "v(out)"
+        },
+        {
+          "id": "v_min",
+          "kind": "min",
+          "unit": "V",
+          "var": "v(out)"
+        },
+        {
+          "id": "v_mean",
+          "kind": "mean",
+          "unit": "V",
+          "var": "v(out)"
+        }
+      ],
+      "sweep": {
+        "kind": "sin_amplitude",
+        "points": 20
+      }
+    },
+    {
+      "id": "diode_clipper",
+      "title": "Diode clipper (transient)",
+      "category": "nonlinear",
+      "description": "1 kHz 5 V sine through 100 ohm, negative clip at 0 V diode, positive clip at 2.5 V rail. Cross-solver = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/diode_clipper.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_max",
+          "kind": "max",
+          "unit": "V",
+          "var": "v(out)"
+        },
+        {
+          "id": "v_min",
+          "kind": "min",
+          "unit": "V",
+          "var": "v(out)"
+        },
+        {
+          "id": "v_mean",
+          "kind": "mean",
+          "unit": "V",
+          "var": "v(out)"
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "bjt_ce",
+      "title": "BJT common-emitter bias point",
+      "category": "nonlinear",
+      "description": "Generic NPN (Is=1e-14, Bf=200), 12 V supply, divider bias, Rc=2.2k, Re=470. Cross-solver = LTspice.",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/bjt_ce.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_base",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(b)"
+        },
+        {
+          "id": "v_collector",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(c)"
+        },
+        {
+          "id": "v_emitter",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(e)"
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "bjt_switch",
+      "title": "BJT inverter / switch (transient)",
+      "category": "switching",
+      "description": "12 V supply, 1k collector load, 1 kHz 0-5 V pulse through 1k base resistor. Cross-solver = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/bjt_switch.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_out_max",
+          "kind": "max",
+          "unit": "V",
+          "var": "v(out)"
+        },
+        {
+          "id": "v_out_min",
+          "kind": "min",
+          "unit": "V",
+          "var": "v(out)"
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "mos_inverter",
+      "title": "NMOS inverter (transient)",
+      "category": "nonlinear",
+      "description": "Level-1 NMOS (Vto=2, Kp=1e-3), 10 V supply, 1k load, 0-5 V pulse input. Cross-solver = LTspice.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/mos_inverter.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_out_max",
+          "kind": "max",
+          "unit": "V",
+          "var": "v(out)"
+        },
+        {
+          "id": "v_out_min",
+          "kind": "min",
+          "unit": "V",
+          "var": "v(out)"
+        }
+      ],
+      "sweep": {
+        "kind": "pulse_amplitude",
+        "points": 20
+      }
+    },
+    {
+      "id": "mos_diffpair",
+      "title": "NMOS differential pair (operating point)",
+      "category": "nonlinear",
+      "description": "200 uA tail, 10k loads, inputs 2.5 V / 2.6 V, Level-1 NMOS (Vto=1, Kp=1e-3). Cross-solver = LTspice.",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/mos_diffpair.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_d1",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(d1)"
+        },
+        {
+          "id": "v_d2",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(d2)"
+        },
+        {
+          "id": "v_tail",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(tail)"
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "zener_clamp",
+      "title": "Zener clamp (operating point)",
+      "category": "nonlinear",
+      "description": "10 V through 1k into a 5.1 V zener (BV=5.1, IBV=0.05). Cross-solver = LTspice; native backend has no breakdown model (expected negative result).",
+      "analysis": [
+        "op"
+      ],
+      "netlist": "circuits/zener_clamp.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference; native lacks BV"
+      },
+      "metrics": [
+        {
+          "id": "v_out",
+          "kind": "dc_value",
+          "unit": "V",
+          "var": "v(out)"
+        }
+      ],
+      "sweep": null
+    },
+    {
+      "id": "buck_converter",
+      "title": "Buck converter (switching transient)",
+      "category": "switching",
+      "description": "100 kHz 50% duty 10 V pulse, catch diode, L=100u, C=10u, 10 ohm load -> ~5 V output. Cross-solver = LTspice; steady-state mean over t>=1.5 ms.",
+      "analysis": [
+        "tran"
+      ],
+      "netlist": "circuits/buck_converter.cir",
+      "reference": {
+        "kind": "cross",
+        "solver": "ltspice",
+        "note": "cross-solver: LTspice values are the reference"
+      },
+      "metrics": [
+        {
+          "id": "v_out_mean_ss",
+          "kind": "mean",
+          "unit": "V",
+          "var": "v(out)",
+          "window": {
+            "from": 0.0015
+          }
+        },
+        {
+          "id": "v_out_ripple",
+          "kind": "ripple",
+          "unit": "V",
+          "var": "v(out)",
+          "window": {
+            "from": 0.0015
+          }
+        }
+      ],
+      "sweep": null
+    }
+  ],
+  "accuracy": [
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "gain_100hz",
+      "unit": "ratio",
+      "referenceValue": 0.9950371902099893,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.9950371902094874,
+        "ngspice": 0.9950371902094874,
+        "native": 0.9950371902094873,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 5.04323669575273e-13,
+        "ngspice": 5.04323669575273e-13,
+        "native": 5.044352456083649e-13,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 5.018208071305708e-13,
+        "ngspice": 5.018208071305708e-13,
+        "native": 5.019318294330333e-13,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(jw)=1/(1+j f/fc); fc=1/(2*pi*R*C)"
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "gain_1khz",
+      "unit": "ratio",
+      "referenceValue": 0.7071067811865475,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.7071067811685436,
+        "ngspice": 0.7071067811685436,
+        "native": 0.7071067811685435,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 2.5461247346999573e-11,
+        "ngspice": 2.5461247346999573e-11,
+        "native": 2.546140435624544e-11,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 1.800382065653139e-11,
+        "ngspice": 1.800382065653139e-11,
+        "native": 1.800393167883385e-11,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(jw)=1/(1+j f/fc); fc=1/(2*pi*R*C)"
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "gain_10khz",
+      "unit": "ratio",
+      "referenceValue": 0.09950371902099892,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.09950371901598203,
+        "ngspice": 0.09950371901598205,
+        "native": 0.09950371901598204,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 5.041911730359765e-11,
+        "ngspice": 5.0418838363514925e-11,
+        "native": 5.0418977833556284e-11,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 5.016889681463965e-12,
+        "ngspice": 5.0168619258883496e-12,
+        "native": 5.016875803676157e-12,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(jw)=1/(1+j f/fc); fc=1/(2*pi*R*C)"
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "phase_1khz_deg",
+      "unit": "deg",
+      "referenceValue": -45,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": -45.000000001458815,
+        "ngspice": -45.000000001458815,
+        "native": -45.000000001458844,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 3.241811757309026e-11,
+        "ngspice": 3.241811757309026e-11,
+        "native": 3.241874916663316e-11,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 1.4588152907890617e-9,
+        "ngspice": 1.4588152907890617e-9,
+        "native": 1.458843712498492e-9,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(jw)=1/(1+j f/fc); fc=1/(2*pi*R*C)"
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "category": "linear",
+      "metric": "v_at_tau",
+      "unit": "V",
+      "referenceValue": 3.1606027941427883,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 3.1606014504406423,
+        "ngspice": 3.1606019434905566,
+        "native": 3.160602028186624,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 4.2514109918688217e-7,
+        "ngspice": 2.691424032598164e-7,
+        "native": 2.4234496207243057e-7,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.000001343702145994996,
+        "ngspice": 8.506522317652809e-7,
+        "native": 7.659561642725521e-7,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "v(t)=Vinf*(1-exp(-t/tau)), tau=1 ms"
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "category": "linear",
+      "metric": "v_at_2tau",
+      "unit": "V",
+      "referenceValue": 4.323323583816936,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 4.32332335994448,
+        "ngspice": 4.3233233272693194,
+        "native": 4.323323358427627,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 5.178248915044163e-8,
+        "ngspice": 5.934036903653685e-8,
+        "native": 5.213334246781159e-8,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 2.2387245657284893e-7,
+        "ngspice": 2.5654761692806005e-7,
+        "native": 2.2538930899429488e-7,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "v(t)=Vinf*(1-exp(-t/tau)), tau=1 ms"
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "category": "linear",
+      "metric": "v_final",
+      "unit": "V",
+      "referenceValue": 5,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 4.999773025512695,
+        "ngspice": 4.999773000427228,
+        "native": 4.99977300042824,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.0000453948974609375,
+        "ngspice": 0.00004539991455434489,
+        "native": 0.000045399914352017844,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.0002269744873046875,
+        "ngspice": 0.00022699957277172444,
+        "native": 0.00022699957176008922,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "v(t)=Vinf*(1-exp(-t/tau)), tau=1 ms"
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "category": "linear",
+      "metric": "v_at_tau",
+      "unit": "V",
+      "referenceValue": 1.8393972058572117,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 1.8394201024904275,
+        "ngspice": 1.8394063711125166,
+        "native": 1.8393979718139233,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.000012447900400714494,
+        "ngspice": 0.0000049827493897112045,
+        "native": 4.1641724211250257e-7,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.000022896633215863105,
+        "ngspice": 0.000009165255304921516,
+        "native": 7.659567116125032e-7,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "v_L(t)=Vinf*exp(-t/tau), tau=L/R=100 us"
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "category": "linear",
+      "metric": "v_at_3tau",
+      "unit": "V",
+      "referenceValue": 0.2489353418393198,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.24897665004369254,
+        "ngspice": 0.2489365407319869,
+        "native": 0.24893540400989878,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.00016593949283181354,
+        "ngspice": 0.0000048160805863427655,
+        "native": 2.497458918584102e-7,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.00004130820437273086,
+        "ngspice": 0.0000011988926670869482,
+        "native": 6.217057896273914e-8,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "v_L(t)=Vinf*exp(-t/tau), tau=L/R=100 us"
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "peak_gain",
+      "unit": "ratio",
+      "referenceValue": 1,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.9999000089613929,
+        "ngspice": 0.9999999989618705,
+        "native": 0.9999999989618705,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.00009999103860713898,
+        "ngspice": 1.038129471275795e-9,
+        "native": 1.038129471275795e-9,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.00009999103860713898,
+        "ngspice": 1.038129471275795e-9,
+        "native": 1.038129471275795e-9,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(f)=R/(R+j(2*pi*f*L-1/(2*pi*f*C))), peak at f0=1/(2*pi*sqrt(LC))"
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "peak_freq",
+      "unit": "Hz",
+      "referenceValue": 5032.921210448703,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 5032.921399597776,
+        "ngspice": 5032.921399636256,
+        "native": 5032.921399636264,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 3.758236319575702e-8,
+        "ngspice": 3.7590008817400655e-8,
+        "native": 3.759001044378263e-8,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.00018914907286671223,
+        "ngspice": 0.00018918755267804954,
+        "native": 0.00018918756086350186,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(f)=R/(R+j(2*pi*f*L-1/(2*pi*f*C))), peak at f0=1/(2*pi*sqrt(LC))"
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "gain_at_f0",
+      "unit": "ratio",
+      "referenceValue": 0.999999999999965,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.9998687360479349,
+        "ngspice": 0.9999687166665508,
+        "native": 0.9999687166665456,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.00013126395203011856,
+        "ngspice": 0.00003128333341417931,
+        "native": 0.000031283333419397355,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.00013126395203011398,
+        "ngspice": 0.000031283333414178216,
+        "native": 0.000031283333419396264,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(f)=R/(R+j(2*pi*f*L-1/(2*pi*f*C))), peak at f0=1/(2*pi*sqrt(LC))"
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "category": "linear",
+      "metric": "gain_at_10f0",
+      "unit": "ratio",
+      "referenceValue": 0.031925917029888604,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.031925927221565314,
+        "ngspice": 0.0319259304758366,
+        "native": 0.03192593047583659,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 3.192289418456158e-7,
+        "ngspice": 4.211609013867481e-7,
+        "native": 4.2116090116940445e-7,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 1.0191676710902264e-8,
+        "ngspice": 1.3445947993906415e-8,
+        "native": 1.3445947986967521e-8,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "H(f)=R/(R+j(2*pi*f*L-1/(2*pi*f*C))), peak at f0=1/(2*pi*sqrt(LC))"
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "category": "linear",
+      "metric": "v_mid",
+      "unit": "V",
+      "referenceValue": 5,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 5,
+        "ngspice": 5,
+        "native": 5,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0,
+        "native": 0,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0,
+        "native": 0,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "v=Vin*R2/(R1+R2)"
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "category": "opamp",
+      "metric": "gain_10hz",
+      "unit": "ratio",
+      "referenceValue": 10,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 9.999890001209987,
+        "ngspice": 9.999890001209987,
+        "native": 9.999890001209986,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.000010999879001261092,
+        "ngspice": 0.000010999879001261092,
+        "native": 0.000010999879001438728,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.00010999879001261093,
+        "ngspice": 0.00010999879001261093,
+        "native": 0.00010999879001438728,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "ideal closed-loop |gain| = R2/R1 = 10 (finite A=1e6 -> ~1e-5 deviation)"
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "category": "opamp",
+      "metric": "dc_gain",
+      "unit": "ratio",
+      "referenceValue": 0.9999605231408797,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.9999595231024092,
+        "ngspice": 0.9999595231024092,
+        "native": 0.9999595231024091,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.000001000077950414162,
+        "ngspice": 0.000001000077950414162,
+        "native": 0.0000010000779505251888,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0.0000010000384704778043,
+        "ngspice": 0.0000010000384704778043,
+        "native": 0.0000010000384705888266,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "w0=1/(R*C), Q=0.5; |H(w)|=w0^2/sqrt((w0^2-w^2)^2+(w0*w/Q)^2)"
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "category": "opamp",
+      "metric": "gain_at_f0",
+      "unit": "ratio",
+      "referenceValue": 0.5000001353772001,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.49999918927042525,
+        "ngspice": 0.49999918927042514,
+        "native": 0.49999918927042525,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0.0000018922130374117815,
+        "ngspice": 0.000001892213037633826,
+        "native": 0.0000018922130374117815,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 9.461067748683938e-7,
+        "ngspice": 9.461067749794161e-7,
+        "native": 9.461067748683938e-7,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "w0=1/(R*C), Q=0.5; |H(w)|=w0^2/sqrt((w0^2-w^2)^2+(w0*w/Q)^2)"
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "category": "opamp",
+      "metric": "gain_at_10f0",
+      "unit": "ratio",
+      "referenceValue": 0.009900995407400692,
+      "referenceKind": "analytic",
+      "referenceSolver": null,
+      "values": {
+        "ltspice": 0.009901000212002931,
+        "ngspice": 0.009901000212002674,
+        "native": 0.009901000212002693,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 4.852645659283724e-7,
+        "ngspice": 4.852645399977398e-7,
+        "native": 4.852645419250166e-7,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 4.804602238631106e-9,
+        "ngspice": 4.8046019818920316e-9,
+        "native": 4.80460200097399e-9,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "analytic",
+      "note": "w0=1/(R*C), Q=0.5; |H(w)|=w0^2/sqrt((w0^2-w^2)^2+(w0*w/Q)^2)"
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_max",
+      "unit": "V",
+      "referenceValue": 4.307053089141846,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 4.307053089141846,
+        "ngspice": 4.307104709820772,
+        "native": 4.307456366819469,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.000011985150370259678,
+        "native": 0.00009363192634893739,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.000051620678926056485,
+        "native": 0.00040327767762349254,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference for ngspice/native"
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_min",
+      "unit": "V",
+      "referenceValue": -5.009940906575139e-9,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": -5.009940906575139e-9,
+        "ngspice": -5.00999225536133e-9,
+        "native": -1e-11,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 1.0269757238171706e-14,
+        "native": 9.999881813150279e-10,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 5.134878619085853e-14,
+        "native": 4.999940906575139e-9,
+        "tina": null
+      },
+      "relativeErrorScale": 5,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference for ngspice/native"
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_mean",
+      "unit": "V",
+      "referenceValue": 1.2608263188579856,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 1.2608263188579856,
+        "ngspice": 1.2650153701036904,
+        "native": 1.2681224509621787,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.003322464944655575,
+        "native": 0.005786786010940589,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.004189051245704789,
+        "native": 0.007296132104193109,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference for ngspice/native"
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_max",
+      "unit": "V",
+      "referenceValue": 0.7520865201950073,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 0.7520865201950073,
+        "ngspice": 0.7520857634976557,
+        "native": 0.7517124885708723,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.0000010061307194694226,
+        "native": 0.0004973252599156967,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 7.566973516670572e-7,
+        "native": 0.00037403162413507385,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_min",
+      "unit": "V",
+      "referenceValue": -4.999940872192383,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": -4.999940872192383,
+        "ngspice": -4.999992260980149,
+        "native": -4.999999999998001,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.000010277879094981314,
+        "native": 0.000011825700969133944,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.00005138878776644873,
+        "native": 0.00005912780561789788,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_mean",
+      "unit": "V",
+      "referenceValue": -1.2340286462397196,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": -1.2340286462397196,
+        "ngspice": -1.2381302408522146,
+        "native": -1.2411954933198548,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.003323743435772854,
+        "native": 0.005807682910744146,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.00410159461249493,
+        "native": 0.0071668470801351525,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_base",
+      "unit": "V",
+      "referenceValue": 1.926111289957588,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 1.926111289957588,
+        "ngspice": 1.926111141180099,
+        "native": 1.9260575553179535,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 7.7242415726922e-8,
+        "native": 0.00002789799318175572,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 1.4877748899522203e-7,
+        "native": 0.000053734639634539505,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_collector",
+      "unit": "V",
+      "referenceValue": 6.197113990783691,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 6.197113990783691,
+        "ngspice": 6.197110237369418,
+        "native": 6.195804345314039,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 6.056713301050616e-7,
+        "native": 0.00021133151199099112,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.0000037534142736106446,
+        "native": 0.0013096454696528426,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_emitter",
+      "unit": "V",
+      "referenceValue": 1.2459059953689575,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 1.2459059953689575,
+        "ngspice": 1.245906804178767,
+        "native": 1.246187189763845,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 6.49174024828434e-7,
+        "native": 0.00022569471206712062,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 8.088098095715424e-7,
+        "native": 0.0002811943948874962,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "category": "switching",
+      "metric": "v_out_max",
+      "unit": "V",
+      "referenceValue": 12,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 12,
+        "ngspice": 11.99999997601067,
+        "native": 11.99999999998,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 1.999110802823149e-9,
+        "native": 1.666666804567285e-12,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 2.3989329633877787e-8,
+        "native": 2.000000165480742e-11,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "category": "switching",
+      "metric": "v_out_min",
+      "unit": "V",
+      "referenceValue": 0.04095014929771423,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 0.04095014929771423,
+        "ngspice": 0.04094802063861638,
+        "native": 0.04092975702671753,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.00005198171763382357,
+        "native": 0.0004979779401645192,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.0000021286590978567,
+        "native": 0.000020392270996705264,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_out_max",
+      "unit": "V",
+      "referenceValue": 10,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 10,
+        "ngspice": 9.99999998999,
+        "native": 10,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 1.0009999940052694e-9,
+        "native": 0,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 1.0009999940052694e-8,
+        "native": 0,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "category": "nonlinear",
+      "metric": "v_out_min",
+      "unit": "V",
+      "referenceValue": 5.5,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 5.5,
+        "ngspice": 5.499999994489999,
+        "native": 5.499999999999998,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 1.0018184261959752e-9,
+        "native": 3.2297397080004555e-16,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 5.510001344077864e-9,
+        "native": 1.7763568394002505e-15,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_d1",
+      "unit": "V",
+      "referenceValue": 9.22220516204834,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 9.22220516204834,
+        "ngspice": 9.22220529401563,
+        "native": null,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 1.4309732662620143e-8,
+        "native": null,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 1.3196729042874722e-7,
+        "native": null,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_d2",
+      "unit": "V",
+      "referenceValue": 8.77779483795166,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 8.77779483795166,
+        "ngspice": 8.777794503472586,
+        "native": null,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 3.810513687620305e-8,
+        "native": null,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 3.3447907377137653e-7,
+        "native": null,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_tail",
+      "unit": "V",
+      "referenceValue": 1.105590294387756,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 1.105590294387756,
+        "ngspice": 1.105589205012849,
+        "native": null,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 9.853332762402341e-7,
+        "native": null,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.0000010893749069484926,
+        "native": null,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "category": "nonlinear",
+      "metric": "v_out",
+      "unit": "V",
+      "referenceValue": 5.040234769120776,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 5.040234769120776,
+        "ngspice": 5.040241937443971,
+        "native": 9.999999999989999,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.0000014222200996249776,
+        "native": 0.9840345654641818,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.000007168323195472226,
+        "native": 4.959765230869223,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference; native lacks BV"
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "category": "switching",
+      "metric": "v_out_mean_ss",
+      "unit": "V",
+      "referenceValue": 5.00960431491175,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 5.00960431491175,
+        "ngspice": 5.0101275841731425,
+        "native": 5.0100965112836695,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.00010445321197016356,
+        "native": 0.00009825054854213121,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.000523269261392123,
+        "native": 0.0004921963719191069,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "category": "switching",
+      "metric": "v_out_ripple",
+      "unit": "V",
+      "referenceValue": 0.03551149368286133,
+      "referenceKind": "cross",
+      "referenceSolver": "ltspice",
+      "values": {
+        "ltspice": 0.03551149368286133,
+        "ngspice": 0.03639829920416382,
+        "native": 0.035569141771934376,
+        "tina": null
+      },
+      "relError": {
+        "ltspice": 0,
+        "ngspice": 0.024972352028393686,
+        "native": 0.0016233642433596163,
+        "tina": null
+      },
+      "absDiff": {
+        "ltspice": 0,
+        "ngspice": 0.0008868055213024917,
+        "native": 0.00005764808907304797,
+        "tina": null
+      },
+      "relativeErrorScale": null,
+      "method": "cross",
+      "note": "cross-solver: LTspice values are the reference"
+    }
+  ],
+  "speed": [
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 694.968,
+      "minMs": 648.574,
+      "samples": [
+        648.574,
+        672.75,
+        799.596,
+        707.203,
+        694.968
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 78.792,
+      "minMs": 61.695,
+      "samples": [
+        86.919,
+        78.792,
+        83.44,
+        67.664,
+        61.695
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.577,
+      "minMs": 0.473,
+      "samples": [
+        3.431,
+        1.006,
+        0.564,
+        0.473,
+        0.577
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 0.403,
+      "minMs": 0.357,
+      "samples": [
+        0.357,
+        0.386,
+        0.403,
+        0.515,
+        0.617
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 674.843,
+      "minMs": 640.786,
+      "samples": [
+        670.663,
+        640.786,
+        741.595,
+        724.707,
+        674.843
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 94.114,
+      "minMs": 86.98,
+      "samples": [
+        112.211,
+        102.113,
+        93.406,
+        86.98,
+        94.114
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 11.341,
+      "minMs": 6.809,
+      "samples": [
+        17.934,
+        11.341,
+        8.644,
+        12.596,
+        6.809
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 7.541,
+      "minMs": 5.861,
+      "samples": [
+        5.861,
+        6.043,
+        7.541,
+        8.865,
+        12.601
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 766.677,
+      "minMs": 633.924,
+      "samples": [
+        766.677,
+        633.924,
+        720.777,
+        780.543,
+        899.184
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 133.257,
+      "minMs": 131.327,
+      "samples": [
+        133.257,
+        148.936,
+        131.436,
+        131.327,
+        136.35
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 14.496,
+      "minMs": 9.148,
+      "samples": [
+        15.796,
+        30.938,
+        9.148,
+        14.496,
+        14.059
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 15.38,
+      "minMs": 13.326,
+      "samples": [
+        13.326,
+        14.219,
+        15.38,
+        21.883,
+        26.791
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 861.792,
+      "minMs": 714.925,
+      "samples": [
+        861.792,
+        811.705,
+        714.925,
+        887.193,
+        962.066
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 102.649,
+      "minMs": 88.114,
+      "samples": [
+        159.889,
+        111.201,
+        100.807,
+        102.649,
+        88.114
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 15.068,
+      "minMs": 9.213,
+      "samples": [
+        15.068,
+        16.324,
+        9.213,
+        15.46,
+        9.966
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 9.76,
+      "minMs": 6.195,
+      "samples": [
+        6.195,
+        8.823,
+        9.76,
+        12.18,
+        14.485
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 822.788,
+      "minMs": 780.655,
+      "samples": [
+        869.779,
+        783.639,
+        846.832,
+        780.655,
+        822.788
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 95.563,
+      "minMs": 77.165,
+      "samples": [
+        99.778,
+        101.241,
+        95.563,
+        88.3,
+        77.165
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.044,
+      "minMs": 0.026,
+      "samples": [
+        0.234,
+        0.038,
+        0.026,
+        0.044,
+        0.07
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 0.048,
+      "minMs": 0.033,
+      "samples": [
+        0.033,
+        0.037,
+        0.048,
+        0.049,
+        0.094
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 700.995,
+      "minMs": 632.544,
+      "samples": [
+        784.727,
+        719.374,
+        632.544,
+        677.945,
+        700.995
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 76.866,
+      "minMs": 71.851,
+      "samples": [
+        74.956,
+        71.851,
+        83.216,
+        102.324,
+        76.866
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.507,
+      "minMs": 0.357,
+      "samples": [
+        0.872,
+        0.73,
+        0.507,
+        0.415,
+        0.357
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 0.394,
+      "minMs": 0.344,
+      "samples": [
+        0.344,
+        0.36,
+        0.394,
+        0.4,
+        0.416
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 711.194,
+      "minMs": 632.217,
+      "samples": [
+        802.788,
+        711.194,
+        632.217,
+        793.083,
+        676.732
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 107.699,
+      "minMs": 90.789,
+      "samples": [
+        123.447,
+        115.021,
+        107.699,
+        99.772,
+        90.789
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 10.096,
+      "minMs": 8.058,
+      "samples": [
+        17.156,
+        10.096,
+        8.058,
+        16.048,
+        9.276
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 8.158,
+      "minMs": 7.918,
+      "samples": [
+        7.918,
+        8.156,
+        8.158,
+        11.575,
+        16.57
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 735.952,
+      "minMs": 632.44,
+      "samples": [
+        770.858,
+        808.092,
+        632.44,
+        735.952,
+        718.545
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 81.263,
+      "minMs": 76.271,
+      "samples": [
+        81.263,
+        89.179,
+        84.316,
+        79.927,
+        76.271
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 19.814,
+      "minMs": 16.8,
+      "samples": [
+        41.681,
+        27.329,
+        16.8,
+        19.814,
+        18.978
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 24.369,
+      "minMs": 19.954,
+      "samples": [
+        19.954,
+        20.31,
+        24.369,
+        25.405,
+        28.511
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 741.65,
+      "minMs": 641.816,
+      "samples": [
+        741.65,
+        975.944,
+        641.816,
+        786.336,
+        723.319
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 96.636,
+      "minMs": 84.068,
+      "samples": [
+        142.515,
+        120.027,
+        96.636,
+        84.068,
+        93.911
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 32.467,
+      "minMs": 30.504,
+      "samples": [
+        41.054,
+        30.504,
+        31.634,
+        32.467,
+        34.092
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 36.935,
+      "minMs": 32.401,
+      "samples": [
+        32.401,
+        33.027,
+        36.935,
+        40.649,
+        48.007
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 782.705,
+      "minMs": 694.618,
+      "samples": [
+        694.618,
+        807.383,
+        782.705,
+        833.404,
+        748.029
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 66.733,
+      "minMs": 58.856,
+      "samples": [
+        86.366,
+        66.07,
+        66.733,
+        71.489,
+        58.856
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.161,
+      "minMs": 0.122,
+      "samples": [
+        0.447,
+        0.215,
+        0.161,
+        0.137,
+        0.122
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 0.125,
+      "minMs": 0.119,
+      "samples": [
+        0.119,
+        0.122,
+        0.125,
+        0.125,
+        0.126
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 1325.857,
+      "minMs": 1168.805,
+      "samples": [
+        1168.805,
+        1205.076,
+        1454.158,
+        1387.629,
+        1325.857
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 950.323,
+      "minMs": 918.26,
+      "samples": [
+        990.708,
+        995.135,
+        950.323,
+        922.052,
+        918.26
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 620.029,
+      "minMs": 545.423,
+      "samples": [
+        589.361,
+        545.423,
+        620.029,
+        622.653,
+        654.935
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 648.472,
+      "minMs": 634.692,
+      "samples": [
+        634.692,
+        639.815,
+        648.472,
+        649.022,
+        658.048
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 763.379,
+      "minMs": 637.596,
+      "samples": [
+        637.596,
+        825.587,
+        654.482,
+        803.687,
+        763.379
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 152.602,
+      "minMs": 144.056,
+      "samples": [
+        158.599,
+        152.602,
+        155.67,
+        144.056,
+        151.985
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 56.554,
+      "minMs": 51.822,
+      "samples": [
+        78.721,
+        57.866,
+        56.554,
+        56.364,
+        51.822
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 51.376,
+      "minMs": 47.223,
+      "samples": [
+        47.223,
+        49.137,
+        51.376,
+        52.06,
+        57.06
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 705.974,
+      "minMs": 613.456,
+      "samples": [
+        613.456,
+        705.974,
+        715.249,
+        832.654,
+        695.439
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 64.608,
+      "minMs": 62.386,
+      "samples": [
+        65.584,
+        64.608,
+        71.672,
+        62.386,
+        63.082
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.05,
+      "minMs": 0.036,
+      "samples": [
+        0.228,
+        0.076,
+        0.036,
+        0.044,
+        0.05
+      ],
+      "includesProcessStart": false,
+      "okRuns": 0,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": null,
+      "minMs": null,
+      "samples": [],
+      "includesProcessStart": false,
+      "okRuns": 0,
+      "attempts": 5
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 648.844,
+      "minMs": 638.236,
+      "samples": [
+        648.844,
+        677.712,
+        676.34,
+        639.079,
+        638.236
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 74.953,
+      "minMs": 65.108,
+      "samples": [
+        74.953,
+        82.496,
+        82.658,
+        67.17,
+        65.108
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.242,
+      "minMs": 0.194,
+      "samples": [
+        0.383,
+        0.26,
+        0.242,
+        0.194,
+        0.201
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 0.56,
+      "minMs": 0.208,
+      "samples": [
+        0.208,
+        0.323,
+        0.56,
+        0.856,
+        0.86
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 766.392,
+      "minMs": 729.461,
+      "samples": [
+        766.392,
+        780.71,
+        878.895,
+        729.461,
+        748.96
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 163.977,
+      "minMs": 154.769,
+      "samples": [
+        166.623,
+        166.155,
+        154.769,
+        163.977,
+        157.805
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 612.476,
+      "minMs": 582.236,
+      "samples": [
+        690.064,
+        648.194,
+        612.476,
+        595.399,
+        582.236
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 626.492,
+      "minMs": 595.337,
+      "samples": [
+        595.337,
+        608.414,
+        626.492,
+        626.702,
+        629.708
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    }
+  ],
+  "convergence": [
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 5,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "native",
+      "ok": false,
+      "okRuns": 0,
+      "runs": 5,
+      "warnings": 0,
+      "error": "matrix factorization failed: matrix is singular",
+      "iterations": null
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "native",
+      "ok": true,
+      "okRuns": 5,
+      "runs": 5,
+      "warnings": 0,
+      "error": null,
+      "iterations": null
+    }
+  ],
+  "repeatability": [
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rc_lowpass",
+      "analysis": "ac",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rc_step",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rl_step",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "analysis": "ac",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "divider_op",
+      "analysis": "op",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "opamp_inverting",
+      "analysis": "ac",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "bjt_switch",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "native",
+      "runs": 0,
+      "maxRelDiff": null,
+      "note": "fewer than 2 successful runs"
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "zener_clamp",
+      "analysis": "op",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    },
+    {
+      "circuit": "buck_converter",
+      "analysis": "tran",
+      "solver": "native",
+      "runs": 3,
+      "maxRelDiff": 0,
+      "note": null
+    }
+  ],
+  "sweeps": [
+    {
+      "circuit": "rc_step",
+      "solver": "ltspice",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ngspice",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "native",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ltspice",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ngspice",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "native",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ltspice",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ngspice",
+      "points": 20,
+      "okCount": 20,
+      "successRate": 1,
+      "failed": []
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "points": 20,
+      "okCount": 18,
+      "successRate": 0.9,
+      "failed": [
+        {
+          "factor": 3.8,
+          "error": "transient Newton did not converge at t=0.0005001000000000001"
+        },
+        {
+          "factor": 4,
+          "error": "transient Newton did not converge at t=1.0000000000000001e-7"
+        }
+      ]
+    }
+  ],
+  "processFloor": [
+    {
+      "solver": "ltspice",
+      "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
+      "includesProcessStart": true,
+      "medianMs": 721.456,
+      "minMs": 631.338,
+      "samples": [
+        631.338,
+        746.18,
+        721.456,
+        733.513,
+        719.103
+      ]
+    },
+    {
+      "solver": "ngspice",
+      "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
+      "includesProcessStart": true,
+      "medianMs": 72.2,
+      "minMs": 62.1,
+      "samples": [
+        76.617,
+        144.563,
+        72.2,
+        62.1,
+        65.037
+      ]
+    },
+    {
+      "solver": "native",
+      "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
+      "includesProcessStart": false,
+      "medianMs": 0.048,
+      "minMs": 0.046,
+      "samples": [
+        0.297,
+        0.061,
+        0.048,
+        0.047,
+        0.046
+      ]
+    }
+  ],
+  "rawRuns": [
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 648.574,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598203,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 672.75,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598203,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 799.596,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598203,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 707.203,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598203,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 694.968,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598203,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 86.919,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598205,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 78.792,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598205,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 83.44,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598205,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 67.664,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598205,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 61.695,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094874,
+        "gain_1khz": 0.7071067811685436,
+        "gain_10khz": 0.09950371901598205,
+        "phase_1khz_deg": -45.000000001458815
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 3.431,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094873,
+        "gain_1khz": 0.7071067811685435,
+        "gain_10khz": 0.09950371901598204,
+        "phase_1khz_deg": -45.000000001458844
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 1.006,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094873,
+        "gain_1khz": 0.7071067811685435,
+        "gain_10khz": 0.09950371901598204,
+        "phase_1khz_deg": -45.000000001458844
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 0.564,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094873,
+        "gain_1khz": 0.7071067811685435,
+        "gain_10khz": 0.09950371901598204,
+        "phase_1khz_deg": -45.000000001458844
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 0.473,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094873,
+        "gain_1khz": 0.7071067811685435,
+        "gain_10khz": 0.09950371901598204,
+        "phase_1khz_deg": -45.000000001458844
+      }
+    },
+    {
+      "circuit": "rc_lowpass",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 0.577,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_100hz": 0.9950371902094873,
+        "gain_1khz": 0.7071067811685435,
+        "gain_10khz": 0.09950371901598204,
+        "phase_1khz_deg": -45.000000001458844
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 670.663,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606014504406423,
+        "v_at_2tau": 4.32332335994448,
+        "v_final": 4.999773025512695
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 640.786,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606014504406423,
+        "v_at_2tau": 4.32332335994448,
+        "v_final": 4.999773025512695
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 741.595,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606014504406423,
+        "v_at_2tau": 4.32332335994448,
+        "v_final": 4.999773025512695
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 724.707,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606014504406423,
+        "v_at_2tau": 4.32332335994448,
+        "v_final": 4.999773025512695
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 674.843,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606014504406423,
+        "v_at_2tau": 4.32332335994448,
+        "v_final": 4.999773025512695
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 112.211,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606019434905566,
+        "v_at_2tau": 4.3233233272693194,
+        "v_final": 4.999773000427228
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 102.113,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606019434905566,
+        "v_at_2tau": 4.3233233272693194,
+        "v_final": 4.999773000427228
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 93.406,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606019434905566,
+        "v_at_2tau": 4.3233233272693194,
+        "v_final": 4.999773000427228
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 86.98,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606019434905566,
+        "v_at_2tau": 4.3233233272693194,
+        "v_final": 4.999773000427228
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 94.114,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.1606019434905566,
+        "v_at_2tau": 4.3233233272693194,
+        "v_final": 4.999773000427228
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 17.934,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.160602028186624,
+        "v_at_2tau": 4.323323358427627,
+        "v_final": 4.99977300042824
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 11.341,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.160602028186624,
+        "v_at_2tau": 4.323323358427627,
+        "v_final": 4.99977300042824
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 8.644,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.160602028186624,
+        "v_at_2tau": 4.323323358427627,
+        "v_final": 4.99977300042824
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 12.596,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.160602028186624,
+        "v_at_2tau": 4.323323358427627,
+        "v_final": 4.99977300042824
+      }
+    },
+    {
+      "circuit": "rc_step",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 6.809,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 3.160602028186624,
+        "v_at_2tau": 4.323323358427627,
+        "v_final": 4.99977300042824
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 766.677,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394201024904275,
+        "v_at_3tau": 0.24897665004369254
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 633.924,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394201024904275,
+        "v_at_3tau": 0.24897665004369254
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 720.777,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394201024904275,
+        "v_at_3tau": 0.24897665004369254
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 780.543,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394201024904275,
+        "v_at_3tau": 0.24897665004369254
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 899.184,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394201024904275,
+        "v_at_3tau": 0.24897665004369254
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 133.257,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394063711125166,
+        "v_at_3tau": 0.2489365407319869
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 148.936,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394063711125166,
+        "v_at_3tau": 0.2489365407319869
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 131.436,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394063711125166,
+        "v_at_3tau": 0.2489365407319869
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 131.327,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394063711125166,
+        "v_at_3tau": 0.2489365407319869
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 136.35,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8394063711125166,
+        "v_at_3tau": 0.2489365407319869
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 15.796,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8393979718139233,
+        "v_at_3tau": 0.24893540400989878
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 30.938,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8393979718139233,
+        "v_at_3tau": 0.24893540400989878
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 9.148,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8393979718139233,
+        "v_at_3tau": 0.24893540400989878
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 14.496,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8393979718139233,
+        "v_at_3tau": 0.24893540400989878
+      }
+    },
+    {
+      "circuit": "rl_step",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 14.059,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_at_tau": 1.8393979718139233,
+        "v_at_3tau": 0.24893540400989878
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 861.792,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999000089613929,
+        "peak_freq": 5032.921399597776,
+        "gain_at_f0": 0.9998687360479349,
+        "gain_at_10f0": 0.031925927221565314
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 811.705,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999000089613929,
+        "peak_freq": 5032.921399597776,
+        "gain_at_f0": 0.9998687360479349,
+        "gain_at_10f0": 0.031925927221565314
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 714.925,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999000089613929,
+        "peak_freq": 5032.921399597776,
+        "gain_at_f0": 0.9998687360479349,
+        "gain_at_10f0": 0.031925927221565314
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 887.193,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999000089613929,
+        "peak_freq": 5032.921399597776,
+        "gain_at_f0": 0.9998687360479349,
+        "gain_at_10f0": 0.031925927221565314
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 962.066,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999000089613929,
+        "peak_freq": 5032.921399597776,
+        "gain_at_f0": 0.9998687360479349,
+        "gain_at_10f0": 0.031925927221565314
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 159.889,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636256,
+        "gain_at_f0": 0.9999687166665508,
+        "gain_at_10f0": 0.0319259304758366
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 111.201,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636256,
+        "gain_at_f0": 0.9999687166665508,
+        "gain_at_10f0": 0.0319259304758366
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 100.807,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636256,
+        "gain_at_f0": 0.9999687166665508,
+        "gain_at_10f0": 0.0319259304758366
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 102.649,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636256,
+        "gain_at_f0": 0.9999687166665508,
+        "gain_at_10f0": 0.0319259304758366
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 88.114,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636256,
+        "gain_at_f0": 0.9999687166665508,
+        "gain_at_10f0": 0.0319259304758366
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 15.068,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636264,
+        "gain_at_f0": 0.9999687166665456,
+        "gain_at_10f0": 0.03192593047583659
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 16.324,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636264,
+        "gain_at_f0": 0.9999687166665456,
+        "gain_at_10f0": 0.03192593047583659
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 9.213,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636264,
+        "gain_at_f0": 0.9999687166665456,
+        "gain_at_10f0": 0.03192593047583659
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 15.46,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636264,
+        "gain_at_f0": 0.9999687166665456,
+        "gain_at_10f0": 0.03192593047583659
+      }
+    },
+    {
+      "circuit": "rlc_bandpass",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 9.966,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "peak_gain": 0.9999999989618705,
+        "peak_freq": 5032.921399636264,
+        "gain_at_f0": 0.9999687166665456,
+        "gain_at_10f0": 0.03192593047583659
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 869.779,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 783.639,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 846.832,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 780.655,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 822.788,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 99.778,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 101.241,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 95.563,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 88.3,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 77.165,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 0.234,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 0.038,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 0.026,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 0.044,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 0.07,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 784.727,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 719.374,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 632.544,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 677.945,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 700.995,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 74.956,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 71.851,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 83.216,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 102.324,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 76.866,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209987
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 0.872,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209986
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 0.73,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209986
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 0.507,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209986
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 0.415,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209986
+      }
+    },
+    {
+      "circuit": "opamp_inverting",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 0.357,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "gain_10hz": 9.999890001209986
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 802.788,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002931
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 711.194,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002931
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 632.217,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002931
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 793.083,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002931
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 676.732,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002931
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 123.447,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042514,
+        "gain_at_10f0": 0.009901000212002674
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 115.021,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042514,
+        "gain_at_10f0": 0.009901000212002674
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 107.699,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042514,
+        "gain_at_10f0": 0.009901000212002674
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 99.772,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042514,
+        "gain_at_10f0": 0.009901000212002674
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 90.789,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024092,
+        "gain_at_f0": 0.49999918927042514,
+        "gain_at_10f0": 0.009901000212002674
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 17.156,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024091,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002693
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 10.096,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024091,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002693
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 8.058,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024091,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002693
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 16.048,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024091,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002693
+      }
+    },
+    {
+      "circuit": "sallen_key",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 9.276,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "dc_gain": 0.9999595231024091,
+        "gain_at_f0": 0.49999918927042525,
+        "gain_at_10f0": 0.009901000212002693
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 770.858,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307053089141846,
+        "v_min": -5.009940906575139e-9,
+        "v_mean": 1.2608263188579856
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 808.092,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307053089141846,
+        "v_min": -5.009940906575139e-9,
+        "v_mean": 1.2608263188579856
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 632.44,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307053089141846,
+        "v_min": -5.009940906575139e-9,
+        "v_mean": 1.2608263188579856
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 735.952,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307053089141846,
+        "v_min": -5.009940906575139e-9,
+        "v_mean": 1.2608263188579856
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 718.545,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307053089141846,
+        "v_min": -5.009940906575139e-9,
+        "v_mean": 1.2608263188579856
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 81.263,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307104709820772,
+        "v_min": -5.00999225536133e-9,
+        "v_mean": 1.2650153701036904
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 89.179,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307104709820772,
+        "v_min": -5.00999225536133e-9,
+        "v_mean": 1.2650153701036904
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 84.316,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307104709820772,
+        "v_min": -5.00999225536133e-9,
+        "v_mean": 1.2650153701036904
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 79.927,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307104709820772,
+        "v_min": -5.00999225536133e-9,
+        "v_mean": 1.2650153701036904
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 76.271,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307104709820772,
+        "v_min": -5.00999225536133e-9,
+        "v_mean": 1.2650153701036904
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 41.681,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307456366819469,
+        "v_min": -1e-11,
+        "v_mean": 1.2681224509621787
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 27.329,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307456366819469,
+        "v_min": -1e-11,
+        "v_mean": 1.2681224509621787
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 16.8,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307456366819469,
+        "v_min": -1e-11,
+        "v_mean": 1.2681224509621787
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 19.814,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307456366819469,
+        "v_min": -1e-11,
+        "v_mean": 1.2681224509621787
+      }
+    },
+    {
+      "circuit": "diode_rectifier",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 18.978,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 4.307456366819469,
+        "v_min": -1e-11,
+        "v_mean": 1.2681224509621787
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 741.65,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520865201950073,
+        "v_min": -4.999940872192383,
+        "v_mean": -1.2340286462397196
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 975.944,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520865201950073,
+        "v_min": -4.999940872192383,
+        "v_mean": -1.2340286462397196
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 641.816,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520865201950073,
+        "v_min": -4.999940872192383,
+        "v_mean": -1.2340286462397196
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 786.336,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520865201950073,
+        "v_min": -4.999940872192383,
+        "v_mean": -1.2340286462397196
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 723.319,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520865201950073,
+        "v_min": -4.999940872192383,
+        "v_mean": -1.2340286462397196
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 142.515,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520857634976557,
+        "v_min": -4.999992260980149,
+        "v_mean": -1.2381302408522146
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 120.027,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520857634976557,
+        "v_min": -4.999992260980149,
+        "v_mean": -1.2381302408522146
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 96.636,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520857634976557,
+        "v_min": -4.999992260980149,
+        "v_mean": -1.2381302408522146
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 84.068,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520857634976557,
+        "v_min": -4.999992260980149,
+        "v_mean": -1.2381302408522146
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 93.911,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7520857634976557,
+        "v_min": -4.999992260980149,
+        "v_mean": -1.2381302408522146
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 41.054,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7517124885708723,
+        "v_min": -4.999999999998001,
+        "v_mean": -1.2411954933198548
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 30.504,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7517124885708723,
+        "v_min": -4.999999999998001,
+        "v_mean": -1.2411954933198548
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 31.634,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7517124885708723,
+        "v_min": -4.999999999998001,
+        "v_mean": -1.2411954933198548
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 32.467,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7517124885708723,
+        "v_min": -4.999999999998001,
+        "v_mean": -1.2411954933198548
+      }
+    },
+    {
+      "circuit": "diode_clipper",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 34.092,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_max": 0.7517124885708723,
+        "v_min": -4.999999999998001,
+        "v_mean": -1.2411954933198548
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 694.618,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111289957588,
+        "v_collector": 6.197113990783691,
+        "v_emitter": 1.2459059953689575
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 807.383,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111289957588,
+        "v_collector": 6.197113990783691,
+        "v_emitter": 1.2459059953689575
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 782.705,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111289957588,
+        "v_collector": 6.197113990783691,
+        "v_emitter": 1.2459059953689575
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 833.404,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111289957588,
+        "v_collector": 6.197113990783691,
+        "v_emitter": 1.2459059953689575
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 748.029,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111289957588,
+        "v_collector": 6.197113990783691,
+        "v_emitter": 1.2459059953689575
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 86.366,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111141180099,
+        "v_collector": 6.197110237369418,
+        "v_emitter": 1.245906804178767
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 66.07,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111141180099,
+        "v_collector": 6.197110237369418,
+        "v_emitter": 1.245906804178767
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 66.733,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111141180099,
+        "v_collector": 6.197110237369418,
+        "v_emitter": 1.245906804178767
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 71.489,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111141180099,
+        "v_collector": 6.197110237369418,
+        "v_emitter": 1.245906804178767
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 58.856,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.926111141180099,
+        "v_collector": 6.197110237369418,
+        "v_emitter": 1.245906804178767
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 0.447,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.9260575553179535,
+        "v_collector": 6.195804345314039,
+        "v_emitter": 1.246187189763845
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 0.215,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.9260575553179535,
+        "v_collector": 6.195804345314039,
+        "v_emitter": 1.246187189763845
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 0.161,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.9260575553179535,
+        "v_collector": 6.195804345314039,
+        "v_emitter": 1.246187189763845
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 0.137,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.9260575553179535,
+        "v_collector": 6.195804345314039,
+        "v_emitter": 1.246187189763845
+      }
+    },
+    {
+      "circuit": "bjt_ce",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 0.122,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_base": 1.9260575553179535,
+        "v_collector": 6.195804345314039,
+        "v_emitter": 1.246187189763845
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 1168.805,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 12,
+        "v_out_min": 0.04095014929771423
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 1205.076,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 12,
+        "v_out_min": 0.04095014929771423
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 1454.158,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 12,
+        "v_out_min": 0.04095014929771423
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 1387.629,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 12,
+        "v_out_min": 0.04095014929771423
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 1325.857,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 12,
+        "v_out_min": 0.04095014929771423
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 990.708,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999997601067,
+        "v_out_min": 0.04094802063861638
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 995.135,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999997601067,
+        "v_out_min": 0.04094802063861638
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 950.323,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999997601067,
+        "v_out_min": 0.04094802063861638
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 922.052,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999997601067,
+        "v_out_min": 0.04094802063861638
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 918.26,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999997601067,
+        "v_out_min": 0.04094802063861638
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 589.361,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999999998,
+        "v_out_min": 0.04092975702671753
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 545.423,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999999998,
+        "v_out_min": 0.04092975702671753
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 620.029,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999999998,
+        "v_out_min": 0.04092975702671753
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 622.653,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999999998,
+        "v_out_min": 0.04092975702671753
+      }
+    },
+    {
+      "circuit": "bjt_switch",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 654.935,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 11.99999999998,
+        "v_out_min": 0.04092975702671753
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 637.596,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.5
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 825.587,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.5
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 654.482,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.5
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 803.687,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.5
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 763.379,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.5
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 158.599,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 9.99999998999,
+        "v_out_min": 5.499999994489999
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 152.602,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 9.99999998999,
+        "v_out_min": 5.499999994489999
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 155.67,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 9.99999998999,
+        "v_out_min": 5.499999994489999
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 144.056,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 9.99999998999,
+        "v_out_min": 5.499999994489999
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 151.985,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 9.99999998999,
+        "v_out_min": 5.499999994489999
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 78.721,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.499999999999998
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 57.866,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.499999999999998
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 56.554,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.499999999999998
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 56.364,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.499999999999998
+      }
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 51.822,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_max": 10,
+        "v_out_min": 5.499999999999998
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 613.456,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 705.974,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 715.249,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 832.654,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 695.439,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 65.584,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 64.608,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 71.672,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 62.386,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 63.082,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 0,
+      "ok": false,
+      "ms": 0.228,
+      "warnings": [],
+      "error": "matrix factorization failed: matrix is singular",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 1,
+      "ok": false,
+      "ms": 0.076,
+      "warnings": [],
+      "error": "matrix factorization failed: matrix is singular",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 2,
+      "ok": false,
+      "ms": 0.036,
+      "warnings": [],
+      "error": "matrix factorization failed: matrix is singular",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 3,
+      "ok": false,
+      "ms": 0.044,
+      "warnings": [],
+      "error": "matrix factorization failed: matrix is singular",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 4,
+      "ok": false,
+      "ms": 0.05,
+      "warnings": [],
+      "error": "matrix factorization failed: matrix is singular",
+      "metrics": null
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 648.844,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040234769120776
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 677.712,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040234769120776
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 676.34,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040234769120776
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 639.079,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040234769120776
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 638.236,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040234769120776
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 74.953,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040241937443971
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 82.496,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040241937443971
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 82.658,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040241937443971
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 67.17,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040241937443971
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 65.108,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 5.040241937443971
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 0.383,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 9.999999999989999
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 0.26,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 9.999999999989999
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 0.242,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 9.999999999989999
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 0.194,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 9.999999999989999
+      }
+    },
+    {
+      "circuit": "zener_clamp",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 0.201,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out": 9.999999999989999
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 766.392,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.00960431491175,
+        "v_out_ripple": 0.03551149368286133
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 780.71,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.00960431491175,
+        "v_out_ripple": 0.03551149368286133
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 878.895,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.00960431491175,
+        "v_out_ripple": 0.03551149368286133
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 729.461,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.00960431491175,
+        "v_out_ripple": 0.03551149368286133
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 748.96,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.00960431491175,
+        "v_out_ripple": 0.03551149368286133
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 166.623,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0101275841731425,
+        "v_out_ripple": 0.03639829920416382
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 166.155,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0101275841731425,
+        "v_out_ripple": 0.03639829920416382
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 154.769,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0101275841731425,
+        "v_out_ripple": 0.03639829920416382
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 163.977,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0101275841731425,
+        "v_out_ripple": 0.03639829920416382
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 157.805,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0101275841731425,
+        "v_out_ripple": 0.03639829920416382
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "native",
+      "index": 0,
+      "ok": true,
+      "ms": 690.064,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0100965112836695,
+        "v_out_ripple": 0.035569141771934376
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "native",
+      "index": 1,
+      "ok": true,
+      "ms": 648.194,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0100965112836695,
+        "v_out_ripple": 0.035569141771934376
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "native",
+      "index": 2,
+      "ok": true,
+      "ms": 612.476,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0100965112836695,
+        "v_out_ripple": 0.035569141771934376
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "native",
+      "index": 3,
+      "ok": true,
+      "ms": 595.399,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0100965112836695,
+        "v_out_ripple": 0.035569141771934376
+      }
+    },
+    {
+      "circuit": "buck_converter",
+      "solver": "native",
+      "index": 4,
+      "ok": true,
+      "ms": 582.236,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_out_mean_ss": 5.0100965112836695,
+        "v_out_ripple": 0.035569141771934376
+      }
+    }
+  ],
+  "limitations": [
+    "Data is from one machine and one run session; do not extrapolate absolute timings to other hardware.",
+    "External solver wall time includes process start; the measured process-start floor per solver is in processFloor (subtract it to approximate simulation-only cost).",
+    "Analytic references are closed-form values for the listed topologies; non-linear circuits instead use LTspice as the cross-solver reference (method=\"cross\").",
+    "Cross-solver comparisons mix different device models/implementations (e.g. native BJT lacks Early effect; native diode lacks breakdown), so differences include model differences, not only solver accuracy.",
+    "Native timing is in-process (no process start); its \"engine\" layer additionally excludes netlist parsing.",
+    "TINA-TI is not usable for this comparison on this machine (see solvers.tina.reason); its values are null everywhere and were not fabricated.",
+    "Warning counts are heuristic (log/stdout keyword scan), not a solver-internal convergence diagnostic.",
+    "Repeatability uses 3 repeated runs of the same netlist; it does not cover thread scheduling/OS-load variance outside this session.",
+    "Some solver/circuit combinations failed; all failures are kept in convergence/rawRuns (1 rows)."
+  ]
+}

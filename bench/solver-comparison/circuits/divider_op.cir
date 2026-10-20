@@ -1,0 +1,6 @@
+* Resistive divider: v(mid) = 10*10k/(10k+10k) = 5 V
+V1 in 0 10
+R1 in mid 10k
+R2 mid 0 10k
+.op
+.end
