@@ -3,26 +3,25 @@
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
     "files": 60,
-    "total": 647,
-    "passed": 646,
+    "total": 649,
+    "passed": 648,
     "skipped": 1
   },
   "performance": {
     "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10 符号复用）"
   },
   "tsc": {
-    "buildOk": 1285,
-    "errors": 185,
-    "uncoveredTypeIdFiles": 88,
-    "note": "TSC 仍未完成：真实器件 43/44/64(缺模型部分)/87/88/89/161/12/20/36/85/17 当前显式 fail-closed；下一步按器件类型补齐，不再以 fail-closed 充当完成。"
+    "buildOk": 1305,
+    "errors": 165,
+    "uncoveredTypeIdFiles": 75,
+    "note": "v0.13 已完成 43/44/64 二极管类实际生成（内置 TINA 模型卡，survey ok 1285→1305）；剩余 75 文件（87/88/89/161/12/20/36/85/17）阻塞于符号引脚坐标，正在做 pin 几何标定；不以 fail-closed 当完成。"
   },
-  "convergenceNote": "本基准的失败不是被忽略：native 在 MOS 差分对 .op 与部分 MOSFET 大信号扫描上不收敛，已在原始数据与报告中保留。",
+  "convergenceNote": "本基准只剩 native 在 MOS 差分对 .op 不收敛；20 点幅度扫描 native 已全部 20/20（v0.12 修复瞬态初值/迭代上限后）。失败样本仍保留。",
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
   "limitations": [
     "TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。",
-    "TSC 静态导出仍有 88 个文件因真实器件映射未解而显式 fail-closed（43/44 模型卡、87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序等）；宁可报错，不再静默丢器件。",
+    "TSC 静态导出仍有 75 个文件因真实器件映射未解而显式 fail-closed（43/44 模型卡、87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序等）；宁可报错，不再静默丢器件。",
     "HSPICE 兼容是'方言网表 → 行级预处理 → 单引擎 ngspice'，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。",
-    "TSC 静态导出仍有未覆盖 typeId（v0.11 收尾中）；.DC 扫描源/启用位暂不解码，不生成 .DC 卡。",
     "所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。",
     "native 的二极管/BJT/MOS 为简化模型（无 RS、结电容/电荷、Early 效应、体效应等）；开关电源瞬态与高频模拟只能定性，不能用于定量交付。",
     "native 不支持非线性电路 AC（直接报错）、噪声/.tf/.pz、FFT/.four、时域 FRA；`.ic/.nodeset` 已实现，振荡器只验证了外部 LC/RC（器件无结电容/电荷模型），真实晶体管振荡器仍不可用——不能用于 Bode/稳定性/相位裕度/晶体管级振荡器分析（详见 docs/native-engine.md §1.2）。",
@@ -34,7 +33,7 @@
     {
       "version": "v0.12",
       "title": "可信范围与复杂场景",
-      "detail": "补齐非线性 AC 小信号（至少 D/Q/M 的 gm 线性化）；振荡器保持“仅外部 LC/RC + 简化器件”的验证范围，真实晶体管振荡器仍需器件寄生模型；建立 PA88 类复合运放/相位裕度不足的对照样例；LTspice 算法对比文档。"
+      "detail": "补齐 .ic/.nodeset、非线性 AC 小信号（D/Q/M gm 线性化）、FFT/时域 FRA；开关电源/振荡器/稳定性按实测边界标注；PA88 类复合运放对照样例；LTspice 算法对比文档。"
     },
     {
       "version": "v0.13",
@@ -100,6 +99,11 @@
       "capability": "MCP 渐进式发现 / 契约",
       "code": "src/mcp/；src/core/sim/contract.ts",
       "proof": "5 暴露/16 catalog；MCP 34 项测试；schema 命令"
+    },
+    {
+      "capability": "求解器算法对照 + native 引擎架构评审",
+      "code": "docs/solver-algorithms.md；docs/native-engine-architecture.md",
+      "proof": "LTspice 官方 Help/ADI 参考 + ngspice 手册/源码逐行核对；架构 Top5 + 迁移步骤 + 可靠性测试矩阵"
     }
   ],
   "capability": [
