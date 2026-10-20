@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.1 — 2026-10-21
+
+### Added
+
+- **TSC VCVS (typeId 20) now actually emitted**: calibrated the 40×40 four-pin layout from
+  oracle instances with `flags2` orientation decode; 22/22 sampled `E` lines match the
+  tina-export node order and all 37 VCVS-containing files build ok. 1482-file survey:
+  build ok 1318 → **1355**, error 152 → **115**, files with unsupported real-device types
+  62 → **25** (43/44/64/87/88/20 now generated).
+
+### Fixed
+
+- Showcase footer/facts version label now matches the published version (was
+  `0.12.0-dev` in the v0.12.0 tag). No functional change to benchmark data.
+
 ## 0.12.0 — 2026-10-21
 
 ### Added

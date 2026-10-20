@@ -1,26 +1,26 @@
 {
-  "version": "0.12.0-dev",
+  "version": "0.12.1",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
     "files": 60,
-    "total": 653,
-    "passed": 652,
+    "total": 652,
+    "passed": 651,
     "skipped": 1
   },
   "performance": {
     "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10 符号复用）"
   },
   "tsc": {
-    "buildOk": 1318,
-    "errors": 152,
-    "uncoveredTypeIdFiles": 62,
-    "note": "v0.13：43/44/64 二极管 + 87/88 BJT 已实际生成（survey ok 1285→1318，error 185→152）；剩余 62 文件（89/161/12/20/36/85/17）正在做 pin 几何标定，不以 fail-closed 当完成。"
+    "buildOk": 1355,
+    "errors": 115,
+    "uncoveredTypeIdFiles": 25,
+    "note": "v0.12.1：43/44/64 二极管、87/88 BJT、20 VCVS 已实际生成（survey ok 1285→1355，error 185→115）；剩余 25 文件（89/161/12/36/17/85）继续 pin 几何标定，不以 fail-closed 当完成。"
   },
   "convergenceNote": "本基准只剩 native 在 MOS 差分对 .op 不收敛；20 点幅度扫描 native 已全部 20/20（v0.12 修复瞬态初值/迭代上限后）。失败样本仍保留。",
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
   "limitations": [
     "TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。",
-    "TSC 静态导出仍有 75 个文件因真实器件映射未解而显式 fail-closed（87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序、85/17 等）；43/44/64 已实际生成（D 行+内置模型卡）。宁可报错，不再静默丢器件。",
+    "TSC 静态导出仍有 25 个文件因真实器件映射未解而显式 fail-closed（89 M 模型、161 别名、12 L/K、36 引脚顺序、85/17 等）；43/44/64 已实际生成（D 行+内置模型卡）。宁可报错，不再静默丢器件。",
     "HSPICE 兼容是'方言网表 → 行级预处理 → 单引擎 ngspice'，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。",
     "所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。",
     "native 的二极管/BJT/MOS 为简化模型（无 RS、结电容/电荷、Early 效应、体效应等）；开关电源瞬态与高频模拟只能定性，不能用于定量交付。",
