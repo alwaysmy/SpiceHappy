@@ -1,7 +1,7 @@
 /**
  * typeId 映射回归：
  *  - 仪器/虚拟测试/开关符号（12 个 typeId）：TINA 不导出网表 → 跳过 + warning；
- *  - 真实器件（12/43/44/87/88/89/161 等）不得静默跳过：无法忠实映射时 fail-closed error；
+ *  - 43/44/64 二极管类：型号名 + 内置模型卡（model-cards.ts）→ 生成 D 行 + .MODEL；\n *  - 真实器件（12/87/88/89/161 等）不得静默跳过：无法忠实映射时 fail-closed error；
  *  - typeId 64（内嵌 .MODEL 文本的二极管）：解出模型名/参数，生成 D 行 + .MODEL 卡；
  *  - typeId 20/36/85 等已识别的真实器件：字段可解但引脚/模型不可解 → fail-closed error；
  *  - typeId 37：按纯 C + 容值导出；
@@ -55,7 +55,7 @@ describe('typeId 映射', () => {
     expect(deviceLines(built.text).some((l) => l.startsWith('INST1'))).toBe(false);
   });
 
-  it.each([12, 43, 44, 87, 88, 89, 161])('真实器件 typeId=%i 不得静默跳过 → fail-closed error', (typeId) => {
+  it.each([12, 87, 88, 89, 161])('真实器件 typeId=%i 不得静默跳过 → fail-closed error', (typeId) => {
     const { built } = buildWith([{ typeId, name: 'X1', value: 0, pinCount: 2 }]);
     expect(built.errors.some((e) => e.includes(`typeId=${typeId}`) && e.includes('fail-closed'))).toBe(true);
     expect(deviceLines(built.text).some((l) => /^X?X1\b/.test(l))).toBe(false);
@@ -76,6 +76,60 @@ describe('typeId 映射', () => {
     expect(built.text).toContain('.MODEL D_MBRM120L_1 D(IS=1.52E-8 N=0.638 BV=20)');
   });
 
+  it('typeId 43（Zener）：型号名 → 内置模型卡 → D 行（不再 fail-closed）', () => {
+    const { built } = buildWith([{
+      typeId: 43,
+      name: 'Z1',
+      value: 0,
+      pinCount: 2,
+      blockText: '\x01\x06BZV80\x00\x09Standard\x00',
+    }]);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^DZ1\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line).toContain('D_BZV80_1');
+    expect(built.text).toContain('.MODEL D_BZV80_1 D(');
+  });
+
+  it('typeId 44（LED）：型号名 → 内置模型卡 → D 行', () => {
+    const { built } = buildWith([{
+      typeId: 44,
+      name: 'LED1',
+      value: 0,
+      pinCount: 2,
+      blockText: '\x01\x07CQX35A\x00\x09Standard\x00',
+    }]);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^DLED1\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line).toContain('D_CQX35A_1');
+  });
+
+  it('typeId 64 缺内嵌模型文本：回退内置模型卡（如 BAS40）', () => {
+    const { built } = buildWith([{
+      typeId: 64,
+      name: 'SD1',
+      value: 0,
+      pinCount: 2,
+      blockText: '\x01\x06BAS40\x00\x09Standard\x00',
+    }]);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^DSD1\b/.test(l));
+    expect(line).toContain('D_BAS40_1');
+    expect(built.text).toContain('.MODEL D_BAS40_1 D(');
+  });
+
+  it('未知型号且无内嵌模型 → fail-closed，并在错误里给出型号名', () => {
+    const { built } = buildWith([{
+      typeId: 43,
+      name: 'Z9',
+      value: 0,
+      pinCount: 2,
+      blockText: '\x01\x06ZZ999\x00\x09Standard\x00',
+    }]);
+    expect(built.errors.some((e) => e.includes('ZZ999') && e.includes('模型卡未内置'))).toBe(true);
+    expect(deviceLines(built.text).some((l) => /^DZ9\b/.test(l))).toBe(false);
+  });
   it('typeId 36（PotMeter 宏）：Res/Percent 可解码，但引脚顺序未定 → fail-closed error', () => {
     const { built } = buildWith([{ typeId: 36, name: 'P1', value: 50, pinCount: 3 }]);
     expect(built.errors.some((e) => e.includes('typeId=36') && e.includes('Res=50') && e.includes('fail-closed'))).toBe(true);
@@ -114,3 +168,4 @@ describe('typeId 映射', () => {
     expect(built.text).toContain('.MODEL D_MBRM120L_1 D(IS=1.52E-8 N=0.638 BV=20');
   });
 });
+

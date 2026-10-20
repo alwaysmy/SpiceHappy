@@ -11,6 +11,7 @@
  */
 import { readTscAnalysis, type TscDecodedAnalysis } from './tsc.js';
 import { TSC_VALUE_FIELD_OFFSET, type TscComponentRecord, type TscInventory } from './tsc-reader.js';
+import { bundledModelCard } from './model-cards.js';
 
 interface Pt { x: number; y: number; }
 
@@ -36,7 +37,7 @@ export interface TscNetlistResult {
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
 }
 
-const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 37, 64, 67]);
+const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 37, 43, 44, 64, 67]);
 const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
 
 /**
@@ -213,10 +214,54 @@ function blockStrings(buf: Buffer, blockStart: number, max = 6): string[] {
   return out;
 }
 
-/**
- * 从组件属性块里提取 TINA 内嵌的 `.MODEL` 文本（typeId64/87/88 会把模型卡
- * 以“可打印片段 + 记录分隔字节”的形式写在属性块内；片段间用 `+` 续行）。
- */
+/** 组件属性块里的 TINA 型号名/描述：`01 <len(含 NUL)> <text+NUL> <descLen> <desc+NUL>`。 */
+function blockModelPart(buf: Buffer, c: TscComponentRecord): string | undefined {
+  const blockStart = componentBlockStart(buf, c);
+  if (blockStart === undefined) return undefined;
+  const seg = buf.subarray(blockStart, Math.min(buf.length, blockStart + 0x400));
+  // 型号串前缀字节有 0x01（多数）与 0x00（如 TPS40200 的 1N2810）两种。
+  for (let i = 0; i + 3 < seg.length; i++) {
+    if (seg[i] !== 0 && seg[i] !== 1) continue;
+    const len = seg[i + 1]!;
+    if (len < 3 || len > 60 || i + 2 + len > seg.length) continue;
+    const raw = seg.subarray(i + 2, i + 2 + len);
+    if (raw[len - 1] !== 0) continue;
+    const text = raw.subarray(0, len - 1);
+    if (!text.every((b) => b >= 32 && b < 127)) continue;
+    const txt = text.toString('latin1');
+    if (!/[A-Za-z]/.test(txt) || !/[0-9]/.test(txt)) continue;
+    // 后随描述串（长度 + 可打印 + NUL）能排除偶然匹配
+    const dLen = seg[i + 2 + len] ?? 0;
+    if (dLen < 2 || dLen > 60 || i + 3 + len + dLen > seg.length) continue;
+    const desc = seg.subarray(i + 3 + len, i + 3 + len + dLen);
+    if (desc[dLen - 1] !== 0 || !desc.subarray(0, dLen - 1).every((b) => b >= 32 && b < 127)) continue;
+    return txt;
+  }
+  return undefined;
+}
+
+/** 有内嵌 `.MODEL` 文本的情况；没有则回退内置模型卡（model-cards.ts）。 */
+function diodeModelFor(
+  buf: Buffer,
+  c: TscComponentRecord,
+  id: string,
+  errors: string[],
+): { name: string; card: string } | undefined {
+  const embedded = extractEmbeddedModel(buf, c);
+  if (embedded) {
+    return { name: `D_${embedded.base}_1`, card: `.MODEL D_${embedded.base}_1 ${embedded.type}(${embedded.params})` };
+  }
+  const part = blockModelPart(buf, c);
+  if (!part) { errors.push(`二极管 ${id}: typeId=${c.typeId} 属性块型号不可解析——fail-closed`); return undefined; }
+  const card = bundledModelCard(part);
+  if (!card) {
+    errors.push(`二极管 ${id}: typeId=${c.typeId} 型号 ${part} 的模型卡未内置（TINA 私有模型库 CLCF.CAT 未静态解码）——fail-closed`);
+    return undefined;
+  }
+  return { name: `D_${part}_1`, card };
+}
+
+
 function extractEmbeddedModel(buf: Buffer, c: TscComponentRecord): { base: string; type: string; params: string } | undefined {
   const blockStart = componentBlockStart(buf, c);
   if (blockStart === undefined) return undefined;
@@ -559,7 +604,7 @@ export function buildTscNetlist(
           }
         }
         // 电阻通常一端接信号、一端接另一个器件/地；地接触不应压过更近的导线连接。
-        const groundWeight = c.typeId === 9 ? 0.5 : 5;
+        const groundWeight = c.typeId === 9 || c.typeId === 10 || c.typeId === 11 || c.typeId === 23 || c.typeId === 37 || c.typeId === 43 || c.typeId === 44 || c.typeId === 64 ? 0.5 : 5;
         for (const g of groundPoints) if (g.x === p.x && g.y === p.y) score += groundWeight;
         hits.push({ p, poly: hitPoly });
       }
@@ -724,16 +769,20 @@ export function buildTscNetlist(
       const value = valueOrError('current source');
       if (value === undefined) continue;
       lines.push(`${deviceName(id, 'I')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 43 || c.typeId === 44) {
+      // ZenerDiode / RLED：属性块只存 TINA 型号名，模型卡来自内置表（model-cards.ts）。
+      if (nodes.length < 2) { errors.push(`diode(typeId${c.typeId}) ${id} has <2 pins`); continue; }
+      const model = diodeModelFor(buf, c, id, errors);
+      if (!model) continue;
+      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${model.name}`);
+      if (!extraModelLines.includes(model.card)) extraModelLines.push(model.card);
     } else if (c.typeId === 64) {
-      // 二极管（typeId64）：属性块内嵌 TINA `.MODEL xxx D(...)` 文本；按 oracle 命名
-      // 规则 D_<base>_1 重命名并内联模型卡（不依赖 TINA 安装）。
+      // 二极管（typeId64）：优先用属性块内嵌 `.MODEL` 文本；缺文本时回退内置模型卡。
       if (nodes.length < 2) { errors.push(`diode(typeId64) ${id} has <2 pins`); continue; }
-      const model = extractEmbeddedModel(buf, c);
-      if (!model) { errors.push(`diode(typeId64) ${id}: 属性块内未找到可解析的 .MODEL 文本——fail-closed`); continue; }
-      const modelName = `D_${model.base}_1`;
-      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${modelName}`);
-      const card = `.MODEL ${modelName} ${model.type}(${model.params})`;
-      if (!extraModelLines.includes(card)) extraModelLines.push(card);
+      const model = diodeModelFor(buf, c, id, errors);
+      if (!model) continue;
+      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${model.name}`);
+      if (!extraModelLines.includes(model.card)) extraModelLines.push(model.card);
     } else if (c.typeId === 23) {
       if (nodes.length < 2) { warnings.push(`diode ${id} has <2 pins`); continue; }
       if (!c.modelName) { errors.push(`diode ${id}: 未识别到模型名字段`); continue; }
@@ -790,6 +839,9 @@ export function buildTscNetlist(
     componentPins,
   };
 }
+
+
+
 
 
 
