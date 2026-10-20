@@ -390,6 +390,8 @@ describe('LTspice .asc 导入：真实样例（本机 LTspice 安装时）', () 
       // 同文件 e2e tran 指标对拍 ≤1% 已证等价）。oracle 长度只保下限；
       // 结构对账以关键位一致为准，不锁定 LTspice 输出形态。
       expect(oracleTokens.length).toBeGreaterThanOrEqual(12);
+      // 方向性约束：oracle 的展开不应少于我们的（LTspice 少展开意味着语义剧变，需人工对账）
+      expect(oracleTokens.length).toBeGreaterThanOrEqual(tokens.length);
       for (const index of [3, 5, 9]) expect(tokens[index]).toBe(oracleTokens[index]);
       expect(tokens[10]).toBe(oracleTokens[10]);
       expect(tokens[11]).toBe(oracleTokens[11]);
