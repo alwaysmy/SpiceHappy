@@ -102,7 +102,7 @@
 3. **比较器**：需要补 E/M/Q/S/F/H/U/K 等顶层器件；X 需要比较引脚顺序。
 4. **分析属性剩余**：`.DC` 扫描源/“分析启用”标志未解码；TRAN 的 tstart/tmax/UIC 未解码；
    0x83f2 旧版本布局（stop 在 +12）已识别并回退解码（921fd9 样本 → `.TRAN 2N 1U`）。
-5. **typeId 剩余**：10 个文件含未覆盖 typeId（typeId36 PotMeter 6 + typeId37 带模型电容 2 + typeId17/85 各 1）；
+5. **typeId 剩余**：8 个文件含未覆盖 typeId（typeId36 PotMeter 6 + typeId17 CCCS 1 + typeId85 IC741 宏 1；typeId37 已按纯 C 值忠实导出、2 文件清零）；
    typeId20 的引脚顺序需更多 oracle（含镜像实例）才能安全生成。
 6. **TINA 6/7 旧布局**：本机 EXAMPLES 有 12 个 0 组件文件，主要是旧记录格式；
    导出已 fail-closed 拒绝，解码旧记录格式仍是开放项。
@@ -146,3 +146,30 @@
   typeId17 只出现在 1 个 5.4MB 文件，未定性。含未覆盖 typeId 文件 **21 → 10**。
 - 全量 1482 survey：build error **90** / ok **1380** 不变；跳过符号覆盖 200 文件。
 - 测试：`tsc-analysis` 14 项、`tsc-typeid` 26 项。报告 `audit/exec/fix-tsc-finish.md`。
+
+## v0.10 更新（2026-10-21）
+
+- **typeId36 PotMeter（6 文件）**：Res/Percent 字段已定案并 6/6 oracle 对账通过
+  （Res 在属性块值字段；Percent 在值字段 +0x0e，块内 1.0 ⇒ oracle `Percent=10M`=0.01，
+  用 δ 改写实验 0.25⇒2.5M 验证）；宏行为 `R1=A-C=Res·P`、`R2=B-C=Res·(1-P)` 来自
+  TINA `TSPICE.LIB` 的 `.SUBCKT PotMeter A B C PARAMS: Res,Percent`。
+  **仍 fail-closed**：A/B/C 三引脚的符号几何/顺序未解（TSC 不存引脚记录；TINA 符号模板
+  不在 TSC/库文本；XML 导出命令 0x1C 本机导出失败；用 oracle 节点映射 + 附近导线端点
+  做跨 6 样本几何拟合无一致解）。→ 6 文件保留明确 warning（含已解 Res/Percent）。
+- **typeId37（2 文件）**：oracle 为 `C3 V+ 0 C_CAP_2 47U IC=0`；属性块值字段解出 47µ
+  （2/2 文件、4/4 电容命中）；`C_CAP_1/2` 的 `.MODEL` 参数是惰性 TC（≈1.4e-293≈0），
+  语义等价于纯电容 → 按 `C name n1 n2 47u` 导出（不带模型），2 文件清零。
+- **typeId85（1 文件）**：属性块解出模型名 `OP-07C` + 描述 `Macro NPN input`；
+  但 TSC 无引脚记录（5 引脚顺序不可解），且模型子电路只在 TINA 模型库
+  （TI.LIB 定义 `OP-07C/301`，与 oracle 行引用的 `OP-07C` 名字不同）→ fail-closed + warning。
+- **typeId17（1 文件）**：组件名 `CCCS1`，typeId17 = 电流控制电流源（CCCS，4 引脚），
+  增益 0.8 已解码；SPICE F 器件需要“控制电压源名”，TSC 未存该引用 → fail-closed + warning。
+- **.DC**：仍维持“只解 start/stop、不出卡”。本轮补充排除：F2 标签实际只到 0x92（无更高
+  标签）、源名只作为组件记录名出现、旧版本 81f2 尾部带源名但 DC 关闭样本也带；
+  字段改写（mutation）方法已用于 PotMeter 字段验证（见上），DC 缺少可枚举的候选启用位。
+- 全量 1482 survey：build error **90** / ok **1380** 不变；含未覆盖 typeId 文件 **10 → 8**。
+- **旧跳过集审计（重要风险）**：oracle 复核发现 v0.9 跳过集中的
+  43(ZenerDiode)/44(RLED)/64/87(Bipolar_NPN)/88(Bipolar_PNP)/89(NMOS)/12/161
+  在 TINA 网表中**是真实器件**（如 `DZ1 … D_BZV80_1`、`QT1 … Q_QN2907A_P_1`、
+  `MT1 … ME_2N6756_N_1`、`ECS1 … VALUE={…}`），当前被跳过会丢器件；修复映射需
+  引脚顺序/模型名解码，列入后续任务（证据见 `audit/exec/fix-tsc-final10.md`）。
