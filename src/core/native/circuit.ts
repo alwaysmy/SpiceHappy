@@ -392,6 +392,10 @@ export class NativeCircuit {
 
   private realCache: { indptr: Int32Array; indices: Int32Array; data: Float64Array; solver: SparseSolver } | undefined;
   private complexCache: ComplexSparseSolver | undefined;
+  /** Pattern currently analyzed by the symbolic-reuse complex ABI (undefined = none). */
+  private complexSymbolic: { n: number; nnz: number } | undefined;
+  /** Set when the symbolic-reuse ABI failed once; the circuit then stays on the safe path. */
+  private complexSymbolicBroken = false;
   /** AC assembly pattern (node/branch indices), resolved once and reused per frequency. */
   private acPlan: { branches: NativeElement[]; entries: AcPlanEntry[] } | undefined;
   /** Position-table fast path (built from the first frequency's CSC); undefined = builder path. */
@@ -445,6 +449,8 @@ export class NativeCircuit {
     this.realCache = undefined;
     this.complexCache?.dispose();
     this.complexCache = undefined;
+    this.complexSymbolic = undefined;
+    this.complexSymbolicBroken = false;
   }
 
   /**
@@ -979,9 +985,60 @@ export class NativeCircuit {
     }
   }
 
+  /**
+   * Fast-path complex solve with symbolic reuse (AC sweep, fixed CSC pattern).
+   *
+   * The WASM solver re-runs Eigen `analyzePattern` inside every
+   * `factorizeComplex()` call, which the 5k-node AC profile shows as a large part
+   * of the LU time. When the loaded artifact exports the symbolic-reuse ABI, the
+   * pattern is analyzed once and later frequencies only run the numeric
+   * factorization (values are overwritten in place).
+   *
+   * Safety: any ABI error falls back to one full factorization, so a stale
+   * symbolic state can never turn a valid run into a wrong answer.
+   */
+  private factorizeFastAc(pattern: AcFastPattern): { re: Float64Array; im: Float64Array } {
+    const solver = (this.complexCache ??= this.complexFactory());
+    const analyze = solver.analyzePatternComplex;
+    const numeric = solver.factorizeNumericComplex;
+    if (!this.complexSymbolicBroken && solver.supportsSymbolicReuse === true && analyze !== undefined && numeric !== undefined) {
+      const nnz = pattern.indptr[pattern.size] ?? 0;
+      const symbolic = this.complexSymbolic;
+      try {
+        if (symbolic === undefined || symbolic.n !== pattern.size || symbolic.nnz !== nnz) {
+          analyze.call(solver, pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im);
+          this.complexSymbolic = { n: pattern.size, nnz };
+        }
+        // analyzePattern only builds the symbolic phase; the numeric factorization
+        // still has to run for this frequency's values.
+        numeric.call(solver, pattern.re, pattern.im);
+        return solver.solveComplex(pattern.zRe, pattern.zIm);
+      } catch {
+        // The ABI failed; stay on the safe path for the rest of this circuit
+        // instead of throwing once per frequency.
+        this.complexSymbolicBroken = true;
+        this.complexSymbolic = undefined;
+        try {
+          solver.factorizeComplex(pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im);
+          return solver.solveComplex(pattern.zRe, pattern.zIm);
+        } catch (err) {
+          throw new Error(`complex matrix factorization failed: ${(err as Error).message}`);
+        }
+      }
+    }
+    return this.factorizeAndSolveComplex(
+      pattern.size,
+      pattern.indptr,
+      pattern.indices,
+      pattern.re,
+      pattern.im,
+      pattern.zRe,
+      pattern.zIm,
+    );
+  }
+
   /** Apply the cached C/L writes for one frequency (base already copied into re/im). */
-  private applyAcVarying(
-    varying: readonly AcVaryingElement[],
+  private applyAcVarying(    varying: readonly AcVaryingElement[],
     sIm: number,
     re: Float64Array,
     im: Float64Array,
@@ -1420,15 +1477,7 @@ export class NativeCircuit {
         pattern.re.set(pattern.baseRe);
         pattern.im.set(pattern.baseIm);
         this.applyAcVarying(pattern.varying, sIm, pattern.re, pattern.im);
-        x = this.factorizeAndSolveComplex(
-          pattern.size,
-          pattern.indptr,
-          pattern.indices,
-          pattern.re,
-          pattern.im,
-          pattern.zRe,
-          pattern.zIm,
-        );
+        x = this.factorizeFastAc(pattern);
       } else {
         const s = { re: 0, im: sIm };
         const { A, zRe, zIm } = this.assembleAc(s);
