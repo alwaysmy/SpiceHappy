@@ -165,8 +165,8 @@ typeId 映射（v0.11，P0 修复后；oracle 监控）：
 | 20 | VCVS(E)：4 引脚/增益已解码；引脚顺序不可靠 → **fail-closed error**（37 文件） |
 | 36 | PotMeter：Res/Percent 已定案（6/6 oracle，δ 改写实验验证）；3 引脚顺序未解 → fail-closed error（6 文件） |
 | 37 | 带 TINA 内部模型名电容：值 47µ 命中；C_CAP_* 只有惰性 TC → 纯 C + 容值导出（2 文件清零） |
-| 64 | 二极管：属性块内嵌 `.MODEL` 文本，解析后按 `D_<base>_1` 重命名 + 内联；TPS61000 对账一致（30 文件中 19 已修复，11 模型不可解析 → fail-closed） |
-| 43/44 | 二极管类：TSC 只存型号名，模型卡只在 TINA 模型库 → fail-closed error（8/5 文件） |
+| 64 | 二极管：属性块优先内嵌 `.MODEL`；缺文本回退内置模型卡（model-cards.ts）→ `D_<base>_1` + 内联；30 文件全部生成（TPS61000 逐字对账） |
+| 43/44 | 二极管类：属性块型号名 + 内置模型卡（15 型号）→ 实际生成 D 行；含这两种类型的 8+5 文件已 build ok（2 引脚顺序经 oracle 对账） |
 | 87/88 | BJT：内嵌 `.MODEL` 已解，3 引脚 C/B/E 几何未解 → fail-closed error（15/6 文件） |
 | 89 | NMOS：TSC 无模型参数文本、4 引脚 D/G/S/S 几何未解 → fail-closed error（3 文件） |
 | 161 | E VALUE 受控源：表达式别名 N1/N2 映射未解 → fail-closed error（13 文件） |
@@ -228,6 +228,7 @@ src/cli/
 7. 比较器当前只解析 R/C/L/V/I/D/X 顶层器件，且不比较 X 引脚顺序；
    对含其他类型或引脚顺序敏感的图，MATCH 不能当作完整等价。
 8. 不保证 100% 覆盖；目标是一个可验证子集，未覆盖项明确失败。
+
 
 
 
