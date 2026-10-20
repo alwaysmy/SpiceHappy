@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.12.0 — Unreleased
+
+### Fixed
+
+- **Zener/avalanche reverse breakdown in the native diode model.** The native diode
+  previously implemented only the forward Shockley equation, so a 5.1 V zener clamped at
+  10 V (98.4 % error in the solver comparison). The model now adds a continuous
+  `-IBV·exp(-(vd+BV)/(N·VT))` reverse knee (no hard `if (vd < -BV)` switch, which made
+  damped Newton oscillate across the discontinuity). `zener_clamp` now gives
+  **5.04026 V** vs LTspice/ngspice reference **5.0402 V** (relative error ≈1.2e-5);
+  regression test added; benchmark re-run: native max relative error drops
+  **98.40 % → 0.58 %** (remaining worst case is a diode-rectifier mean-current metric;
+  the one remaining convergence failure is still `mos_diffpair .op`).
+
+### Changed
+
+- **Showcase starts with an explicit trust boundary** (`#trust`): native is documented as
+  unsuitable for nonlinear AC/Bode/stability, FFT/`.four`, time-domain FRA, oscillator
+  `.ic/.nodeset` startup, and quantitative switching-supply simulation; these must go to
+  LTspice/ngspice. The page explains that LTspice's ~741 ms end-to-end time is mostly its
+  **721 ms process-start floor** (≈20 ms compute), so "slower" does not mean "more
+  accurate"; TINA-TI remains unmeasurable here (missing Frida + `.TSC`-only input) and all
+  TINA values stay `null`.
+- Speed table shows sub-millisecond native values with 3 decimals (e.g. divider `.op` =
+  **0.040 ms**, not "0.0 ms") and a "net compute = median − process floor" approximation.
+
+### Notes
+
+- **TSC is not "done by failing"**: v0.11 intentionally turned silent device loss into
+  visible fail-closed errors; the remaining real-device mappings (43/44/64 missing-model
+  cases, 87/88, 89, 161, 12, 20/36, 85/17) are explicit v0.13 work. Build-ok counts will be
+  claimed as restored only when those devices are actually emitted.
+- Missing capabilities (nonlinear AC, stability, FFT, FRA, oscillators, switching-supply
+  accuracy) are tracked as v0.12/v0.14 work, not presented as working features.
+
 ## 0.11.0 — 2026-10-21
 
 ### Added
