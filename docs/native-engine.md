@@ -156,6 +156,9 @@ native 器件仍是简化模型：**二极管/BJT/MOS 没有结电容、扩散�
   （`D(BV=5.1)` 无 IBV 时 5.7919 V → 5.14087 V，与 ngspice 一致）。
 - **忽略的模型参数**：`.model` 中 native 未实现的参数（RS/CJO/TT/M/VAF/GAMMA 等）会在
   `warnings` 中逐模型列出，不再静默；`.options` 中非 temp 项也会 warning。
+- **极性**：native 只支持 NPN/NMOS；`.model PNP` / `PMOS` 显式 fail-closed（旧版会
+  静默按 NPN/NMOS 计算，结果严重错误）。
+- **实例参数**：实例级 `TEMP=`、面积 `m`/`area` 会被列出为 ignored warning（不静默）。
 - **齐纳收敛**：连续 BV/IBV knee；瞬态 Newton 从 DC 工作点初始化、limiter 0.2 V、
   迭代预算 300；`.op/.dc(0→10)/.tran` 均有 `tests/native-zener.test.ts` 回归。
 

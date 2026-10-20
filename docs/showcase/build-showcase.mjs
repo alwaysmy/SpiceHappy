@@ -314,7 +314,7 @@ ${complex
     return `<tr><td style="text-align:left">${esc(row.title ?? row.case)}</td><td>${esc(row.category)}</td><td>${row.externalReferenceOk ? '<span class="pill-ok">OK</span>' : '<span class="pill-bad">FAIL</span>'}</td><td class="${cls}">${label}</td><td class="mono">${dev}</td><td style="text-align:left"><span class="note-small">${esc(row.nativeReason ?? row.nativeError ?? '')}</span></td></tr>`;
   }).join('')}
   </tbody></table>
-  <p class="note-small">数据：<a href="../../bench/complex-scenarios/report.md">complex-scenarios/report.md</a> · <a href="../../bench/complex-scenarios/results.json">results.json</a>（版本/commit/环境在其中）。被标为"不可信"的场景即使 native 能跑，也不能用于定量设计。</p>
+  <p class="note-small">数据：<a href="../../bench/complex-scenarios/report.md">complex-scenarios/report.md</a> · <a href="../../bench/complex-scenarios/results.json">results.json</a>（环境与 baseline commit 在其中）。被标为"不可信"的场景即使 native 能跑，也不能用于定量设计。</p>
   </div>
 </section>`
   : ''}

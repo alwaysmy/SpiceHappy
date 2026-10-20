@@ -5,7 +5,7 @@
 ## 项目速览
 
 多求解器 SPICE 工具链（LTspice / ngspice / QSPICE / native），TypeScript 核心 + CLI + HTTP API + MCP（渐进式发现：5 暴露工具 / 16 项 catalog）。
-**当前阶段：v0.9.0 已发布**（ASC 跨文件层次图、TSC 收官 21→10、MCP 冷启动 −20.6%、WASM 复数 LU 符号复用 ABI 设计/patch；catalog 16 项 / 暴露 5 工具）；后续计划见 `HANDOVER.md` §4。
+**当前阶段：v0.12.0 已发布/发布中**（可信边界：齐纳修复、`.ic/.nodeset`、复杂场景对照、TSC 43/44/64/87/88 生成、算法/架构调研；剩余 TSC pin 标定与非线性 AC/器件电荷模型为后续）；后续计划见 `HANDOVER.md` §4。
 
 ## 硬性规则
 

@@ -180,10 +180,10 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 - 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`、`perf-phase2.md`、
   `perf-wasm-lu-spike.md`、`perf-mcp-coldstart.md`）。
 
-### 发布硬化（v0.11.0 后）
+### 发布硬化（v0.12.0 后）
 
 - `npm pack` 安装冒烟已过；GitHub Actions 两平台矩阵绿；wasm 原型构建 workflow 已落地。
-- v0.11.0 起增加发布门槛：`bench/solver-comparison` 的负面结论必须随版本披露；展示页由
+- v0.12.0 起增加发布门槛：`bench/solver-comparison` 的负面结论必须随版本披露；展示页由
   `results.json` 生成；独立验证通过后才做 GitHub Release。
 - 剩余：GitHub Release notes、npm registry 发布（需傅师傅确认）、tag 同步（已 push
   v0.3.0–v0.10.0，本轮 v0.11.0 待 push）。
