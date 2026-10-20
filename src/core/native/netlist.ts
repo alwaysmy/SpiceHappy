@@ -78,6 +78,8 @@ export interface NativeNetlist {
   warnings: string[];
   /** Raw `.meas` cards (evaluated after the analysis by native/meas.ts). */
   meas: string[];
+  /** Raw `.four` cards (Fourier post-processing of the last transient period). */
+  four: string[];
   /** Circuit temperature from `.temp` / `.options temp` (default 27 °C). */
   temperatureC: number;
   ic: NativeInitialConditions;
@@ -229,6 +231,7 @@ export function parseNativeNetlist(text: string): NativeNetlist {
   const models = new Map<string, NativeModel>();
   const elements: NativeElement[] = [];
   const meas: string[] = [];
+  const four: string[] = [];
   let temperatureC = 27;
   const ic: NativeInitialConditions = { nodeVoltages: new Map(), inductorCurrents: new Map() };
   const nodeset = new Map<string, number>();
@@ -313,6 +316,11 @@ export function parseNativeNetlist(text: string): NativeNetlist {
         // Kept for post-analysis evaluation (native/meas.ts); unsupported
         // constructs fail closed there instead of being silently dropped.
         meas.push(line);
+        continue;
+      }
+      if (/^\.four\b/i.test(line)) {
+        // Fourier post-processing of the last transient period (native/analyze.ts).
+        four.push(line);
         continue;
       }
       if (/^\.(param)\b/i.test(line)) {
@@ -537,5 +545,5 @@ export function parseNativeNetlist(text: string): NativeNetlist {
       `native backend does not model temperature dependence yet (.temp ${temperatureC} °C) — use an external solver rather than silently simulating at 27 °C`,
     );
   }
-  return { elements, models, warnings, meas, temperatureC, ic, nodeset };
+  return { elements, models, warnings, meas, four, temperatureC, ic, nodeset };
 }

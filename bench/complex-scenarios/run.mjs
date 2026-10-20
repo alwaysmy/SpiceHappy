@@ -753,10 +753,10 @@ async function main() {
     nativeCapabilities: buildNativeCapabilities(caseResults, probes),
     limitations: [
       'Device-level charge/capacitance models are absent in the native engine (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd); any scenario whose dynamics depend on them cannot be quantitatively trusted even if a simplified circuit happens to match.',
-      'Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported. Nonlinear Bode/stability analysis therefore cannot be delegated to native.',
+      'Native AC analysis now linearizes D/Q/M at the DC operating point (v0.13); low-frequency gain is validated, but device charge terms are absent, so high-frequency roll-off / nonlinear Bode/stability must still use LTspice/ngspice.',
       'boost_open_loop: external references disagree (LTspice efficiency 0.869 vs ngspice 0.773, 11.2%), so neither can arbitrate native accuracy there; native itself tracks ngspice closely.',
       'Native .ic/.nodeset are implemented (release/v0.12.0, commit 05166d7): oscillator startup is reproduced and matches external solvers within the reported deviations. .options plotwinsize=0 is still reported as an ignored directive (LTspice-specific raw compression option; harmless here).',
-      'Native has no solver-side FFT/.four or FRA tool; this harness computes DFT/lock-in post-processing on every solver waveform, so "native FFT numbers" are harness-computed from native transient data, not a native feature.',
+      'Native .four Fourier harmonics are post-processed from the last transient period (v0.13); there is no general FFT analysis/spectrum card, and the harness computes DFT/lock-in post-processing on every solver waveform, so "native FFT numbers" in FFT cases are harness-computed from native transient data.',
       'All external references are LTspice/ngspice from the same machine and solver versions; results are not portable across versions/hardware.',
       'Reported status = worse of measured evidence and the documented capability expectation, so a small accidental deviation cannot upgrade a fundamentally unsupported feature to "trusted".',
     ],
@@ -785,8 +785,10 @@ function buildNativeCapabilities(caseResults, probes) {
   return [
     {
       feature: 'nonlinear AC analysis (.ac with D/Q/M)',
-      supported: false,
-      evidence: findError('nonlinear_ac_probe') ?? 'native rejects AC with nonlinear devices',
+      supported: true,
+      evidence:
+        findError('nonlinear_ac_probe') ??
+        'native AC linearizes D/Q/M at the DC operating point (v0.13); validated at low frequency in the nonlinear_ac_probe case (device charge terms absent)',
     },
     {
       feature: '.ic / .nodeset initial conditions (oscillator startup)',
@@ -796,9 +798,15 @@ function buildNativeCapabilities(caseResults, probes) {
         : (icWarnings[0] ?? 'native .ic/.nodeset support could not be confirmed'),
     },
     {
-      feature: 'solver-side FFT / .four',
+      feature: '.four Fourier post-processing (no general FFT analysis card)',
+      supported: true,
+      evidence:
+        'native evaluates `.four <freq> [var]` on the last transient period and exposes four(var)_dc/_h1..h9/_thd measurements; there is no .fft analysis card or spectrum plot',
+    },
+    {
+      feature: 'general FFT / spectrum analysis card',
       supported: false,
-      evidence: probes[0]?.runs?.native?.error ?? 'native rejects the .four directive',
+      evidence: 'no .fft analysis; this harness computes DFT post-processing on every solver waveform',
     },
     {
       feature: 'built-in time-domain FRA tool',

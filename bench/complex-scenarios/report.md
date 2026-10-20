@@ -2,9 +2,9 @@
 
 # 复杂场景对照：native 在真实模拟/电源场景是否可信（LTspice / ngspice 参考）
 
-数据源：`bench/complex-scenarios/results.json`（2026-10-20T17:05:55.522Z）+ `bench/complex-scenarios/report.mjs` 生成。**所有数字来自 results.json；页面应直接消费 results.json，禁止手改。**
+数据源：`bench/complex-scenarios/results.json`（2026-10-20T17:50:31.259Z）+ `bench/complex-scenarios/report.mjs` 生成。**所有数字来自 results.json；页面应直接消费 results.json，禁止手改。**
 
-环境：win32 10.0.19045 (x64) · Node v24.16.0 · AMD Ryzen 9 7945HX with Radeon Graphics         x32；LTspice 24.1.3.0 / ngspice ngspice-46 / native 0.11.0。TINA 不参与（TINA not used for complex-scenario comparison (tina-run needs Frida and only accepts .TSC schematics; this harness feeds SPICE netlists)）。
+环境：win32 10.0.19045 (x64) · Node v24.16.0 · AMD Ryzen 9 7945HX with Radeon Graphics         x32；LTspice 24.1.3.0 / ngspice ngspice-46 / native 0.12.1。TINA 不参与（TINA not used for complex-scenario comparison (tina-run needs Frida and only accepts .TSC schematics; this harness feeds SPICE netlists)）。
 
 数据基线：release/v0.12.0 (commit 05166d7) — includes native .ic/.nodeset, zener .tran/.dc fix and temperature fail-closed。**与 task-44 首版相比，本版已包含 native .ic/.nodeset 实现——振荡器场景由"恒 0/不可信"变为"可信"。**
 
@@ -12,7 +12,7 @@
 
 ## 0. 结论摘要（能力矩阵）
 
-本次共 12 个复杂场景：**可信 7 / 不可信 4 / 不可用 1**。
+本次共 12 个复杂场景：**可信 8 / 不可信 4 / 不可用 0**。
 
 | 场景 | 类别 | external 参考 | native 最终结论 | 实测最差偏差 | native 失败/原因摘要 |
 |---|---|---|---|---|---|
@@ -20,7 +20,7 @@
 | `boost_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⚠️ 不可信 | 11.123% | native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficienc |
 | `pa88_loop_gain` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 0.000% | native matches the reference within 1.0% (max deviation 0.00%); pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved |
 | `pa88_undercompensated_step` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 3.226% | native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact eleme |
-| `nonlinear_ac_probe` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ⛔ 不可用 | — | AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver |
+| `nonlinear_ac_probe` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 0.000% | native matches the reference within 2.0% (max deviation 0.00%); native AC now linearizes D/Q/M at the DC OP (v0.13); no device charge terms, so validated at low |
 | `buck_switch_node_fft` | FFT / 频谱 | LTspice(+ngspice) | ⚠️ 不可信 | 0.000% | native ran but is not trustworthy here (native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device char |
 | `bjt_amp_fft` | FFT / 频谱 | LTspice(+ngspice) | ⚠️ 不可信 | 9.307% | native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native h |
 | `fra_rc` | 时域 FRA | LTspice(+ngspice) | ✅ 可信 | 0.033% | native matches the reference within 2.0% (max deviation 0.03%); linear RC transient + harness lock-in; no device charge models involved. Native has no built-in  |
@@ -35,24 +35,21 @@
 
 | 场景 | 最差偏差 | 结论 | 说明 |
 |---|---|---|---|
-| `nonlinear_ac_probe` | — | ⛔ 不可用 | native failed / feature unsupported: AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver |
 | `boost_open_loop` | 11.123% | ⚠️ 不可信 | native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 |
 | `bjt_amp_fft` | 9.307% | ⚠️ 不可信 | native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .fou |
 | `buck_open_loop` | 2.629% | ⚠️ 不可信 | native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even w |
 | `buck_switch_node_fft` | 0.000% | ⚠️ 不可信 | native ran but is not trustworthy here (native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models  |
 | `pa88_undercompensated_step` | 3.226% | ✅ 可信 | native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements |
-
-**native 直接失败/拒绝的场景（原始错误）**：
-
-- `nonlinear_ac_probe`：`AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver`
+| `rc_phase_shift_osc` | 1.403% | ✅ 可信 | native matches the reference within 5.0% (max deviation 1.40%); native implements .ic/.nodeset since release/v0.12.0; RC oscillator starts from .ic and matches the extern |
 
 ## 2. native 能力事实（feature-level，页面可直接渲染）
 
 | 能力 | native 支持 | 证据 |
 |---|---|---|
-| nonlinear AC analysis (.ac with D/Q/M) | ❌ | AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver |
+| nonlinear AC analysis (.ac with D/Q/M) | ✅ | native AC linearizes D/Q/M at the DC operating point (v0.13); validated at low frequency in the nonlinear_ac_probe case (device charge terms absent) |
 | .ic / .nodeset initial conditions (oscillator startup) | ✅ | no .ic/.nodeset ignored-directive warnings; native oscillators start and agree with external solvers (lc_oscillator: native 503.25 kHz / 2.00 Vpp vs external 503.25 kHz / 1.99 Vpp; rc_phase_shift_osc: native 0.38 kHz / 1 |
-| solver-side FFT / .four | ❌ | unsupported directive for native backend: .four 1k v(out) |
+| .four Fourier post-processing (no general FFT analysis card) | ✅ | native evaluates `.four <freq> [var]` on the last transient period and exposes four(var)_dc/_h1..h9/_thd measurements; there is no .fft analysis card or spectrum plot |
+| general FFT / spectrum analysis card | ❌ | no .fft analysis; this harness computes DFT post-processing on every solver waveform |
 | built-in time-domain FRA tool | ❌ | no FRA API in the native engine or SpiceHappy; the benchmark applies the same lock-in post-processing to every solver waveform |
 | device charge / capacitance models (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd) | ❌ | native device equations are pure DC Is/N, Bf, Vto/Kp models with no charge terms; switching-supply and distortion scenarios cannot be quantitatively trusted in real circuits |
 
@@ -96,10 +93,12 @@ native 警告：
 
 native 警告：
 
+- `model nmos (nmos): parameters ignored by native backend: level`
 - `directive ignored by native backend: .options plotwinsize=0`
 
 外部求解器警告（去重前 3 条）：
 
+- `model nmos (nmos): parameters ignored by native backend: level`
 - `directive ignored by native backend: .options plotwinsize=0`
 
 ## 3.2 Bode / 稳定性 / 相位裕度
@@ -139,20 +138,14 @@ native 警告：
 
 ### `nonlinear_ac_probe` — Nonlinear AC probe (diode clipper small-signal AC)
 
-结论：**⛔ 不可用**（实测状态 unusable，能力预期 unusable；native failed / feature unsupported: AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver）
+结论：**✅ 可信**（实测状态 trusted，能力预期 trusted；native matches the reference within 2.0% (max deviation 0.00%); native AC now linearizes D/Q/M at the DC OP (v0.13); no device charge terms, so validated at low frequency）
 
 | 指标 | 单位 | 参考值 | LTspice | ngspice | native | ngspice 偏差 | native 偏差 |
 |---|---|---|---|---|---|---|---|
-| gain_at_freq | ratio | 1.00000 | 1.00000 | 1.00000 | — | 0.000% | — |
-| phase_at_freq_deg | deg | 0.00000 | 0.00000 | 0.00000 | — | 0.000% | — |
+| gain_at_freq | ratio | 1.00000 | 1.00000 | 1.00000 | 1.00000 | 0.000% | 0.000% |
+| phase_at_freq_deg | deg | 0.00000 | 0.00000 | 0.00000 | 0.00000 | 0.000% | 0.000% |
 
 参考来源：ltspice；external 之间最大偏差 = 0.000%。
-
-native 原始错误：
-
-```
-AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver
-```
 
 ## 3.3 FFT / 频谱
 
@@ -325,7 +318,7 @@ native 警告：
 |---|---|---|
 | ltspice | ok | Fourier components of v(out) / Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized / Partial Harmonic Distortion: 0.111834% |
 | ngspice | ok | Circuit: * bjt common-emitter amplifier, 1 khz sine, fft/thd probe / .fourier line ignored since rawfile was produced. |
-| native | FAIL | 错误：unsupported directive for native backend: .four 1k v(out) |
+| native | ok | ok |
 
 ## 5. 方法与判定
 
@@ -345,10 +338,10 @@ node bench/complex-scenarios/report.mjs   # 从 results.json 生成 report.md
 ## 6. 限制（必读）
 
 - Device-level charge/capacitance models are absent in the native engine (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd); any scenario whose dynamics depend on them cannot be quantitatively trusted even if a simplified circuit happens to match.
-- Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported. Nonlinear Bode/stability analysis therefore cannot be delegated to native.
+- Native AC analysis now linearizes D/Q/M at the DC operating point (v0.13); low-frequency gain is validated, but device charge terms are absent, so high-frequency roll-off / nonlinear Bode/stability must still use LTspice/ngspice.
 - boost_open_loop: external references disagree (LTspice efficiency 0.869 vs ngspice 0.773, 11.2%), so neither can arbitrate native accuracy there; native itself tracks ngspice closely.
 - Native .ic/.nodeset are implemented (release/v0.12.0, commit 05166d7): oscillator startup is reproduced and matches external solvers within the reported deviations. .options plotwinsize=0 is still reported as an ignored directive (LTspice-specific raw compression option; harmless here).
-- Native has no solver-side FFT/.four or FRA tool; this harness computes DFT/lock-in post-processing on every solver waveform, so "native FFT numbers" are harness-computed from native transient data, not a native feature.
+- Native .four Fourier harmonics are post-processed from the last transient period (v0.13); there is no general FFT analysis/spectrum card, and the harness computes DFT/lock-in post-processing on every solver waveform, so "native FFT numbers" in FFT cases are harness-computed from native transient data.
 - All external references are LTspice/ngspice from the same machine and solver versions; results are not portable across versions/hardware.
 - Reported status = worse of measured evidence and the documented capability expectation, so a small accidental deviation cannot upgrade a fundamentally unsupported feature to "trusted".
 - 本轮的开关电源/FFT 电路刻意使用**没有 Cj/Cgs 默认电荷参数**的简化器件模型（二极管/ MOS 默认无结电容），因此 native 在 buck 理想开关节点上能几乎完全匹配；这恰好说明差距来自**器件电荷模型缺失**而不是数值实现——真实电源（含 Coss/Cj/驱动电荷）不能用本轮"接近"的结果外推。

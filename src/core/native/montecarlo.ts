@@ -219,6 +219,7 @@ function cloneNetlist(nl: NativeNetlist): NativeNetlist {
     warnings: [],
     // .meas 与拓扑无关；保留以便每轮后处理语义一致（MC 本身读 metrics）。
     meas: [...nl.meas],
+    four: [...nl.four],
     temperatureC: nl.temperatureC,
     // `.ic` / `.nodeset` 属于分析初值语义，与参数扰动无关，原样保留。
     ic: {

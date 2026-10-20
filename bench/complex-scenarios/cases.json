@@ -102,7 +102,7 @@
       "id": "nonlinear_ac_probe",
       "category": "stability",
       "title": "Nonlinear AC probe (diode clipper small-signal AC)",
-      "description": "AC analysis of a diode-clipped node: external solvers linearize at the operating point, native must reject nonlinear AC (documented M3 gap).",
+      "description": "AC analysis of a diode-clipped node: native linearizes D/Q/M at the DC operating point (v0.13 small-signal AC); device charge/capacitance models are still absent, so this validates low-frequency gain only.",
       "circuit": "circuits/nonlinear_ac_probe.cir",
       "analysis": "ac",
       "analyzer": "ac_gain",
@@ -112,8 +112,8 @@
       },
       "trustThreshold": 0.02,
       "nativeExpectation": {
-        "status": "unusable",
-        "basis": "native AC explicitly rejects nonlinear devices: 'AC analysis with nonlinear device ... is not supported by the native backend yet (M3)'"
+        "status": "trusted",
+        "basis": "native AC now linearizes D/Q/M at the DC OP (v0.13); no device charge terms, so validated at low frequency"
       }
     },
     {

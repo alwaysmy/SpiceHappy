@@ -206,6 +206,19 @@ interface AcPlanEntry {
 }
 
 /**
+ * Linearized small-signal stamps for nonlinear devices at the DC operating
+ * point (v0.13). Only conductance/gm/gds terms exist because the native device
+ * models have no charge/capacitance parameters yet; the AC matrix is therefore
+ * frequency-independent for D/Q/M, but the DC operating point and small-signal
+ * gains are real.
+ */
+interface AcSmallSignal {
+  diodes: Array<{ a: number; c: number; gd: number }>;
+  bjts: Array<{ c: number; b: number; e: number; gbe: number; gbc: number; gm: number; gmr: number }>;
+  mosfets: Array<{ d: number; g: number; s: number; gm: number; gds: number }>;
+}
+
+/**
  * AC coefficient codes. One definition shared by the direct builder path and the
  * cached position-table path, so the two cannot diverge.
  */
@@ -409,6 +422,8 @@ export class NativeCircuit {
   private acFast: AcFastPattern | undefined;
   /** Set when the fast path could not reproduce the first frequency exactly (fallback). */
   private acFastDisabled = false;
+  /** Linearized D/Q/M stamps at the DC operating point (undefined = all-linear circuit). */
+  private acSmallSignal: AcSmallSignal | undefined;
 
   /** Branch order of the most recent solve (for current reporting). */
   private lastBranches: NativeElement[] = [];
@@ -901,9 +916,9 @@ export class NativeCircuit {
     };
     const entries: AcPlanEntry[] = [];
     for (const e of this.elements) {
-      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') {
-        throw new Error(`AC analysis with nonlinear device ${e.name} is not supported by the native backend yet (M3) — use an external solver`);
-      }
+      // Nonlinear devices are stamped from their linearized operating point in
+      // assembleAc(); they have no frequency-dependent (charge) terms yet.
+      if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') continue;
       const entry: AcPlanEntry = { e, ii: resolve(e.nodes[0]!), jj: resolve(e.nodes[1]!), ci: -1, cmi: -1, k: -1, kv: -1 };
       if (e.kind === 'E' || e.kind === 'G') {
         const [cp, cm] = e.ctrlNodes!;
@@ -922,7 +937,84 @@ export class NativeCircuit {
     return this.acPlan;
   }
 
-  private assembleAc(s: { re: number; im: number }): {
+  /**
+   * Linearize D/Q/M at the DC operating point for AC analysis (v0.13).
+   *
+   * The current device models contain no charge/capacitance parameters, so the
+   * resulting stamps are real conductances/transconductances and are reused for
+   * every frequency. This makes transistor-level low-frequency AC gain / loop
+   * gain analyzable; high-frequency device parasitics are still unsupported.
+   */
+  private acSmallSignalStamps(): AcSmallSignal | undefined {
+    if (this.diodes.length === 0 && this.bjts.length === 0 && this.mosfets.length === 0) return undefined;
+    const op = this.solveOperatingPoint('dc');
+    const v = (name: string): number => (name === '' ? 0 : (op.voltages[name] ?? 0));
+    const idx = (name: string): number => (name === '' ? -1 : (this.index.get(name) ?? -1));
+    const diodes: AcSmallSignal['diodes'] = [];
+    for (const e of this.diodes) {
+      const [a, c] = e.nodes as [string, string];
+      const params = this.paramsOf(e);
+      const isat = params['is'] ?? DEFAULT_IS;
+      const nvt = (params['n'] ?? DEFAULT_N) * VT;
+      const vd = v(a) - v(c);
+      const vc = Math.max(Math.min(vd, 40 * nvt), -50 * nvt);
+      let gd = (isat / nvt) * Math.exp(vc / nvt);
+      const bv = params['bv'];
+      const ibv = params['ibv'] ?? 1e-3;
+      if (bv !== undefined && bv > 0 && ibv > 0) {
+        const ib = ibv * Math.exp(Math.max(Math.min(-(vd + bv) / nvt, 60), -60));
+        gd += ib / nvt;
+      }
+      diodes.push({ a: idx(a), c: idx(c), gd });
+    }
+    const bjts: AcSmallSignal['bjts'] = [];
+    for (const e of this.bjts) {
+      const [c, b, em] = e.nodes as [string, string, string];
+      const params = this.paramsOf(e);
+      const isat = params['is'] ?? DEFAULT_IS;
+      const bf = params['bf'] ?? 100;
+      const br = params['br'] ?? 1;
+      const vbe = v(b) - v(em);
+      const vbc = v(b) - v(c);
+      const exb = Math.exp(Math.max(Math.min(vbe / VT, 40), -50));
+      const exc = Math.exp(Math.max(Math.min(vbc / VT, 40), -50));
+      bjts.push({
+        c: idx(c),
+        b: idx(b),
+        e: idx(em),
+        gbe: isat / bf / VT * exb,
+        gbc: isat / br / VT * exc,
+        gm: isat / VT * exb,
+        gmr: isat / VT * exc,
+      });
+    }
+    const mosfets: AcSmallSignal['mosfets'] = [];
+    for (const e of this.mosfets) {
+      const [d, gate, s] = e.nodes as [string, string, string];
+      const params = this.paramsOf(e);
+      const vto = params['vto'] ?? 1;
+      const kp = params['kp'] ?? 1e-3;
+      const lam = params['lambda'] ?? 0;
+      const vgs = v(gate) - v(s);
+      const vds = v(d) - v(s);
+      const vov = vgs - vto;
+      let gm = 0;
+      let gds = 0;
+      if (vov > 0) {
+        if (vds < vov) {
+          gm = kp * vds * (1 + lam * vds);
+          gds = kp * (vov - vds) * (1 + lam * vds) + kp * (vov * vds - 0.5 * vds * vds) * lam;
+        } else {
+          gm = kp * vov * (1 + lam * vds);
+          gds = 0.5 * kp * vov * vov * lam;
+        }
+      }
+      mosfets.push({ d: idx(d), g: idx(gate), s: idx(s), gm, gds });
+    }
+    return { diodes, bjts, mosfets };
+  }
+
+  private assembleAc(s: { re: number; im: number }, small?: AcSmallSignal): {
     A: ComplexCscBuilder;
     zRe: Float64Array;
     zIm: Float64Array;
@@ -945,6 +1037,36 @@ export class NativeCircuit {
       },
     };
     for (const entry of entries) emitAcEntry(entry, emit);
+    if (small) {
+      // Real (frequency-independent) small-signal stamps. A.add() takes the
+      // complex pair directly; the imaginary part is zero for device
+      // conductances because the models have no charge terms.
+      const addG = (i: number, j: number, g: number): void => {
+        if (i >= 0) A.add(i, i, g, 0);
+        if (j >= 0) A.add(j, j, g, 0);
+        if (i >= 0 && j >= 0) {
+          A.add(i, j, -g, 0);
+          A.add(j, i, -g, 0);
+        }
+      };
+      const addVccs = (r1: number, r2: number, c1: number, c2: number, g: number): void => {
+        if (r1 >= 0 && c1 >= 0) A.add(r1, c1, g, 0);
+        if (r1 >= 0 && c2 >= 0) A.add(r1, c2, -g, 0);
+        if (r2 >= 0 && c1 >= 0) A.add(r2, c1, -g, 0);
+        if (r2 >= 0 && c2 >= 0) A.add(r2, c2, g, 0);
+      };
+      for (const d of small.diodes) addG(d.a, d.c, d.gd);
+      for (const q of small.bjts) {
+        addG(q.b, q.e, q.gbe);
+        addG(q.b, q.c, q.gbc);
+        addVccs(q.c, q.e, q.b, q.e, q.gm);
+        addVccs(q.c, q.e, q.b, q.c, -q.gmr);
+      }
+      for (const m of small.mosfets) {
+        addVccs(m.d, m.s, m.g, m.s, m.gm);
+        addVccs(m.d, m.s, m.d, m.s, m.gds);
+      }
+    }
     return { A, zRe, zIm };
   }
   // ---- solving ------------------------------------------------------------
@@ -1561,6 +1683,12 @@ export class NativeCircuit {
     const times = new Float64Array(nf);
     const nodeRe = this.nodes.map(() => new Float64Array(nf));
     const nodeIm = this.nodes.map(() => new Float64Array(nf));
+    // Linearize nonlinear devices at the DC operating point first; the resulting
+    // real stamps are part of the base matrix. The position-table fast path is
+    // disabled for such circuits because its base reconstruction predates the
+    // small-signal stamps.
+    const small = this.acSmallSignalStamps();
+    if (small) this.acFastDisabled = true;
     const { branches, entries } = this.acAssemblyPlan();
     this.lastBranches = branches;
     const size = n + branches.length;
@@ -1582,7 +1710,7 @@ export class NativeCircuit {
         x = this.factorizeFastAc(pattern);
       } else {
         const s = { re: 0, im: sIm };
-        const { A, zRe, zIm } = this.assembleAc(s);
+        const { A, zRe, zIm } = this.assembleAc(s, small);
         const csc = A.build();
         x = this.factorizeAndSolveComplex(size, csc.indptr, csc.indices, csc.re, csc.im, zRe, zIm);
         if (f === 0 && !this.acFastDisabled) {

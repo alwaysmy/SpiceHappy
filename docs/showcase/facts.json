@@ -1,10 +1,10 @@
 {
-  "version": "0.12.1",
+  "version": "0.13.0",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
-    "files": 60,
-    "total": 652,
-    "passed": 651,
+    "files": 62,
+    "total": 657,
+    "passed": 656,
     "skipped": 1
   },
   "performance": {
@@ -24,22 +24,19 @@
     "HSPICE 兼容是'方言网表 → 行级预处理 → 单引擎 ngspice'，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。",
     "所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。",
     "native 的二极管/BJT/MOS 为简化模型（无 RS、结电容/电荷、Early 效应、体效应等）；开关电源瞬态与高频模拟只能定性，不能用于定量交付。",
-    "native 不支持非线性电路 AC（直接报错）、噪声/.tf/.pz、FFT/.four、时域 FRA；`.ic/.nodeset` 已实现，振荡器只验证了外部 LC/RC（器件无结电容/电荷模型），真实晶体管振荡器仍不可用——不能用于 Bode/稳定性/相位裕度/晶体管级振荡器分析（详见 docs/native-engine.md §1.2）。",
+    "native 非线性 AC 已支持 D/Q/M 低频线性化（v0.13），但器件无电荷/电容模型：高频滚降、开关电源定量、真实晶体管高频稳定性仍不可用；噪声/.tf/.pz、通用 FFT 频谱、时域 FRA 仍未实现。",
     "温度依赖未实现：`.temp`/`.options temp`≠27°C 显式 fail-closed（旧版静默按 27°C 计算，审计实测 21.2% 偏差）。",
     "二极管 RS/CJO/TT/面积、BJT Early、MOS 体效应等参数被简化；运行时对忽略的 .model 参数发 warning（不再静默），但结果仍不可用于定量设计。",
     "native 只支持 NPN/NMOS 极性：`.model PNP`/`PMOS` 显式 fail-closed（旧版会静默当 NPN/NMOS，结果错误）；实例级 `TEMP=`、面积 `m` 等参数会产生 ignored warning。",
-    "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）；boost 可收敛但 LTspice 与 ngspice 效率本身差 11.2%，外部参考无法仲裁 → 不可信；非线性 AC 不可用；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现后仅外部 LC/RC 验证通过。"
+    "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）；boost 可收敛但 LTspice 与 ngspice 效率本身差 11.2%，外部参考无法仲裁 → 不可信；非线性 AC 不可用；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现后仅外部 LC/RC 验证通过。",
+    "`.four` 仅对瞬态最后整周期做 1–9 次谐波/THD 后处理，不是通用 FFT 分析卡；complex harness 的 FFT 数值是统一后处理，不是 native FFT 功能。",
+    "TSC 剩余的 89/161/12/36/17/85 仍在 pin 几何标定；已生成的 43/44/64/87/88/20 均实际输出 D/Q/E 行，详细 survey 见 docs/tsc-static-history.md。"
   ],
   "roadmap": [
     {
-      "version": "v0.12",
-      "title": "可信范围与复杂场景",
-      "detail": "补齐 .ic/.nodeset、非线性 AC 小信号（D/Q/M gm 线性化）、FFT/时域 FRA；开关电源/振荡器/稳定性按实测边界标注；PA88 类复合运放对照样例；LTspice 算法对比文档。"
-    },
-    {
       "version": "v0.13",
-      "title": "TSC 完成映射（不再 fail-closed 充当完成）",
-      "detail": "43/44 从 TINA 库内联模型卡；87/88 Q 三引脚几何；89 MOS 模型与四引脚；161 E/G 别名；12 L/K；20/36 引脚顺序；85/17；目标 build ok 恢复且无静默丢失。"
+      "title": "非线性 AC / .four / TSC 收尾",
+      "detail": "D/Q/M 在 DC OP 线性化（低频 Bode/稳定性）；.four 谐波后处理；TSC 89/161/12/36/17/85 继续实际生成；不完成不以 fail-closed 交付。"
     },
     {
       "version": "v0.14",
@@ -47,9 +44,14 @@
       "detail": "二极管 RS/CJ、BJT 电容/Early、MOS 电荷模型与体效应；开关电源瞬态与外部求解器对拍通过后再宣称可信。"
     },
     {
+      "version": "v0.15",
+      "title": "引擎重构与 LTE/continuation",
+      "detail": "按 docs/native-engine-architecture.md 分步迁移（器件注册表/装配器/Newton/积分器/AnalysisDriver/错误码），补 LTE 自适应步长与 gmin/source stepping。"
+    },
+    {
       "version": "v1.0",
       "title": "可发布发行版",
-      "detail": "npm 发布、GitHub Release notes、干净机安装回归、跨平台 CI、设计示例库与 Agent playbook。"
+      "detail": "npm 发布、干净机安装回归、跨平台 CI、设计示例库与 Agent playbook。"
     }
   ],
   "hspice": {
@@ -112,7 +114,7 @@
       "area": "线性 RLC / 运放宏的 DC/TRAN/AC",
       "native": "✅ 已验证（本基准线性/运放 7 电路误差≈0）",
       "external": "✅",
-      "note": "native AC 只对线性器件开放"
+      "note": "native AC 支持线性器件与 D/Q/M 小信号（低频）"
     },
     {
       "area": "二极管/BJT/MOS 的 DC/低频瞬态",
@@ -134,21 +136,21 @@
     },
     {
       "area": "非线性电路 AC / 小信号 / Bode",
-      "native": "⛔ 直接报错（AC with nonlinear device）",
+      "native": "🟡 D/Q/M 在 DC 工作点线性化（低频增益 / 低频 Bode）",
       "external": "✅",
-      "note": "无法做晶体管级频率响应"
+      "note": "v0.13 实现；器件无电荷/电容模型，高频滚降与高频 Bode 仍需外部求解器"
     },
     {
       "area": "稳定性/相位裕度/loop gain",
-      "native": "⛔ 无 .stb/loop-gain 分析",
+      "native": "🟡 D/Q/M 小信号 AC 可做低频环路/相位；无 .stb 自动分析",
       "external": "✅ 可用 AC 后处理",
-      "note": "PA88 类复合运放相位裕度分析不可用"
+      "note": "PA88 类线性宏已验证；真实器件高频稳定性需器件寄生模型"
     },
     {
       "area": "FFT / 频谱 / .four",
-      "native": "⛔ 无 FFT 后处理，.four 不支持",
+      "native": "🟡 `.four` 谐波后处理（DC/h1..h9/THD）；无通用 FFT 频谱分析卡",
       "external": "✅（LTspice FFT / ngspice fourier）",
-      "note": ""
+      "note": "v0.13 实现 .four 后处理；FFT 频谱在 complex harness 中为统一后处理"
     },
     {
       "area": "时域 FRA（频率响应）",

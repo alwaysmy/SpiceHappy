@@ -149,6 +149,86 @@ function branchSeriesComplex(
   }));
 }
 
+/**
+ * Evaluate `.four <freq> [var ...]` on the last full transient period.
+ *
+ * Native has no solver-side FFT; this is a SPICE-compatible Fourier
+ * post-processing step over native transient raw data. Results are exposed as
+ * measurements (`four(v(out))_dc`, `_h1`, `_thd`, ...) so they are visible
+ * without changing the RawFile contract.
+ */
+function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnings: string[]): NativeMeasurement[] {
+  if (cards.length === 0) return [];
+  const axis = plot.series[0];
+  if (!axis || axis.kind !== 'real') {
+    warnings.push('.four ignored: transient plot has no real time axis');
+    return [];
+  }
+  const times = axis.data as Float64Array;
+  const out: NativeMeasurement[] = [];
+  for (const card of cards) {
+    const parts = card.replace(/^\.four\b/i, '').trim().split(/\s+/).filter(Boolean);
+    const freqTok = parts.shift();
+    if (!freqTok) {
+      warnings.push(`.four ignored (missing frequency): ${card}`);
+      continue;
+    }
+    let f0: number;
+    try {
+      f0 = parseSpiceNumber(freqTok);
+    } catch {
+      warnings.push(`.four ignored (invalid frequency '${freqTok}'): ${card}`);
+      continue;
+    }
+    if (!(f0 > 0)) {
+      warnings.push(`.four ignored (frequency must be positive): ${card}`);
+      continue;
+    }
+    const period = 1 / f0;
+    const tEnd = times[times.length - 1]!;
+    const tStart = tEnd - period;
+    let i0 = 0;
+    while (i0 < times.length - 1 && times[i0]! < tStart - period * 1e-6) i0++;
+    const n = times.length - i0;
+    if (n < 8 || times[i0]! > tStart + period * 0.05) {
+      warnings.push(`.four ignored: transient does not contain a full period of ${f0} Hz (${card})`);
+      continue;
+    }
+    const want = parts.length > 0 ? parts : plot.variables.filter((v) => /^v\(/i.test(v.name)).map((v) => v.name);
+    for (const varName of want) {
+      const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === varName.toLowerCase());
+      const series = idx >= 0 ? plot.series[idx] : undefined;
+      if (!series || series.kind !== 'real') {
+        warnings.push(`.four ignored for '${varName}': variable not found in transient plot`);
+        continue;
+      }
+      const x = series.data as Float64Array;
+      const re = new Float64Array(10);
+      const im = new Float64Array(10);
+      let dc = 0;
+      for (let j = 0; j < n; j++) {
+        dc += x[i0 + j]!;
+        const theta = (-2 * Math.PI * j) / n;
+        for (let k = 1; k <= 9; k++) {
+          re[k]! += x[i0 + j]! * Math.cos(theta * k);
+          im[k]! += x[i0 + j]! * Math.sin(theta * k);
+        }
+      }
+      dc /= n;
+      out.push({ name: `four(${varName})_dc`, value: dc, analysisType: 'tran', card });
+      const mags: number[] = [];
+      for (let k = 1; k <= 9; k++) {
+        const mag = (2 / n) * Math.hypot(re[k]!, im[k]!);
+        mags.push(mag);
+        out.push({ name: `four(${varName})_h${k}`, value: mag, analysisType: 'tran', card });
+      }
+      const thd = mags[0]! > 0 ? Math.hypot(...mags.slice(1)) / mags[0]! : 0;
+      out.push({ name: `four(${varName})_thd`, value: thd, analysisType: 'tran', card });
+    }
+  }
+  return out;
+}
+
 /** Run one analysis card against a parsed netlist using the native engine. */
 export function runNativeAnalysisOn(
   parsed: ReturnType<typeof parseNativeNetlist>,
@@ -267,6 +347,13 @@ export function runNativeAnalysisOn(
     // Unsupported syntax throws (fail-closed); a valid measure whose event is
     // absent becomes a warning and is omitted (see native/meas.ts).
     const measurements = evaluateNativeMeasCards(parsed.meas, raw.plots[0]!, analysis.kind, warnings);
+    if (parsed.four.length > 0) {
+      if (analysis.kind !== 'tran') {
+        warnings.push('.four ignored: only transient analyses are supported');
+      } else {
+        measurements.push(...evaluateNativeFourCards(parsed.four, raw.plots[0]!, warnings));
+      }
+    }
     return { analysis, raw, metrics, measurements, warnings };
   } finally {
     circuit.dispose();

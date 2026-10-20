@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.13.0 — Unreleased
+
+### Added
+
+- **Native nonlinear AC small-signal analysis.** D/Q/M are now linearized at the
+  DC operating point and stamped into the complex MNA matrix (real conductances,
+  `gm/gds/gbe/gbc/gmr`), so `.ac` no longer rejects nonlinear devices. Validated
+  against ngspice at low frequency: diode clipper −23.719 vs −23.709 dB,
+  BJT common-emitter 12.9638 vs 12.9634 dB, MOS inverter 14.37830 vs 14.37830 dB
+  (≤0.05 dB across all three). Device charge/capacitance terms are still absent,
+  so this validates low-frequency gain / loop response, not high-frequency
+  roll-off or device-level stability.
+- **Native `.four` Fourier post-processing.** `.four <freq> [var …]` is evaluated
+  on the last full transient period and exposed as measurements
+  (`four(v(out))_dc`, `_h1`…`_h9`, `_thd`); unsupported/non-transient use is
+  warned, not silently dropped. This is intentionally not a general FFT spectrum
+  analysis card.
+- Complex-scenario benchmark updated: `nonlinear_ac_probe` is now **trusted**
+  (was "unusable"), and the `.four` directive probe passes; capability matrix
+  becomes **8 trusted / 4 untrusted / 0 unusable** (remaining untrusted: switching
+  supplies and FFT/THD cases whose quantitative accuracy needs device charge
+  models, plus boost's external-reference disagreement).
+
+### Notes
+
+- High-frequency Bode/stability, switching-supply ripple/efficiency and THD remain
+  outside the trustworthy native scope until device charge/capacitance models and
+  LTE/adaptive step control exist (see `docs/solver-algorithms.md`).
+- TSC remaining classes (89/161/12/36/17/85) still need real generation; this
+  release does not claim TSC completion.
+
 ## 0.12.1 — 2026-10-21
 
 ### Added

@@ -370,9 +370,13 @@ describe('native engine: AC', () => {
     c.dispose();
   });
 
-  it('fails closed for AC with nonlinear devices', () => {
+  it('linearizes nonlinear devices for AC at the DC operating point', () => {
     const c = circuit('V1 in 0 AC 1\nR1 in d 1k\nD1 d 0\n');
-    expect(() => c.solveAc([1e3])).toThrow(/nonlinear device/);
+    const r = c.solveAc([1e3]);
+    const mag = Math.hypot(r.voltages['d']!.re[0]!, r.voltages['d']!.im[0]!);
+    expect(Number.isFinite(mag)).toBe(true);
+    expect(mag).toBeGreaterThan(0);
+    expect(mag).toBeLessThan(1);
     c.dispose();
   });
 });

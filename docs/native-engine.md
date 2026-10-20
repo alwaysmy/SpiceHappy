@@ -31,7 +31,8 @@
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
 | `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
-| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性电路；非线性器件的 AC 尚未实现 |
+| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件 + D/Q/M 在 DC 工作点线性化后的低频小信号 AC（v0.13）；器件无电荷/电容项，高频滚降不建模 |
+| `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
@@ -173,7 +174,7 @@ plotname 分类是显式的（白名单 + 词边界），不是子串匹配：`a
 - MNA 装配；电压源/VCVS/CCVS/电感使用额外支路行。
 - 非线性：阻尼 Newton（结点电压每步限幅 0.2 V），收敛判据 `max|Δv| < 1e-8`。
 - 瞬态：固定步长；`trap` 为默认，首步用 BE 起步；线性电路矩阵不变时复用 LU。
-- AC：复数 MNA，每个频点分解一次。
+- AC：复数 MNA；线性器件 + D/Q/M 在 DC 工作点线性化的实电导/跨导（v0.13），无器件电荷/电容项。
 - 每次求解做残差检查：`||Ax-b||∞ > 1e-8 * max(1,||b||∞)` 直接报错。
 - 奇异矩阵给出明确错误，不返回状态码。
 
