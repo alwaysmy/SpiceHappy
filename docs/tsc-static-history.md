@@ -402,3 +402,17 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
 2. 若宏路径仍不物化：从 `tina.exe` 字符串/导出表找自动化启动开关（`TINA_AO` 已见类型字符串），
    或解析 `CLCF.CAT` 符号模板二进制（目录项已解，符号记录未解）。
 3. 拿到 pin 表后直接复用现有生成分支（36 XP/R、89 M、12 L+K、17 F+0V、85 X）。
+
+## 18. task-60：TINA 宏向导（64→275）实测与失败点，2026-10-21
+
+- **可复现**：对 TSC（Diff Amp CMRR Trim，36 PotMeter）先 WM_COMMAND **64（全选）** 再 **275（新建宏）**，
+  TINA 弹出 **`TfMacroWiz`**（标题“新建宏”）向导：页 `tsSource`（radio：选中部分/文件/当前电路/空白电路、
+  宏名 TEdit、VHDL 复选框、默认值 TEdit）与 `tsSubCkt` 页，按钮 **取消/帮助/>下一步/<上一步**。
+- **失败点**：用 PostMessage **BM_CLICK（0xF5）** 点 `>下一步`（HWND 每次一致，如 2956932）连续 12 轮，
+  向导页面不前进（始终 tsSource）；无新文件产生；TSC 未变（size 105060、PIN_PREFIX 12→12）。
+  推断：按钮处于禁用态或向导要求真实输入/选中状态（PostMessage BM_CLICK 不足以驱动该 Delphi 向导）。
+- **`/Automation`**：`tina.exe /Automation <tsc>` 进程可启动并存活（PID 记录后清理），但 32-bit/64-bit
+  COM `New-Object -ComObject Tina.TINA_AO` 仍报 NullReference；未改注册表。
+- **下一轮唯一动作**：用真实输入（SendInput/鼠标点击）或 Frida 直接调用向导按钮的 OnClick（而非
+  BM_CLICK）驱动 `TfMacroWiz`，且先确认 64 全选后 TINA 内部 selection 非空；若向导仍不前进，
+  则转路径 B（`CLCF.CAT` 符号模板 / Shaped.exe 导出 pin 表）。
