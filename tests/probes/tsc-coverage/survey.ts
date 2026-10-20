@@ -20,7 +20,7 @@ const OUT = process.argv[2] ?? path.join(BASE, 'survey-task24.json');
 
 /** 已显式处理的 typeId（含分析解码/仪器跳过）+ 已识别但 fail-closed 的类型。 */
 const HANDLED = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 57, 58, 67]);
-const SKIPPED = new Set([32, 35, 43, 44, 47, 52, 59, 61, 64, 81, 83, 87, 88, 161]);
+const SKIPPED = new Set([12, 32, 35, 43, 44, 46, 47, 52, 59, 60, 61, 64, 81, 83, 86, 87, 88, 89, 96, 161]);
 const IDENTIFIED = new Set([20]);
 
 async function walk(dir: string): Promise<string[]> {
@@ -120,6 +120,7 @@ async function main(): Promise<void> {
   console.log('unsupported typeIds remaining=', [...unsupHist].sort((a, b) => b[1] - a[1]));
 }
 main().catch((e) => { console.error(e); process.exit(1); });
+
 
 
 

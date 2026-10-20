@@ -154,3 +154,29 @@ task-28（v0.8 收尾）：
   220 个文件只含“已处理/已跳过”类型。剩余 typeId：36(6 文件) + 89/12/37/46/60/86/17/85/96。
 - 测试：`tests/tsc-analysis.test.ts` 扩到 13 项（UIC / tstart / tmax+UIC / 哨兵 /
   真实 TPS40007/TPS2491）；`tests/tsc-typeid.test.ts` 扩到 17 项（14 个跳过类型）。
+
+## 9. TSC 收官：typeId36/37/85 定性 + 83f2 旧布局 + DC 结论（2026-10-20，`feat/tsc-finish`）
+
+task-32（v0.9）：
+
+- **typeId36（PotMeter 宏，6 文件）**：oracle 形如 `XP1 9 10 5 PotMeter PARAMS: Res=50 Percent=10M`；
+  宏定义在 TINA `EXAMPLES/SPICE/TSPICE.LIB`：`.SUBCKT PotMeter A B C PARAMS: Res=1, Percent=1`
+  （R1 A C {Res*Percent}，R2 B C {Res*(1-Percent)}）。TSC 属性块值偏移处可解 **Res**
+  （3 个 oracle 样本 50/50/50000 全部命中）；**Percent 在 3 个样本中恒为 10M(0.01)**，
+  但 TSC 内没有可区分的 Percent 字段（double/float32 扫描无 0.01，flags/f1/h 与 Percent 不相关）；
+  3 引脚几何/顺序无法与 oracle 节点可靠对齐（位置解释多义）。→ **fail-closed + 专用 warning**
+  （不在错误节点上生成 R/抽头；warning 带解出的 Res）。
+- **typeId37/85（2+1 文件）**：37 的 oracle 是 `C3 … C_CAP_2 47U IC=0`（模型名由 TINA 内部宏库生成，
+  TSC 无字符串）；85 是运放宏（属性块有模型名 OP-07C，但无 pin 记录、5 引脚顺序不可靠）→ fail-closed + 专用 warning。
+- **其它剩余 typeId（89/12/46/60/86/96）**：新增 10 个 oracle 样本，对应符号（T1/M1/TR1/SP1/IOP1/NTC1）
+  在 TINA 网表中**均不出现** → 加入跳过集（共 20 个 typeId，200 文件）。
+  typeId17 只出现在 1 个 5.4MB 文件（UC28600），未导出 oracle，保留 warning。
+- **0x83f2 旧布局**：921fd9 样本 payload 28B，常规 +14 读出次正规垃圾（~1e-310）；
+  回退 +12 得 stop=1e-6、tstart 0、UIC off → `.TRAN 2N 1U`（与 oracle 一致）。
+  解码器按“候选偏移 + stop≥1e-15 合理性”选择，并输出 `legacyLayout: true`；合成回归覆盖两布局。
+- **.DC 结论（固化）**：扩展标签扫描（0x80..0xff 实际只到 0x92）、原始字符串、组件索引、启用位分离
+  （20+15 oracle 样本）均无可信字段。旧版本 81f2 尾部在 06e0/LMH6553/OP07C 三个样本带源名，
+  但**关闭 DC 的 d3e648/fd581 也带源名字符串** → 不能作启用位 → 继续“只解 start/stop、不出卡”。
+- **survey**：build error 90 / ok 1380（不变）；分析卡解码 1482/1482；
+  含未覆盖 typeId 文件 **21 → 10**（36×6、37×2、17×1、85×1）；跳过符号覆盖 200 文件。
+- 测试：`tsc-analysis` 14 项（+旧布局）、`tsc-typeid` 26 项（20 个跳过 + 36/37/85 专用 warning）。

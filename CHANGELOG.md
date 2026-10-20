@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased — v0.9.0
+
+### Added
+
+- **TSC legacy `0x83f2` layout**: the static analysis decoder now also recognizes the older
+  TRAN record layout (stop at `+12`, tstart at `+4`) that appears in some TINA 7-era files.
+  The decoder tries `+14` first (rejecting sub-normal garbage, stop must be ≥1e-15) and falls
+  back to `+12`, exposing `legacyLayout: true`; the 921fd9 sample now yields `.TRAN 2N 1U`,
+  matching TINA. Both layouts have synthetic regression tests.
+- **TSC remaining typeIds**: 10 more oracle samples classify typeIds 89/12/46/60/86/96 as
+  symbols TINA does not write into its netlist → skipped with a warning (skip set now 20
+  typeIds, 200 files). typeId 36 (`PotMeter` macro), 37 (capacitor with internal model name)
+  and 85 (opamp macro without pin records) keep **dedicated fail-closed warnings** after
+  analysis: PotMeter `Res` is decoded (50/50/50K match oracle) but `Percent` is constant `10M`
+  with no stable field and the 3-pin order cannot be aligned; typeId17 (one 5.4MB file) stays
+  unclassified. Files containing an uncovered typeId drop from 21 to 10.
+
+### Notes
+
+- `.DC` sweep source/enable-bit decoding: an extended probe (tags 0x80..0xff, raw-string
+  search, component-index and enable-bit separation over 20+15 oracle samples) found no
+  reliable field. Old-version `0x81f2` tails carry the source name for three samples, but
+  DC-disabled samples carry it too → conclusion fixed as “decode start/stop only, never emit
+  a `.DC` card”, documented in `docs/tsc-static-history.md` §9.
+- Full 1482-file static survey: build error 90 / ok 1380 (unchanged), analysis decoded
+  1482/1482, skipped-symbol coverage 200 files.
+
 ## 0.8.0 — 2026-10-20
 
 ### Added
@@ -388,4 +415,5 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
 

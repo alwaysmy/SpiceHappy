@@ -59,6 +59,8 @@ export interface TscDecodedAnalysis {
     tmax?: number;
     /** 使用初始条件（UIC）。 */
     uic: boolean;
+    /** 旧版本 TSC 的 0x83f2 布局（stop 在 +12 而非 +14）；仅解码成功时置位。 */
+    legacyLayout?: true;
     card: string;
   };
   /** 只解出数值，未确认扫描源/启用状态；不生成卡片。 */
@@ -114,9 +116,19 @@ export function readTscAnalysis(buf: Buffer): TscDecodedAnalysis {
 
   const tran = records.get(0x83);
   if (tran && tran.payload.length >= 22) {
-    const stop = tran.payload.readDoubleLE(14);
-    const rawTstart = tran.payload.length >= 14 ? tran.payload.readDoubleLE(6) : 0;
-    const tstart = Number.isFinite(rawTstart) && rawTstart >= 0 && rawTstart < stop ? rawTstart : 0;
+    // 两种已知布局：常规 +14，旧版本（921fd9…样本）整体前移 2 字节 → +12。
+    // 依次尝试，取第一个落在合法范围内的 stop（避免把 flags 字节误读成时间）。
+    let stop = Number.NaN;
+    let stopOffset = 14;
+    for (const offset of [14, 12]) {
+      if (tran.payload.length < offset + 8) continue;
+      const v = tran.payload.readDoubleLE(offset);
+      // 排除 +14 落在旧布局时读出的次正规垃圾（~1e-310）；真实时间 >= 1e-15。
+      if (Number.isFinite(v) && v >= 1e-15 && v < 1e6) { stop = v; stopOffset = offset; break; }
+    }
+    const tstartOffset = stopOffset === 14 ? 6 : 4;
+    const rawTstart = tran.payload.length >= tstartOffset + 8 ? tran.payload.readDoubleLE(tstartOffset) : 0;
+    const tstart = Number.isFinite(rawTstart) && rawTstart >= 1e-15 && rawTstart < stop ? rawTstart : 0;
     const uic = tran.payload.length >= 4 && tran.payload[3] !== 1;
     const tmaxRecord = records.get(0x8c);
     let tmax: number | undefined;
@@ -134,6 +146,7 @@ export function readTscAnalysis(buf: Buffer): TscDecodedAnalysis {
       decoded.tran = {
         step, stop, tstart, uic,
         ...(tmax !== undefined ? { tmax } : {}),
+        ...(stopOffset !== 14 ? { legacyLayout: true as const } : {}),
         card: `.TRAN ${parts.join(' ')}`,
       };
     } else {

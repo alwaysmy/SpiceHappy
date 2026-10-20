@@ -119,6 +119,19 @@ describe('TSC 分析属性解码（合成记录）', () => {
     expect(sentinel.tran?.card).toBe('.TRAN 2e-9 1e-6');
   });
 
+  it('83f2 旧版本布局（stop 在 +12）自动识别并解码（921fd9 样本形态）', () => {
+    // 常规 +14 在这个 28 字节 payload 上会读成次正规垃圾 → 回退 +12 得到真实 stop。
+    const legacy = Buffer.alloc(28);
+    Buffer.from([0x01, 0x02, 0x01, 0x01, 0x00, 0x00]).copy(legacy, 0);
+    legacy.writeDoubleLE(1e-6, 12);
+    const dec = readTscAnalysis(analysisRecord(0x83, 18, legacy));
+    expect(dec.tran?.stop).toBeCloseTo(1e-6, 15);
+    expect(dec.tran?.step).toBeCloseTo(2e-9, 20);
+    expect(dec.tran?.legacyLayout).toBe(true);
+    expect(dec.tran?.card).toBe('.TRAN 2e-9 1e-6');
+    expect(dec.warnings).toEqual([]);
+  });
+
   it('DC 只解数值不生成 .DC 卡（扫描源/启用未解码），warning 可见', () => {
     const buf = Buffer.concat([
       analysisRecord(0x82, 21, acPayload(10, 1e6)),
