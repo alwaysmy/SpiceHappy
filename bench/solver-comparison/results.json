@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-20T16:02:05.569Z",
+  "generatedAt": "2026-10-20T16:45:53.750Z",
   "environment": {
     "os": "win32 10.0.19045 (x64)",
     "node": "v24.16.0",
@@ -10,7 +10,7 @@
       "ltspice": "24.1.3.0",
       "ngspice": "ngspice-46",
       "tina": "TINA-TI 9.0.0.0",
-      "spicehappy": "0.10.0"
+      "spicehappy": "0.11.0"
     },
     "measurement": "same machine, same process invocation style, files under the repository; external solver wall time includes process start",
     "command": "node bench/solver-comparison/run.mjs"
@@ -25,12 +25,12 @@
     "ngspice": {
       "available": true,
       "version": "ngspice-46",
-      "exe": "D:\\MyProjects\\AI\\SpiceHappy\\_wt\\compare\\tools\\ngspice\\Spice64\\bin\\ngspice_con.exe",
+      "exe": "D:\\MyProjects\\AI\\SpiceHappy\\SpiceHappy\\tools\\ngspice\\Spice64\\bin\\ngspice_con.exe",
       "problems": []
     },
     "native": {
       "available": true,
-      "version": "0.10.0",
+      "version": "0.11.0",
       "backend": "dist native engine (JS/WASM hybrid)",
       "problems": []
     },
@@ -38,13 +38,13 @@
       "available": false,
       "version": "9.0.0.0",
       "exe": "D:\\Program Files (x86)\\DesignSoft\\Tina 9 - TI\\tina.exe",
-      "reason": "tina-run needs Frida (`Frida environment not found`; run `spicehappy setup` or set SPICEHAPPY_FRIDA_PY); tina-run only batch-executes .TSC TINA schematics; this benchmark feeds plain SPICE .cir netlists, which are not accepted as tina-run input",
+      "reason": "tina-run only batch-executes .TSC TINA schematics; this benchmark feeds plain SPICE .cir netlists, which are not accepted as tina-run input",
       "runner": true,
-      "fridaPython": null,
+      "fridaPython": "D:\\MyProjects\\AI\\SpiceHappy\\SpiceHappy\\.venv-frida\\Scripts\\python.exe",
       "probe": {
         "command": "node dist/cli/index.js tina-run tests/fixtures/drv632.tsc --export <tmp>.cir",
-        "exitCode": 1,
-        "error": "Error: Frida environment not found (needed for the file-dialog interaction). Run `spicehappy setup` or set decrypt.tina.fridaPython / SPICEHAPPY_FRIDA_PY.\n    at runTinaRunner (file:///D:/MyProjects/AI/SpiceHappy/_wt/compare/dist/cli/tina-run.js:17:15)\n    at async tinaRunCommand (file:///D:/MyProjects/AI/SpiceHappy/_wt/compare/dist/cli/tina-run.js:46:20)"
+        "exitCode": 0,
+        "error": "[quiet] {'type': 'hook-ready', 'mode': 'splash'}\n[quiet] {'type': 'hidden', 'api': 'ShowWindow', 'cls': 'TSplashScreen', 'origCmd': 1, 'mode': 'splash'}\n[frida] {'type': 'settext', 'ret': 1}"
       }
     }
   },
@@ -1659,19 +1659,19 @@
       "values": {
         "ltspice": 5.040234769120776,
         "ngspice": 5.040241937443971,
-        "native": 9.999999999989999,
+        "native": 5.040264543609483,
         "tina": null
       },
       "relError": {
         "ltspice": 0,
         "ngspice": 0.0000014222200996249776,
-        "native": 0.9840345654641818,
+        "native": 0.000005907361476465452,
         "tina": null
       },
       "absDiff": {
         "ltspice": 0,
         "ngspice": 0.000007168323195472226,
-        "native": 4.959765230869223,
+        "native": 0.000029774488707445812,
         "tina": null
       },
       "relativeErrorScale": null,
@@ -1747,14 +1747,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 694.968,
-      "minMs": 648.574,
+      "medianMs": 495.208,
+      "minMs": 465.241,
       "samples": [
-        648.574,
-        672.75,
-        799.596,
-        707.203,
-        694.968
+        536.777,
+        524.567,
+        495.208,
+        477.98,
+        465.241
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1765,14 +1765,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 78.792,
-      "minMs": 61.695,
+      "medianMs": 56.369,
+      "minMs": 55.032,
       "samples": [
-        86.919,
-        78.792,
-        83.44,
-        67.664,
-        61.695
+        65.726,
+        58.972,
+        55.274,
+        55.032,
+        56.369
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1783,14 +1783,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.577,
-      "minMs": 0.473,
+      "medianMs": 0.558,
+      "minMs": 0.477,
       "samples": [
-        3.431,
-        1.006,
-        0.564,
-        0.473,
-        0.577
+        3.013,
+        0.766,
+        0.558,
+        0.477,
+        0.48
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1801,14 +1801,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.403,
-      "minMs": 0.357,
+      "medianMs": 0.339,
+      "minMs": 0.316,
       "samples": [
-        0.357,
-        0.386,
+        0.316,
+        0.324,
+        0.339,
         0.403,
-        0.515,
-        0.617
+        0.503
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1819,14 +1819,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 674.843,
-      "minMs": 640.786,
+      "medianMs": 497.67,
+      "minMs": 477.843,
       "samples": [
-        670.663,
-        640.786,
-        741.595,
-        724.707,
-        674.843
+        477.843,
+        518.487,
+        510.548,
+        483.884,
+        497.67
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1837,14 +1837,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 94.114,
-      "minMs": 86.98,
+      "medianMs": 93.604,
+      "minMs": 92.53,
       "samples": [
-        112.211,
-        102.113,
-        93.406,
-        86.98,
-        94.114
+        103.767,
+        92.751,
+        95.823,
+        93.604,
+        92.53
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1855,14 +1855,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 11.341,
-      "minMs": 6.809,
+      "medianMs": 8.144,
+      "minMs": 5.643,
       "samples": [
-        17.934,
-        11.341,
-        8.644,
-        12.596,
-        6.809
+        16.487,
+        10.9,
+        8.144,
+        7.636,
+        5.643
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1873,14 +1873,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 7.541,
-      "minMs": 5.861,
+      "medianMs": 6.537,
+      "minMs": 5.67,
       "samples": [
-        5.861,
-        6.043,
-        7.541,
-        8.865,
-        12.601
+        5.67,
+        5.79,
+        6.537,
+        7.683,
+        11.27
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1891,14 +1891,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 766.677,
-      "minMs": 633.924,
+      "medianMs": 512.065,
+      "minMs": 477.546,
       "samples": [
-        766.677,
-        633.924,
-        720.777,
-        780.543,
-        899.184
+        477.546,
+        512.065,
+        503.995,
+        536.855,
+        536.227
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1909,14 +1909,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 133.257,
-      "minMs": 131.327,
+      "medianMs": 104.143,
+      "minMs": 92.274,
       "samples": [
-        133.257,
-        148.936,
-        131.436,
-        131.327,
-        136.35
+        104.143,
+        92.274,
+        100.042,
+        105.123,
+        106.051
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1927,14 +1927,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 14.496,
-      "minMs": 9.148,
+      "medianMs": 7.463,
+      "minMs": 6.269,
       "samples": [
-        15.796,
-        30.938,
-        9.148,
-        14.496,
-        14.059
+        11.952,
+        11.804,
+        7.463,
+        6.507,
+        6.269
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1945,14 +1945,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 15.38,
-      "minMs": 13.326,
+      "medianMs": 6.679,
+      "minMs": 5.926,
       "samples": [
-        13.326,
-        14.219,
-        15.38,
-        21.883,
-        26.791
+        5.926,
+        6.415,
+        6.679,
+        15.179,
+        15.711
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1963,14 +1963,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 861.792,
-      "minMs": 714.925,
+      "medianMs": 484.278,
+      "minMs": 464.131,
       "samples": [
-        861.792,
-        811.705,
-        714.925,
-        887.193,
-        962.066
+        464.131,
+        471.884,
+        513.698,
+        484.278,
+        499.132
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1981,14 +1981,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 102.649,
-      "minMs": 88.114,
+      "medianMs": 83.092,
+      "minMs": 79.063,
       "samples": [
-        159.889,
-        111.201,
-        100.807,
-        102.649,
-        88.114
+        88.897,
+        87.582,
+        79.519,
+        83.092,
+        79.063
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1999,14 +1999,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 15.068,
-      "minMs": 9.213,
+      "medianMs": 5.075,
+      "minMs": 4.504,
       "samples": [
-        15.068,
-        16.324,
-        9.213,
-        15.46,
-        9.966
+        8.655,
+        5.896,
+        4.79,
+        4.504,
+        5.075
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2017,14 +2017,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 9.76,
-      "minMs": 6.195,
+      "medianMs": 4.268,
+      "minMs": 3.983,
       "samples": [
-        6.195,
-        8.823,
-        9.76,
-        12.18,
-        14.485
+        3.983,
+        4.135,
+        4.268,
+        4.579,
+        4.996
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2035,14 +2035,14 @@
       "analysis": "op",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 822.788,
-      "minMs": 780.655,
+      "medianMs": 484.969,
+      "minMs": 482.927,
       "samples": [
-        869.779,
-        783.639,
-        846.832,
-        780.655,
-        822.788
+        482.927,
+        537.733,
+        484.969,
+        484.441,
+        493.717
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2053,14 +2053,14 @@
       "analysis": "op",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 95.563,
-      "minMs": 77.165,
+      "medianMs": 67.475,
+      "minMs": 63.603,
       "samples": [
-        99.778,
-        101.241,
-        95.563,
-        88.3,
-        77.165
+        72.971,
+        68.779,
+        63.603,
+        67.475,
+        65.235
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2071,14 +2071,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.044,
+      "medianMs": 0.029,
       "minMs": 0.026,
       "samples": [
-        0.234,
-        0.038,
+        0.348,
+        0.059,
+        0.029,
         0.026,
-        0.044,
-        0.07
+        0.026
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2089,14 +2089,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.048,
-      "minMs": 0.033,
+      "medianMs": 0.022,
+      "minMs": 0.016,
       "samples": [
-        0.033,
-        0.037,
-        0.048,
-        0.049,
-        0.094
+        0.016,
+        0.019,
+        0.022,
+        0.029,
+        0.044
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2107,14 +2107,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 700.995,
-      "minMs": 632.544,
+      "medianMs": 483.064,
+      "minMs": 468.015,
       "samples": [
-        784.727,
-        719.374,
-        632.544,
-        677.945,
-        700.995
+        468.015,
+        483.064,
+        474.027,
+        515.171,
+        500.641
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2125,14 +2125,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 76.866,
-      "minMs": 71.851,
+      "medianMs": 73.256,
+      "minMs": 68.857,
       "samples": [
-        74.956,
-        71.851,
-        83.216,
-        102.324,
-        76.866
+        82.034,
+        81.618,
+        68.857,
+        69.892,
+        73.256
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2143,14 +2143,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.507,
-      "minMs": 0.357,
+      "medianMs": 0.466,
+      "minMs": 0.418,
       "samples": [
-        0.872,
-        0.73,
-        0.507,
-        0.415,
-        0.357
+        0.512,
+        0.418,
+        0.536,
+        0.464,
+        0.466
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2161,14 +2161,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.394,
-      "minMs": 0.344,
+      "medianMs": 0.135,
+      "minMs": 0.109,
       "samples": [
-        0.344,
-        0.36,
-        0.394,
-        0.4,
-        0.416
+        0.109,
+        0.134,
+        0.135,
+        0.368,
+        0.498
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2179,14 +2179,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 711.194,
-      "minMs": 632.217,
+      "medianMs": 525.256,
+      "minMs": 485.33,
       "samples": [
-        802.788,
-        711.194,
-        632.217,
-        793.083,
-        676.732
+        503.827,
+        525.256,
+        542.15,
+        535.187,
+        485.33
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2197,14 +2197,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 107.699,
-      "minMs": 90.789,
+      "medianMs": 88.305,
+      "minMs": 85.538,
       "samples": [
-        123.447,
-        115.021,
-        107.699,
-        99.772,
-        90.789
+        96.78,
+        87.254,
+        88.305,
+        85.538,
+        88.474
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2215,14 +2215,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 10.096,
-      "minMs": 8.058,
+      "medianMs": 9.367,
+      "minMs": 8.724,
       "samples": [
-        17.156,
-        10.096,
-        8.058,
-        16.048,
-        9.276
+        12.279,
+        9.367,
+        9.085,
+        10.935,
+        8.724
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2233,14 +2233,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 8.158,
-      "minMs": 7.918,
+      "medianMs": 8.297,
+      "minMs": 8.04,
       "samples": [
-        7.918,
-        8.156,
-        8.158,
-        11.575,
-        16.57
+        8.04,
+        8.053,
+        8.297,
+        9.451,
+        10.085
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2251,14 +2251,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 735.952,
-      "minMs": 632.44,
+      "medianMs": 482.084,
+      "minMs": 477.687,
       "samples": [
-        770.858,
-        808.092,
-        632.44,
-        735.952,
-        718.545
+        483.757,
+        622.831,
+        479.085,
+        477.687,
+        482.084
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2269,14 +2269,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 81.263,
-      "minMs": 76.271,
+      "medianMs": 70.442,
+      "minMs": 67.343,
       "samples": [
-        81.263,
-        89.179,
-        84.316,
-        79.927,
-        76.271
+        80.402,
+        74.63,
+        70.442,
+        67.343,
+        69.61
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2287,14 +2287,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 19.814,
-      "minMs": 16.8,
+      "medianMs": 14.381,
+      "minMs": 13.179,
       "samples": [
-        41.681,
-        27.329,
-        16.8,
-        19.814,
-        18.978
+        29.259,
+        21.257,
+        13.179,
+        14.381,
+        13.41
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2305,14 +2305,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 24.369,
-      "minMs": 19.954,
+      "medianMs": 13.312,
+      "minMs": 12.671,
       "samples": [
-        19.954,
-        20.31,
-        24.369,
-        25.405,
-        28.511
+        12.671,
+        13.188,
+        13.312,
+        13.691,
+        14.252
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2323,14 +2323,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 741.65,
-      "minMs": 641.816,
+      "medianMs": 498.809,
+      "minMs": 469.243,
       "samples": [
-        741.65,
-        975.944,
-        641.816,
-        786.336,
-        723.319
+        469.243,
+        498.809,
+        1147.83,
+        472.996,
+        499.804
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2341,14 +2341,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 96.636,
-      "minMs": 84.068,
+      "medianMs": 77.776,
+      "minMs": 70.345,
       "samples": [
-        142.515,
-        120.027,
-        96.636,
-        84.068,
-        93.911
+        89.135,
+        77.776,
+        70.345,
+        78.969,
+        75.025
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2359,14 +2359,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 32.467,
-      "minMs": 30.504,
+      "medianMs": 26.653,
+      "minMs": 25.135,
       "samples": [
-        41.054,
-        30.504,
-        31.634,
-        32.467,
-        34.092
+        26.653,
+        28.553,
+        25.135,
+        25.702,
+        27.18
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2377,14 +2377,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 36.935,
-      "minMs": 32.401,
+      "medianMs": 20.327,
+      "minMs": 18.723,
       "samples": [
-        32.401,
-        33.027,
-        36.935,
-        40.649,
-        48.007
+        18.723,
+        19.449,
+        20.327,
+        24.196,
+        25.508
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2395,14 +2395,14 @@
       "analysis": "op",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 782.705,
-      "minMs": 694.618,
+      "medianMs": 481.702,
+      "minMs": 463.385,
       "samples": [
-        694.618,
-        807.383,
-        782.705,
-        833.404,
-        748.029
+        463.385,
+        482.765,
+        487.334,
+        481.702,
+        479.293
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2413,14 +2413,14 @@
       "analysis": "op",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 66.733,
-      "minMs": 58.856,
+      "medianMs": 65.617,
+      "minMs": 58.911,
       "samples": [
-        86.366,
-        66.07,
-        66.733,
-        71.489,
-        58.856
+        70.822,
+        65.617,
+        595.593,
+        59.039,
+        58.911
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2431,14 +2431,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.161,
-      "minMs": 0.122,
+      "medianMs": 0.222,
+      "minMs": 0.197,
       "samples": [
-        0.447,
-        0.215,
-        0.161,
-        0.137,
-        0.122
+        0.436,
+        0.206,
+        0.222,
+        0.249,
+        0.197
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2449,14 +2449,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.125,
-      "minMs": 0.119,
+      "medianMs": 0.196,
+      "minMs": 0.193,
       "samples": [
-        0.119,
-        0.122,
-        0.125,
-        0.125,
-        0.126
+        0.193,
+        0.196,
+        0.196,
+        0.217,
+        0.237
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2467,14 +2467,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 1325.857,
-      "minMs": 1168.805,
+      "medianMs": 926.658,
+      "minMs": 895.249,
       "samples": [
-        1168.805,
-        1205.076,
-        1454.158,
-        1387.629,
-        1325.857
+        914.435,
+        953.606,
+        926.658,
+        938.7,
+        895.249
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2485,14 +2485,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 950.323,
-      "minMs": 918.26,
+      "medianMs": 921.154,
+      "minMs": 889.904,
       "samples": [
-        990.708,
-        995.135,
-        950.323,
-        922.052,
-        918.26
+        920.625,
+        939.487,
+        889.904,
+        921.154,
+        929.032
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2503,14 +2503,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 620.029,
-      "minMs": 545.423,
+      "medianMs": 575.351,
+      "minMs": 553.078,
       "samples": [
-        589.361,
-        545.423,
-        620.029,
-        622.653,
-        654.935
+        575.351,
+        553.078,
+        557.133,
+        628.77,
+        622.254
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2521,14 +2521,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 648.472,
-      "minMs": 634.692,
+      "medianMs": 664.104,
+      "minMs": 612.904,
       "samples": [
-        634.692,
-        639.815,
-        648.472,
-        649.022,
-        658.048
+        612.904,
+        617.326,
+        664.104,
+        670.937,
+        679.963
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2539,14 +2539,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 763.379,
-      "minMs": 637.596,
+      "medianMs": 564.277,
+      "minMs": 540.111,
       "samples": [
-        637.596,
-        825.587,
-        654.482,
-        803.687,
-        763.379
+        564.277,
+        559.369,
+        571.08,
+        676.004,
+        540.111
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2557,14 +2557,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 152.602,
-      "minMs": 144.056,
+      "medianMs": 143.546,
+      "minMs": 129.76,
       "samples": [
-        158.599,
-        152.602,
-        155.67,
-        144.056,
-        151.985
+        158.288,
+        179.937,
+        141.315,
+        143.546,
+        129.76
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2575,14 +2575,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 56.554,
-      "minMs": 51.822,
+      "medianMs": 50.758,
+      "minMs": 43.427,
       "samples": [
-        78.721,
-        57.866,
-        56.554,
-        56.364,
-        51.822
+        56.094,
+        43.427,
+        45.243,
+        50.758,
+        53.759
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2593,14 +2593,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 51.376,
-      "minMs": 47.223,
+      "medianMs": 49.099,
+      "minMs": 42.658,
       "samples": [
-        47.223,
-        49.137,
-        51.376,
-        52.06,
-        57.06
+        42.658,
+        46.845,
+        49.099,
+        49.996,
+        51.284
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2611,14 +2611,14 @@
       "analysis": "op",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 705.974,
-      "minMs": 613.456,
+      "medianMs": 497.384,
+      "minMs": 486.985,
       "samples": [
-        613.456,
-        705.974,
-        715.249,
-        832.654,
-        695.439
+        486.985,
+        497.384,
+        578.921,
+        515.377,
+        491.246
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2629,14 +2629,14 @@
       "analysis": "op",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 64.608,
-      "minMs": 62.386,
+      "medianMs": 57.902,
+      "minMs": 54.113,
       "samples": [
-        65.584,
-        64.608,
-        71.672,
-        62.386,
-        63.082
+        67.091,
+        72.974,
+        57.902,
+        54.113,
+        56.831
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2647,14 +2647,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.05,
-      "minMs": 0.036,
+      "medianMs": 0.059,
+      "minMs": 0.032,
       "samples": [
-        0.228,
-        0.076,
-        0.036,
-        0.044,
-        0.05
+        0.254,
+        0.062,
+        0.032,
+        0.034,
+        0.059
       ],
       "includesProcessStart": false,
       "okRuns": 0,
@@ -2677,14 +2677,14 @@
       "analysis": "op",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 648.844,
-      "minMs": 638.236,
+      "medianMs": 479.872,
+      "minMs": 459.487,
       "samples": [
-        648.844,
-        677.712,
-        676.34,
-        639.079,
-        638.236
+        459.487,
+        512.97,
+        478.963,
+        479.872,
+        534.353
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2695,14 +2695,14 @@
       "analysis": "op",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 74.953,
-      "minMs": 65.108,
+      "medianMs": 73.8,
+      "minMs": 66.808,
       "samples": [
-        74.953,
-        82.496,
-        82.658,
-        67.17,
-        65.108
+        84.532,
+        66.808,
+        73.8,
+        74.357,
+        70.882
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2713,14 +2713,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.242,
-      "minMs": 0.194,
+      "medianMs": 0.196,
+      "minMs": 0.082,
       "samples": [
-        0.383,
-        0.26,
-        0.242,
-        0.194,
-        0.201
+        0.483,
+        0.196,
+        0.173,
+        0.213,
+        0.082
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2731,14 +2731,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.56,
-      "minMs": 0.208,
+      "medianMs": 0.069,
+      "minMs": 0.065,
       "samples": [
-        0.208,
-        0.323,
-        0.56,
-        0.856,
-        0.86
+        0.065,
+        0.069,
+        0.069,
+        0.109,
+        0.122
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2749,14 +2749,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 766.392,
-      "minMs": 729.461,
+      "medianMs": 604.678,
+      "minMs": 540.107,
       "samples": [
-        766.392,
-        780.71,
-        878.895,
-        729.461,
-        748.96
+        697.269,
+        604.678,
+        607.327,
+        557.803,
+        540.107
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2767,14 +2767,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 163.977,
-      "minMs": 154.769,
+      "medianMs": 151.679,
+      "minMs": 145.691,
       "samples": [
-        166.623,
-        166.155,
-        154.769,
-        163.977,
-        157.805
+        181.936,
+        151.679,
+        145.691,
+        147.33,
+        153.905
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2785,14 +2785,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 612.476,
-      "minMs": 582.236,
+      "medianMs": 670.832,
+      "minMs": 648.245,
       "samples": [
-        690.064,
-        648.194,
-        612.476,
-        595.399,
-        582.236
+        648.245,
+        674.874,
+        667.268,
+        676.401,
+        670.832
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2803,14 +2803,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 626.492,
-      "minMs": 595.337,
+      "medianMs": 674.519,
+      "minMs": 650.002,
       "samples": [
-        595.337,
-        608.414,
-        626.492,
-        626.702,
-        629.708
+        650.002,
+        674.093,
+        674.519,
+        686.382,
+        706.205
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -3764,42 +3764,42 @@
       "solver": "ltspice",
       "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
       "includesProcessStart": true,
-      "medianMs": 721.456,
-      "minMs": 631.338,
+      "medianMs": 463.198,
+      "minMs": 454.477,
       "samples": [
-        631.338,
-        746.18,
-        721.456,
-        733.513,
-        719.103
+        463.198,
+        466.717,
+        459.223,
+        454.477,
+        466.336
       ]
     },
     {
       "solver": "ngspice",
       "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
       "includesProcessStart": true,
-      "medianMs": 72.2,
-      "minMs": 62.1,
+      "medianMs": 65.735,
+      "minMs": 64.108,
       "samples": [
-        76.617,
-        144.563,
-        72.2,
-        62.1,
-        65.037
+        409.355,
+        64.108,
+        66.101,
+        65.735,
+        64.786
       ]
     },
     {
       "solver": "native",
       "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
       "includesProcessStart": false,
-      "medianMs": 0.048,
-      "minMs": 0.046,
+      "medianMs": 0.015,
+      "minMs": 0.012,
       "samples": [
-        0.297,
-        0.061,
-        0.048,
-        0.047,
-        0.046
+        0.132,
+        0.023,
+        0.015,
+        0.015,
+        0.012
       ]
     }
   ],
@@ -3809,7 +3809,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 648.574,
+      "ms": 536.777,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3824,7 +3824,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 672.75,
+      "ms": 524.567,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3839,7 +3839,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 799.596,
+      "ms": 495.208,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3854,7 +3854,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 707.203,
+      "ms": 477.98,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3869,7 +3869,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 694.968,
+      "ms": 465.241,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3884,7 +3884,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 86.919,
+      "ms": 65.726,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3899,7 +3899,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 78.792,
+      "ms": 58.972,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3914,7 +3914,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 83.44,
+      "ms": 55.274,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3929,7 +3929,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 67.664,
+      "ms": 55.032,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3944,7 +3944,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 61.695,
+      "ms": 56.369,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3959,7 +3959,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 3.431,
+      "ms": 3.013,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3974,7 +3974,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 1.006,
+      "ms": 0.766,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3989,7 +3989,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.564,
+      "ms": 0.558,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4004,7 +4004,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.473,
+      "ms": 0.477,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4019,7 +4019,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.577,
+      "ms": 0.48,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4034,7 +4034,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 670.663,
+      "ms": 477.843,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4048,7 +4048,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 640.786,
+      "ms": 518.487,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4062,7 +4062,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 741.595,
+      "ms": 510.548,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4076,7 +4076,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 724.707,
+      "ms": 483.884,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4090,7 +4090,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 674.843,
+      "ms": 497.67,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4104,7 +4104,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 112.211,
+      "ms": 103.767,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4118,7 +4118,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 102.113,
+      "ms": 92.751,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4132,7 +4132,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 93.406,
+      "ms": 95.823,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4146,7 +4146,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 86.98,
+      "ms": 93.604,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4160,7 +4160,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 94.114,
+      "ms": 92.53,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4174,7 +4174,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 17.934,
+      "ms": 16.487,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4188,7 +4188,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 11.341,
+      "ms": 10.9,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4202,7 +4202,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 8.644,
+      "ms": 8.144,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4216,7 +4216,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 12.596,
+      "ms": 7.636,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4230,7 +4230,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 6.809,
+      "ms": 5.643,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4244,7 +4244,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 766.677,
+      "ms": 477.546,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4257,7 +4257,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 633.924,
+      "ms": 512.065,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4270,7 +4270,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 720.777,
+      "ms": 503.995,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4283,7 +4283,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 780.543,
+      "ms": 536.855,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4296,7 +4296,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 899.184,
+      "ms": 536.227,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4309,7 +4309,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 133.257,
+      "ms": 104.143,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4322,7 +4322,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 148.936,
+      "ms": 92.274,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4335,7 +4335,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 131.436,
+      "ms": 100.042,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4348,7 +4348,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 131.327,
+      "ms": 105.123,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4361,7 +4361,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 136.35,
+      "ms": 106.051,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4374,7 +4374,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 15.796,
+      "ms": 11.952,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4387,7 +4387,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 30.938,
+      "ms": 11.804,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4400,7 +4400,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 9.148,
+      "ms": 7.463,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4413,7 +4413,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 14.496,
+      "ms": 6.507,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4426,7 +4426,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 14.059,
+      "ms": 6.269,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4439,7 +4439,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 861.792,
+      "ms": 464.131,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4454,7 +4454,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 811.705,
+      "ms": 471.884,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4469,7 +4469,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 714.925,
+      "ms": 513.698,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4484,7 +4484,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 887.193,
+      "ms": 484.278,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4499,7 +4499,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 962.066,
+      "ms": 499.132,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4514,7 +4514,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 159.889,
+      "ms": 88.897,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4529,7 +4529,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 111.201,
+      "ms": 87.582,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4544,7 +4544,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 100.807,
+      "ms": 79.519,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4559,7 +4559,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 102.649,
+      "ms": 83.092,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4574,7 +4574,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 88.114,
+      "ms": 79.063,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4589,7 +4589,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 15.068,
+      "ms": 8.655,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4604,7 +4604,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 16.324,
+      "ms": 5.896,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4619,7 +4619,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 9.213,
+      "ms": 4.79,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4634,7 +4634,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 15.46,
+      "ms": 4.504,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4649,7 +4649,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 9.966,
+      "ms": 5.075,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4664,7 +4664,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 869.779,
+      "ms": 482.927,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4676,7 +4676,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 783.639,
+      "ms": 537.733,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4688,7 +4688,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 846.832,
+      "ms": 484.969,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4700,7 +4700,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 780.655,
+      "ms": 484.441,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4712,7 +4712,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 822.788,
+      "ms": 493.717,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4724,7 +4724,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 99.778,
+      "ms": 72.971,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4736,7 +4736,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 101.241,
+      "ms": 68.779,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4748,7 +4748,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 95.563,
+      "ms": 63.603,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4760,7 +4760,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 88.3,
+      "ms": 67.475,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4772,7 +4772,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 77.165,
+      "ms": 65.235,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4784,7 +4784,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.234,
+      "ms": 0.348,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4796,7 +4796,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.038,
+      "ms": 0.059,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4807,6 +4807,18 @@
       "circuit": "divider_op",
       "solver": "native",
       "index": 2,
+      "ok": true,
+      "ms": 0.029,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_mid": 5
+      }
+    },
+    {
+      "circuit": "divider_op",
+      "solver": "native",
+      "index": 3,
       "ok": true,
       "ms": 0.026,
       "warnings": [],
@@ -4818,21 +4830,9 @@
     {
       "circuit": "divider_op",
       "solver": "native",
-      "index": 3,
-      "ok": true,
-      "ms": 0.044,
-      "warnings": [],
-      "error": null,
-      "metrics": {
-        "v_mid": 5
-      }
-    },
-    {
-      "circuit": "divider_op",
-      "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.07,
+      "ms": 0.026,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4844,7 +4844,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 784.727,
+      "ms": 468.015,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4856,7 +4856,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 719.374,
+      "ms": 483.064,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4868,7 +4868,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 632.544,
+      "ms": 474.027,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4880,7 +4880,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 677.945,
+      "ms": 515.171,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4892,7 +4892,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 700.995,
+      "ms": 500.641,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4904,7 +4904,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 74.956,
+      "ms": 82.034,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4916,7 +4916,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 71.851,
+      "ms": 81.618,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4928,7 +4928,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 83.216,
+      "ms": 68.857,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4940,7 +4940,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 102.324,
+      "ms": 69.892,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4952,7 +4952,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 76.866,
+      "ms": 73.256,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4964,7 +4964,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.872,
+      "ms": 0.512,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4976,7 +4976,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.73,
+      "ms": 0.418,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4988,7 +4988,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.507,
+      "ms": 0.536,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5000,7 +5000,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.415,
+      "ms": 0.464,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5012,7 +5012,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.357,
+      "ms": 0.466,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5024,7 +5024,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 802.788,
+      "ms": 503.827,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5038,7 +5038,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 711.194,
+      "ms": 525.256,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5052,7 +5052,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 632.217,
+      "ms": 542.15,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5066,7 +5066,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 793.083,
+      "ms": 535.187,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5080,7 +5080,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 676.732,
+      "ms": 485.33,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5094,7 +5094,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 123.447,
+      "ms": 96.78,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5108,7 +5108,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 115.021,
+      "ms": 87.254,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5122,7 +5122,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 107.699,
+      "ms": 88.305,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5136,7 +5136,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 99.772,
+      "ms": 85.538,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5150,7 +5150,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 90.789,
+      "ms": 88.474,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5164,7 +5164,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 17.156,
+      "ms": 12.279,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5178,7 +5178,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 10.096,
+      "ms": 9.367,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5192,7 +5192,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 8.058,
+      "ms": 9.085,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5206,7 +5206,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 16.048,
+      "ms": 10.935,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5220,7 +5220,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 9.276,
+      "ms": 8.724,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5234,7 +5234,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 770.858,
+      "ms": 483.757,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5248,7 +5248,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 808.092,
+      "ms": 622.831,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5262,7 +5262,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 632.44,
+      "ms": 479.085,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5276,7 +5276,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 735.952,
+      "ms": 477.687,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5290,7 +5290,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 718.545,
+      "ms": 482.084,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5304,7 +5304,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 81.263,
+      "ms": 80.402,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5318,7 +5318,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 89.179,
+      "ms": 74.63,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5332,7 +5332,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 84.316,
+      "ms": 70.442,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5346,7 +5346,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 79.927,
+      "ms": 67.343,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5360,7 +5360,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 76.271,
+      "ms": 69.61,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5374,7 +5374,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 41.681,
+      "ms": 29.259,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5388,7 +5388,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 27.329,
+      "ms": 21.257,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5402,7 +5402,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 16.8,
+      "ms": 13.179,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5416,7 +5416,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 19.814,
+      "ms": 14.381,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5430,7 +5430,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 18.978,
+      "ms": 13.41,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5444,7 +5444,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 741.65,
+      "ms": 469.243,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5458,7 +5458,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 975.944,
+      "ms": 498.809,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5472,7 +5472,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 641.816,
+      "ms": 1147.83,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5486,7 +5486,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 786.336,
+      "ms": 472.996,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5500,7 +5500,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 723.319,
+      "ms": 499.804,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5514,7 +5514,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 142.515,
+      "ms": 89.135,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5528,7 +5528,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 120.027,
+      "ms": 77.776,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5542,7 +5542,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 96.636,
+      "ms": 70.345,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5556,7 +5556,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 84.068,
+      "ms": 78.969,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5570,7 +5570,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 93.911,
+      "ms": 75.025,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5584,7 +5584,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 41.054,
+      "ms": 26.653,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5598,7 +5598,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 30.504,
+      "ms": 28.553,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5612,7 +5612,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 31.634,
+      "ms": 25.135,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5626,7 +5626,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 32.467,
+      "ms": 25.702,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5640,7 +5640,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 34.092,
+      "ms": 27.18,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5654,7 +5654,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 694.618,
+      "ms": 463.385,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5668,7 +5668,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 807.383,
+      "ms": 482.765,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5682,7 +5682,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 782.705,
+      "ms": 487.334,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5696,7 +5696,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 833.404,
+      "ms": 481.702,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5710,7 +5710,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 748.029,
+      "ms": 479.293,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5724,7 +5724,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 86.366,
+      "ms": 70.822,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5738,7 +5738,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 66.07,
+      "ms": 65.617,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5752,7 +5752,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 66.733,
+      "ms": 595.593,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5766,7 +5766,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 71.489,
+      "ms": 59.039,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5780,7 +5780,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 58.856,
+      "ms": 58.911,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5794,7 +5794,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.447,
+      "ms": 0.436,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5808,7 +5808,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.215,
+      "ms": 0.206,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5822,7 +5822,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.161,
+      "ms": 0.222,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5836,7 +5836,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.137,
+      "ms": 0.249,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5850,7 +5850,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.122,
+      "ms": 0.197,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5864,7 +5864,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 1168.805,
+      "ms": 914.435,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5877,7 +5877,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 1205.076,
+      "ms": 953.606,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5890,7 +5890,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 1454.158,
+      "ms": 926.658,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5903,7 +5903,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 1387.629,
+      "ms": 938.7,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5916,7 +5916,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 1325.857,
+      "ms": 895.249,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5929,7 +5929,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 990.708,
+      "ms": 920.625,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5942,7 +5942,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 995.135,
+      "ms": 939.487,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5955,7 +5955,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 950.323,
+      "ms": 889.904,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5968,7 +5968,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 922.052,
+      "ms": 921.154,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5981,7 +5981,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 918.26,
+      "ms": 929.032,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5994,7 +5994,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 589.361,
+      "ms": 575.351,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6007,7 +6007,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 545.423,
+      "ms": 553.078,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6020,7 +6020,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 620.029,
+      "ms": 557.133,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6033,7 +6033,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 622.653,
+      "ms": 628.77,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6046,7 +6046,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 654.935,
+      "ms": 622.254,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6059,7 +6059,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 637.596,
+      "ms": 564.277,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6072,7 +6072,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 825.587,
+      "ms": 559.369,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6085,7 +6085,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 654.482,
+      "ms": 571.08,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6098,7 +6098,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 803.687,
+      "ms": 676.004,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6111,7 +6111,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 763.379,
+      "ms": 540.111,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6124,7 +6124,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 158.599,
+      "ms": 158.288,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6137,7 +6137,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 152.602,
+      "ms": 179.937,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6150,7 +6150,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 155.67,
+      "ms": 141.315,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6163,7 +6163,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 144.056,
+      "ms": 143.546,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6176,7 +6176,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 151.985,
+      "ms": 129.76,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6189,7 +6189,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 78.721,
+      "ms": 56.094,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6202,7 +6202,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 57.866,
+      "ms": 43.427,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6215,7 +6215,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 56.554,
+      "ms": 45.243,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6228,7 +6228,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 56.364,
+      "ms": 50.758,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6241,7 +6241,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 51.822,
+      "ms": 53.759,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6254,7 +6254,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 613.456,
+      "ms": 486.985,
       "warnings": [
         "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
       ],
@@ -6270,7 +6270,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 705.974,
+      "ms": 497.384,
       "warnings": [
         "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
       ],
@@ -6286,7 +6286,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 715.249,
+      "ms": 578.921,
       "warnings": [
         "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
       ],
@@ -6302,7 +6302,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 832.654,
+      "ms": 515.377,
       "warnings": [
         "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
       ],
@@ -6318,7 +6318,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 695.439,
+      "ms": 491.246,
       "warnings": [
         "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
       ],
@@ -6334,7 +6334,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 65.584,
+      "ms": 67.091,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6348,7 +6348,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 64.608,
+      "ms": 72.974,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6362,7 +6362,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 71.672,
+      "ms": 57.902,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6376,7 +6376,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 62.386,
+      "ms": 54.113,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6390,7 +6390,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 63.082,
+      "ms": 56.831,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6404,7 +6404,7 @@
       "solver": "native",
       "index": 0,
       "ok": false,
-      "ms": 0.228,
+      "ms": 0.254,
       "warnings": [],
       "error": "matrix factorization failed: matrix is singular",
       "metrics": null
@@ -6414,7 +6414,7 @@
       "solver": "native",
       "index": 1,
       "ok": false,
-      "ms": 0.076,
+      "ms": 0.062,
       "warnings": [],
       "error": "matrix factorization failed: matrix is singular",
       "metrics": null
@@ -6424,7 +6424,7 @@
       "solver": "native",
       "index": 2,
       "ok": false,
-      "ms": 0.036,
+      "ms": 0.032,
       "warnings": [],
       "error": "matrix factorization failed: matrix is singular",
       "metrics": null
@@ -6434,7 +6434,7 @@
       "solver": "native",
       "index": 3,
       "ok": false,
-      "ms": 0.044,
+      "ms": 0.034,
       "warnings": [],
       "error": "matrix factorization failed: matrix is singular",
       "metrics": null
@@ -6444,7 +6444,7 @@
       "solver": "native",
       "index": 4,
       "ok": false,
-      "ms": 0.05,
+      "ms": 0.059,
       "warnings": [],
       "error": "matrix factorization failed: matrix is singular",
       "metrics": null
@@ -6454,7 +6454,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 648.844,
+      "ms": 459.487,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6466,7 +6466,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 677.712,
+      "ms": 512.97,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6478,7 +6478,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 676.34,
+      "ms": 478.963,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6490,7 +6490,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 639.079,
+      "ms": 479.872,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6502,7 +6502,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 638.236,
+      "ms": 534.353,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6514,7 +6514,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 74.953,
+      "ms": 84.532,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6526,7 +6526,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 82.496,
+      "ms": 66.808,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6538,7 +6538,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 82.658,
+      "ms": 73.8,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6550,7 +6550,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 67.17,
+      "ms": 74.357,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6562,7 +6562,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 65.108,
+      "ms": 70.882,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6574,11 +6574,11 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.383,
+      "ms": 0.483,
       "warnings": [],
       "error": null,
       "metrics": {
-        "v_out": 9.999999999989999
+        "v_out": 5.040264543609483
       }
     },
     {
@@ -6586,11 +6586,11 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.26,
+      "ms": 0.196,
       "warnings": [],
       "error": null,
       "metrics": {
-        "v_out": 9.999999999989999
+        "v_out": 5.040264543609483
       }
     },
     {
@@ -6598,11 +6598,11 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.242,
+      "ms": 0.173,
       "warnings": [],
       "error": null,
       "metrics": {
-        "v_out": 9.999999999989999
+        "v_out": 5.040264543609483
       }
     },
     {
@@ -6610,11 +6610,11 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.194,
+      "ms": 0.213,
       "warnings": [],
       "error": null,
       "metrics": {
-        "v_out": 9.999999999989999
+        "v_out": 5.040264543609483
       }
     },
     {
@@ -6622,11 +6622,11 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.201,
+      "ms": 0.082,
       "warnings": [],
       "error": null,
       "metrics": {
-        "v_out": 9.999999999989999
+        "v_out": 5.040264543609483
       }
     },
     {
@@ -6634,7 +6634,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 766.392,
+      "ms": 697.269,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6647,7 +6647,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 780.71,
+      "ms": 604.678,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6660,7 +6660,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 878.895,
+      "ms": 607.327,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6673,7 +6673,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 729.461,
+      "ms": 557.803,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6686,7 +6686,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 748.96,
+      "ms": 540.107,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6699,7 +6699,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 166.623,
+      "ms": 181.936,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6712,7 +6712,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 166.155,
+      "ms": 151.679,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6725,7 +6725,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 154.769,
+      "ms": 145.691,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6738,7 +6738,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 163.977,
+      "ms": 147.33,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6751,7 +6751,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 157.805,
+      "ms": 153.905,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6764,7 +6764,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 690.064,
+      "ms": 648.245,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6777,7 +6777,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 648.194,
+      "ms": 674.874,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6790,7 +6790,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 612.476,
+      "ms": 667.268,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6803,7 +6803,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 595.399,
+      "ms": 676.401,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6816,7 +6816,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 582.236,
+      "ms": 670.832,
       "warnings": [],
       "error": null,
       "metrics": {

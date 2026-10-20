@@ -92,6 +92,14 @@ describe('native engine: DC', () => {
     c.dispose();
   });
 
+  it('zener reverse breakdown clamps like SPICE (continuous BV/IBV knee)', () => {
+    const c = circuit('V1 in 0 10\nR1 in out 1k\nD1 0 out DZ\n.model DZ D(Is=1e-14 N=1 BV=5.1 IBV=0.05)\n');
+    const { voltages } = c.solveDc();
+    // LTspice 24.1.3 / ngspice-46 reference for the same netlist: 5.0402 V.
+    expect(voltages['out']).toBeCloseTo(5.04023, 3);
+    c.dispose();
+  });
+
   it('BJT common-emitter bias matches the self-consistent reference', () => {
     const c = circuit('V1 5 0 5\nRb 5 b 1meg\nRc 5 c 1k\nQ1 c b 0 NPN Is=1e-14 Bf=100\n');
     const { voltages } = c.solveDc();

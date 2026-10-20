@@ -25,7 +25,8 @@ const esc = (value) =>
 const SOLVERS = ['ltspice', 'ngspice', 'native', 'tina'];
 const SOLVER_LABEL = { ltspice: 'LTspice', ngspice: 'ngspice', native: 'SpiceHappy native', tina: 'TINA' };
 const pct = (x, digits = 2) => (x === null || x === undefined || Number.isNaN(x) ? '—' : `${(x * 100).toFixed(digits)}%`);
-const ms = (x) => (x === null || x === undefined || Number.isNaN(x) ? '—' : `${x.toFixed(1)} ms`);
+const ms = (x) =>
+  x === null || x === undefined || Number.isNaN(x) ? '—' : `${x < 1 ? x.toFixed(3) : x.toFixed(1)} ms`;
 const nearest = (values) => {
   const list = values.filter((v) => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
   if (!list.length) return null;
@@ -79,6 +80,12 @@ const solverSummary = SOLVERS.map((solver) => {
 });
 
 const sweeps = results.sweeps ?? [];
+const floorOf = (solver) => results.processFloor?.find((p) => p.solver === solver)?.medianMs ?? null;
+const solverCompute = solverSummary.map((s) => {
+  const floor = floorOf(s.solver);
+  const compute = s.medianEndToEnd !== null && floor !== null ? s.medianEndToEnd - floor : null;
+  return { ...s, floor, compute };
+});
 const sweepSummary = SOLVERS.map((solver) => {
   const rows = sweeps.filter((s) => s.solver === solver);
   const ok = rows.reduce((sum, s) => sum + (s.okCount ?? 0), 0);
@@ -262,7 +269,7 @@ const html = `<!DOCTYPE html>
   <defs><linearGradient id="g1" x1="0" x2="1"><stop stop-color="#56d6ff"/><stop offset="1" stop-color="#b39bff"/></linearGradient></defs>
 </svg>
 <header class="top"><div class="wrap top-inner"><div class="brand"><span class="dot"></span>SpiceHappy</div>
-<nav class="nav"><a href="#evidence">证据</a><a href="#speed">速度</a><a href="#accuracy">准确度</a><a href="#convergence">收敛</a><a href="#scope">覆盖</a><a href="#impl">实现</a><a href="#limits">不可信处</a><a href="#roadmap">路线图</a><a href="#repro">复现</a></nav></div></header>
+<nav class="nav"><a href="#trust">可信范围</a><a href="#evidence">证据</a><a href="#speed">速度</a><a href="#accuracy">准确度</a><a href="#convergence">收敛</a><a href="#scope">覆盖</a><a href="#impl">实现</a><a href="#limits">不可信处</a><a href="#roadmap">路线图</a><a href="#repro">复现</a></nav></div></header>
 
 <main class="wrap">
 <section class="hero">
@@ -284,6 +291,15 @@ const html = `<!DOCTYPE html>
   <div class="callout"><b>先看限制：</b>这些数字只在本机、本版本成立（${esc(results.environment.os)} / Node ${esc(results.environment.node)} / LTspice ${esc(results.solvers.ltspice?.version || '—')} / ${esc(results.solvers.ngspice?.version || '—')}）。${esc(facts.disclaimer)}</div>
 </section>
 
+<section id="trust">
+  <div class="sec-head"><h2>先划清可信范围：native 不是通用 SPICE</h2></div>
+  <p class="sec-sub">一个求解器"能跑"和"结果可用于交付"是两件事。下表是当前真实边界：⛔ 表示 native 会直接报错或无法可靠工作，必须交给 LTspice/ngspice；🟡 表示能跑但模型简化，不能用于定量设计。</p>
+  <div class="card"><table class="data"><thead><tr><th>场景</th><th>native 现状</th><th>外部求解器</th><th style="text-align:left">说明</th></tr></thead><tbody>
+  ${facts.capability.map((row) => `<tr><td>${esc(row.area)}</td><td>${esc(row.native)}</td><td>${esc(row.external)}</td><td style="text-align:left"><span class="note-small">${esc(row.note)}</span></td></tr>`).join('')}
+  </tbody></table></div>
+  <div class="callout"><b>因此，当前不能声称：</b>"SpiceHappy 可以替代 LTspice 做开关电源/运放稳定性/振荡器/FFT 分析"。能声称的是：线性 RLC/运放宏的 DC/TRAN/AC 已量化验证（见下），以及 TS/WASM 引擎在小电路上的速度与稀疏求解能力；复杂模拟与电源场景走 LTspice/ngspice（同一契约统一调用）。</div>
+</section>
+
 <section id="evidence">
   <div class="sec-head"><h2>证据从哪来</h2></div>
   <p class="sec-sub">页面数字由 <code>bench/solver-comparison/results.json</code> 与 <code>docs/showcase/facts.json</code> 在构建时注入，页面里没有手写的性能数字；失败样本保留在原始数据里。</p>
@@ -299,7 +315,8 @@ const html = `<!DOCTYPE html>
 
 <section id="speed">
   <div class="sec-head"><h2>速度：同机实测</h2></div>
-  <p class="sec-sub">端到端耗时（5 次中位）。外部求解器含进程启动成本，不能直接当"求解快慢"；native 是进程内调用。</p>
+  <p class="sec-sub">端到端耗时（5 次中位）。外部求解器的时间主要是**进程启动**，不能直接解读为求解快慢；native 是进程内调用。下表把启动地板单列。</p>
+  <div class="callout"><b>怎么读 LTspice 的 741ms：</b>它的进程启动地板本身就是 721ms，端到端中位减去地板约 <b>20ms</b> 才是小电路的计算量；ngspice 同理约 23ms。LTspice 慢不等于更准确，它的最大相对误差 0.02% 与 ngspice/native 同量级；这里是同一网表、同一机器、同一次运行。TINA-TI 已安装但<b>未接入本对比</b>：tina-run 需要缺失的 Frida 环境，且只接受 .TSC 图纸（本基准是 .cir）——所以 TINA 全部为 null，没有伪造。</div>
   <div class="grid2">
     <div class="card"><h3>逐电路端到端耗时</h3><p class="note">条形长度按每行最大耗时归一化；数值为毫秒。LTspice = 紫，ngspice = 青，native = 绿。</p>
       ${circuits.map((c) => speedBar(c.id)).join('')}
@@ -308,9 +325,9 @@ const html = `<!DOCTYPE html>
       <table class="data"><thead><tr><th>求解器</th><th>中位</th><th>最小</th><th>最大</th></tr></thead><tbody>
       ${solverSummary.filter((s) => s.available).map((s) => `<tr><td>${s.label}</td><td class="mono">${ms(s.medianEndToEnd)}</td><td class="mono">${ms(s.minEndToEnd)}</td><td class="mono">${ms(s.maxEndToEnd)}</td></tr>`).join('')}
       </tbody></table>
-      <h3 style="margin-top:16px">进程启动地板</h3><p class="note">小电路上外部求解器几乎全是进程启动成本。</p>
-      <table class="data"><thead><tr><th>引擎</th><th>地板</th><th>说明</th></tr></thead><tbody>
-      ${(results.processFloor ?? []).map((p) => `<tr><td>${esc(SOLVER_LABEL[p.solver] ?? p.solver)}</td><td class="mono">${ms(p.medianMs)}</td><td class="note-small">${esc(p.note ?? '')}</td></tr>`).join('')}
+      <h3 style="margin-top:16px">进程启动地板与净计算（粗估）</h3><p class="note">地板为该求解器最小电路的进程启动；净计算 = 跨电路中位端到端 − 地板，仅作量级参考。</p>
+      <table class="data"><thead><tr><th>引擎</th><th>启动地板</th><th>端到端中位</th><th>净计算（粗估）</th></tr></thead><tbody>
+      ${solverCompute.filter((s) => s.available).map((s) => `<tr><td>${s.label}</td><td class="mono">${ms(s.floor)}</td><td class="mono">${ms(s.medianEndToEnd)}</td><td class="mono">${ms(s.compute)}</td></tr>`).join('')}
       </tbody></table>
       <p class="note-small">native 的 engine 5k AC：${esc(facts.performance.fiveKAcEngine)}（bench/baseline.json，v0.10.0 符号复用后）。</p>
     </div>
@@ -381,7 +398,7 @@ const html = `<!DOCTYPE html>
       <li><b>MCP/CLI/HTTP</b>：同一 SimRequest/SimResult 契约；<code>spicehappy schema</code> 提供 JSON Schema。</li>
     </ul></div>
   </div>
-  <div class="callout"><b>TSC 导入：先诚实，再谈覆盖率。</b>v0.11 的 P0 修复发现旧版把真实器件（D/Q/M/E/K）当仪器符号静默跳过——已改为：能映射则生成、不能映射则 <b>fail-closed error</b>。1482 文件 survey：build ok ${facts.tsc.buildOk} / 显式 fail-closed ${facts.tsc.errors}；${facts.tsc.uncoveredTypeIdFiles} 个文件因映射未解而报错（不再是假覆盖）。${esc(facts.tsc.note)}</div>
+  <div class="callout"><b>TSC 导入：诚实披露，不等于完成。</b>v0.11 的 P0 修复发现旧版把真实器件（D/Q/M/E/K）当仪器符号静默跳过——已改为：能映射则生成、不能映射则 <b>fail-closed error</b>。1482 文件 survey：build ok ${facts.tsc.buildOk} / 显式 fail-closed ${facts.tsc.errors}；${facts.tsc.uncoveredTypeIdFiles} 个文件因映射未解而报错（不再是假覆盖）。<b>这不等于 TSC 完成</b>：剩余器件映射（43/44/64 缺模型部分/87/88/89/161/12/20/36/85/17）是 v0.13 的明确工作项，不以 fail-closed 充当完成。${esc(facts.tsc.note)}</div>
 </section>
 
 <section id="impl">

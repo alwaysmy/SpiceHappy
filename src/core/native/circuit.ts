@@ -703,12 +703,28 @@ export class NativeCircuit {
         const isat = params['is'] ?? DEFAULT_IS;
         const nvt = (params['n'] ?? DEFAULT_N) * VT;
         const vdi = o.vd?.[d] ?? 0;
+        const bv = params['bv'];
+        const ibv = params['ibv'] ?? isat;
+        // Forward/reverse Shockley current (junction voltage is clamped only in
+        // the forward exponential to avoid overflow).
         const v = Math.max(Math.min(vdi, 40 * nvt), -50 * nvt);
         const ex = Math.exp(v / nvt);
-        const idd = isat * (ex - 1);
-        const gd = isat / nvt * ex;
+        let idd = isat * (ex - 1);
+        let gd = isat / nvt * ex;
+        if (bv !== undefined && bv > 0 && ibv > 0) {
+          // Reverse breakdown (Zener/avalanche) as a *continuous* exponential
+          // knee: i_bd = -IBV * exp(-(vd + BV)/(N*VT)). Unlike a hard
+          // if(vd < -BV) switch this is smooth through the knee, so damped
+          // Newton converges instead of oscillating across the discontinuity.
+          // At vd = -BV it is -IBV; for vd > -BV it decays as the physical
+          // reverse leakage tail and is negligible by 0 V.
+          const eb = Math.exp(Math.max(Math.min(-(vdi + bv) / nvt, 60), -60));
+          const ib = ibv * eb;
+          idd -= ib;
+          gd += ib / nvt;
+        }
         g(i, j, gd);
-        cur(i, j, idd - gd * v);
+        cur(i, j, idd - gd * vdi);
       }
 
       for (let q = 0; q < this.bjts.length; q++) {
@@ -1156,6 +1172,14 @@ export class NativeCircuit {
   private solveOperatingPoint(mode: 'dc' | 'init', override?: { name: string; value: number }): DcResult {
     const n = this.nodes.length;
     let vd = new Float64Array(this.diodes.length);
+    // Zener/avalanche diodes need a reverse-bias starting point; starting at 0 V
+    // makes damped Newton crawl through the exponential knee (or oscillate).
+    if (mode === 'dc') {
+      this.diodes.forEach((e, d) => {
+        const bv = this.paramsOf(e)['bv'];
+        if (bv !== undefined && bv > 0) vd[d] = -bv;
+      });
+    }
     let vb = new Float64Array(this.bjts.length * 2);
     let vm = new Float64Array(this.mosfets.length * 2);
     let x: Float64Array = new Float64Array(n);
@@ -1169,7 +1193,8 @@ export class NativeCircuit {
       for (let d = 0; d < this.diodes.length; d++) {
         const e = this.diodes[d]!;
         const next = this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!);
-        nvd[d] = NativeCircuit.limit(next, vd[d]!);
+        const bv = this.paramsOf(e)['bv'];
+        nvd[d] = NativeCircuit.limit(next, vd[d]!, bv !== undefined && bv > 0 ? 0.02 : 0.2);
       }
       const nvb = new Float64Array(vb.length);
       for (let q = 0; q < this.bjts.length; q++) {
@@ -1189,6 +1214,7 @@ export class NativeCircuit {
       for (let i = 0; i < vd.length; i++) delta = Math.max(delta, Math.abs(nvd[i]! - vd[i]!));
       for (let i = 0; i < vb.length; i++) delta = Math.max(delta, Math.abs(nvb[i]! - vb[i]!));
       for (let i = 0; i < vm.length; i++) delta = Math.max(delta, Math.abs(nvm[i]! - vm[i]!));
+      if (process.env['SPICEHAPPY_NATIVE_DEBUG']) console.error('ITER', iter, 'delta', delta, 'vd', Array.from(vd), 'nvd', Array.from(nvd), 'x', Array.from(v).slice(0,3));
       vd = nvd;
       vb = nvb;
       vm = nvm;
@@ -1383,7 +1409,12 @@ export class NativeCircuit {
           const nvd = new Float64Array(vd.length);
           for (let d = 0; d < this.diodes.length; d++) {
             const e = this.diodes[d]!;
-            nvd[d] = NativeCircuit.limit(this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!), vd[d]!);
+            const bv = this.paramsOf(e)['bv'];
+            nvd[d] = NativeCircuit.limit(
+              this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!),
+              vd[d]!,
+              bv !== undefined && bv > 0 ? 0.02 : 0.2,
+            );
           }
           const nvb = new Float64Array(vb.length);
           for (let q = 0; q < this.bjts.length; q++) {
