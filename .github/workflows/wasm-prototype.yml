@@ -24,7 +24,7 @@ jobs:
 
       - name: Clone Eigen (pinned 3.4.0)
         run: |
-          git clone --depth 1 --branch 3.4.0 https://gitlab.com/libeigen/eigen.git wasm/third_party/eigen
+          git clone --depth 1 --branch 3.4.0 https://github.com/eigenteam/eigen-git-mirror.git wasm/third_party/eigen
 
       - name: Build prototype
         run: bash wasm/build-prototype-ci.sh
