@@ -143,9 +143,13 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
   std::unordered_map<uint64_t, int> indexByKey;
   indexByKey.reserve(static_cast<size_t>(g_Ac.nonZeros()) * 2);
   for (int j = 0; j < n; ++j) {
-    for (CSpMat::InnerIterator it(g_Ac, j); it; ++it) {
+    // Compressed column-major: value index = outerIndexPtr()[j] + offset in column.
+    // Eigen's InnerIterator::index() is the inner (row) index, not the global one.
+    const int base = static_cast<int>(g_Ac.outerIndexPtr()[j]);
+    int offset = 0;
+    for (CSpMat::InnerIterator it(g_Ac, j); it; ++it, ++offset) {
       const uint64_t key = (static_cast<uint64_t>(j) << 32) | static_cast<uint32_t>(it.row());
-      indexByKey.emplace(key, static_cast<int>(it.index()));
+      indexByKey.emplace(key, base + offset);
     }
   }
   // Second pass over the caller CSC to fill g_pos (keys vector is aligned with
