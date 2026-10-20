@@ -118,6 +118,7 @@ function buildToolDefinitions(): ToolDefinition[] {
       title: entry.title,
       description: entry.description,
       inputSchema: zodToInputJsonSchema(entry.inputShape),
+      execution: TOOL_EXECUTION,
     });
   }
   definitions.push({
@@ -125,6 +126,7 @@ function buildToolDefinitions(): ToolDefinition[] {
     title: 'SpiceHappy capability gateway',
     description: GATEWAY_TOOL_DESCRIPTION,
     inputSchema: zodToInputJsonSchema(getGatewayInputShape()),
+    execution: TOOL_EXECUTION,
   });
   return definitions;
 }
