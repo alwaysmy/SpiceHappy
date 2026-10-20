@@ -44,7 +44,7 @@ const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
  * 依据：20 个 tina-export oracle 样本里，这些 typeId 的组件均不出现在网表中
  * （示波器/信号发生器/测试探头这类符号只参与 GUI 仿真，不产生器件行）。
  */
-const SKIP_TYPE_IDS = new Set([32, 35, 43, 44, 47, 52, 59, 61, 64, 81, 83, 87, 88, 161]);
+const SKIP_TYPE_IDS = new Set([12, 32, 35, 43, 44, 46, 47, 52, 59, 60, 61, 64, 81, 83, 86, 87, 88, 89, 96, 161]);
 
 /** 已被显式处理/可安全跳过的 typeId（用于抑制“unsupported” warning）。 */
 const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67]);
@@ -150,6 +150,17 @@ function analysisInfo(
 
 function formatNumber(v: number): string {
   return Number(v.toPrecision(12)).toString();
+}
+
+/** 组件属性块里“值”字段的绝对偏移（按记录版本；用于诊断 warning，如 PotMeter 的 Res）。 */
+function componentValueOffset(buf: Buffer, c: TscComponentRecord): number | undefined {
+  const baseOffset = TSC_VALUE_FIELD_OFFSET[buf[c.offset + 1]!];
+  if (baseOffset === undefined) return undefined;
+  const idEnd = c.endOffset + c.symbolIdLength;
+  if (idEnd + 1 > buf.length) return undefined;
+  const descLen = buf[idEnd]!;
+  if (descLen > 200) return undefined;
+  return idEnd + 1 + descLen + baseOffset;
 }
 
 /** 周期波形按 .TRAN stop 展开成有限 PWL；不依赖 TINA 的 REPEAT FOREVER 语法。 */
@@ -394,6 +405,17 @@ export function buildTscNetlist(
         warnings.push(`TINA 未导出符号（仪器/虚拟测试符号）typeId=${c.typeId} (${id}) — 与 tina-export 行为一致，跳过`);
       } else if (c.typeId === 20) {
         warnings.push(`VCVS(E) ${id}：typeId=20 已识别（4 引脚、增益已解码），但每实例引脚顺序未能可靠解码——fail-closed 跳过`);
+      } else if (c.typeId === 36) {
+        const resOffset = componentValueOffset(buf, c);
+        const res = resOffset !== undefined && resOffset + 8 <= buf.length ? buf.readDoubleLE(resOffset) : undefined;
+        warnings.push(
+          `电位器宏 ${id}：typeId=36（TINA PotMeter 宏）Res=${res !== undefined && Number.isFinite(res) ? formatNumber(res) : '?'} 已解码；` +
+          'Percent 在全部 oracle 样本中恒为 10M(0.01) 且 TSC 内无稳定字段、3 引脚顺序无法与 oracle 对齐——fail-closed 跳过（不生成错接的 R/抽头）',
+        );
+      } else if (c.typeId === 37) {
+        warnings.push(`带模型电容 ${id}：typeId=37（oracle 为 C 器件 + TINA 内部模型名如 C_CAP_2，TSC 未保存模型名）——fail-closed 跳过`);
+      } else if (c.typeId === 85) {
+        warnings.push(`运放宏 ${id}：typeId=85（模型名如 OP-07C 在属性块，但无引脚记录、5 引脚顺序不可靠）——fail-closed 跳过`);
       } else if (!HANDLED_TYPE_IDS.has(c.typeId)) {
         warnings.push(`unsupported component typeId=${c.typeId} (${id})`);
       }
