@@ -36,7 +36,7 @@ export interface TscNetlistResult {
   componentPins: Array<{ name: string; typeId: number; nodes: string[] }>;
 }
 
-const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 37, 67]);
+const TWO_PIN_TYPES = new Set([5, 6, 9, 10, 11, 13, 14, 15, 16, 23, 33, 34, 37, 64, 67]);
 const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
 
 /**
@@ -44,7 +44,7 @@ const PIN_LENGTHS = [16, 24, 32, 40, 48, 56, 64, 72, 80];
  * 依据：20 个 tina-export oracle 样本里，这些 typeId 的组件均不出现在网表中
  * （示波器/信号发生器/测试探头这类符号只参与 GUI 仿真，不产生器件行）。
  */
-const SKIP_TYPE_IDS = new Set([12, 32, 35, 43, 44, 46, 47, 52, 59, 60, 61, 64, 81, 83, 86, 87, 88, 89, 96, 161]);
+const SKIP_TYPE_IDS = new Set([32, 35, 46, 47, 52, 59, 60, 61, 81, 83, 86, 96]);
 
 /** 已被显式处理/可安全跳过的 typeId（用于抑制“unsupported” warning）。 */
 const HANDLED_TYPE_IDS = new Set([2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 16, 20, 23, 33, 34, 57, 58, 67]);
@@ -213,7 +213,84 @@ function blockStrings(buf: Buffer, blockStart: number, max = 6): string[] {
   return out;
 }
 
-/** 周期波形按 .TRAN stop 展开成有限 PWL；不依赖 TINA 的 REPEAT FOREVER 语法。 */
+/**
+ * 从组件属性块里提取 TINA 内嵌的 `.MODEL` 文本（typeId64/87/88 会把模型卡
+ * 以“可打印片段 + 记录分隔字节”的形式写在属性块内；片段间用 `+` 续行）。
+ */
+function extractEmbeddedModel(buf: Buffer, c: TscComponentRecord): { base: string; type: string; params: string } | undefined {
+  const blockStart = componentBlockStart(buf, c);
+  if (blockStart === undefined) return undefined;
+  const region = buf.subarray(blockStart, Math.min(buf.length, blockStart + 0x600)).toString('latin1');
+  const idx = region.search(/\.MODEL\s/i);
+  if (idx < 0) return undefined;
+  const frags = region.slice(idx).split(/[^\x20-\x7e]+/).filter((s) => s.length >= 2);
+  let text = '';
+  let depth = 0;
+  let closed = false;
+  for (const frag of frags) {
+    if (closed) break;
+    text += (text ? ' ' : '') + frag;
+    for (const ch of frag) {
+      if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+    }
+    if (depth <= 0 && text.includes(')')) closed = true;
+    if (text.length > 700) break;
+  }
+  text = text.replace(/\s*\+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  // 记录分隔字节会在参数中间留下孤立的小整数（如 "BV=20 2 IBV=..."），剔除。
+  text = text.split(' ').filter((tok) => !/^\d{1,2}$/.test(tok)).join(' ');
+  const m = /^\.MODEL\s+(\S+)\s+([A-Za-z]\w*)/i.exec(text);
+  if (!m) return undefined;
+  const open = text.indexOf('(');
+  const close = text.lastIndexOf(')');
+  if (open < 0 || close <= open) return undefined;
+  return { base: m[1]!, type: m[2]!, params: text.slice(open + 1, close).trim() };
+}
+
+/** 真实器件但无法忠实映射时的 fail-closed 说明（不再以 warning 静默跳过）。 */
+function failClosedDeviceMessage(buf: Buffer, c: TscComponentRecord, id: string): string {
+  switch (c.typeId) {
+    case 12:
+      return `变压器/耦合符号 ${id}：typeId=12（oracle 展开为两条 L + K 耦合，TSC 未解绕组节点配对与参数）——fail-closed（不再静默跳过）`;
+    case 43:
+    case 44:
+      return `二极管类 ${id}：typeId=${c.typeId}（oracle 为 D + TINA 模型库模型，如 D_BZV80_1/D_CQX35A_1；TSC 只存型号名，模型卡不在 TSC 且不能依赖 TINA 库离线内联）——fail-closed（不再静默跳过）`;
+    case 64:
+      return `二极管 ${id}：typeId=64 属性块内未找到可解析的 .MODEL 文本——fail-closed（不再静默跳过）`;
+    case 87:
+    case 88:
+      return `BJT ${id}：typeId=${c.typeId}（TSC 内有 .MODEL 文本，但 3 引脚 C/B/E 几何/顺序未解）——fail-closed（不再静默跳过）`;
+    case 89:
+      return `MOSFET ${id}：typeId=89（oracle 为 M + ME_* 模型；TSC 未存模型参数文本，4 引脚 D/G/S/S 几何未解）——fail-closed（不再静默跳过）`;
+    case 161:
+      return `受控源 ${id}：typeId=161（oracle 为 E VALUE 表达式；TSC 表达式中的 N1/N2 别名到网名的映射未解）——fail-closed（不再静默跳过）`;
+    case 20:
+      return `VCVS(E) ${id}：typeId=20 已识别（4 引脚、增益已解码），但每实例引脚顺序未能可靠解码——fail-closed（不再静默跳过）`;
+    case 36: {
+      const resOffset = componentValueOffset(buf, c);
+      const res = resOffset !== undefined && resOffset + 8 <= buf.length ? buf.readDoubleLE(resOffset) : undefined;
+      const pctRaw = resOffset !== undefined && resOffset + 0xe + 8 <= buf.length ? buf.readDoubleLE(resOffset + 0xe) : undefined;
+      const pct = pctRaw !== undefined && Number.isFinite(pctRaw) && pctRaw > 0 ? pctRaw / 100 : undefined;
+      return `电位器宏 ${id}：typeId=36（TINA PotMeter）Res=${res !== undefined && Number.isFinite(res) ? formatNumber(res) : '?'}、` +
+        `Percent=${pct !== undefined ? formatNumber(pct) : '?'} 已解码；3 引脚顺序未定——fail-closed（不再静默跳过）`;
+    }
+    case 85: {
+      const blockStart = componentBlockStart(buf, c);
+      const strings = blockStart !== undefined ? blockStrings(buf, blockStart).filter((s) => !/^(OP|IC|U)\d/i.test(s)) : [];
+      const model = strings[0] ?? '?';
+      return `运放宏 ${id}：typeId=85（TINA IC741，模型="${model}"）；TSC 无引脚记录、5 引脚顺序/模型子电路名不可解——fail-closed（不再静默跳过）`;
+    }
+    case 17: {
+      const valueOffset = componentValueOffset(buf, c);
+      const gain = valueOffset !== undefined && valueOffset + 8 <= buf.length ? buf.readDoubleLE(valueOffset) : undefined;
+      return `CCCS ${id}：typeId=17（电流控制电流源，增益=${gain !== undefined && Number.isFinite(gain) ? formatNumber(gain) : '?'} 已解码）；缺控制电压源名——fail-closed（不再静默跳过）`;
+    }
+    default:
+      return `unsupported component typeId=${c.typeId} (${id})——fail-closed（未支持类型不再静默跳过）`;
+  }
+}
+
 function periodicPoints(
   waveform: Extract<GeneratorWaveform, { kind: 'square' | 'triangle' }>,
   stop: number | undefined,
@@ -387,6 +464,8 @@ export function buildTscNetlist(
 ): TscNetlistResult {
   const warnings: string[] = [];
   const errors: string[] = [];
+  /** 从组件属性块提取出的模型卡（typeId64 等），去重后写进网表。 */
+  const extraModelLines: string[] = [];
   const decoded = opts.decodeAnalysis === false ? undefined : readTscAnalysis(buf);
   const analysis = analysisInfo(opts.extraLines ?? [], decoded);
   const designators = new Map<TscComponentRecord, string>();
@@ -453,37 +532,9 @@ export function buildTscNetlist(
       pinMap.set(id, []);
       if (SKIP_TYPE_IDS.has(c.typeId)) {
         warnings.push(`TINA 未导出符号（仪器/虚拟测试符号）typeId=${c.typeId} (${id}) — 与 tina-export 行为一致，跳过`);
-      } else if (c.typeId === 20) {
-        warnings.push(`VCVS(E) ${id}：typeId=20 已识别（4 引脚、增益已解码），但每实例引脚顺序未能可靠解码——fail-closed 跳过`);
-      } else if (c.typeId === 36) {
-        const resOffset = componentValueOffset(buf, c);
-        const res = resOffset !== undefined && resOffset + 8 <= buf.length ? buf.readDoubleLE(resOffset) : undefined;
-        const pctRaw = resOffset !== undefined && resOffset + 0xe + 8 <= buf.length ? buf.readDoubleLE(resOffset + 0xe) : undefined;
-        const pct = pctRaw !== undefined && Number.isFinite(pctRaw) && pctRaw > 0 ? pctRaw / 100 : undefined;
-        warnings.push(
-          `电位器宏 ${id}：typeId=36（TINA PotMeter 宏）Res=${res !== undefined && Number.isFinite(res) ? formatNumber(res) : '?'}、` +
-          `Percent=${pct !== undefined ? formatNumber(pct) : '?'} 已解码；3 引脚顺序未定——fail-closed 跳过（不生成错接的 R/抽头）`,
-        );
-      } else if (c.typeId === 37) {
-        warnings.push(`带模型电容 ${id}：typeId=37（oracle 为 C 器件 + TINA 内部模型名如 C_CAP_2，TSC 未保存模型名）——fail-closed 跳过`);
-      } else if (c.typeId === 85) {
-        const blockStart = componentBlockStart(buf, c);
-        const strings = blockStart !== undefined ? blockStrings(buf, blockStart).filter((s) => !/^(OP|IC|U)\d/i.test(s)) : [];
-        const model = strings[0] ?? '?';
-        const desc = strings[1] ?? '';
-        warnings.push(
-          `运放宏 ${id}：typeId=85（TINA IC741 符号，模型="${model}"${desc ? ` / "${desc}"` : ''} 已从属性块解出）；` +
-          'TSC 无引脚记录、5 引脚顺序不可解，且模型子电路只在 TINA 模型库（如 TI.LIB 的 OP-07C/301，与本行引用的名字不同）——fail-closed 跳过',
-        );
-      } else if (c.typeId === 17) {
-        const valueOffset = componentValueOffset(buf, c);
-        const gain = valueOffset !== undefined && valueOffset + 8 <= buf.length ? buf.readDoubleLE(valueOffset) : undefined;
-        warnings.push(
-          `CCCS ${id}：typeId=17（电流控制电流源，4 引脚，增益=${gain !== undefined && Number.isFinite(gain) ? formatNumber(gain) : '?'} 已解码）；` +
-          'SPICE F 器件需要“控制电压源名”，TSC 未保存该引用——fail-closed 跳过',
-        );
-      } else if (!HANDLED_TYPE_IDS.has(c.typeId)) {
-        warnings.push(`unsupported component typeId=${c.typeId} (${id})`);
+      } else {
+        // 真实器件不得静默丢失：无法忠实映射的类型一律 fail-closed（error）。
+        errors.push(failClosedDeviceMessage(buf, c, id));
       }
       continue;
     }
@@ -673,6 +724,16 @@ export function buildTscNetlist(
       const value = valueOrError('current source');
       if (value === undefined) continue;
       lines.push(`${deviceName(id, 'I')} ${nodes[0]} ${nodes[1]} ${value}`);
+    } else if (c.typeId === 64) {
+      // 二极管（typeId64）：属性块内嵌 TINA `.MODEL xxx D(...)` 文本；按 oracle 命名
+      // 规则 D_<base>_1 重命名并内联模型卡（不依赖 TINA 安装）。
+      if (nodes.length < 2) { errors.push(`diode(typeId64) ${id} has <2 pins`); continue; }
+      const model = extractEmbeddedModel(buf, c);
+      if (!model) { errors.push(`diode(typeId64) ${id}: 属性块内未找到可解析的 .MODEL 文本——fail-closed`); continue; }
+      const modelName = `D_${model.base}_1`;
+      lines.push(`${deviceName(id, 'D')} ${nodes[0]} ${nodes[1]} ${modelName}`);
+      const card = `.MODEL ${modelName} ${model.type}(${model.params})`;
+      if (!extraModelLines.includes(card)) extraModelLines.push(card);
     } else if (c.typeId === 23) {
       if (nodes.length < 2) { warnings.push(`diode ${id} has <2 pins`); continue; }
       if (!c.modelName) { errors.push(`diode ${id}: 未识别到模型名字段`); continue; }
@@ -696,6 +757,7 @@ export function buildTscNetlist(
   if (opts.modelLines && opts.modelLines.length > 0) {
     lines.push(...isolateSubcktBlocks(opts.modelLines));
   }
+  if (extraModelLines.length > 0) lines.push(...extraModelLines);
   const userLines = opts.extraLines ?? [];
   if (userLines.length > 0) {
     lines.push(...userLines);
