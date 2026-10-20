@@ -14,9 +14,7 @@
 - Regression tests: 43/44 generation, 64 no-text fallback, and unknown-part fail-closed
   with the part name in the error.
 
-### Changed
-
-- 1482-file static survey: build error **185 → 165**, ok **1285 → 1305**, files with an
+### Added (pin geometry calibration)\r\n\r\n- **TSC BJT (typeId 87/88) now emitted**: symbol pin offsets calibrated from TSC component\r\n  positions/orientations + nearby wire endpoints + tina-export oracle node names\r\n  (`C=(16,-24) B=(-16,0) E=(16,24)`, 8 transforms, `flags2` orientation decode verified\r\n  against TINA XML). 15/16 sampled instances match the oracle node order exactly;\r\n  12 Q-containing files become build-ok. BJT model cards fall back to bundled\r\n  `BUNDLED_Q_CARDS` when the instance block has no embedded `.MODEL`.\r\n\r\n### Changed\r\n\r\n- 1482-file static survey: build error **185 → 165**, ok **1285 → 1305**, files with an
   unsupported real-device typeId 88 → 75 (43/44/64 removed from that set).
 - Diode 2-pin candidate scoring now uses the same low ground weight as resistors,
   fixing candidates that attached a diode pin to ground instead of the signal net.
@@ -618,6 +616,7 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
 
 
 
