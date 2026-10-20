@@ -21,6 +21,25 @@ export interface ComplexSparseSolver {
   ): void;
   solveComplex(bRe: Float64Array, bIm: Float64Array): { re: Float64Array; im: Float64Array };
   dispose(): void;
+  /**
+   * Optional symbolic-reuse ABI (WASM artifacts built with the extended exports):
+   * analyze the CSC pattern once, then numeric-factorize per frequency with the
+   * same pattern. Solvers that do not implement it keep factorizeComplex().
+   *
+   * Contract: `analyzePatternComplex` receives the full pattern (indptr/indices
+   * and the first frequency's values); every later `factorizeNumericComplex`
+   * call must pass the same nnz in the same CSC position order, only values
+   * changing. `supportsSymbolicReuse` lets the caller choose the path cheaply.
+   */
+  analyzePatternComplex?(
+    n: number,
+    indptr: Int32Array,
+    indices: Int32Array,
+    re: Float64Array,
+    im: Float64Array,
+  ): void;
+  factorizeNumericComplex?(re: Float64Array, im: Float64Array): void;
+  readonly supportsSymbolicReuse?: boolean;
 }
 
 interface EmscriptenModule {
@@ -34,6 +53,11 @@ interface EmscriptenModule {
   _slu_solve_c(bRe: number, bIm: number, xRe: number, xIm: number): number;
   _slu_dispose_c(): void;
   _slu_last_error_c(): number;
+  /** Symbolic-reuse ABI (optional: older committed artifacts do not export it). */
+  _slu_analyze_c?(n: number, nnz: number, indptr: number, indices: number, dataRe: number, dataIm: number): number;
+  _slu_factor_c?(dataRe: number, dataIm: number): number;
+  _slu_pattern_n_c?(): number;
+  _slu_pattern_nnz_c?(): number;
   HEAP32: Int32Array;
   HEAPF64: Float64Array;
 }
@@ -42,6 +66,15 @@ function errName(code: number): string {
   if (code === 1) return 'singular or factorization failed';
   if (code === 2) return 'invalid arguments';
   if (code === 3) return 'out of memory';
+  if (code === 4) return 'symbolic analysis failed';
+  return `error ${code}`;
+}
+
+function errNameComplex(code: number): string {
+  if (code === 1) return 'singular or numerical factorization failed';
+  if (code === 2) return 'invalid arguments / no cached pattern';
+  if (code === 3) return 'symbolic analysis failed';
+  if (code === 4) return 'CSC pattern cannot be mapped 1:1 (duplicate entries?)';
   return `error ${code}`;
 }
 
@@ -49,8 +82,15 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private n = 0;
   private nc = 0;
   private disposed = false;
+  /** Pattern currently cached by the symbolic-reuse ABI (undefined = none). */
+  private symbolic: { n: number; nnz: number } | undefined;
 
   constructor(private readonly mod: EmscriptenModule) {}
+
+  /** True when the loaded WASM artifact exports the symbolic-reuse ABI. */
+  get supportsSymbolicReuse(): boolean {
+    return typeof this.mod._slu_analyze_c === 'function' && typeof this.mod._slu_factor_c === 'function';
+  }
 
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
     if (this.disposed) throw new Error('solver disposed');
@@ -104,6 +144,9 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
     if (indices.length !== reIn.length || reIn.length !== imIn.length) throw new Error('indices/re/im length mismatch');
 
+    // A full factorization re-creates the pattern inside WASM; drop any cached
+    // symbolic state so a later factorizeNumericComplex() cannot reuse a stale one.
+    this.symbolic = undefined;
     const nnz = reIn.length;
     const pIndptr = this.mod._malloc((n + 1) * 4);
     const pIndices = this.mod._malloc(Math.max(1, nnz) * 4);
@@ -120,6 +163,76 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     } finally {
       this.mod._free(pIndptr);
       this.mod._free(pIndices);
+      this.mod._free(pRe);
+      this.mod._free(pIm);
+    }
+  }
+
+  /**
+   * Symbolic-reuse ABI, step 1: upload the CSC pattern once and run Eigen
+   * analyzePattern. Per-frequency `factorizeNumericComplex()` calls then only
+   * overwrite values for the same pattern (AC sweeps of a fixed topology).
+   *
+   * Requires a WASM artifact built with `-sEXPORTED_FUNCTIONS=...,_slu_analyze_c,
+   * _slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c` (see
+   * wasm/build-symbolic-prototype.ps1); the committed artifact does not export
+   * them yet, so this throws an actionable error instead of silently degrading.
+   */
+  analyzePatternComplex(
+    n: number,
+    indptr: Int32Array,
+    indices: Int32Array,
+    reIn: Float64Array,
+    imIn: Float64Array,
+  ): void {
+    if (this.disposed) throw new Error('solver disposed');
+    if (!this.supportsSymbolicReuse) {
+      throw new Error(
+        'WASM artifact does not export the symbolic-reuse ABI (_slu_analyze_c/_slu_factor_c); rebuild it with wasm/build-symbolic-prototype.ps1',
+      );
+    }
+    if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
+    if (indices.length !== reIn.length || reIn.length !== imIn.length) throw new Error('indices/re/im length mismatch');
+    const nnz = reIn.length;
+    const pIndptr = this.mod._malloc((n + 1) * 4);
+    const pIndices = this.mod._malloc(Math.max(1, nnz) * 4);
+    const pRe = this.mod._malloc(Math.max(1, nnz) * 8);
+    const pIm = this.mod._malloc(Math.max(1, nnz) * 8);
+    try {
+      this.mod.HEAP32.set(indptr, pIndptr >> 2);
+      this.mod.HEAP32.set(indices, pIndices >> 2);
+      this.mod.HEAPF64.set(reIn, pRe >> 3);
+      this.mod.HEAPF64.set(imIn, pIm >> 3);
+      const rc = this.mod._slu_analyze_c!(n, nnz, pIndptr, pIndices, pRe, pIm);
+      if (rc !== 0) throw new Error(`complex symbolic analysis failed: ${errNameComplex(rc)}`);
+      this.nc = n;
+      this.symbolic = { n, nnz };
+    } finally {
+      this.mod._free(pIndptr);
+      this.mod._free(pIndices);
+      this.mod._free(pRe);
+      this.mod._free(pIm);
+    }
+  }
+
+  /** Symbolic-reuse ABI, step 2..N: numeric factorization for the cached pattern. */
+  factorizeNumericComplex(reIn: Float64Array, imIn: Float64Array): void {
+    if (this.disposed) throw new Error('solver disposed');
+    const symbolic = this.symbolic;
+    if (!symbolic) throw new Error('factorizeNumericComplex: no analyzed pattern (call analyzePatternComplex first)');
+    if (reIn.length !== symbolic.nnz || imIn.length !== symbolic.nnz) {
+      throw new Error(`factorizeNumericComplex: values length ${reIn.length}/${imIn.length} != analyzed nnz ${symbolic.nnz}`);
+    }
+    const nnz = symbolic.nnz;
+    const pRe = this.mod._malloc(Math.max(1, nnz) * 8);
+    const pIm = this.mod._malloc(Math.max(1, nnz) * 8);
+    try {
+      this.mod.HEAPF64.set(reIn, pRe >> 3);
+      this.mod.HEAPF64.set(imIn, pIm >> 3);
+      const rc = this.mod._slu_factor_c!(pRe, pIm);
+      if (rc !== 0) throw new Error(`complex numeric factorization failed: ${errNameComplex(rc)}`);
+      this.nc = symbolic.n;
+    } finally {
       this.mod._free(pRe);
       this.mod._free(pIm);
     }
@@ -155,6 +268,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (this.disposed) return;
     this.mod._slu_dispose();
     this.mod._slu_dispose_c();
+    this.symbolic = undefined;
     this.disposed = true;
   }
 }

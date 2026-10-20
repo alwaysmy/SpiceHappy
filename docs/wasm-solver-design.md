@@ -134,3 +134,49 @@ int32_t slu_last_error_c(void);
 2. WASM 内存增长策略需要压测（`ALLOW_MEMORY_GROWTH` 有重分配成本）；
 3. 异常/abort 跨边界：C++ 侧不抛异常，统一返回码；
 4. 构建可复现性：已由 `wasm/PINS.json` 锁定（emsdk 版本、Eigen commit、编译参数、产物 bytes+sha256）；`build.ps1` 校验/检出这些 pin，CI 用 `wasm/verify-pins.mjs` 防止产物悄悄偏离。残余风险是 pin 的 Eigen commit 需在有网络环境用 `git rev-parse` 复核一次（本机审计环境无法访问上游）。
+
+## 9. 符号复用 ABI（spike，2026-10-20）
+
+**动机**：v0.8 5k RC `.ac`（61 频点）实测 WASM 复数 LU 占 engine 墙钟 **74.6%**
+（engine 141.6 ms / LU 105.6 ms，本机 2026-10-20 复测）。当前 ABI 的
+`slu_factorize_c()` 每个频点都做一遍：CSC→triplet→`setFromTriplets`→
+`analyzePattern`→`factorize`。AC 拓扑固定时 CSC 模式不变，symbolic 阶段可以只做一次。
+
+**新 ABI（附加导出，向后兼容）**：
+
+```c
+int  slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
+                   const double* data_re, const double* data_im);  /* 0/2/3/4 */
+int  slu_factor_c(const double* data_re, const double* data_im);   /* 0 ok / 1 numeric fail / 2 no pattern */
+int  slu_pattern_n_c(void); int slu_pattern_nnz_c(void);
+```
+
+- `slu_analyze_c` 保留**每一个** CSC 项（含显式 0），使调用方 CSC 位置 k 与 Eigen
+  存储索引 k 一一对应；`g_Ac.nonZeros() != nnz`（重复项被合并）时返回 4，调用层回退。
+- `slu_factor_c` 只把 re/im 写入 `g_Ac.valuePtr()` 后调用 `factorize()`；Eigen 复用
+  `analyzePattern` 的 symbolic 结果，不重建 triplet、不排序、不重新分配矩阵。
+- 调用层：`ComplexSparseSolver.analyzePatternComplex?()` / `factorizeNumericComplex?()` /
+  `supportsSymbolicReuse`（`src/core/sim/sparse-solver.ts`）；`NativeCircuit.solveAc()`
+  的 AC 快路径（`factorizeFastAc()`，`src/core/native/circuit.ts`）在 artifact 支持时
+  每电路 analyze 一次，之后每频点 numeric+solve；任何 ABI 失败一次性回退到
+  `factorizeComplex()` 全分解（不会留下错误结果）。
+
+**本机状态（构建受阻）**：本机无 emsdk，且 emsdk 6.0.12 的下载被网络阻断
+（storage.googleapis.com 直连 TLS 握手失败/代理传输 ~600 B/s 后 EOF；gitlab 亦不可达）。
+因此**未重新编译 wasm/dist**，PINS 未变；原型构建脚本已就绪：
+`pwsh -File wasm/build-symbolic-prototype.ps1`（输出 `wasm/proto/dist`，不动 `wasm/dist`/PINS），
+用 `SPICEHAPPY_WASM_DIST=wasm/proto/dist` 做 A/B。
+
+**原生 Eigen 代理实验**（同一 C++ 代码路径、Eigen 3.2.5 + mingw g++，5k RC AC 61 频点：
+n=5002、nnz=15003、CSC 模式 61 个频点完全一致）：
+
+| 路径 | 总时间 | 分解 | 其它 |
+|---|---|---|---|
+| 旧 ABI（每频点 analyze+factorize） | 165.9 ms | factorize 122.5 ms | triplet 重建 11.2 ms + analyze 27.3 ms + solve 9.5 ms |
+| 新 ABI（analyze 一次 + 每频点 numeric） | 125.7 ms | factorize 118.4 ms | analyze 0.68 ms + 写值 0.61 ms + solve 9.6 ms |
+
+- **kernel 级 1.32×**；两路径解**逐位相同**（max |Δx| = 0），且与 wasm engine 捕获解
+  abs diff 1.6e-15（相对差 3.5e-12 由极小分量放大，非 ABI 差异）。
+- 按 native 的符号+重建占比（≈24%）投影到 wasm：engine 141.6 → ~116 ms，**约 1.20–1.25×**，
+  恰在验收线附近——**必须真实重编 wasm 才能判定**是否 ≥1.2×。
+

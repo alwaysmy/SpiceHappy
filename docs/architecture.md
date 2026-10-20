@@ -376,9 +376,15 @@ MCP `initialize`+`tools/list`。每个场景校验运行成功后才计时；结
    从静态 import 改为 handler 内动态 import（type-only import 保留类型），`registry` 模块加载
    27.8→2.2 ms，工具实现延迟到首次调用（15.7 ms 一次性）；暴露面与 schema 不变（仍 5 工具）。
    冷启动剩余为结构性地板：Node ~100 + MCP SDK ~86 + zod ~63 ms。
-6. **下一步（未做，非低风险）**：优化后 5k AC profile 中 WASM 复数 LU 已 ~68%，要继续提速需扩
-   WASM C ABI 复用 symbolic factorization（一次 `analyzePattern` + 每频点数值分解），
-   涉及 EMSDK 重编 `wasm/dist` 与 PINS 更新。
+6. **下一步（spike 已完成，构建待联网环境）**：5k AC 复测中 WASM 复数 LU 仍占 engine
+   墙钟 ~74.6%（141.6/105.6 ms）。**符号复用 ABI spike**（2026-10-20，`perf/wasm-lu-abi`）已
+   完成：C ABI 增加 `slu_analyze_c`/`slu_factor_c`/`slu_pattern_*`，TS 侧
+   `analyzePatternComplex?`/`factorizeNumericComplex?` + `NativeCircuit.solveAc()` 快路径，
+   ABI 失败一次性回退；A/B 用 `SPICEHAPPY_WASM_DIST` 指向 `wasm/proto/dist`（构建脚本
+   `wasm/build-symbolic-prototype.ps1`，不碰 `wasm/dist`/PINS）。本机**无 emsdk 且下载被网络
+   阻断**，故未重编 wasm；原生 Eigen 代理 A/B：kernel 166→126 ms（**1.32×**，解逐位相同），
+   按符号阶段占比投影 engine 约 1.20–1.25×，是否达 1.2× 需真实重编验证。详见
+   `audit/exec/perf-wasm-lu-spike.md` 与 `docs/wasm-solver-design.md §9`。
 
 ## 7. 里程碑设计与实测（M2/M3）
 

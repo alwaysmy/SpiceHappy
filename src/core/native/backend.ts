@@ -21,6 +21,19 @@ function wasmDisabledByEnv(): boolean {
 }
 
 /**
+ * Optional artifact directory override (A/B canary for wasm ABI experiments).
+ * Default: the committed `wasm/dist`. Used by the symbolic-reuse spike
+ * (`wasm/build-symbolic-prototype.ps1` produces `wasm/proto/dist`), and by tests
+ * that point the engine at a different artifact without touching the repo.
+ */
+function wasmDistOverride(): string | undefined {
+  const value = process.env['SPICEHAPPY_WASM_DIST'];
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/**
  * Load the WASM solver pair (real + complex). The instances are shared by all
  * analyses in one call; native runs are synchronous, so this is safe. When the
  * artifact is missing, fall back to dense solvers with a visible warning.
@@ -40,7 +53,8 @@ export async function loadNativeBackend(override?: NativeEngineOptions): Promise
     };
   }
   try {
-    const [real, complex] = await Promise.all([createWasmSolver(), createWasmSolver()]);
+    const distDir = wasmDistOverride();
+    const [real, complex] = await Promise.all([createWasmSolver(distDir), createWasmSolver(distDir)]);
     return {
       options: {
         createRealSolver: () => real,
