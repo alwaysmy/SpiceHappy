@@ -148,6 +148,17 @@ native 器件仍是简化模型：**二极管/BJT/MOS 没有结电容、扩散�
 起振条件/频率/幅度由器件寄生参数决定，native 不建模，外部求解器（LTspice/ngspice）仍是
 正确工具。所有振荡器/`.ic` 结论仅限本文表格中的两个电路与参数。
 
+#### 温度、缺省参数与忽略参数的可见性（v0.12）
+
+- **温度**：native 尚未实现温度依赖；`.temp` / `.options temp` 只要不是 27 °C 就
+  **显式 fail-closed**（旧版静默按 27 °C 计算，独立审计实测 100 °C 二极管 VF 偏差 21.2%）。
+- **缺省 IBV**：SPICE 默认 `IBV=1e-3`；v0.12 修正了旧版误用 `IS` 的静默错误
+  （`D(BV=5.1)` 无 IBV 时 5.7919 V → 5.14087 V，与 ngspice 一致）。
+- **忽略的模型参数**：`.model` 中 native 未实现的参数（RS/CJO/TT/M/VAF/GAMMA 等）会在
+  `warnings` 中逐模型列出，不再静默；`.options` 中非 temp 项也会 warning。
+- **齐纳收敛**：连续 BV/IBV knee；瞬态 Newton 从 DC 工作点初始化、limiter 0.2 V、
+  迭代预算 300；`.op/.dc(0→10)/.tran` 均有 `tests/native-zener.test.ts` 回归。
+
 ### 指标种类（`metrics.plots[].kind`）
 
 plotname 分类是显式的（白名单 + 词边界），不是子串匹配：`ac` / `dc` / `tran` /
