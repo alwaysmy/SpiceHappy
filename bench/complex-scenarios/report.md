@@ -2,20 +2,22 @@
 
 # 复杂场景对照：native 在真实模拟/电源场景是否可信（LTspice / ngspice 参考）
 
-数据源：`bench/complex-scenarios/results.json`（2026-10-20T16:58:21.680Z）+ `bench/complex-scenarios/report.mjs` 生成。**所有数字来自 results.json；页面应直接消费 results.json，禁止手改。**
+数据源：`bench/complex-scenarios/results.json`（2026-10-20T17:05:55.522Z）+ `bench/complex-scenarios/report.mjs` 生成。**所有数字来自 results.json；页面应直接消费 results.json，禁止手改。**
 
 环境：win32 10.0.19045 (x64) · Node v24.16.0 · AMD Ryzen 9 7945HX with Radeon Graphics         x32；LTspice 24.1.3.0 / ngspice ngspice-46 / native 0.11.0。TINA 不参与（TINA not used for complex-scenario comparison (tina-run needs Frida and only accepts .TSC schematics; this harness feeds SPICE netlists)）。
+
+数据基线：release/v0.12.0 (commit 05166d7) — includes native .ic/.nodeset, zener .tran/.dc fix and temperature fail-closed。**与 task-44 首版相比，本版已包含 native .ic/.nodeset 实现——振荡器场景由"恒 0/不可信"变为"可信"。**
 
 > 结论只在本机、本版本、这些简化电路与模型下成立，不可外推。native 的失败/错误原文全部保留在 results.json（`results[].variants[].runs`、`probes`）。
 
 ## 0. 结论摘要（能力矩阵）
 
-本次共 12 个复杂场景：**可信 5 / 不可信 5 / 不可用 2**。
+本次共 12 个复杂场景：**可信 7 / 不可信 4 / 不可用 1**。
 
 | 场景 | 类别 | external 参考 | native 最终结论 | 实测最差偏差 | native 失败/原因摘要 |
 |---|---|---|---|---|---|
 | `buck_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⚠️ 不可信 | 2.629% | native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trus |
-| `boost_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⛔ 不可用 | — | transient Newton did not converge at t=0.00020002 |
+| `boost_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⚠️ 不可信 | 11.123% | native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficienc |
 | `pa88_loop_gain` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 0.000% | native matches the reference within 1.0% (max deviation 0.00%); pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved |
 | `pa88_undercompensated_step` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 3.226% | native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact eleme |
 | `nonlinear_ac_probe` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ⛔ 不可用 | — | AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver |
@@ -23,8 +25,8 @@
 | `bjt_amp_fft` | FFT / 频谱 | LTspice(+ngspice) | ⚠️ 不可信 | 9.307% | native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native h |
 | `fra_rc` | 时域 FRA | LTspice(+ngspice) | ✅ 可信 | 0.033% | native matches the reference within 2.0% (max deviation 0.03%); linear RC transient + harness lock-in; no device charge models involved. Native has no built-in  |
 | `fra_pa88_loop` | 时域 FRA | LTspice(+ngspice) | ✅ 可信 | 0.001% | native matches the reference within 2.0% (max deviation 0.00%); linear E/R/C loop; native transient + harness lock-in; no device charge models involved |
-| `lc_oscillator` | 振荡器 | LTspice(+ngspice) | ⚠️ 不可信 | 100.000% | native ran but is not trustworthy here (native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0  |
-| `rc_phase_shift_osc` | 振荡器 | LTspice(+ngspice) | ⚠️ 不可信 | 100.000% | native ran but is not trustworthy here (native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical re |
+| `lc_oscillator` | 振荡器 | LTspice(+ngspice) | ✅ 可信 | 0.389% | native matches the reference within 5.0% (max deviation 0.39%); native implements .ic/.nodeset since release/v0.12.0; oscillator starts from .ic and matches the |
+| `rc_phase_shift_osc` | 振荡器 | LTspice(+ngspice) | ✅ 可信 | 1.403% | native matches the reference within 5.0% (max deviation 1.40%); native implements .ic/.nodeset since release/v0.12.0; RC oscillator starts from .ic and matches  |
 | `pa88_large_signal_step` | PA88 类复合运放 | LTspice(+ngspice) | ✅ 可信 | 0.013% | native matches the reference within 2.0% (max deviation 0.01%); linear PA88-like macro: explicit R/C/E only, no device charge models; native transient implement |
 
 **状态判定规则**：`最终结论 = 实测最差偏差判定 与 文档化能力边界 中较差的一档`（trusted < untrusted < unusable）。即"简化电路里碰巧接近"不能把本质缺失的能力升级为可信；每个 case 的 `measuredStatus` 与 `expectationStatus` 都保存在 results.json 中可对照。
@@ -33,16 +35,15 @@
 
 | 场景 | 最差偏差 | 结论 | 说明 |
 |---|---|---|---|
-| `boost_open_loop` | — | ⛔ 不可用 | native failed / feature unsupported: transient Newton did not converge at t=0.00020002 |
 | `nonlinear_ac_probe` | — | ⛔ 不可用 | native failed / feature unsupported: AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver |
-| `lc_oscillator` | 100.000% | ⚠️ 不可信 | native ran but is not trustworthy here (native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not t |
-| `rc_phase_shift_osc` | 100.000% | ⚠️ 不可信 | native ran but is not trustworthy here (native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result); max |
+| `boost_open_loop` | 11.123% | ⚠️ 不可信 | native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 |
 | `bjt_amp_fft` | 9.307% | ⚠️ 不可信 | native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .fou |
 | `buck_open_loop` | 2.629% | ⚠️ 不可信 | native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even w |
+| `buck_switch_node_fft` | 0.000% | ⚠️ 不可信 | native ran but is not trustworthy here (native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models  |
+| `pa88_undercompensated_step` | 3.226% | ✅ 可信 | native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements |
 
 **native 直接失败/拒绝的场景（原始错误）**：
 
-- `boost_open_loop`：`transient Newton did not converge at t=0.00020002`
 - `nonlinear_ac_probe`：`AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver`
 
 ## 2. native 能力事实（feature-level，页面可直接渲染）
@@ -50,7 +51,7 @@
 | 能力 | native 支持 | 证据 |
 |---|---|---|
 | nonlinear AC analysis (.ac with D/Q/M) | ❌ | AC analysis with nonlinear device D1 is not supported by the native backend yet (M3) — use an external solver |
-| .ic / .nodeset initial conditions (oscillator startup) | ❌ | directive ignored by native backend: .ic V(out)=1 |
+| .ic / .nodeset initial conditions (oscillator startup) | ✅ | no .ic/.nodeset ignored-directive warnings; native oscillators start and agree with external solvers (lc_oscillator: native 503.25 kHz / 2.00 Vpp vs external 503.25 kHz / 1.99 Vpp; rc_phase_shift_osc: native 0.38 kHz / 1 |
 | solver-side FFT / .four | ❌ | unsupported directive for native backend: .four 1k v(out) |
 | built-in time-domain FRA tool | ❌ | no FRA API in the native engine or SpiceHappy; the benchmark applies the same lock-in post-processing to every solver waveform |
 | device charge / capacitance models (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd) | ❌ | native device equations are pure DC Is/N, Bf, Vto/Kp models with no charge terms; switching-supply and distortion scenarios cannot be quantitatively trusted in real circuits |
@@ -71,25 +72,35 @@
 
 参考来源：ltspice；external 之间最大偏差 = 2.497%。
 
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
 ### `boost_open_loop` — Boost converter open loop (100 kHz, 10 V -> 18 V)
 
-结论：**⛔ 不可用**（实测状态 unusable，能力预期 unusable；native failed / feature unsupported: transient Newton did not converge at t=0.00020002）
+结论：**⚠️ 不可信**（实测状态 untrusted，能力预期 untrusted；native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 MOS default semantics), so the cross-reference cannot arbitrate, and native lacks device charge models: quantitatively untrusted (no longer unusable)); max measured deviation = 11.12%）
 
 | 指标 | 单位 | 参考值 | LTspice | ngspice | native | ngspice 偏差 | native 偏差 |
 |---|---|---|---|---|---|---|---|
-| vout_mean | V | 17.25342 | 17.25342 | 17.25936 | — | 0.034% | — |
-| vout_ripple | V | 0.70321 | 0.70321 | 0.69306 | — | 1.444% | — |
-| efficiency | ratio | 0.86935 | 0.86935 | 0.77222 | — | 11.173% | — |
-| switch_max | V | 18.41728 | 18.41728 | 18.42350 | — | 0.034% | — |
-| switch_min | V | 0.07501 | 0.07501 | 0.07550 | — | 0.655% | — |
+| vout_mean | V | 17.25342 | 17.25342 | 17.25936 | 17.22646 | 0.034% | 0.156% |
+| vout_ripple | V | 0.70321 | 0.70321 | 0.69306 | 0.70656 | 1.444% | 0.476% |
+| efficiency | ratio | 0.86935 | 0.86935 | 0.77222 | 0.77265 | 11.173% | 11.123% |
+| switch_max | V | 18.41728 | 18.41728 | 18.42350 | 18.38920 | 0.034% | 0.152% |
+| switch_min | V | 0.07501 | 0.07501 | 0.07550 | 0.07394 | 0.655% | 1.429% |
 
 参考来源：ltspice；external 之间最大偏差 = 11.173%。
 
-native 原始错误：
+native 警告：
 
-```
-transient Newton did not converge at t=0.00020002
-```
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
 
 ## 3.2 Bode / 稳定性 / 相位裕度
 
@@ -117,6 +128,14 @@ transient Newton did not converge at t=0.00020002
 | rise_time | s | 3.100e-5 | 3.100e-5 | 3.200e-5 | 3.200e-5 | 3.226% | 3.226% |
 
 参考来源：ltspice；external 之间最大偏差 = 3.226%。
+
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
 
 ### `nonlinear_ac_probe` — Nonlinear AC probe (diode clipper small-signal AC)
 
@@ -152,6 +171,14 @@ AC analysis with nonlinear device D1 is not supported by the native backend yet 
 
 参考来源：ltspice；external 之间最大偏差 = 0.000%。
 
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
 ### `bjt_amp_fft` — BJT amplifier THD (FFT of v(out), 1 kHz sine)
 
 结论：**⚠️ 不可信**（实测状态 trusted，能力预期 untrusted；native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .four)); max measured deviation = 9.31%）
@@ -166,6 +193,14 @@ AC analysis with nonlinear device D1 is not supported by the native backend yet 
 | h5_rel | ratio | 5.343e-7 | 5.343e-7 | 5.852e-7 | 5.841e-7 | 9.521% | 9.307% |
 
 参考来源：ltspice；external 之间最大偏差 = 9.521%。
+
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
 
 ## 3.4 时域 FRA
 
@@ -182,6 +217,16 @@ AC analysis with nonlinear device D1 is not supported by the native backend yet 
 
 参考来源：analytic:rc_fra；external 之间最大偏差 = 0.033%。
 
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+- `directive ignored by native backend: .options plotwinsize=0`
+
 ### `fra_pa88_loop` — Time-domain FRA on the PA88-like composite loop
 
 结论：**✅ 可信**（实测状态 trusted，能力预期 trusted；native matches the reference within 2.0% (max deviation 0.00%); linear E/R/C loop; native transient + harness lock-in; no device charge models involved）
@@ -195,47 +240,57 @@ AC analysis with nonlinear device D1 is not supported by the native backend yet 
 
 参考来源：analytic:loop_gain_at_freqs；external 之间最大偏差 = 0.001%。
 
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+- `directive ignored by native backend: .options plotwinsize=0`
+
 ## 3.5 振荡器
 
 ### `lc_oscillator` — LC oscillator startup via .ic (~503 kHz)
 
-结论：**⚠️ 不可信**（实测状态 untrusted，能力预期 untrusted；native ran but is not trustworthy here (native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior); max measured deviation = 100.00%）
+结论：**✅ 可信**（实测状态 trusted，能力预期 trusted；native matches the reference within 5.0% (max deviation 0.39%); native implements .ic/.nodeset since release/v0.12.0; oscillator starts from .ic and matches the external frequency/amplitude (see measured deviation)）
 
 | 指标 | 单位 | 参考值 | LTspice | ngspice | native | ngspice 偏差 | native 偏差 |
 |---|---|---|---|---|---|---|---|
-| oscillation_freq | Hz | 5.033e+5 | 5.033e+5 | 5.033e+5 | — | 0.000% | — |
-| amplitude_pp | V | 1.99385 | 1.99385 | 2.00000 | 0.00000 | 0.308% | 100.000% |
-| rms | V | 0.70209 | 0.70209 | 0.70515 | 0.00000 | 0.437% | 100.000% |
+| oscillation_freq | Hz | 5.033e+5 | 5.033e+5 | 5.033e+5 | 5.033e+5 | 0.000% | 0.000% |
+| amplitude_pp | V | 1.99385 | 1.99385 | 2.00000 | 1.99900 | 0.308% | 0.259% |
+| rms | V | 0.70209 | 0.70209 | 0.70515 | 0.70482 | 0.437% | 0.389% |
 
 参考来源：ltspice；external 之间最大偏差 = 0.437%。
 
 native 警告：
 
-- `directive ignored by native backend: .ic V(out)=1`
+- `directive ignored by native backend: .options plotwinsize=0`
 
 外部求解器警告（去重前 3 条）：
 
-- `directive ignored by native backend: .ic V(out)=1`
+- `directive ignored by native backend: .options plotwinsize=0`
 
 ### `rc_phase_shift_osc` — RC phase-shift oscillator startup via .ic (~380 Hz measured)
 
-结论：**⚠️ 不可信**（实测状态 untrusted，能力预期 untrusted；native ran but is not trustworthy here (native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result); max measured deviation = 100.00%）
+结论：**✅ 可信**（实测状态 trusted，能力预期 trusted；native matches the reference within 5.0% (max deviation 1.40%); native implements .ic/.nodeset since release/v0.12.0; RC oscillator starts from .ic and matches the external frequency/amplitude (see measured deviation)）
 
 | 指标 | 单位 | 参考值 | LTspice | ngspice | native | ngspice 偏差 | native 偏差 |
 |---|---|---|---|---|---|---|---|
-| oscillation_freq | Hz | 379.58217 | 379.58217 | 379.58312 | — | 0.000% | — |
-| amplitude_pp | V | 1.32470 | 1.32470 | 1.32876 | 0.00000 | 0.306% | 100.000% |
-| rms | V | 0.50601 | 0.50601 | 0.51357 | 0.00000 | 1.495% | 100.000% |
+| oscillation_freq | Hz | 379.58217 | 379.58217 | 379.58312 | 379.58625 | 0.000% | 0.001% |
+| amplitude_pp | V | 1.32470 | 1.32470 | 1.32876 | 1.32781 | 0.306% | 0.235% |
+| rms | V | 0.50601 | 0.50601 | 0.51357 | 0.51311 | 1.495% | 1.403% |
 
 参考来源：ltspice；external 之间最大偏差 = 1.495%。
 
 native 警告：
 
-- `directive ignored by native backend: .ic V(n1)=0.5`
+- `directive ignored by native backend: .options plotwinsize=0`
 
 外部求解器警告（去重前 3 条）：
 
-- `directive ignored by native backend: .ic V(n1)=0.5`
+- `directive ignored by native backend: .options plotwinsize=0`
 
 ## 3.6 PA88 类复合运放
 
@@ -251,6 +306,14 @@ native 警告：
 | rise_time | s | 3.500e-5 | 3.500e-5 | 3.500e-5 | 3.500e-5 | 0.000% | 0.000% |
 
 参考来源：ltspice；external 之间最大偏差 = 0.503%。
+
+native 警告：
+
+- `directive ignored by native backend: .options plotwinsize=0`
+
+外部求解器警告（去重前 3 条）：
+
+- `directive ignored by native backend: .options plotwinsize=0`
 
 ## 4. 工具能力探针（.four 等）
 
@@ -268,7 +331,7 @@ native 警告：
 
 - 每个场景同一份网表喂给 LTspice（`-Run -b`）与 ngspice（`ngspice_con -b`）作为外部参考，native 用 dist 原生引擎（进程内）运行；所有运行 headless。
 - 分析：AC 环路增益用串联注入 `T=-v(fb)/v(n_inv)`（DC 增益/交越频率/相位裕度/增益裕度）；时域 FFT 与 FRA 用同一套后处理（Hann+DFT / 正交锁相）对所有求解器的波形计算——**native 本身没有 FFT/.four/FRA 功能，报告中的"native FFT/FRA"都是对 native 瞬态波形的后处理结果**。
-- 状态判定：`measuredStatus` 由实测最差相对偏差对照 case 阈值得到；`status = max(measuredStatus, expectationStatus)`，能力预期来自本轮已确认的 native 边界（非线性 AC、.ic、FFT/.four、FRA、器件电荷模型）。
+- 状态判定：`measuredStatus` 由实测最差相对偏差对照 case 阈值得到；`status = max(measuredStatus, expectationStatus)`，能力预期来自本轮已确认的 native 边界（非线性 AC、FFT/.four、FRA、器件电荷模型；.ic/.nodeset 自 release/v0.12.0 起已支持）。
 - 外部参考本身也有模型差异：LTspice/ngspice 的器件默认参数不完全相同，报告单列 `externalAgreementMax`（本次全部 < 1.2%）；参考不是"真值"。
 
 复现命令：
@@ -282,8 +345,9 @@ node bench/complex-scenarios/report.mjs   # 从 results.json 生成 report.md
 ## 6. 限制（必读）
 
 - Device-level charge/capacitance models are absent in the native engine (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd); any scenario whose dynamics depend on them cannot be quantitatively trusted even if a simplified circuit happens to match.
-- Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported.
-- Native ignores .ic/.nodeset directives (recorded warnings); oscillator startup scenarios therefore cannot be reproduced.
+- Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported. Nonlinear Bode/stability analysis therefore cannot be delegated to native.
+- boost_open_loop: external references disagree (LTspice efficiency 0.869 vs ngspice 0.773, 11.2%), so neither can arbitrate native accuracy there; native itself tracks ngspice closely.
+- Native .ic/.nodeset are implemented (release/v0.12.0, commit 05166d7): oscillator startup is reproduced and matches external solvers within the reported deviations. .options plotwinsize=0 is still reported as an ignored directive (LTspice-specific raw compression option; harmless here).
 - Native has no solver-side FFT/.four or FRA tool; this harness computes DFT/lock-in post-processing on every solver waveform, so "native FFT numbers" are harness-computed from native transient data, not a native feature.
 - All external references are LTspice/ngspice from the same machine and solver versions; results are not portable across versions/hardware.
 - Reported status = worse of measured evidence and the documented capability expectation, so a small accidental deviation cannot upgrade a fundamentally unsupported feature to "trusted".

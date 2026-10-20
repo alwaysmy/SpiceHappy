@@ -728,6 +728,7 @@ async function main() {
     },
     tina,
     measurement: 'same machine/session; external solvers headless; robust post-processing (DFT/lock-in) applied identically to every solver waveform',
+    baseline: 'release/v0.12.0 (commit 05166d7) — includes native .ic/.nodeset, zener .tran/.dc fix and temperature fail-closed',
   };
 
   const results = {
@@ -752,8 +753,9 @@ async function main() {
     nativeCapabilities: buildNativeCapabilities(caseResults, probes),
     limitations: [
       'Device-level charge/capacitance models are absent in the native engine (diode Cj, BJT Cjc/Cje, MOS Cgs/Cgd); any scenario whose dynamics depend on them cannot be quantitatively trusted even if a simplified circuit happens to match.',
-      'Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported.',
-      'Native ignores .ic/.nodeset directives (recorded warnings); oscillator startup scenarios therefore cannot be reproduced.',
+      'Native AC analysis rejects nonlinear devices by design (explicit error, M3 gap); linear AC cases are supported. Nonlinear Bode/stability analysis therefore cannot be delegated to native.',
+      'boost_open_loop: external references disagree (LTspice efficiency 0.869 vs ngspice 0.773, 11.2%), so neither can arbitrate native accuracy there; native itself tracks ngspice closely.',
+      'Native .ic/.nodeset are implemented (release/v0.12.0, commit 05166d7): oscillator startup is reproduced and matches external solvers within the reported deviations. .options plotwinsize=0 is still reported as an ignored directive (LTspice-specific raw compression option; harmless here).',
       'Native has no solver-side FFT/.four or FRA tool; this harness computes DFT/lock-in post-processing on every solver waveform, so "native FFT numbers" are harness-computed from native transient data, not a native feature.',
       'All external references are LTspice/ngspice from the same machine and solver versions; results are not portable across versions/hardware.',
       'Reported status = worse of measured evidence and the documented capability expectation, so a small accidental deviation cannot upgrade a fundamentally unsupported feature to "trusted".',
@@ -768,9 +770,18 @@ async function main() {
 
 function buildNativeCapabilities(caseResults, probes) {
   const findError = (caseId) => caseResults.find((entry) => entry.case === caseId)?.native.error ?? null;
-  const warningLines = caseResults
-    .filter((entry) => entry.category === 'oscillator')
-    .flatMap((entry) => entry.native.warnings ?? []);
+  const oscillatorResults = caseResults.filter((entry) => entry.category === 'oscillator');
+  const icWarnings = oscillatorResults.flatMap((entry) => (entry.native.warnings ?? []).filter((warning) => /\.ic|\.nodeset/.test(warning)));
+  const oscillatorEvidence = oscillatorResults
+    .map((entry) => {
+      const nativeFreq = entry.solverMetrics.native?.oscillation_freq?.value;
+      const referenceFreq = entry.referenceMetrics?.oscillation_freq?.value;
+      const nativeAmp = entry.solverMetrics.native?.amplitude_pp?.value;
+      const referenceAmp = entry.referenceMetrics?.amplitude_pp?.value;
+      return `${entry.case}: native ${nativeFreq === null || nativeFreq === undefined ? 'no oscillation' : `${(nativeFreq / 1000).toFixed(2)} kHz`} / ${nativeAmp === null || nativeAmp === undefined ? '—' : `${nativeAmp.toFixed(2)} Vpp`} vs external ${referenceFreq === null || referenceFreq === undefined ? '—' : `${(referenceFreq / 1000).toFixed(2)} kHz`} / ${referenceAmp === null || referenceAmp === undefined ? '—' : `${referenceAmp.toFixed(2)} Vpp`}`;
+    })
+    .join('; ');
+  const icSupported = icWarnings.length === 0 && oscillatorResults.every((entry) => Number.isFinite(entry.solverMetrics.native?.oscillation_freq?.value));
   return [
     {
       feature: 'nonlinear AC analysis (.ac with D/Q/M)',
@@ -779,8 +790,10 @@ function buildNativeCapabilities(caseResults, probes) {
     },
     {
       feature: '.ic / .nodeset initial conditions (oscillator startup)',
-      supported: false,
-      evidence: warningLines[0] ?? 'native drops .ic/.nodeset directives with a warning',
+      supported: icSupported,
+      evidence: icSupported
+        ? `no .ic/.nodeset ignored-directive warnings; native oscillators start and agree with external solvers (${oscillatorEvidence})`
+        : (icWarnings[0] ?? 'native .ic/.nodeset support could not be confirmed'),
     },
     {
       feature: 'solver-side FFT / .four',

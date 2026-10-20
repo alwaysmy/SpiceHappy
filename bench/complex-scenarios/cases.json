@@ -45,8 +45,8 @@
       },
       "trustThreshold": 0.05,
       "nativeExpectation": {
-        "status": "unusable",
-        "basis": "native has no device charge/capacitance models; a MOS-switched boost is expected to fail or be quantitatively wrong"
+        "status": "untrusted",
+        "basis": "native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 MOS default semantics), so the cross-reference cannot arbitrate, and native lacks device charge models: quantitatively untrusted (no longer unusable)"
       }
     },
     {
@@ -248,7 +248,7 @@
       "id": "lc_oscillator",
       "category": "oscillator",
       "title": "LC oscillator startup via .ic (~503 kHz)",
-      "description": "LC tank with a negative-resistance VCCS, started with `.ic V(out)=1` + `uic`. Measures oscillation frequency/amplitude from the transient; native ignores .ic (warning) and starts at zero.",
+      "description": "LC tank with a negative-resistance VCCS, started with `.ic V(out)=1` + `uic`. Native implements .ic/.nodeset since release/v0.12.0, so all solvers start the oscillation; frequency/amplitude are measured from the transient.",
       "circuit": "circuits/lc_oscillator.cir",
       "analysis": "tran",
       "analyzer": "oscillator",
@@ -262,15 +262,15 @@
       },
       "trustThreshold": 0.05,
       "nativeExpectation": {
-        "status": "untrusted",
-        "basis": "native drops .ic/.nodeset (warning 'directive ignored by native backend') so the oscillator never starts; a result of 0 V is not the physical behavior"
+        "status": "trusted",
+        "basis": "native implements .ic/.nodeset since release/v0.12.0; oscillator starts from .ic and matches the external frequency/amplitude (see measured deviation)"
       }
     },
     {
       "id": "rc_phase_shift_osc",
       "category": "oscillator",
       "title": "RC phase-shift oscillator startup via .ic (~380 Hz measured)",
-      "description": "Inverting -33 amplifier with a three-section RC ladder (limiter diodes at the output), started with `.ic V(n1)=0.5` + `uic`. External solvers measure ~380 Hz oscillation; native ignores .ic and never starts.",
+      "description": "Inverting -33 amplifier with a three-section RC ladder (limiter diodes at the output), started with `.ic V(n1)=0.5` + `uic`. Native implements .ic/.nodeset since release/v0.12.0; all solvers start the oscillation (~380 Hz) and the frequency/amplitude are compared.",
       "circuit": "circuits/rc_phase_shift_osc.cir",
       "analysis": "tran",
       "analyzer": "oscillator",
@@ -284,8 +284,8 @@
       },
       "trustThreshold": 0.05,
       "nativeExpectation": {
-        "status": "untrusted",
-        "basis": "native drops .ic/.nodeset so the RC oscillator startup is not simulated; flat 0 V output is not the external physical result"
+        "status": "trusted",
+        "basis": "native implements .ic/.nodeset since release/v0.12.0; RC oscillator starts from .ic and matches the external frequency/amplitude (see measured deviation)"
       }
     },
     {
