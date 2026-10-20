@@ -101,8 +101,8 @@
 2. **2 引脚符号几何**：不同符号的长度/方向不同，当前候选评分会选错。
 3. **比较器**：需要补 E/M/Q/S/F/H/U/K 等顶层器件；X 需要比较引脚顺序。
 4. **分析属性剩余**：`.DC` 扫描源/“分析启用”标志未解码；TRAN 的 tstart/tmax/UIC 未解码；
-   1 例不同 TSC 版本的 83f2 布局变体未识别。
-5. **typeId 剩余**：87 个文件含未覆盖 typeId（Top：47/161/59/43/81/35/36/52/44）；
+   0x83f2 旧版本布局（stop 在 +12）已识别并回退解码（921fd9 样本 → `.TRAN 2N 1U`）。
+5. **typeId 剩余**：10 个文件含未覆盖 typeId（typeId36 PotMeter 6 + typeId37 带模型电容 2 + typeId17/85 各 1）；
    typeId20 的引脚顺序需更多 oracle（含镜像实例）才能安全生成。
 6. **TINA 6/7 旧布局**：本机 EXAMPLES 有 12 个 0 组件文件，主要是旧记录格式；
    导出已 fail-closed 拒绝，解码旧记录格式仍是开放项。
@@ -115,7 +115,7 @@
 2. 2 引脚符号几何：从符号定义或更多 oracle 反推固定引脚表。
 3. 比较器补器件类型与 X 引脚顺序。
 4. `.DC` 扫描源/启用标志 + TRAN tstart/tmax/UIC 解码；补 83f2 变体。
-5. 用更多 oracle 覆盖剩余 typeId（47/161/59/43/81/35…）与 typeId20 引脚顺序。
+5. 剩余 typeId（36 引脚顺序/Percent 字段、37 模型名、85 引脚、17 巨大文件）与 typeId20 引脚顺序。
 6. 支持 TINA 6/7 旧布局。
 7. 重跑 1251 个文件的 oracle 批跑，更新 MATCH/DIFF 基线。
 
@@ -130,3 +130,19 @@
   跳过集扩到 14 个 typeId（190 文件受益）；含未覆盖 typeId 的文件 **87 → 21**（Top：typeId 36 电位器宏 6 文件）。
 - 全量 1482 静态 survey：build error **90** / ok **1380**（与 v0.7 相同，TRAN 扩展不改变 error 数）；分析卡解码 1482/1482。
 - 测试：`tsc-analysis` 13 项、`tsc-typeid` 17 项；报告 `audit/exec/fix-tsc-remaining.md`。
+
+## v0.9 更新（2026-10-20）
+
+- **80x 83f2 旧布局**：921fd9 样本的 `0x83f2` 比常规布局前移 2 字节（stop 在 +12、tstart 在 +4）。
+  解码器先试 +14（要求 stop ≥1e-15 以排除次正规垃圾），失败回退 +12，并标记 `legacyLayout`；
+  真实样本 921fd9 现解出 `.TRAN 2N 1U`（与 oracle 一致），合成回归用例覆盖两种布局。
+- **`.DC` 结论（固化）**：扩展扫描 0x80..0xff 的 F2 标签（实际只出现 0x80..0x92）、原始字符串定位、
+  组件索引/启用位分离（20+15 个 oracle 样本）后仍无可信“扫描源 + 启用位”字段：
+  源名只作为组件记录名出现；旧版本 81f2 尾部在 3 个样本里带源名字符串，但**关闭 DC 的样本同样带**
+  → 无法区分启用状态。结论：**不解码 .DC 源/启用位**，只保留 start/stop 与 warning。
+- **剩余 typeId**：新增 10 个 oracle 样本定性为 TINA 不导出符号（89/12/46/60/86/96）→ 跳过集扩到 20 个；
+  typeId36 = TINA `PotMeter` 宏（Res 可解、Percent 恒 10M、3 引脚顺序不可信）、typeId37 = 带内部模型名的
+  电容、typeId85 = 运放宏（无引脚记录）→ 三者明确 fail-closed + 专用 warning；
+  typeId17 只出现在 1 个 5.4MB 文件，未定性。含未覆盖 typeId 文件 **21 → 10**。
+- 全量 1482 survey：build error **90** / ok **1380** 不变；跳过符号覆盖 200 文件。
+- 测试：`tsc-analysis` 14 项、`tsc-typeid` 26 项。报告 `audit/exec/fix-tsc-finish.md`。
