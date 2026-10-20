@@ -49,4 +49,22 @@ describe('native zener / diode breakdown', () => {
     const nl = parseNativeNetlist('* ignored\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 RS=10 CJO=100p TT=100n)\n.op\n.end\n');
     expect(nl.warnings.join('\n')).toMatch(/parameters ignored by native backend:.*(rs|cjo|tt)/i);
   });
+  it('warns for standard NPN model parameters that are ignored (VAF etc.)', () => {
+    const nl = parseNativeNetlist('* npn vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n');
+    expect(nl.warnings.join('\n')).toMatch(/model qn \(npn\): parameters ignored by native backend:.*vaf/i);
+  });
+
+  it('fails closed for PNP/PMOS polarity instead of silently using NPN/NMOS', () => {
+    expect(() => parseNativeNetlist('* pnp\nV1 c 0 5\nQ1 c b 0 QP\n.model QP PNP(Is=1e-14 Bf=100)\n.op\n.end\n')).toThrow(/PNP polarity/);
+    expect(() => parseNativeNetlist('* pmos\nV1 d 0 5\nM1 d g 0 0 MP\n.model MP PMOS(Vto=-1 Kp=1m)\n.op\n.end\n')).toThrow(/PMOS polarity/);
+  });
+
+  it('warns for ignored instance-level TEMP/area parameters', () => {
+    const nl = parseNativeNetlist('* inst\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM TEMP=100 m=2\n.model DM D(Is=1e-14 N=1)\n.op\n.end\n');
+    expect(nl.warnings.join('\n')).toMatch(/element D1: instance parameters ignored by native backend:.*(temp|m)/i);
+  });
+
+  it('fails closed when an element references an undefined model', () => {
+    expect(() => parseNativeNetlist('* missing model\nV1 in 0 5\nD1 in 0 NOPE\n.op\n.end\n')).toThrow(/unknown model 'nope'/);
+  });
 });

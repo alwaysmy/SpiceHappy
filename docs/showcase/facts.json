@@ -3,8 +3,8 @@
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
     "files": 60,
-    "total": 649,
-    "passed": 648,
+    "total": 653,
+    "passed": 652,
     "skipped": 1
   },
   "performance": {
@@ -20,14 +20,15 @@
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
   "limitations": [
     "TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。",
-    "TSC 静态导出仍有 75 个文件因真实器件映射未解而显式 fail-closed（43/44 模型卡、87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序等）；宁可报错，不再静默丢器件。",
+    "TSC 静态导出仍有 75 个文件因真实器件映射未解而显式 fail-closed（87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序、85/17 等）；43/44/64 已实际生成（D 行+内置模型卡）。宁可报错，不再静默丢器件。",
     "HSPICE 兼容是'方言网表 → 行级预处理 → 单引擎 ngspice'，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。",
     "所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。",
     "native 的二极管/BJT/MOS 为简化模型（无 RS、结电容/电荷、Early 效应、体效应等）；开关电源瞬态与高频模拟只能定性，不能用于定量交付。",
     "native 不支持非线性电路 AC（直接报错）、噪声/.tf/.pz、FFT/.four、时域 FRA；`.ic/.nodeset` 已实现，振荡器只验证了外部 LC/RC（器件无结电容/电荷模型），真实晶体管振荡器仍不可用——不能用于 Bode/稳定性/相位裕度/晶体管级振荡器分析（详见 docs/native-engine.md §1.2）。",
     "温度依赖未实现：`.temp`/`.options temp`≠27°C 显式 fail-closed（旧版静默按 27°C 计算，审计实测 21.2% 偏差）。",
     "二极管 RS/CJO/TT/面积、BJT Early、MOS 体效应等参数被简化；运行时对忽略的 .model 参数发 warning（不再静默），但结果仍不可用于定量设计。",
-    "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）、boost 瞬态不收敛；非线性 AC 不可用；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现前恒 0（v0.12 修复后仅外部 LC/RC 验证）。"
+    "native 只支持 NPN/NMOS 极性：`.model PNP`/`PMOS` 显式 fail-closed（旧版会静默当 NPN/NMOS，结果错误）；实例级 `TEMP=`、面积 `m` 等参数会产生 ignored warning。",
+    "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）；boost 可收敛但 LTspice 与 ngspice 效率本身差 11.2%，外部参考无法仲裁 → 不可信；非线性 AC 不可用；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现后仅外部 LC/RC 验证通过。"
   ],
   "roadmap": [
     {
@@ -124,6 +125,12 @@
       "native": "⛔ 非 27°C 显式 fail-closed（不再静默按 27°C 算）",
       "external": "✅",
       "note": "温度依赖尚未实现；审计发现旧版静默 21.2% 偏差，已改为可见错误"
+    },
+    {
+      "area": "BJT/MOS 极性（NPN/NMOS vs PNP/PMOS）",
+      "native": "✅ NPN/NMOS；⛔ PNP/PMOS 显式 fail-closed",
+      "external": "✅",
+      "note": "旧版静默把 PNP/PMOS 当 NPN/NMOS（大错），v0.12 已改为错误"
     },
     {
       "area": "非线性电路 AC / 小信号 / Bode",

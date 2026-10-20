@@ -261,9 +261,16 @@ export function parseNativeNetlist(text: string): NativeNetlist {
       const type = m[2]!.toLowerCase();
       const params = parseParams(tokenize(m[3] ?? ''));
       models.set(name, { name, type, params });
+      if (type === 'pnp' || type === 'pmos') {
+        throw new Error(
+          `native backend does not support ${type.toUpperCase()} polarity yet (model ${name}) — use an external solver rather than silently simulating it as ${type === 'pnp' ? 'NPN' : 'NMOS'}`,
+        );
+      }
       const supported: Record<string, Set<string>> = {
         d: new Set(['is', 'n', 'bv', 'ibv']),
+        npn: new Set(['is', 'bf', 'br']),
         q: new Set(['is', 'bf', 'br']),
+        nmos: new Set(['vto', 'kp', 'lambda']),
         m: new Set(['vto', 'kp', 'lambda']),
       };
       const allowed = supported[type];
@@ -272,6 +279,8 @@ export function parseNativeNetlist(text: string): NativeNetlist {
         if (ignored.length > 0) {
           warnings.push(`model ${name} (${type}): parameters ignored by native backend: ${ignored.join(', ')}`);
         }
+      } else if (type !== 'd') {
+        warnings.push(`model ${name}: unsupported model type '${type}' is not evaluated by native backend`);
       }
       continue;
     }
@@ -472,6 +481,24 @@ export function parseNativeNetlist(text: string): NativeNetlist {
         e.params = parseParams(rest);
         elements.push(e);
         break;
+      }
+    }
+  }
+
+  // Instance-level parameters that native does not model must not be silent.
+  for (const e of elements) {
+    const ignoredInstance = Object.keys(e.params).filter((k) => k === 'temp' || k === 'm' || k === 'area');
+    if (ignoredInstance.length > 0) {
+      warnings.push(`element ${e.name}: instance parameters ignored by native backend: ${ignoredInstance.join(', ')}`);
+    }
+    if (e.model !== undefined && !models.has(e.model)) {
+      // Legacy/compact decks sometimes put model parameters directly on the
+      // device line. Do not silently accept a typo'd model name: warn when
+      // instance parameters exist, fail closed otherwise.
+      if (Object.keys(e.params).length > 0) {
+        warnings.push(`element ${e.name} references undefined model '${e.model}' — using instance parameters only`);
+      } else {
+        throw new Error(`element ${e.name} references unknown model '${e.model}' — define it or use an external solver`);
       }
     }
   }
