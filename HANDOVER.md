@@ -53,6 +53,12 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > Eigen 3.4.0）构建新 ABI 产物，经 PINS 校验后落入 `wasm/dist`；5k RC `.ac` engine
 > **121.4→82.2ms（1.48×）**、analyze **178.8→118.6ms（1.51×）**，全套测试绿。真实产物暴露并修复
 > 两处 ABI 问题（`info()` 需先 factorize；值位置须用 compressed-column 全局索引）。
+> v0.11.0：**可信度优先的收口**——新增 15 电路 × 3 求解器 × 225 原始样本的量化对比
+> （`bench/solver-comparison/`，含速度/准确度/收敛/重复性与负面结论），数据驱动展示页
+> （`docs/showcase/`，页面数字由 results.json 生成）；HSPICE 覆盖审计（单引擎 ngspice，
+> 非模型混合）；**P0 修复 TSC 跳过集误分类**：真实器件 12/43/44/64/87/88/89/161 不再静默
+> 跳过，typeId64 二极管已映射（19 文件修复），其余显式 fail-closed；survey 从"ok 1380/error 90"
+> 变为"ok 1285/error 185"，用可见失败替代假覆盖；TSC typeId36 Res/Percent、37 已解码。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -162,12 +168,14 @@ npm run spicehappy -- tsc-export <file.tsc> -o <dir> [--analysis ".ac dec 10 1 1
 - 基准入口：`node bench/run-bench.mjs`（报告 `audit/exec/perf-baseline.md`、`perf-phase2.md`、
   `perf-wasm-lu-spike.md`、`perf-mcp-coldstart.md`）。
 
-### 发布硬化（v0.10.0 后）
+### 发布硬化（v0.11.0 后）
 
 - `npm pack` 安装冒烟已过；GitHub Actions 两平台矩阵绿；wasm 原型构建 workflow 已落地。
+- v0.11.0 起增加发布门槛：`bench/solver-comparison` 的负面结论必须随版本披露；展示页由
+  `results.json` 生成；独立验证通过后才做 GitHub Release。
 - 剩余：GitHub Release notes、npm registry 发布（需傅师傅确认）、tag 同步（已 push
-  v0.3.0–v0.9.0，本轮 v0.10.0 待 push）。
-- `docs/deliverable-design.md` v0.6–v0.9 验收项已达成；v1.0：打包/CI/文档完整。
+  v0.3.0–v0.10.0，本轮 v0.11.0 待 push）。
+- `docs/deliverable-design.md` v0.6–v0.10 验收项已达成；v1.0：打包/CI/文档完整。
 
 ### TSC 静态导出（beta）覆盖率（M4 延续）
 

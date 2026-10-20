@@ -87,7 +87,7 @@
   <p class="lead">SpiceHappy 是开源的多求解器 SPICE 工具链：native（TS MNA + WASM Eigen）、LTspice、ngspice 统一契约，支持 LTspice <code>.asc</code> 与 TINA <code>.tsc</code> 导入。这个页面不罗列功能清单——它给出同机、可复现的<strong>速度 / 准确度 / 收敛性</strong>数据，以及我们明确做不到的地方。</p>
   <div class="badges">
     <span class="badge">实测 <b>15 电路 × 3 求解器 × 225 原始样本</b></span>
-    <span class="badge">测试 <b>58 文件 / 623 用例</b></span>
+    <span class="badge">测试 <b>58 文件 / 624 用例</b></span>
     <span class="badge">native 5k AC engine <b>82.2 ms（5k RC，61 频点，v0.10.0 符号复用）</b></span>
     <span class="badge">CI <b>Windows + Ubuntu 绿（v0.10.0）</b></span>
   </div>
@@ -205,7 +205,7 @@
   <div class="sec-head"><h2>我们明确做不到 / 不可信的地方</h2></div>
   <p class="sec-sub">这一节比功能列表重要：如果工具在这些情况下没有如实失败，就会误导电路设计。</p>
   <div class="card"><h3>由本次实测自动生成</h3><ul class="honest"><li>SpiceHappy native 最大准确度偏差：<code>zener_clamp.v_out</code> 98.40%（测得 10，参考 5.04023）</li><li>ngspice 最大准确度偏差：<code>buck_converter.v_out_ripple</code> 2.50%（测得 0.0363983，参考 0.0355115）</li><li>SpiceHappy native 收敛失败：<code>mos_diffpair</code> / op</li><li>native 端到端慢于 ngspice：<code>buck_converter</code>（612.5 ms vs 164.0 ms）</li><li>SpiceHappy native 20 点扫描不收敛：<code>mos_inverter</code> 18/20</li><li>TINA 不可用于本对比：tina-run needs Frida (<code>Frida environment not found</code>; run <code>spicehappy setup</code> or set SPICEHAPPY_FRIDA_PY); tina-run only batch-executes .TSC TINA schematics; this benchmark feeds plain SPICE .cir netlists, which are not accepted as tina-run input；所有 TINA 数值为 null，未伪造</li></ul>
-    <h3 style="margin-top:16px">已知设计边界（维护者声明）</h3><ul class="facts"><li>TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。</li><li>HSPICE 兼容是&#39;方言网表 → 行级预处理 → 单引擎 ngspice&#39;，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。</li><li>native 引擎当前器件集：R/C/L、独立 V/I、E/G/F/H、D、Q、M；不支持齐纳击穿、HSPICE 专有模型与行为级宏。</li><li>TSC 静态导出仍有未覆盖 typeId（v0.11 收尾中）；.DC 扫描源/启用位暂不解码，不生成 .DC 卡。</li><li>所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。</li></ul>
+    <h3 style="margin-top:16px">已知设计边界（维护者声明）</h3><ul class="facts"><li>TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。</li><li>TSC 静态导出仍有 88 个文件因真实器件映射未解而显式 fail-closed（43/44 模型卡、87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序等）；宁可报错，不再静默丢器件。</li><li>HSPICE 兼容是&#39;方言网表 → 行级预处理 → 单引擎 ngspice&#39;，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。</li><li>native 引擎当前器件集：R/C/L、独立 V/I、E/G/F/H、D、Q、M；不支持齐纳击穿、HSPICE 专有模型与行为级宏。</li><li>TSC 静态导出仍有未覆盖 typeId（v0.11 收尾中）；.DC 扫描源/启用位暂不解码，不生成 .DC 卡。</li><li>所有绝对耗时只在本机/本版本成立；外部求解器耗时含进程启动，小电路上主要是启动成本。</li></ul>
   </div>
 </section>
 
@@ -226,14 +226,14 @@
       <li><b>MCP/CLI/HTTP</b>：同一 SimRequest/SimResult 契约；<code>spicehappy schema</code> 提供 JSON Schema。</li>
     </ul></div>
   </div>
-  <div class="callout"><b>TSC 导入</b>：v0.11 收尾中——此前 1482 文件静态 survey：build ok 1380 / error 90；未覆盖 typeId 文件 10。v0.11 正在收尾：typeId36 PotMeter / 37 / 85 / 17；.DC 源/启用位保持只解 start/stop。</div>
+  <div class="callout"><b>TSC 导入：先诚实，再谈覆盖率。</b>v0.11 的 P0 修复发现旧版把真实器件（D/Q/M/E/K）当仪器符号静默跳过——已改为：能映射则生成、不能映射则 <b>fail-closed error</b>。1482 文件 survey：build ok 1285 / 显式 fail-closed 185；88 个文件因映射未解而报错（不再是假覆盖）。v0.11 P0：原 skip 集把 12/43/44/64/87/88/89/161 等真实器件误当仪器静默跳过；已改为可见 fail-closed（typeId64 二极管已映射修复 19 文件），build ok 1380→1285 是停止假覆盖，不是功能退化。</div>
 </section>
 
 <section id="impl">
   <div class="sec-head"><h2>功能不是摆设：实现与验证映射</h2></div>
   <p class="sec-sub">每个对外能力都对应到代码与可执行测试/数据；"算法落实"以测试与对拍为准，不以页面描述为准。</p>
   <div class="card"><table class="data"><thead><tr><th>能力</th><th style="text-align:left">实现位置</th><th style="text-align:left">验证证据</th></tr></thead><tbody>
-  <tr><td>native MNA 求解</td><td style="text-align:left"><code>src/core/native/circuit.ts / sparse-solver.ts</code></td><td style="text-align:left">tests/native-engine.test.ts（37 项）；bench/solver-comparison/results.json 对拍</td></tr><tr><td>WASM 复数 LU 符号复用</td><td style="text-align:left"><code>wasm/sparse_solver.cpp；src/core/sim/sparse-solver.ts</code></td><td style="text-align:left">tests/wasm-symbolic-reuse.test.ts；5k AC engine 121.4→82.2ms（1.48×，PINS 固定产物）</td></tr><tr><td>LTspice .asc 导入（含层次）</td><td style="text-align:left"><code>src/core/import/ltspice-asc.ts</code></td><td style="text-align:left">tests/asc-import/e2e；真实 AD4000 e2e 指标相对差 0</td></tr><tr><td>TSC 静态导出</td><td style="text-align:left"><code>src/core/tina/tsc*.ts</code></td><td style="text-align:left">tests/tsc-*.test.ts；1482 文件 survey；oracle 对账</td></tr><tr><td>TINA 加密库/私有模型</td><td style="text-align:left"><code>src/core/tina/crypto.ts；tools/tina-private-convert</code></td><td style="text-align:left">485/485 解密；TPS61020_AVG 8/8 blocks（默认 fail-closed）</td></tr><tr><td>HSPICE 方言路由</td><td style="text-align:left"><code>src/core/compat/hspice.ts</code></td><td style="text-align:left">13 测试（含 2 ngspice e2e）；44 合成样例（36 routed/8 rejected）</td></tr><tr><td>MCP 渐进式发现 / 契约</td><td style="text-align:left"><code>src/mcp/；src/core/sim/contract.ts</code></td><td style="text-align:left">5 暴露/16 catalog；MCP 34 项测试；schema 命令</td></tr>
+  <tr><td>native MNA 求解</td><td style="text-align:left"><code>src/core/native/circuit.ts / sparse-solver.ts</code></td><td style="text-align:left">tests/native-engine.test.ts（37 项）；bench/solver-comparison/results.json 对拍</td></tr><tr><td>WASM 复数 LU 符号复用</td><td style="text-align:left"><code>wasm/sparse_solver.cpp；src/core/sim/sparse-solver.ts</code></td><td style="text-align:left">tests/wasm-symbolic-reuse.test.ts；5k AC engine 121.4→82.2ms（1.48×，PINS 固定产物）</td></tr><tr><td>LTspice .asc 导入（含层次）</td><td style="text-align:left"><code>src/core/import/ltspice-asc.ts</code></td><td style="text-align:left">tests/asc-import/e2e；真实 AD4000 e2e 指标相对差 0</td></tr><tr><td>TSC 静态导出</td><td style="text-align:left"><code>src/core/tina/tsc*.ts</code></td><td style="text-align:left">tests/tsc-*.test.ts（真实器件不得静默跳过参数化）；1482 survey：ok 1285 / fail-closed 185；oracle 对账</td></tr><tr><td>TINA 加密库/私有模型</td><td style="text-align:left"><code>src/core/tina/crypto.ts；tools/tina-private-convert</code></td><td style="text-align:left">485/485 解密；TPS61020_AVG 8/8 blocks（默认 fail-closed）</td></tr><tr><td>HSPICE 方言路由</td><td style="text-align:left"><code>src/core/compat/hspice.ts</code></td><td style="text-align:left">13 测试（含 2 ngspice e2e）；44 合成样例（36 routed/8 rejected）</td></tr><tr><td>MCP 渐进式发现 / 契约</td><td style="text-align:left"><code>src/mcp/；src/core/sim/contract.ts</code></td><td style="text-align:left">5 暴露/16 catalog；MCP 34 项测试；schema 命令</td></tr>
   </tbody></table></div>
   <div class="callout"><b>HSPICE 澄清：</b>不是"模型混合仿真"——HSPICE 方言 → 行级预处理 → 单引擎 ngspice；模型原样交 ngspice，不转换。13 项测试、44 个合成样例（36 routed / 8 rejected）、真实厂商网表 0 个；已知静默风险：.FUNC 被 ngspice 静默忽略；.MACRO 不展开但 run 仍 ok；未知 .OPTIONS 行为不一。详见 <a href="../../docs/hspice-coverage.md">hspice-coverage.md</a>。</div>
 </section>
@@ -267,7 +267,7 @@ bench/solver-comparison/report.md</pre>
   </div>
 </section>
 
-<footer class="foot"><span>SpiceHappy · 开源多求解器 SPICE 工具链 · v0.11.0-dev</span><span>数据：同一台机器、同一版本；页面由 build-showcase.mjs 从 results.json 生成</span></footer>
+<footer class="foot"><span>SpiceHappy · 开源多求解器 SPICE 工具链 · v0.11.0</span><span>数据：同一台机器、同一版本；页面由 build-showcase.mjs 从 results.json 生成</span></footer>
 </main>
 </body>
 </html>

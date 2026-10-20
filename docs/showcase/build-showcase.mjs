@@ -381,7 +381,7 @@ const html = `<!DOCTYPE html>
       <li><b>MCP/CLI/HTTP</b>：同一 SimRequest/SimResult 契约；<code>spicehappy schema</code> 提供 JSON Schema。</li>
     </ul></div>
   </div>
-  <div class="callout"><b>TSC 导入</b>：v0.11 收尾中——此前 1482 文件静态 survey：build ok ${facts.tsc.buildOk} / error ${facts.tsc.errors}；未覆盖 typeId 文件 ${facts.tsc.uncoveredTypeIdFiles}。${esc(facts.tsc.note)}</div>
+  <div class="callout"><b>TSC 导入：先诚实，再谈覆盖率。</b>v0.11 的 P0 修复发现旧版把真实器件（D/Q/M/E/K）当仪器符号静默跳过——已改为：能映射则生成、不能映射则 <b>fail-closed error</b>。1482 文件 survey：build ok ${facts.tsc.buildOk} / 显式 fail-closed ${facts.tsc.errors}；${facts.tsc.uncoveredTypeIdFiles} 个文件因映射未解而报错（不再是假覆盖）。${esc(facts.tsc.note)}</div>
 </section>
 
 <section id="impl">

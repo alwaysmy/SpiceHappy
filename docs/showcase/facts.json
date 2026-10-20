@@ -1,25 +1,26 @@
 {
-  "version": "0.11.0-dev",
+  "version": "0.11.0",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
     "files": 58,
-    "total": 623,
-    "passed": 622,
+    "total": 624,
+    "passed": 623,
     "skipped": 1
   },
   "performance": {
     "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10.0 符号复用）"
   },
   "tsc": {
-    "buildOk": 1380,
-    "errors": 90,
-    "uncoveredTypeIdFiles": 10,
-    "note": "v0.11 正在收尾：typeId36 PotMeter / 37 / 85 / 17；.DC 源/启用位保持只解 start/stop。"
+    "buildOk": 1285,
+    "errors": 185,
+    "uncoveredTypeIdFiles": 88,
+    "note": "v0.11 P0：原 skip 集把 12/43/44/64/87/88/89/161 等真实器件误当仪器静默跳过；已改为可见 fail-closed（typeId64 二极管已映射修复 19 文件），build ok 1380→1285 是停止假覆盖，不是功能退化。"
   },
   "convergenceNote": "本基准的失败不是被忽略：native 在 MOS 差分对 .op 与部分 MOSFET 大信号扫描上不收敛，已在原始数据与报告中保留。",
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
   "limitations": [
     "TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。",
+    "TSC 静态导出仍有 88 个文件因真实器件映射未解而显式 fail-closed（43/44 模型卡、87/88 Q 引脚、89 M 模型、161 别名、12 L/K、20/36 引脚顺序等）；宁可报错，不再静默丢器件。",
     "HSPICE 兼容是'方言网表 → 行级预处理 → 单引擎 ngspice'，不是模型混合仿真；已知 .FUNC 会被 ngspice 静默忽略、.MACRO 不展开（详见 docs/hspice-coverage.md）。",
     "native 引擎当前器件集：R/C/L、独立 V/I、E/G/F/H、D、Q、M；不支持齐纳击穿、HSPICE 专有模型与行为级宏。",
     "TSC 静态导出仍有未覆盖 typeId（v0.11 收尾中）；.DC 扫描源/启用位暂不解码，不生成 .DC 卡。",
@@ -79,7 +80,7 @@
     {
       "capability": "TSC 静态导出",
       "code": "src/core/tina/tsc*.ts",
-      "proof": "tests/tsc-*.test.ts；1482 文件 survey；oracle 对账"
+      "proof": "tests/tsc-*.test.ts（真实器件不得静默跳过参数化）；1482 survey：ok 1285 / fail-closed 185；oracle 对账"
     },
     {
       "capability": "TINA 加密库/私有模型",
