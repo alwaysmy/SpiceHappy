@@ -1,8 +1,9 @@
 /**
- * typeId 映射（task-24 TOP4）回归：
+ * typeId 映射回归：
  *  - typeId 20 = VCVS(E)：已识别（4 引脚/增益），默认 fail-closed 跳过，实验开关可生成 E 行；
- *  - 仪器/虚拟测试符号（32/61/64/83/87/88）：TINA 不导出网表 → 跳过 + warning；
- *  - 仍在 v1 范围外的 typeId 保持 `unsupported component typeId=` warning。
+ *  - 仪器/虚拟测试/开关符号（20 个 typeId）：TINA 不导出网表 → 跳过 + warning；
+ *  - typeId 36（PotMeter 宏）/37（带模型电容）/85（运放宏）：已识别但无法忠实重建 → 专用 warning；
+ *  - 其它未知 typeId 保持 `unsupported component typeId=` warning。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { buildTscNetlist } from '../src/core/tina/tsc-netlist.js';
@@ -42,11 +43,25 @@ describe('typeId 映射', () => {
     }
   });
 
-  it.each([32, 35, 43, 44, 47, 52, 59, 61, 64, 81, 83, 87, 88, 161])('仪器/虚拟符号 typeId=%i 跳过且不产生器件行', (typeId) => {
+  it.each([12, 32, 35, 43, 44, 46, 47, 52, 59, 60, 61, 64, 81, 83, 86, 87, 88, 89, 96, 161])('仪器/虚拟符号 typeId=%i 跳过且不产生器件行', (typeId) => {
     const { built } = buildWith([{ typeId, name: 'INST1', value: 0, pinCount: 2 }]);
     expect(built.errors).toEqual([]);
     expect(built.warnings.some((w) => w.includes('未导出符号') && w.includes(`typeId=${typeId}`))).toBe(true);
     expect(deviceLines(built.text).some((l) => l.startsWith('INST1'))).toBe(false);
+  });
+
+  it('typeId 36（PotMeter 宏）：Res 可解码，但引脚顺序/Percent 字段不可信 → fail-closed', () => {
+    const { built } = buildWith([{ typeId: 36, name: 'P1', value: 50, pinCount: 3 }]);
+    expect(built.errors).toEqual([]);
+    expect(built.warnings.some((w) => w.includes('typeId=36') && w.includes('Res=50') && w.includes('fail-closed'))).toBe(true);
+    expect(deviceLines(built.text).some((l) => /P1/.test(l))).toBe(false);
+  });
+
+  it.each([37, 85])('typeId=%i 宏/带模型器件：专用 warning 且不产生器件行', (typeId) => {
+    const { built } = buildWith([{ typeId, name: 'U1', value: 0, pinCount: typeId === 85 ? 5 : 2 }]);
+    expect(built.errors).toEqual([]);
+    expect(built.warnings.some((w) => w.includes(`typeId=${typeId}`))).toBe(true);
+    expect(deviceLines(built.text).some((l) => /^X?U1\b/.test(l))).toBe(false);
   });
 
   it('其它未知 typeId 仍报 unsupported warning（不静默）', () => {
