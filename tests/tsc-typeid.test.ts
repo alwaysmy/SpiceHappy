@@ -24,6 +24,14 @@ function buildWith(components: Parameters<typeof buildTscFixture>[0] extends und
 const deviceLines = (text: string): string[] => text.split(/\r?\n/).filter((l) => l && !l.startsWith('*') && !l.startsWith('.'));
 
 const TPS61000 = tinaExample('Smps', 'QS Manual Circuits', 'Input Step Transient TPS61000.TSC');
+const LM7322 = tinaExample('TI Test Circuits', 'LM7322.TSC');
+const BQ25504 = tinaExample('Smps', 'BQ25504', 'BQ25504_TRANS.tsc');
+const LM4702 = tinaExample('TI Test Circuits', 'LM4702.TSC');
+async function buildReal(file: string) {
+  const buf = await readFile(file);
+  const inv = readTscInventory(buf);
+  return buildTscNetlist(inv, buf, { modelLines: (await extractSpiceFromTsc(file)).lines, decodeAnalysis: false });
+}
 
 describe('typeId 映射', () => {
   it('typeId 20（VCVS/E）：增益解码 + 标定矩形布局 → 生成 E 行（4 节点 + 增益）', () => {
@@ -169,6 +177,27 @@ describe('typeId 映射', () => {
     expect(deviceLines(built.text).some((l) => /^X?OP1\b/.test(l))).toBe(false);
   });
 
+  it.skipIf(!LM7322)('typeId 161（3 引脚 E VALUE）：块内 pin/别名/表达式 → E 行（LM7322 oracle 逐字一致）', async () => {
+    const built = await buildReal(LM7322!);
+    expect(built.errors).toEqual([]);
+    expect(deviceLines(built.text)).toContain('ECS1 VCM 0 VALUE = {(V(VSS,0)+V(VDD,0))*0.5}');
+  });
+
+  it.skipIf(!BQ25504)('typeId 161（4 引脚 G TABLE）：表数据解码 → G 行 + TABLE', async () => {
+    const built = await buildReal(BQ25504!);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^GCS1\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line).toContain('TABLE {V(VIN_DC,0)} =');
+    expect(line).toContain('(-1,0)');
+  });
+  it.skipIf(!LM4702)('typeId 87/88 未选型号（SPICE-BJT 默认）→ 默认 Q__NPN/Q__PNP 模型卡', async () => {
+    const built = await buildReal(LM4702!);
+    expect(built.errors).toEqual([]);
+    const lines = deviceLines(built.text);
+    expect(lines.some((l) => /^QT5\b/.test(l) && l.includes('Q__NPN_N_1'))).toBe(true);
+    expect(lines.some((l) => /^QT6\b/.test(l) && l.includes('Q__PNP_P_1'))).toBe(true);
+  });
   it('其它未知 typeId 同样 fail-closed error（不静默）', () => {
     const { built } = buildWith([{ typeId: 99, name: 'X1', value: 0, pinCount: 2 }]);
     expect(built.errors.some((e) => e.includes('unsupported component typeId=99'))).toBe(true);
@@ -185,6 +214,8 @@ describe('typeId 映射', () => {
     expect(built.text).toContain('.MODEL D_MBRM120L_1 D(IS=1.52E-8 N=0.638 BV=20');
   });
 });
+
+
 
 
 

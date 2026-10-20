@@ -11,7 +11,7 @@
  */
 import { readTscAnalysis, type TscDecodedAnalysis } from './tsc.js';
 import { TSC_VALUE_FIELD_OFFSET, type TscComponentRecord, type TscInventory } from './tsc-reader.js';
-import { bundledModelCard, bundledQModelCard } from './model-cards.js';
+import { bundledDefaultQCard, bundledModelCard, bundledQModelCard } from './model-cards.js';
 
 interface Pt { x: number; y: number; }
 
@@ -265,6 +265,7 @@ function blockModelPart(buf: Buffer, c: TscComponentRecord): string | undefined 
     if (!text.every((b) => b >= 32 && b < 127)) continue;
     const txt = text.toString('latin1');
     if (!/[A-Za-z]/.test(txt) || !/[0-9]/.test(txt)) continue;
+    if (/^T_[0-9A-F]{8,}$/i.test(txt)) continue;
     // 后随描述串（长度 + 可打印 + NUL）能排除偶然匹配
     const dLen = seg[i + 2 + len] ?? 0;
     if (dLen < 2 || dLen > 60 || i + 3 + len + dLen > seg.length) continue;
@@ -295,6 +296,87 @@ function diodeModelFor(
   }
   return { name: `D_${part}_1`, card };
 }
+
+/** type161 等“自带符号定义”的组件块内 pin 记录前缀（与 tsc-reader 的 PIN_PREFIX 相同）。 */
+const EMBEDDED_PIN_PREFIX = Buffer.from([0x03, 0x01, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00]);
+const EMBEDDED_PIN_OFFSET = 0x1d;
+
+/** 组件块结束位置：到下一个组件记录（同一文件内偏移更大者）为止。 */
+function componentBlockEnd(buf: Buffer, c: TscComponentRecord, inv: TscInventory): number {
+  let end = buf.length;
+  for (const x of inv.components) {
+    if (x.offset > c.offset && x.offset < end) end = x.offset;
+  }
+  return end;
+}
+
+/** typeId161 块内嵌的 pin 记录（名称 + 相对偏移），按记录出现顺序。 */
+function embeddedPins(buf: Buffer, c: TscComponentRecord, inv: TscInventory): Array<{ text: string; dx: number; dy: number }> {
+  const from = c.offset;
+  const to = componentBlockEnd(buf, c, inv);
+  const out: Array<{ text: string; dx: number; dy: number }> = [];
+  let i = from - 1;
+  while ((i = buf.indexOf(EMBEDDED_PIN_PREFIX, i + 1)) >= 0) {
+    if (i > to) break;
+    const len = buf[i + 8]!;
+    if (len < 1 || len > 16) continue;
+    const raw = buf.subarray(i + 9, i + 9 + len).toString('latin1').replace(/\0$/, '');
+    if (!/^[\x20-\x7e]+$/.test(raw)) continue;
+    const o = i + EMBEDDED_PIN_OFFSET;
+    if (o + 4 > buf.length) continue;
+    out.push({ text: raw, dx: buf.readInt16LE(o), dy: buf.readInt16LE(o + 2) });
+  }
+  return out;
+}
+
+/** type161 的表达式/别名/表数据解析。 */
+function type161Model(
+  buf: Buffer,
+  c: TscComponentRecord,
+  inv: TscInventory,
+): { pins: Array<{ text: string; dx: number; dy: number }>; controls: string[]; outputs: string[]; expr: string; table?: number[] } | undefined {
+  const pins = embeddedPins(buf, c, inv);
+  if (pins.length === 0) return undefined;
+  const from = c.offset;
+  const to = componentBlockEnd(buf, c, inv);
+  const seg = buf.subarray(from, Math.min(to, buf.length));
+  const texts: string[] = [];
+  {
+    let cur = '';
+    for (const b of seg) {
+      if (b >= 32 && b < 127) cur += String.fromCharCode(b);
+      else { if (cur.length >= 2) texts.push(cur); cur = ''; }
+    }
+    if (cur.length >= 2) texts.push(cur);
+  }
+  const controls = pins.filter((p) => /^N\d+$/.test(p.text)).map((p) => p.text);
+  const outputs = pins.filter((p) => !/^N\d+$/.test(p.text)).map((p) => p.text);
+  const expr = texts.find((s) => /V\s*\(/.test(s) && !/^V_/.test(s) && !/^V\([A-Za-z0-9_]+\)$/i.test(s))
+    ?? texts.find((s) => /V\s*\(/.test(s) && !/^V_/.test(s));
+  if (!expr) return undefined;
+  // 表数据：表达式文本结束后 u16 count + count*8 doubles（BQ25504 G TABLE）
+  let table: number[] | undefined;
+  const exprAt = seg.indexOf(Buffer.from(expr, 'latin1'));
+  if (exprAt >= 0) {
+    let p = exprAt + Buffer.byteLength(expr, 'latin1');
+    while (p < seg.length && seg[p] === 0) p++;
+    if (p + 2 + 16 <= seg.length) {
+      const count = seg.readUInt16LE(p);
+      if (count >= 2 && count <= 64 && count % 2 === 0 && p + 2 + count * 8 <= seg.length) {
+        const vals: number[] = [];
+        let ok = true;
+        for (let k = 0; k < count; k++) {
+          const v = seg.readDoubleLE(p + 2 + k * 8);
+          if (!Number.isFinite(v)) { ok = false; break; }
+          vals.push(v);
+        }
+        if (ok) table = vals;
+      }
+    }
+  }
+  return { pins, controls, outputs, expr, ...(table ? { table } : {}) };
+}
+
 
 
 function extractEmbeddedModel(buf: Buffer, c: TscComponentRecord): { base: string; type: string; params: string } | undefined {
@@ -607,7 +689,9 @@ export function buildTscNetlist(
   const pinMap = new Map<string, Pt[]>();
   for (const c of inv.components) {
     const pos = { x: c.y, y: c.w };
-    const base = baseOffsets(c);
+    const base = c.typeId === 161
+      ? embeddedPins(buf, c, inv).map((p) => ({ x: p.dx, y: p.dy }))
+      : baseOffsets(c);
     const id = idOf(c);
     if (base.length === 0) {
       pinMap.set(id, []);
@@ -679,9 +763,22 @@ export function buildTscNetlist(
   const groundRoots = new Set(groundPoints.map((p) => find(key(p))));
   const labels = new Map<string, string>();
   for (const c of inv.components) {
-    if (c.typeId !== 4) continue;
+    // 网络标签（type4）+ 电源/地端口（type3/33/58）都参与网络命名，与 TINA 导出一致。
+    if (c.typeId !== 4 && c.typeId !== 3 && c.typeId !== 33 && c.typeId !== 58) continue;
     const p = pinMap.get(idOf(c))?.[0];
     if (p) labels.set(find(key(p)), c.name);
+  }
+  // 宏（type57）引脚名也是 TINA 的网络命名来源（如 VIN_DC/VSS/VDD）。
+  for (const c of inv.components) {
+    if (c.typeId !== 57 || !c.pins) continue;
+    const pts = pinMap.get(idOf(c));
+    if (!pts) continue;
+    c.pins.forEach((pin, i) => {
+      const p = pts[i];
+      if (!p || !pin.text) return;
+      const root = find(key(p));
+      if (!labels.has(root)) labels.set(root, pin.text);
+    });
   }
 
   const named = new Map<string, string>();
@@ -825,15 +922,45 @@ export function buildTscNetlist(
       } else {
         const part = blockModelPart(buf, c);
         const bundled = part ? bundledQModelCard(part, polarity) : undefined;
-        if (!part || !bundled) {
-          errors.push(`BJT ${id}: typeId=${c.typeId} 型号 ${part ?? '?'} 的模型卡未内置——fail-closed`);
-          continue;
+        if (bundled) {
+          modelName = `Q_${part}_${polarity}_1`;
+          card = bundled;
+        } else {
+          // TINA 未选具体型号时符号是默认 "SPICE-BJT"（块内只有 NPN/PNP、无型号名）。
+          const blockStart = componentBlockStart(buf, c);
+          const region = blockStart === undefined ? '' : buf.subarray(blockStart, Math.min(buf.length, blockStart + 0x300)).toString('latin1');
+          if (!part && /SPICE-BJT/i.test(region)) {
+            modelName = `Q__${polarity === 'N' ? 'NPN' : 'PNP'}_${polarity}_1`;
+            card = bundledDefaultQCard(polarity);
+          } else {
+            errors.push(`BJT ${id}: typeId=${c.typeId} 型号 ${part ?? '?'} 的模型卡未内置——fail-closed`);
+            continue;
+          }
         }
-        modelName = `Q_${part}_${polarity}_1`;
-        card = bundled;
       }
       lines.push(`${deviceName(id, 'Q')} ${nodes[0]} ${nodes[1]} ${nodes[2]} ${modelName}`);
       if (!extraModelLines.includes(card)) extraModelLines.push(card);
+    } else if (c.typeId === 161) {
+      // 受控源/E-G：块内自带 pin 记录（N1/N2=控制，O(...)=输出）、别名 V_Nx 与表达式；
+      // 有表数据 → G TABLE，否则 E VALUE（oracle 形式：ECS1 VCM 0 VALUE = {...}）。
+      const info = type161Model(buf, c, inv);
+      if (!info) { errors.push(`受控源 ${id}: typeId=161 块内 pin/表达式不可解析——fail-closed`); continue; }
+      const nodeOf = new Map(info.pins.map((p, i) => [p.text, nodes[i]!]));
+      const subExpr = info.expr.replace(/V\s*\(\s*([A-Za-z0-9_]+)\s*\)/g, (m, name: string) => {
+        const net = nodeOf.get(name);
+        return net ? `V(${net},0)` : m;
+      });
+      const outs = info.outputs.map((n) => nodeOf.get(n)!).filter((x): x is string => x !== undefined);
+      if (outs.length === 0) { errors.push(`受控源 ${id}: typeId=161 输出 pin 节点不可解析——fail-closed`); continue; }
+      if (info.table && info.table.length >= 2) {
+        if (outs.length < 2) { errors.push(`受控源 ${id}: typeId=161 G TABLE 需要 2 个输出 pin`); continue; }
+        const pairs: string[] = [];
+        for (let i = 0; i + 1 < info.table.length; i += 2) pairs.push(`(${formatNumber(info.table[i]!)},${formatNumber(info.table[i + 1]!)})`);
+        lines.push(`${deviceName(id, 'G')} ${outs[0]} ${outs[1]} TABLE {${subExpr}} = ${pairs.join(' ')}`);
+      } else {
+        const out2 = outs.length >= 2 ? outs[1]! : '0';
+        lines.push(`${deviceName(id, 'E')} ${outs[0]} ${out2} VALUE = {${subExpr}}`);
+      }
     } else if (c.typeId === 43 || c.typeId === 44) {
       // ZenerDiode / RLED：属性块只存 TINA 型号名，模型卡来自内置表（model-cards.ts）。
       if (nodes.length < 2) { errors.push(`diode(typeId${c.typeId}) ${id} has <2 pins`); continue; }
@@ -905,6 +1032,11 @@ export function buildTscNetlist(
     ...(debugInfo ? { debug: debugInfo } : {}),
   };
 }
+
+
+
+
+
 
 
 
