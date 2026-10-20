@@ -416,3 +416,15 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
 - **下一轮唯一动作**：用真实输入（SendInput/鼠标点击）或 Frida 直接调用向导按钮的 OnClick（而非
   BM_CLICK）驱动 `TfMacroWiz`，且先确认 64 全选后 TINA 内部 selection 非空；若向导仍不前进，
   则转路径 B（`CLCF.CAT` 符号模板 / Shaped.exe 导出 pin 表）。
+
+## 19. task-61：宏向导真实输入（SendInput）终止证据，2026-10-21
+
+- 真实输入驱动 `TfMacroWiz`：`SetForegroundWindow`（AttachThreadInput）+ `SendInput` 鼠标点击
+  （画布中心；画布原点+(664,272)=(751,432) 的 P1 位置）+ 真实 Ctrl+A，向导 `>下一步` 始终
+  **enabled=false**（rect [402,520,445,534]），页面停在 `tsSource`；25 步循环无进展，无新文件，
+  TSC size 105060 / PIN_PREFIX 12→12。结论：自动化无法建立 TINA 内部 selection → **路径 A 终止**。
+- 路径 B 实测线索：`SPMACROS.IND`（323,624B）= 4-byte LE offset + len + name 的宏索引
+  （OP-07C @164388，前缀 `cb 50 00 00 0a "OP-07C/301"`）；`CLCF.CAT`（7.26MB）IRFR222 @2,043,835；
+  `TSPICE.LIB` PotMeter 子电路 @195；`TINA.PDB` OP-07C @145,047；**PotMeter 不在两个索引中**。
+- 下一轮第一步：解析 SPMACROS.IND 索引并用 offset 去 MACROLIB/SPMACROS.LIB/TINA.PDB 验证记录归属，
+  解析 OP-07C pin 表并用 85 oracle 验证格式；再从 CLCF.CAT 取 IRFR222（89）、从 TINA.PDB/exe 找 PotMeter（36）。
