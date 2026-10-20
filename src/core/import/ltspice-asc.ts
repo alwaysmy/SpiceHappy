@@ -83,6 +83,37 @@ export interface AscBusReport {
   usedMembers: string[];
 }
 
+/** 一个层次子图实例（父图 `SYMBOL <block>` → 子 `.asc`）。 */
+export interface AscHierarchyInstanceReport {
+  /** 实例名（SYMATTR InstName，如 U1） */
+  ref: string;
+  /** 父图中引用的块符号名（如 `child`，或 `xxx.asc`） */
+  symbol: string;
+  /** 子图文件（相对父图目录，若在目录外则为绝对路径） */
+  child: string;
+  /** 生成的 `.subckt` 块名 */
+  block: string;
+  /** 实例所在层（顶层 = 0） */
+  depth: number;
+  /** 端口：块符号引脚名（pin）↔ 子图端口名/极性 */
+  ports: Array<{ pin: string; port: string | null; polarity: string }>;
+}
+
+/** 一个层次块定义（`.subckt`）的摘要。 */
+export interface AscHierarchyBlockReport {
+  name: string;
+  ports: string[];
+  componentCount: number;
+  depth: number;
+}
+
+export interface AscHierarchyReport {
+  /** 实际最大嵌套深度（顶层 = 0） */
+  maxDepth: number;
+  instances: AscHierarchyInstanceReport[];
+  blocks: AscHierarchyBlockReport[];
+}
+
 export interface AscModelFileReport {
   /** 符号上的 ModelFile 原值（LTspice `-netlist` 原样写作 `.lib <raw>`）。 */
   raw: string;
@@ -103,6 +134,8 @@ export interface AscImportReport {
   components: AscComponentReport[];
   nets: AscNetReport[];
   buses: AscBusReport[];
+  /** 跨文件层次信息（无层次子图时省略）。 */
+  hierarchy?: AscHierarchyReport;
   modelFiles: AscModelFileReport[];
   directives: string[];
   libraryDirectives: string[];
@@ -418,7 +451,7 @@ function knownLtspiceRoots(): string[] {
   return roots;
 }
 
-async function resolveSymbolDirs(opts: AscImportOptions, schematicDir?: string): Promise<string[]> {
+export async function resolveSymbolDirs(opts: AscImportOptions, schematicDir?: string): Promise<string[]> {
   const dirs: string[] = [];
   const push = (d: string): void => {
     const resolved = path.resolve(d);
@@ -465,7 +498,7 @@ const SYMBOL_INDEX_CACHE = new Map<string, SymbolIndex | null>();
 /** 进程级 .asy 解析缓存（按绝对路径；使用时只覆盖 name 字段为符号引用名）。 */
 const ASY_DEF_CACHE = new Map<string, SymbolDef | null>();
 
-class SymbolResolver {
+export class SymbolResolver {
   private readonly listings = new Map<string, SymbolIndex | null>();
   private readonly cache = new Map<string, SymbolDef | null>();
 
@@ -574,6 +607,8 @@ interface RawWire { a: { x: number; y: number }; b: { x: number; y: number }; li
 interface RawFlag { at: { x: number; y: number }; name: string; line: number; page: number }
 /** 总线分支：一端在总线 WIRE 上，另一端接成员线/引脚。 */
 interface RawBusTap { a: { x: number; y: number }; b: { x: number; y: number }; line: number; page: number }
+/** 图纸端口（层次子图）：坐标与同点 FLAG 匹配，极性 In/Out/BiDir。 */
+interface RawIopin { at: { x: number; y: number }; polarity: string; line: number; page: number }
 interface RawDirective { text: string; line: number }
 
 const TEXT_ALIGN_TOKENS = new Set(['left', 'right', 'center', 'top', 'bottom', 'vleft', 'vright', 'vtop', 'vbottom']);
@@ -586,6 +621,7 @@ interface ParsedAsc {
   flags: RawFlag[];
   busTaps: RawBusTap[];
   directives: RawDirective[];
+  iopins: RawIopin[];
   hasIopin: boolean;
   /** 子图符号（`SYMBOL xxx.asc`）——跨文件层次图，v1.1 仍 fail-closed。 */
   hasSheetSymbol: boolean;
@@ -599,6 +635,7 @@ export function parseAscRecords(text: string): ParsedAsc {
   const flags: RawFlag[] = [];
   const busTaps: RawBusTap[] = [];
   const directives: RawDirective[] = [];
+  const iopins: RawIopin[] = [];
   let hasIopin = false;
   let hasSheetSymbol = false;
   let current: RawSymbol | null = null;
@@ -611,7 +648,13 @@ export function parseAscRecords(text: string): ParsedAsc {
     // 页号 = 已出现的 SHEET 记录数 - 1；规范文件以 SHEET 开头。
     const page = sheets.length > 0 ? sheets.length - 1 : 0;
 
-    if (/^IOPIN\b/i.test(line)) { hasIopin = true; continue; }
+    const iopin = /^IOPIN\s+(-?\d+)\s+(-?\d+)\s+(\S+)/i.exec(line);
+    if (iopin) {
+      hasIopin = true;
+      current = null;
+      iopins.push({ at: { x: Number(iopin[1]), y: Number(iopin[2]) }, polarity: iopin[3]!, line: lineNo, page });
+      continue;
+    }
 
     const sheet = /^SHEET\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)/i.exec(line);
     if (sheet) { sheets.push({ page: Number(sheet[1]), width: Number(sheet[2]), height: Number(sheet[3]) }); continue; }
@@ -675,7 +718,7 @@ export function parseAscRecords(text: string): ParsedAsc {
     if (/^(LINE|RECTANGLE|CIRCLE|ARC|DATAFLAG)\b/i.test(line)) { current = null; continue; }
   }
 
-  return { version, sheets, symbols, wires, flags, busTaps, directives, hasIopin, hasSheetSymbol };
+  return { version, sheets, symbols, wires, flags, busTaps, directives, iopins, hasIopin, hasSheetSymbol };
 }
 
 /** 指令体内字面 `\n`（LTspice 多卡片 TEXT）拆成多条卡片。 */
@@ -692,6 +735,10 @@ export interface ImportAscTextOptions extends AscImportOptions {
   source?: string;
   /** 预置 .asy 文本（key 为小写符号名），用于测试/无文件系统场景。 */
   predefinedSymbols?: Map<string, string>;
+  /** 层次子图最大递归深度（默认 16；超限 fail-closed）。 */
+  maxHierarchyDepth?: number;
+  /** 已知子电路名（小写）——由层次递归注入，避免把内联块误判为"无定义"。 */
+  knownSubcircuits?: ReadonlySet<string>;
 }
 
 interface DeviceBuild {
@@ -918,7 +965,7 @@ async function verifyModelDefinition(
 }
 
 /** 从 .asc 文本导入（异步：可能读取 .asy / lib 目录探测）。 */
-export async function importLtspiceAscText(text: string, opts: ImportAscTextOptions = {}): Promise<AscImportResult> {
+async function importFlatSheetText(text: string, opts: ImportAscTextOptions = {}): Promise<AscImportResult> {
   const source = opts.source ?? '<inline .asc>';
   // LTspice 用本地 ANSI 编码保存 .asc：µ 是单字节 0xB5（latin1 解码为 U+00B5）；
   // 若调用方按 UTF-8 解码会得到 "Âµ"。统一规范成 SPICE 的 u。
@@ -1362,6 +1409,7 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
   for (const dev of devices) {
     if (dev.letter !== 'X' || !dev.modelName) continue;
     const evidenceModelFile = dev.modelFile ? modelFiles.find((m) => m.raw === dev.modelFile)?.resolved ?? null : null;
+    if (opts.knownSubcircuits?.has(dev.modelName.toLowerCase())) continue;
     const check = await verifyModelDefinition(dev.modelName, parsed.directives.map((d) => d.text), schematicDir, evidenceModelFile);
     if (check.verified) continue;
     if (check.evidence) {
@@ -1456,6 +1504,492 @@ export async function importLtspiceAscText(text: string, opts: ImportAscTextOpti
 }
 
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 跨文件层次图（v0.9）：递归加载子 .asc，生成 `.subckt` 块 + X 实例
+// ---------------------------------------------------------------------------
+
+interface ChildPort {
+  name: string;
+  polarity: string;
+  line: number;
+}
+
+interface BlockDefinition {
+  name: string;
+  ports: string[];
+  bodyLines: string[];
+  depth: number;
+  componentCount: number;
+}
+
+interface SheetPieces {
+  flat: AscImportResult;
+  deviceLines: string[];
+  directives: string[];
+  libraryLines: string[];
+  blocks: BlockDefinition[];
+  ports: ChildPort[];
+}
+
+interface HierarchyContext {
+  depth: number;
+  stack: string[];
+  maxDepth: number;
+  topDir: string | undefined;
+  asBlock: boolean;
+  knownBlocks: Set<string>;
+  instances: AscHierarchyInstanceReport[];
+  blockReports: AscHierarchyBlockReport[];
+  hoistedDirectives: string[];
+  hoistedLibraries: string[];
+  aggregatedModelFiles: AscModelFileReport[];
+  warnings: AscImportWarning[];
+  sheetCache: Map<string, SheetPieces>;
+}
+
+const ANALYSIS_DIRECTIVE_RE = /^\.(tran|ac|dc|op|noise|tf|pz|four|step)\b/i;
+
+function normalizeAscText(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(/\u0000/g, '').replace(/\u00c2\u00b5/g, 'u').replace(/\u00b5/g, 'u');
+}
+
+/** 把平坦导入结果拆成可复用的片段（器例行 / 指令 / 库 / 块）。 */
+function splitFlatNetlist(result: AscImportResult): SheetPieces {
+  const deviceLines: string[] = [];
+  for (const line of result.netlist.split(/\r?\n/)) {
+    if (!line || line.startsWith('*') || line.startsWith('.') || line.startsWith('+')) continue;
+    deviceLines.push(line);
+  }
+  return {
+    flat: result,
+    deviceLines,
+    directives: [...result.report.directives],
+    libraryLines: [...result.report.libraryDirectives],
+    blocks: [],
+    ports: [],
+  };
+}
+
+/** 规范化 IOPIN 极性（In/Out/BiDir；兼容 I/O/B 缩写）。 */
+function normalizePolarity(raw: string): string {
+  const token = raw.trim().toLowerCase();
+  if (token === 'in' || token === 'i') return 'In';
+  if (token === 'out' || token === 'o') return 'Out';
+  if (token === 'bidir' || token === 'b') return 'BiDir';
+  return raw.trim() || 'Unknown';
+}
+
+/** 子图端口：IOPIN 坐标处的 FLAG 名（同一坐标/同页配对；LTspice 的端口命名规则）。 */
+function parseChildPorts(text: string, childPath: string): ChildPort[] {
+  const parsed = parseAscRecords(text);
+  const ports: ChildPort[] = [];
+  const seen = new Set<string>();
+  for (const iopin of parsed.iopins) {
+    const flag = parsed.flags.find((f) => f.page === iopin.page && f.at.x === iopin.at.x && f.at.y === iopin.at.y);
+    if (!flag) {
+      throw new AscImportError('HIERARCHY', `子图 ${childPath} 第 ${iopin.line} 行的 IOPIN 没有同坐标 FLAG（无法确定端口名）`, {
+        kind: 'iopin-without-flag',
+        child: childPath,
+        line: iopin.line,
+      });
+    }
+    const name = flag.name;
+    if (name === '0') {
+      throw new AscImportError('HIERARCHY', `子图 ${childPath} 第 ${iopin.line} 行的 IOPIN 匹配到地 FLAG 0（端口不能是地）`, {
+        kind: 'iopin-ground',
+        child: childPath,
+        line: iopin.line,
+      });
+    }
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      throw new AscImportError('HIERARCHY', `子图 ${childPath} 的端口 ${name} 重复`, { kind: 'duplicate-port', child: childPath, name });
+    }
+    seen.add(key);
+    ports.push({ name, polarity: normalizePolarity(iopin.polarity), line: iopin.line });
+  }
+  return ports;
+}
+
+/** 用块符号的 .asy 生成等价的 `Prefix X` 合成符号（坐标/引脚序保持不变）。 */
+function syntheticBlockSymbol(def: SymbolDef, blockName: string): string {
+  const lines = ['Version 4', 'SymbolType BLOCK', 'SYMATTR Prefix X', `SYMATTR SpiceModel ${blockName}`];
+  for (const pin of def.pins) {
+    lines.push(`PIN ${pin.x} ${pin.y} RIGHT 8`, `PINATTR PinName ${pin.name}`, `PINATTR SpiceOrder ${pin.order}`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+/** 把层次实例的 SYMBOL 换成合成符号，并去掉会覆盖块名/参数的实例属性。 */
+function rewriteHierarchySymbols(
+  text: string,
+  edits: ReadonlyArray<{ raw: RawSymbol; syntheticName: string }>,
+): string {
+  const lines = text.split(/\r?\n/);
+  const dropLines = new Set<number>();
+  for (const edit of edits) {
+    const index = edit.raw.line - 1;
+    const line = lines[index];
+    if (!line || !/^\s*SYMBOL\b/i.test(line)) continue;
+    lines[index] = line.replace(/^(\s*SYMBOL\s+)\S+/i, `$1${edit.syntheticName}`);
+    for (let j = index + 1; j < lines.length; j++) {
+      const attr = lines[j]!.trim();
+      if (!attr) continue;
+      if (/^SYMATTR\b/i.test(attr)) {
+        if (/^SYMATTR\s+(spicemodel|modelfile|value|value2|spiceline|spiceline2)\b/i.test(attr)) dropLines.add(j);
+        continue;
+      }
+      if (/^WINDOW\b/i.test(attr)) continue;
+      break;
+    }
+  }
+  return lines.filter((_line, index) => !dropLines.has(index)).join('\n');
+}
+
+/** 子图相对 `.include/.lib` 解析为顶层目录相对路径（或绝对路径），并记录警告。 */
+async function rewriteChildLibraryLine(
+  line: string,
+  childDir: string,
+  topDir: string | undefined,
+  warnings: AscImportWarning[],
+): Promise<{ line: string; resolved: string | null }> {
+  const match = /^(\s*\.(?:include|lib)\s+)(.+)$/i.exec(line);
+  if (!match) return { line, resolved: null };
+  const raw = match[2]!.trim().replace(/^["']|["']$/g, '');
+  if (!raw || path.isAbsolute(raw)) return { line, resolved: raw || null };
+  const absolute = path.resolve(childDir, raw);
+  if (!(await exists(absolute))) {
+    warnings.push({ code: 'CHILD_LIB_NOT_FOUND', message: `子图引用的 ${raw} 未在 ${childDir} 找到（按原样保留，运行时解析）` });
+    return { line, resolved: null };
+  }
+  let emitted = absolute.replace(/\\/g, '/');
+  if (topDir) {
+    const relative = path.relative(topDir, absolute);
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) emitted = relative.replace(/\\/g, '/');
+  }
+  return { line: `${match[1]}${emitted.includes(' ') ? `"${emitted}"` : emitted}`, resolved: absolute };
+}
+
+/**
+ * 递归导入一张 sheet：有层次实例时用合成 X 符号走平坦导入，再把子图包装成
+ * `.subckt` 块返回；无层次实例时等价于平坦导入（保持 v1.1 行为不变）。
+ */
+async function importSheetWithHierarchy(
+  text: string,
+  opts: ImportAscTextOptions,
+  ctx: HierarchyContext,
+): Promise<SheetPieces> {
+  const normalized = normalizeAscText(text);
+  const parsed = parseAscRecords(normalized);
+  const schematicDir = opts.source && opts.source !== '<inline .asc>' ? path.dirname(path.resolve(opts.source)) : undefined;
+  const ports = ctx.asBlock ? parseChildPorts(normalized, opts.source ?? '<inline .asc>') : [];
+
+  // 解析本 sheet 用到的符号定义（区分层次块符号：.asy 无 Prefix）。
+  const dirs = await resolveSymbolDirs(opts, schematicDir);
+  const resolver = new SymbolResolver(dirs, opts.predefinedSymbols);
+  const definitions = new Map<string, SymbolDef | null>();
+  for (const raw of parsed.symbols) {
+    const key = raw.symbol.toLowerCase();
+    if (definitions.has(key)) continue;
+    definitions.set(key, await resolver.resolve(raw.symbol));
+  }
+
+  const hierarchyInstances: Array<{
+    raw: RawSymbol;
+    def: SymbolDef;
+    childPath: string;
+    blockName: string;
+    explicitAsc: boolean;
+  }> = [];
+  for (const raw of parsed.symbols) {
+    const def = definitions.get(raw.symbol.toLowerCase()) ?? null;
+    const isBlockSymbol = !!def && def.source === 'asy' && def.prefix === '' && def.pins.length > 0;
+    const explicitModel = raw.attrs.get('spicemodel')?.trim() ?? '';
+    const explicitAsc = /\.asc$/i.test(explicitModel);
+    const symbolAsc = /\.asc$/i.test(raw.symbol.replace(/\\/g, '/'));
+    if (!isBlockSymbol && !explicitAsc && !symbolAsc) continue;
+    if (!def || def.pins.length === 0) {
+      throw new AscImportError('HIERARCHY', `层次实例 "${raw.symbol}"（第 ${raw.line} 行）缺少块符号 .asy 或引脚定义`, {
+        kind: 'missing-block-symbol',
+        symbol: raw.symbol,
+        line: raw.line,
+      });
+    }
+    // 子图文件解析：SpiceModel=*.asc 优先，其次同名 .asc（同目录 / 顶层目录），再次符号名本身 *.asc。
+    const basename = path.basename(raw.symbol.replace(/\\/g, '/'));
+    const stem = basename.replace(/\.asc$/i, '');
+    const candidates: string[] = [];
+    if (explicitAsc) candidates.push(path.resolve(schematicDir ?? '.', explicitModel.replace(/^["']|["']$/g, '')));
+    else candidates.push(path.resolve(schematicDir ?? '.', `${stem}.asc`));
+    if (ctx.topDir) candidates.push(path.resolve(ctx.topDir, `${stem}.asc`));
+    if (symbolAsc) candidates.push(path.resolve(schematicDir ?? '.', basename));
+    let childPath: string | undefined;
+    for (const candidate of candidates) {
+      if (await exists(candidate)) { childPath = candidate; break; }
+    }
+    if (!childPath) {
+      throw new AscImportError('HIERARCHY', `层次实例 "${raw.symbol}"（第 ${raw.line} 行）找不到子图 .asc（尝试：${candidates.join(', ')}）`, {
+        kind: 'missing-child',
+        symbol: raw.symbol,
+        line: raw.line,
+        tried: candidates,
+      });
+    }
+    const canonical = path.resolve(childPath);
+    if (ctx.stack.includes(canonical)) {
+      throw new AscImportError('HIERARCHY', `层次图存在循环引用：${[...ctx.stack.slice(1), canonical].join(' -> ')}`, {
+        kind: 'cycle',
+        chain: [...ctx.stack.slice(1), canonical],
+      });
+    }
+    if (ctx.depth + 1 > ctx.maxDepth) {
+      throw new AscImportError('HIERARCHY', `层次图嵌套超过 ${ctx.maxDepth} 层（${canonical}）`, { kind: 'depth', path: canonical, maxDepth: ctx.maxDepth });
+    }
+    const blockName = explicitAsc ? path.basename(childPath, path.extname(childPath)) : stem;
+    const existing = ctx.knownBlocks.has(blockName.toLowerCase());
+    if (existing) {
+      const previous = ctx.instances.find((instance) => instance.block.toLowerCase() === blockName.toLowerCase());
+      if (previous && path.resolve(previous.child) !== canonical && path.resolve(previous.child) !== path.resolve(ctx.topDir ?? '.', previous.child)) {
+        // 同一块名指向不同子图：不能静默合并。
+        throw new AscImportError('HIERARCHY', `块名 "${blockName}" 对应多个不同的子图（${previous.child} 与 ${childPath}）`, {
+          kind: 'block-name-conflict',
+          block: blockName,
+        });
+      }
+    }
+    hierarchyInstances.push({ raw, def, childPath: canonical, blockName, explicitAsc });
+  }
+
+  if (hierarchyInstances.length === 0) {
+    // 纯平坦 sheet（保持 v1.1 行为；子图模式需要吞掉 IOPIN——端口已单独解析）。
+    const flatText = ctx.asBlock ? normalized.split(/\r?\n/).filter((line) => !/^\s*IOPIN\b/i.test(line)).join('\n') : normalized;
+    const result = await importFlatSheetText(flatText, opts);
+    const pieces = splitFlatNetlist(result);
+    pieces.ports = ports;
+    return pieces;
+  }
+
+  const syntheticSymbols = new Map<string, string>();
+  const edits: Array<{ raw: RawSymbol; syntheticName: string }> = [];
+  const collectedBlocks: BlockDefinition[] = [];
+  const seenBlockNames = new Map<string, string>();
+
+  for (const instance of hierarchyInstances) {
+    const { raw, def, childPath, blockName } = instance;
+    const ref = raw.attrs.get('instname')?.trim() ?? '(unnamed)';
+    const cached = ctx.sheetCache.get(childPath);
+    let childPieces: SheetPieces;
+    if (cached) {
+      childPieces = cached;
+    } else {
+      const childText = (await readFile(childPath)).toString('latin1');
+      const childDir = path.dirname(childPath);
+      try {
+        childPieces = await importSheetWithHierarchy(childText, { ...opts, source: childPath }, {
+          ...ctx,
+          depth: ctx.depth + 1,
+          stack: [...ctx.stack, childPath],
+          asBlock: true,
+          topDir: ctx.topDir,
+        });
+      } catch (err) {
+        if (err instanceof AscImportError) {
+          throw new AscImportError(err.code, `层次子图 ${childPath}: ${err.message}`, { ...err.detail, child: childPath, ref });
+        }
+        throw err;
+      }
+      ctx.sheetCache.set(childPath, childPieces);
+    }
+
+    // 端口映射校验：块符号每个引脚必须对应子图端口；子图端口也必须有引脚（否则父图无法连接）。
+    const childPorts = childPieces.ports;
+    const childPortByName = new Map(childPorts.map((port) => [port.name.toLowerCase(), port]));
+    const pinNames = new Set(def.pins.map((pin) => pin.name.toLowerCase()));
+    for (const pin of def.pins) {
+      if (!childPortByName.has(pin.name.toLowerCase())) {
+        throw new AscImportError('HIERARCHY', `块 ${ref}（${blockName}）的引脚 "${pin.name}" 在子图 ${childPath} 中不是 IOPIN/FLAG 端口`, {
+          kind: 'port-missing',
+          ref,
+          block: blockName,
+          pin: pin.name,
+          child: childPath,
+        });
+      }
+    }
+    for (const port of childPorts) {
+      if (!pinNames.has(port.name.toLowerCase())) {
+        throw new AscImportError('HIERARCHY', `子图 ${childPath} 的端口 "${port.name}" 在块符号（${blockName}）中没有对应引脚，无法连接`, {
+          kind: 'unused-child-port',
+          ref,
+          block: blockName,
+          port: port.name,
+          child: childPath,
+        });
+      }
+    }
+
+    // 子图指令：分析类上提顶层（SPICE 不允许 subckt 内出现 .tran 等）；.include/.lib 上提并改写路径；
+    // 其余（.param/.model/.ic 等）留在块内（与 LTspice -netlist 一致）。
+    const childDirectives: string[] = [];
+    for (const directive of childPieces.directives) {
+      if (ANALYSIS_DIRECTIVE_RE.test(directive)) {
+        ctx.hoistedDirectives.push(directive);
+        ctx.warnings.push({ code: 'CHILD_ANALYSIS_HOISTED', message: `子图 ${path.basename(childPath)} 的分析指令已上提到顶层：${directive}` });
+        continue;
+      }
+      if (/^\.(include|lib)\b/i.test(directive)) {
+        const rewritten = await rewriteChildLibraryLine(directive, path.dirname(childPath), ctx.topDir, ctx.warnings);
+        ctx.hoistedLibraries.push(rewritten.line);
+        continue;
+      }
+      childDirectives.push(directive);
+    }
+    // 子图块体里引用的 ModelFile `.lib` 同样上提（相对路径按子图目录改写）。
+    const childLibraryLines: string[] = [];
+    for (const line of childPieces.libraryLines) {
+      const rewritten = await rewriteChildLibraryLine(line, path.dirname(childPath), ctx.topDir, ctx.warnings);
+      if (rewritten.resolved) {
+        const rawRef = /^(\s*\.(?:include|lib)\s+)(.+)$/i.exec(line)?.[2]?.trim().replace(/^["']|["']$/g, '') ?? line;
+        const modelFile = childPieces.flat.report.modelFiles.find((entry) => entry.raw === rawRef);
+        ctx.aggregatedModelFiles.push({ raw: rewritten.line.replace(/^\s*\.(?:include|lib)\s+/i, '').replace(/^"|"$/g, ''), resolved: rewritten.resolved, symbols: modelFile?.symbols ?? [] });
+      } else {
+        childLibraryLines.push(line);
+      }
+      ctx.hoistedLibraries.push(rewritten.line);
+    }
+
+    const blockBody = [...childPieces.deviceLines, ...childDirectives, ...childLibraryLines];
+    const block: BlockDefinition = {
+      name: blockName,
+      ports: def.pins.map((pin) => pin.name),
+      bodyLines: blockBody,
+      depth: ctx.depth + 1,
+      componentCount: childPieces.flat.report.componentCount,
+    };
+    collectedBlocks.push(block, ...childPieces.blocks);
+    if (!ctx.blockReports.some((entry) => entry.name === blockName)) {
+      ctx.blockReports.push({ name: blockName, ports: block.ports, componentCount: childPieces.flat.report.componentCount, depth: ctx.depth + 1 });
+    }
+    ctx.knownBlocks.add(blockName.toLowerCase());
+    ctx.instances.push({
+      ref,
+      symbol: raw.symbol,
+      child: ctx.topDir ? path.relative(ctx.topDir, childPath).replace(/\\/g, '/') || path.basename(childPath) : path.basename(childPath),
+      block: blockName,
+      depth: ctx.depth,
+      ports: def.pins.map((pin) => {
+        const port = childPortByName.get(pin.name.toLowerCase());
+        return { pin: pin.name, port: port?.name ?? null, polarity: port?.polarity ?? 'Unknown' };
+      }),
+    });
+
+    // 生成合成 X 符号（每实例唯一名，避免两个实例共用定义时属性冲突）。
+    const syntheticName = `__hier_${ctx.depth}_${edits.length}`;
+    syntheticSymbols.set(syntheticName.toLowerCase(), syntheticBlockSymbol(def, blockName));
+    edits.push({ raw, syntheticName });
+    // 同名块定义只保留一份（多层实例或同块多次实例）。
+    const key = blockName.toLowerCase();
+    const firstPath = seenBlockNames.get(key);
+    if (firstPath === undefined) seenBlockNames.set(key, childPath);
+  }
+
+  const modifiedText = rewriteHierarchySymbols(normalized, edits);
+  const mergedPredefined = new Map<string, string>(opts.predefinedSymbols ?? []);
+  for (const [key, value] of syntheticSymbols) mergedPredefined.set(key, value);
+  const knownSubcircuits = new Set<string>(opts.knownSubcircuits ?? []);
+  for (const block of collectedBlocks) knownSubcircuits.add(block.name.toLowerCase());
+
+  // 子图 sheet 的 IOPIN 只是端口标记（端口已单独解析）；平坦导入前去掉，避免 HIERARCHY 误报。
+  const flatText = ctx.asBlock
+    ? modifiedText.split(/\r?\n/).filter((line) => !/^\s*IOPIN\b/i.test(line)).join('\n')
+    : modifiedText;
+  const result = await importFlatSheetText(flatText, {
+    ...opts,
+    predefinedSymbols: mergedPredefined,
+    knownSubcircuits,
+  });
+  const pieces = splitFlatNetlist(result);
+  // 去重块定义（保持父块在前、嵌套块随后，与 LTspice -netlist 顺序一致）。
+  const uniqueBlocks: BlockDefinition[] = [];
+  const seen = new Set<string>();
+  for (const block of collectedBlocks) {
+    const key = block.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueBlocks.push(block);
+  }
+  return {
+    flat: result,
+    deviceLines: pieces.deviceLines,
+    directives: [...pieces.directives, ...ctx.hoistedDirectives],
+    libraryLines: [...pieces.libraryLines, ...ctx.hoistedLibraries],
+    blocks: uniqueBlocks,
+    ports,
+  };
+}
+
+/**
+ * 导入 `.asc`（含跨文件层次图，v0.9）：
+ *  - 平坦原理图：与 v1.1 完全一致（直接返回平坦导入结果，零回归）；
+ *  - 层次原理图：递归加载子 `.asc`，按块符号引脚/子图 IOPIN 端口映射，生成与
+ *    LTspice `-netlist` 结构一致的 X 实例 + `.subckt` 块定义；
+ *  - 循环 / 深度超限 / 子图缺失 / 端口不匹配 / 未映射端口 → HIERARCHY fail-closed。
+ */
+export async function importLtspiceAscText(text: string, opts: ImportAscTextOptions = {}): Promise<AscImportResult> {
+  const source = opts.source ?? '<inline .asc>';
+  const topDir = source !== '<inline .asc>' ? path.dirname(path.resolve(source)) : undefined;
+  const ctx: HierarchyContext = {
+    depth: 0,
+    stack: topDir && source !== '<inline .asc>' ? [path.resolve(source)] : [],
+    maxDepth: opts.maxHierarchyDepth ?? 16,
+    topDir,
+    asBlock: false,
+    knownBlocks: new Set(),
+    instances: [],
+    blockReports: [],
+    hoistedDirectives: [],
+    hoistedLibraries: [],
+    aggregatedModelFiles: [],
+    warnings: [],
+    sheetCache: new Map(),
+  };
+  const pieces = await importSheetWithHierarchy(text, opts, ctx);
+  if (ctx.instances.length === 0) return pieces.flat;
+
+  const header = `* LTspice .asc schematic: ${source === '<inline .asc>' ? '(inline)' : path.basename(source)}`;
+  const out: string[] = [header, ...pieces.deviceLines];
+  if (pieces.blocks.length > 0) {
+    out.push('', '* block symbol definitions');
+    for (const block of pieces.blocks) {
+      out.push(`.subckt ${block.name}${block.ports.length > 0 ? ` ${block.ports.join(' ')}` : ''}`);
+      out.push(...block.bodyLines);
+      out.push(`.ends ${block.name}`, '');
+    }
+  }
+  out.push(...pieces.directives, ...pieces.libraryLines, '.end', '');
+  const netlist = out.join('\n');
+  const warnings = [...pieces.flat.report.warnings, ...ctx.warnings];
+  const modelFileMap = new Map<string, AscModelFileReport>();
+  for (const entry of [...pieces.flat.report.modelFiles, ...ctx.aggregatedModelFiles]) {
+    if (!modelFileMap.has(entry.raw)) modelFileMap.set(entry.raw, entry);
+  }
+  const report: AscImportReport = {
+    ...pieces.flat.report,
+    warnings,
+    modelFiles: [...modelFileMap.values()],
+    netlistSha256: createHash('sha256').update(netlist).digest('hex'),
+    hierarchy: {
+      maxDepth: ctx.instances.reduce((max, instance) => Math.max(max, instance.depth), 0),
+      // 父图实例先于子图实例（按深度稳定排序：报告确定性、层级可读）
+      instances: [...ctx.instances].sort((a, b) => a.depth - b.depth),
+      blocks: [...ctx.blockReports].sort((a, b) => a.depth - b.depth),
+    },
+  };
+  return { netlist, report };
+}
+
 // 文件级 API
 // ---------------------------------------------------------------------------
 
