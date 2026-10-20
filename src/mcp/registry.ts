@@ -12,9 +12,14 @@
  * 为什么不是隐藏式 dispatcher（KiCAD `execute_tool` 的反证，见 docs/mcp-design.md §1.3）：
  * describe 会把**完整 schema** 返回给模型，call 再按同一 schema 强校验；模型不需要、
  * 也不能靠猜参数。search 只是"少传 schema"，不是"不给 schema"。
+ *
+ * 冷启动（task-35）：catalog 元数据是纯字面量；16 条 zod schema 由 `lazyShape` 首次
+ * 访问时才构造并缓存（search / 未涉及条目不会付构造成本），describe 的 JSON Schema
+ * 与 call 的 `z.object` 也各缓存一次。注册 5 个对外工具仍会构造其对应 schema。
  */
 
-import { z } from 'zod';
+import type { ZodRawShape } from 'zod';
+import { getZod } from './interop.js';
 // Type-only imports: the tool implementations (sim runner, TSC/model tooling,
 // jobs runner) are loaded on first use, so MCP `initialize`/`tools/list` do not
 // pay for the whole core at startup. `tools/list` still exposes the same 5 tools.
@@ -30,6 +35,9 @@ const modelsModule = () => import('./models.js');
 const measureModule = () => import('./measure.js');
 const schematicModule = () => import('./schematic.js');
 
+type Zod = ReturnType<typeof getZod>;
+type ZodObjectSchema = ReturnType<Zod['object']>;
+
 export type CatalogCategory = 'sim' | 'schematic' | 'models' | 'measure' | 'jobs';
 
 /** 内部能力条目：`inputShape` 是唯一参数权威（zod → JSON Schema → 运行时校验）。 */
@@ -41,33 +49,56 @@ export interface CatalogEntry {
   /** describe 返回的补充说明（陷阱/前置条件），不重复 schema 内容 */
   details?: string;
   category: CatalogCategory;
-  inputShape: z.ZodRawShape;
+  /** 惰性构造：首次访问（注册/describe/call）才创建，随后缓存（见 `lazyShape`）。 */
+  readonly inputShape: ZodRawShape;
   examples?: string[];
   handler: (args: never) => Promise<unknown>;
 }
 
-const solverEnum = z.enum(['ltspice', 'ngspice', 'qspice', 'native']);
-const externalSolverEnum = z.enum(['ltspice', 'ngspice', 'qspice']);
+/* ------------------------------------------------------------------ *
+ * Lazy shapes: 16 条 schema 只在被访问时构造一次。
+ * ------------------------------------------------------------------ */
 
-const circuitShape = z.object({
-  path: z.string().optional().describe('Path to a SPICE netlist (.cir/.net/.sp)'),
-  text: z.string().optional().describe('Raw netlist text (alternative to path)'),
-  name: z.string().optional().describe('Display name when passing text (e.g. rc.cir)'),
-});
+const shapeCache = new Map<string, ZodRawShape>();
 
-const simRunShape = {
-  circuit: circuitShape,
-  solvers: z.array(solverEnum).optional().describe('Default: ["native"]'),
+/** 延迟构造 + 缓存的 zod raw shape（key 稳定，重复访问返回同一对象）。 */
+function lazyShape(key: string, build: (z: Zod) => ZodRawShape): () => ZodRawShape {
+  return () => {
+    const cached = shapeCache.get(key);
+    if (cached) return cached;
+    const shape = build(getZod());
+    shapeCache.set(key, shape);
+    return shape;
+  };
+}
+
+const solverEnum = (z: Zod) => z.enum(['ltspice', 'ngspice', 'qspice', 'native']);
+const externalSolverEnum = (z: Zod) => z.enum(['ltspice', 'ngspice', 'qspice']);
+
+const buildSimRunShape = (z: Zod): ZodRawShape => ({
+  circuit: z.object({
+    path: z.string().optional().describe('Path to a SPICE netlist (.cir/.net/.sp)'),
+    text: z.string().optional().describe('Raw netlist text (alternative to path)'),
+    name: z.string().optional().describe('Display name when passing text (e.g. rc.cir)'),
+  }),
+  solvers: z.array(solverEnum(z)).optional().describe('Default: ["native"]'),
   analyses: z.array(z.string()).optional().describe('Raw analysis cards appended to the netlist (e.g. ".ac dec 10 1 1meg")'),
   measures: z.array(z.string()).optional().describe('Raw .meas cards appended and attributed by analysis type'),
   timeoutMs: z.number().int().positive().optional(),
   maxConcurrency: z.number().int().positive().optional(),
   keepArtifacts: z.boolean().optional(),
-} satisfies z.ZodRawShape;
+});
 
-const sweepShape = {
+const simRunShape = lazyShape('sim_run', buildSimRunShape);
+
+const simCompareShape = lazyShape('sim_compare', (z) => ({
+  ...buildSimRunShape(z),
+  solvers: z.array(solverEnum(z)).min(2).describe('At least two solvers, e.g. ["native","ngspice"]'),
+}));
+
+const sweepShape = lazyShape('sim_sweep', (z) => ({
   netlist: z.string().describe('Path to the base netlist'),
-  solver: externalSolverEnum.optional().describe('Default: ltspice'),
+  solver: externalSolverEnum(z).optional().describe('Default: ltspice'),
   sweeps: z
     .array(
       z.object({
@@ -94,15 +125,71 @@ const sweepShape = {
   seed: z.number().int().optional(),
   timeoutMs: z.number().int().positive().optional(),
   keep: z.boolean().optional(),
-} satisfies z.ZodRawShape;
+}));
 
-const jobIdField = {
+const jobIdField = lazyShape('job_id', (z) => ({
   jobId: z.string().describe('Job handle returned by jobs_run (job_<hex>)'),
-} satisfies z.ZodRawShape;
+}));
+
+const jobsWaitShape = lazyShape('jobs_wait', (z) => ({
+  ...jobIdField(),
+  timeoutMs: z.number().int().positive().optional().describe('Max wait in ms (default 30000, cap 600000)'),
+}));
+
+let gatewayShape: ZodRawShape | undefined;
+
+/** 网关工具的 schema（同样只在注册时构造一次）。 */
+export function getGatewayInputShape(): ZodRawShape {
+  if (!gatewayShape) {
+    const z = getZod();
+    gatewayShape = {
+      action: z
+        .enum(['search', 'describe', 'call'])
+        .describe('search: list capabilities (short names/descriptions); describe: full parameter schema; call: execute'),
+      query: z.string().optional().describe('search: keywords (e.g. "model", "decrypt", "raw", "sweep"); omit to list everything'),
+      name: z.string().optional().describe('describe/call: capability name returned by search (e.g. "models_decrypt")'),
+      arguments: z.record(z.string(), z.unknown()).optional().describe('call: arguments object matching the schema returned by describe'),
+    };
+  }
+  return gatewayShape;
+}
+
+/* ------------------------------------------------------------------ *
+ * Catalog
+ * ------------------------------------------------------------------ */
+
+interface CatalogSpec {
+  name: string;
+  title: string;
+  description: string;
+  details?: string;
+  category: CatalogCategory;
+  examples?: string[];
+  shape: () => ZodRawShape;
+  handler: (args: never) => Promise<unknown>;
+}
+
+/** 构造 catalog 条目：`inputShape` 以 getter 暴露惰性 shape（首次访问才构造）。 */
+function defineEntry(spec: CatalogSpec): CatalogEntry {
+  let shape: ZodRawShape | undefined;
+  return {
+    name: spec.name,
+    title: spec.title,
+    description: spec.description,
+    category: spec.category,
+    get inputShape() {
+      shape ??= spec.shape();
+      return shape;
+    },
+    handler: spec.handler,
+    ...(spec.details !== undefined ? { details: spec.details } : {}),
+    ...(spec.examples !== undefined ? { examples: spec.examples } : {}),
+  };
+}
 
 /** catalog 全量：4 sim + 2 schematic + 4 models + 1 measure + 5 jobs = 16 项内部能力。 */
 export const CATALOG: readonly CatalogEntry[] = [
-  {
+  defineEntry({
     name: 'sim_run',
     title: 'Run a SPICE simulation',
     description: 'Run one circuit on one or more solvers; analyses are split per card and measurements are returned inline.',
@@ -110,45 +197,42 @@ export const CATALOG: readonly CatalogEntry[] = [
     details:
       '`circuit.path` may be a SPICE netlist OR an LTspice `.asc` schematic (imported headlessly; result.circuit.importedFrom="asc"). ' +
       'Recommended: call `schematic_import` first to validate symbols/connectivity and read the ImportReport, then run the same `.asc` path here.',
-    inputShape: simRunShape,
+    shape: simRunShape,
     examples: [
       '{"circuit":{"text":"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 1u\\n.ac dec 10 10 1meg"},"analyses":[".ac dec 10 10 1meg"]}',
       '{"circuit":{"path":"tests/fixtures/asc/rc_sim.asc"},"solvers":["native"]}',
     ],
     handler: async (args) => (await toolsModule()).simRunTool(args as SimRunArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'sim_compare',
     title: 'Cross-validate solvers',
     description: 'Run the same circuit on at least two solvers and compare per-analysis metrics.',
     category: 'sim',
     details: 'Requires an explicit solvers array with ≥2 entries (no "all" magic string). Native vs ngspice ships with the toolkit.',
-    inputShape: {
-      ...simRunShape,
-      solvers: z.array(solverEnum).min(2).describe('At least two solvers, e.g. ["native","ngspice"]'),
-    },
+    shape: simCompareShape,
     handler: async (args) => (await toolsModule()).simCompareTool(args as SimRunArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'sim_sweep',
     title: 'Parameter sweep / external Monte Carlo',
     description: 'Drive an external solver over parameter combinations or Monte Carlo samples.',
     category: 'sim',
     details: 'External solvers only; the native engine has its own Monte Carlo in the CLI `mc` command.',
-    inputShape: sweepShape,
+    shape: sweepShape,
     handler: async (args) => (await toolsModule()).simSweepTool(args as SimSweepArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'inspect',
     title: 'Inspect capabilities',
     description: 'Capability discovery: solver availability, native-engine limits, comparable metric keys, model-source paths.',
     category: 'sim',
-    inputShape: {
+    shape: lazyShape('inspect', (z) => ({
       kind: z.enum(['solvers', 'limits', 'metrics', 'models']),
-    },
+    })),
     handler: async (args) => (await toolsModule()).inspectTool(args as InspectArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'schematic_import',
     title: 'Import an LTspice schematic (.asc)',
     description: 'Convert an LTspice .asc schematic to a SPICE netlist and return the structured ImportReport (components, nets, directives, symbol sources, warnings, netlist sha256).',
@@ -156,18 +240,18 @@ export const CATALOG: readonly CatalogEntry[] = [
     details:
       'Fail-closed: unknown symbols, hierarchy, buses, multi-page and unconnected pins raise an AscImportError; upstream errors are reported instead of a partial netlist. ' +
       'Pass allowUnconnected:true to downgrade unconnected pins to warnings. Use this before sim_run to inspect connectivity; sim_run also accepts a `.asc` path directly.',
-    inputShape: {
+    shape: lazyShape('schematic_import', (z) => ({
       file: z.string().describe('Path to an LTspice .asc schematic'),
       out: z.string().optional().describe('Write the imported netlist to this path (recommended, then pass the same path to sim_run)'),
       symbolDirs: z.array(z.string()).optional().describe('Extra .asy symbol directories (highest priority)'),
       ltspiceDir: z.string().optional().describe('LTspice install root (lib/sym + lib/cmp); default: auto-detect'),
       builtinSymbolsOnly: z.boolean().optional().describe('Use only built-in pin maps, skip installed .asy files (headless/deterministic; same as CLI --no-installed-syms)'),
       allowUnconnected: z.boolean().optional().describe('Downgrade unconnected-pin errors to warnings (default false = fail-closed)'),
-    } satisfies z.ZodRawShape,
+    })),
     examples: ['{"file":"tests/fixtures/asc/rc_sim.asc","builtinSymbolsOnly":true,"out":"out/rc_sim.net"}'],
     handler: async (args) => (await schematicModule()).schematicImport(args as SchematicImportArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'tsc_export',
     title: 'Export a TINA schematic (.tsc) to netlists',
     description: 'Pure-static .TSC → SPICE export (no TINA/Frida): one netlist per analysis plus a manifest with components, model libraries, warnings and per-analysis files.',
@@ -175,137 +259,138 @@ export const CATALOG: readonly CatalogEntry[] = [
     details:
       'Fail-closed: unsupported component records or missing external model libraries reject the export unless allowMissingModels:true (the manifest then records a warning). ' +
       'No TINA process or GUI window is started; the same code path as CLI `tsc-export`.',
-    inputShape: {
+    shape: lazyShape('tsc_export', (z) => ({
       file: z.string().describe('Path to a TINA .TSC schematic'),
       out: z.string().describe('Output directory (one .cir per analysis + <stem>.manifest.json)'),
       analyses: z.array(z.string()).optional().describe('Extra raw analysis cards appended to every exported netlist'),
       measures: z.array(z.string()).optional().describe('Extra raw .meas cards appended to every exported netlist'),
       allowMissingModels: z.boolean().optional().describe('Export even when external model libraries are missing (manifest records a warning); default false = fail-closed'),
-    } satisfies z.ZodRawShape,
+    })),
     examples: ['{"file":"tests/fixtures/tps40140.tsc","out":"out/tps40140"}'],
     handler: async (args) => (await schematicModule()).tscExport(args as TscExportArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'models_inventory',
     title: 'Inventory a model directory',
     description: 'Scan a model library directory: file counts by detected format plus TINA .tld index entries (name/pins/category/encrypted).',
     category: 'models',
     details: 'Default directory is the installed TINA SPICELIB, else the decrypted-model output dir. Non-recursive by default; bounded scan.',
-    inputShape: {
+    shape: lazyShape('models_inventory', (z) => ({
       dir: z.string().optional().describe('Directory to scan (default: TINA SPICELIB / decrypted dir)'),
       recursive: z.boolean().optional().describe('Recurse into subdirectories (default false)'),
       limit: z.number().int().positive().optional().describe('Max entries returned (default 100; totals stay exact)'),
-    } satisfies z.ZodRawShape,
+    })),
     handler: async (args) => (await modelsModule()).modelsInventory(args as ModelsInventoryArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'models_decrypt',
     title: 'Decrypt / convert a model file',
     description: 'Route a model file by header: TINA encrypted library → static Blowfish decrypt; .TSM container → netlist; PSpice/LTspice → spice-crypt; plaintext → copy.',
     category: 'models',
     details: 'Same routing as the CLI `decrypt` command. `check: true` runs the structural verifier (length, .SUBCKT/.ENDS balance, printable ratio) for TINA libraries.',
-    inputShape: {
+    shape: lazyShape('models_decrypt', (z) => ({
       file: z.string().describe('Encrypted library, .TSM macro container, or plaintext model file'),
       out: z.string().optional().describe('Output path (default: decryptedDir/<basename>.lib|.cir)'),
       format: z.enum(['auto', 'tina', 'tsm', 'pspice', 'ltspice', 'plain']).optional().describe('Force a format instead of header detection'),
       check: z.boolean().optional().describe('Verify TINA decrypted output structure'),
-    } satisfies z.ZodRawShape,
+    })),
     examples: ['{"file":"D:\\\\...\\\\SPICELIB\\\\DAC882X.LIB","check":true}'],
     handler: async (args) => (await modelsModule()).modelsDecrypt(args as ModelsDecryptArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'models_extract',
     title: 'Extract embedded PSpice text',
     description: 'Extract embedded SPICE text from a TINA .TSC schematic, or the .SUBCKT netlist from a .TSM macro container.',
     category: 'models',
     details: 'Returns at most `limit` lines inline (default 200); pass `out` to write the full text to a file.',
-    inputShape: {
+    shape: lazyShape('models_extract', (z) => ({
       file: z.string().describe('Path to .TSC or .TSM'),
       kind: z.enum(['auto', 'tsc', 'tsm']).optional().describe('Default: auto (extension + header heuristics)'),
       out: z.string().optional().describe('Write full text to this path'),
       limit: z.number().int().positive().optional().describe('Inline line limit (default 200)'),
-    } satisfies z.ZodRawShape,
+    })),
     handler: async (args) => (await modelsModule()).modelsExtract(args as ModelsExtractArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'models_find',
     title: 'Find a model definition',
     description: 'Search model libraries for a .SUBCKT/.MODEL name (TINA encrypted libraries are decrypted statically first).',
     category: 'models',
     details: 'Default search dirs: TINA SPICELIB, decrypted dir, config.modelDirs. PSpice/LTspice encrypted files are skipped (need spice-crypt).',
-    inputShape: {
+    shape: lazyShape('models_find', (z) => ({
       name: z.string().describe('Subcircuit or model name (case-insensitive)'),
       dirs: z.array(z.string()).optional().describe('Search directories (default: TINA SPICELIB / decrypted / config.modelDirs)'),
       recursive: z.boolean().optional().describe('Recurse into subdirectories (default false)'),
       maxFiles: z.number().int().positive().optional().describe('Bound the file scan (default 600)'),
       includeTld: z.boolean().optional().describe('Also match TINA .tld index entries (default true)'),
-    } satisfies z.ZodRawShape,
+    })),
     handler: async (args) => (await modelsModule()).modelsFind(args as ModelsFindArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'measure',
     title: 'Measure an existing raw file',
     description: 'Post-process a .raw waveform file (no re-simulation) into the same metrics sim_run returns: AC gain/bandwidth, transient min/max/final/mean/rms/rise time, noise density.',
     category: 'measure',
     details: 'Use this to re-analyze artifacts from a previous sim_run with keepArtifacts:true, at zero simulation cost.',
-    inputShape: {
+    shape: lazyShape('measure', (z) => ({
       raw: z.string().describe('Path to a SPICE .raw file (LTspice/ngspice/QSPICE auto-detected)'),
       dialect: z.enum(['ltspice', 'ngspice', 'qspice']).optional().describe('Override dialect detection (old ngspice raw files have no Command: header)'),
       variables: z.array(z.string()).optional().describe('Only return these variable names (case-insensitive, e.g. ["v(out)"])'),
-    } satisfies z.ZodRawShape,
+    })),
     examples: ['{"raw":"examples/smoke/ngspice/rc_ac.raw","variables":["v(out)"]}'],
     handler: async (args) => (await measureModule()).measureRawFile(args as MeasureArgs),
-  },
-  {
+  }),
+  defineEntry({
     name: 'jobs_run',
     title: 'Start an asynchronous simulation',
     description: 'Start a simulation in the background and return a job handle immediately (jobs_status / jobs_wait / jobs_cancel).',
     category: 'jobs',
     details: 'Same request surface as sim_run. Job state completed + result.status fail is a normal domain result; only runner exceptions produce state failed.',
-    inputShape: simRunShape,
+    shape: simRunShape,
     handler: async (args) => {
       const [{ jobs }, { buildSimRequest }] = await Promise.all([jobsModule(), toolsModule()]);
       return jobs.start(buildSimRequest(args as SimRunArgs));
     },
-  },
-  {
+  }),
+  defineEntry({
     name: 'jobs_status',
     title: 'Get job status',
     description: 'Return one job envelope (state, timestamps, request summary, and result once completed).',
     category: 'jobs',
-    inputShape: jobIdField,
+    shape: jobIdField,
     handler: async (args) => (await jobsModule()).jobs.status((args as { jobId: string }).jobId),
-  },
-  {
+  }),
+  defineEntry({
     name: 'jobs_wait',
     title: 'Wait for a job',
     description: 'Wait (bounded) for a job to reach a terminal state; returns the envelope plus timedOut when the deadline hits.',
     category: 'jobs',
     details: 'Default wait 30 s, max 10 min. Timeout does not cancel the job.',
-    inputShape: {
-      ...jobIdField,
-      timeoutMs: z.number().int().positive().optional().describe('Max wait in ms (default 30000, cap 600000)'),
-    },
-    handler: async (args) => (await jobsModule()).jobs.wait((args as { jobId: string; timeoutMs?: number }).jobId, (args as { timeoutMs?: number }).timeoutMs),
-  },
-  {
+    shape: jobsWaitShape,
+    handler: async (args) =>
+      (await jobsModule()).jobs.wait(
+        (args as { jobId: string; timeoutMs?: number }).jobId,
+        (args as { timeoutMs?: number }).timeoutMs,
+      ),
+  }),
+  defineEntry({
     name: 'jobs_cancel',
     title: 'Cancel a job',
     description: 'Cancel a running job (idempotent; a terminal job simply returns its state).',
     category: 'jobs',
-    inputShape: jobIdField,
+    shape: jobIdField,
     handler: async (args) => (await jobsModule()).jobs.cancel((args as { jobId: string }).jobId),
-  },
-  {
+  }),
+  defineEntry({
     name: 'jobs_list',
     title: 'List recent jobs',
     description: 'List recent job envelopes, newest first (no inline results).',
     category: 'jobs',
-    inputShape: {
+    shape: lazyShape('jobs_list', (z) => ({
       limit: z.number().int().positive().optional().describe('Max jobs returned (default 20)'),
-    },
+    })),
     handler: async (args) => ({ jobs: (await jobsModule()).jobs.list((args as { limit?: number }).limit) }),
-  },
+  }),
 ];
 
 const BY_NAME = new Map(CATALOG.map((entry) => [entry.name, entry]));
@@ -323,13 +408,6 @@ export const GATEWAY_TOOL_DESCRIPTION =
   'Progressive-discovery gateway: action=search returns capability names + one-line descriptions; ' +
   'action=describe returns the full JSON parameter schema for one capability; action=call executes it. ' +
   'Search first, describe before call, and pass only arguments that the described schema defines.';
-
-export const gatewayInputShape: z.ZodRawShape = {
-  action: z.enum(['search', 'describe', 'call']).describe('search: list capabilities (short names/descriptions); describe: full parameter schema; call: execute'),
-  query: z.string().optional().describe('search: keywords (e.g. "model", "decrypt", "raw", "sweep"); omit to list everything'),
-  name: z.string().optional().describe('describe/call: capability name returned by search (e.g. "models_decrypt")'),
-  arguments: z.record(z.string(), z.unknown()).optional().describe('call: arguments object matching the schema returned by describe'),
-};
 
 export interface CatalogSummary {
   name: string;
@@ -353,7 +431,7 @@ export interface CatalogSearchResult {
   total: number;
 }
 
-/** search：只返回名字+短描述（不返回 schema，避免启动/搜索把上下文塞满）。 */
+/** search：只返回名字+短描述（不返回 schema，也不构造 schema，避免启动/搜索把上下文塞满）。 */
 export function searchCatalog(query?: string): CatalogSearchResult {
   const tokens = (query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   const entries = CATALOG.filter((entry) => {
@@ -364,16 +442,22 @@ export function searchCatalog(query?: string): CatalogSearchResult {
   return { entries, total: entries.length };
 }
 
-/** describe：完整参数 schema（zod → JSON Schema，input 口径）+ 示例。 */
+/** describe 结果缓存：zod → JSON Schema 每条目只生成一次。 */
+const descriptionCache = new Map<string, CatalogDescription>();
+
+/** describe：完整参数 schema（zod → JSON Schema，input 口径）+ 示例（生成一次后缓存）。 */
 export function describeCatalog(name: string): CatalogDescription {
+  const cached = descriptionCache.get(name);
+  if (cached) return cached;
   const entry = BY_NAME.get(name);
   if (!entry) {
     throw new Error(`unknown catalog entry '${name}'; use action="search" to list capabilities`);
   }
+  const z = getZod();
   const { $schema: _schema, ...inputSchema } = z.toJSONSchema(z.object(entry.inputShape), {
     io: 'input',
   }) as Record<string, unknown>;
-  return {
+  const description: CatalogDescription = {
     name: entry.name,
     title: entry.title,
     description: entry.description,
@@ -382,6 +466,8 @@ export function describeCatalog(name: string): CatalogDescription {
     inputSchema,
     ...(entry.examples ? { examples: entry.examples } : {}),
   };
+  descriptionCache.set(name, description);
+  return description;
 }
 
 export interface CatalogIssue {
@@ -400,13 +486,25 @@ export class CatalogCallError extends Error {
   }
 }
 
+/** call 校验用的 z.object 缓存（每条目只构造一次）。 */
+const objectSchemaCache = new Map<string, ZodObjectSchema>();
+
+function objectSchemaFor(entry: CatalogEntry): ZodObjectSchema {
+  let schema = objectSchemaCache.get(entry.name);
+  if (!schema) {
+    schema = getZod().object(entry.inputShape);
+    objectSchemaCache.set(entry.name, schema);
+  }
+  return schema;
+}
+
 /** call：按条目的 zod schema 校验后执行；未知条目/非法参数都给出可纠正的错误。 */
 export async function callCatalog(name: string, rawArgs: unknown): Promise<unknown> {
   const entry = BY_NAME.get(name);
   if (!entry) {
     throw new CatalogCallError(`unknown catalog entry '${name}'; use action="search" to list capabilities`);
   }
-  const parsed = z.object(entry.inputShape).safeParse(rawArgs ?? {});
+  const parsed = objectSchemaFor(entry).safeParse(rawArgs ?? {});
   if (!parsed.success) {
     const issues: CatalogIssue[] = parsed.error.issues.map((issue) => ({
       path: issue.path.map((p) => String(p)).join('.') || '(root)',
