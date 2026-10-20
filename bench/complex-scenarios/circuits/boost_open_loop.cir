@@ -1,0 +1,13 @@
+* Boost converter, open loop, 100 kHz, 10 V -> ~18 V, L=220u, C=22u, R=100
+V1 in 0 10
+L1 in sw 220u
+V2 gate 0 PULSE(0 10 0 10n 10n 4.5u 10u)
+M1 sw gate 0 0 NMOS
+D1 sw out DBOOST
+C1 out 0 22u
+R1 out 0 100
+.model NMOS NMOS(Level=1 Vto=2 Kp=0.2)
+.model DBOOST D(Is=1e-14 N=1)
+.tran 20n 5m 0 200n
+.options plotwinsize=0
+.end

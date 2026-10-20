@@ -1,0 +1,14 @@
+* PA88-like composite op-amp, under-compensated (second pole 5 kHz), closed-loop step
+V1 in 0 PULSE(0 0.1 0 1n 1n 10m 20m)
+Rg fb 0 1k
+Rf out fb 99k
+E1 b1 0 in fb 1
+R1 b1 p1 1k
+C1 p1 0 15.9155u
+E2 b2 0 p1 0 1
+R2 b2 p2 1k
+C2 p2 0 31.831n
+E3 out 0 p2 0 100000
+.tran 1u 5m 0 1u
+.options plotwinsize=0
+.end

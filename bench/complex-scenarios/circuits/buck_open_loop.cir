@@ -1,0 +1,10 @@
+* Buck converter, open loop, 100 kHz, 10 V -> ~5 V, L=100u, C=10u, R=10
+V1 sw 0 PULSE(0 10 0 10n 10n 5u 10u)
+D1 0 sw DCATCH
+L1 sw out 100u
+C1 out 0 10u
+R1 out 0 10
+.model DCATCH D(Is=1e-14 N=1)
+.tran 10n 2m 0 100n
+.options plotwinsize=0
+.end

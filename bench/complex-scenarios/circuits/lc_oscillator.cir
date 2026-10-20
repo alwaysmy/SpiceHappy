@@ -1,0 +1,9 @@
+* LC oscillator (~503 kHz) with negative-resistance VCCS, startup via .ic
+L1 out 0 10u
+C1 out 0 10n
+R1 out 0 1k
+G1 out 0 out 0 -0.001
+.ic V(out)=1
+.tran 10n 100u 0 10n uic
+.options plotwinsize=0
+.end

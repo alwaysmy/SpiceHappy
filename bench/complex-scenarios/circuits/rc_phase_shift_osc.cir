@@ -1,0 +1,16 @@
+* RC phase-shift oscillator (~65 Hz), diode limiter, startup via .ic
+E1 a 0 n_inv 0 -33
+Rser a out 100
+D1 out 0 DCL
+D2 0 out DCL
+R1 out n1 1k
+C1 n1 0 1u
+R2 n1 n2 1k
+C2 n2 0 1u
+R3 n2 n_inv 1k
+C3 n_inv 0 1u
+.model DCL D(Is=1e-14 N=1)
+.ic V(n1)=0.5
+.tran 100u 200m 0 100u uic
+.options plotwinsize=0
+.end

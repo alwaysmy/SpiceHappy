@@ -1,0 +1,13 @@
+* BJT common-emitter amplifier, 1 kHz sine, FFT/THD probe
+VCC vcc 0 12
+V1 in 0 SIN(0 0.3 1k)
+Cin in b 10u
+Rb1 vcc b 47k
+Rb2 b 0 10k
+Rc vcc out 1k
+Re e 0 470
+Q1 out b e 0 NPN
+.model NPN NPN(Is=1e-14 Bf=200)
+.tran 1u 12m 0 1u
+.options plotwinsize=0
+.end

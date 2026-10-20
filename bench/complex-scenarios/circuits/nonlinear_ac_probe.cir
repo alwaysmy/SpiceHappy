@@ -1,0 +1,9 @@
+* Nonlinear AC probe: diode clipper biased at its operating point (native must reject)
+V1 in 0 AC 1
+R1 in out 100
+D1 out 0 DM
+D2 out rail DM
+V2 rail 0 2.5
+.model DM D(Is=1e-14 N=1)
+.ac dec 20 100 10k
+.end
