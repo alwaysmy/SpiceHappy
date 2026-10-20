@@ -54,6 +54,8 @@ push(`数据源：\`bench/complex-scenarios/results.json\`（${data.generatedAt}
 push('');
 push(`环境：${data.environment.os} · Node ${data.environment.node} · ${data.environment.cpu}；LTspice ${data.environment.versions.ltspice} / ngspice ${data.environment.versions.ngspice} / native ${data.environment.versions.native}。TINA 不参与（${data.environment.tina.reason}）。`);
 push('');
+push(`数据基线：${data.environment.baseline ?? '—'}。**与 task-44 首版相比，本版已包含 native .ic/.nodeset 实现——振荡器场景由"恒 0/不可信"变为"可信"。**`);
+push('');
 push('> 结论只在本机、本版本、这些简化电路与模型下成立，不可外推。native 的失败/错误原文全部保留在 results.json（`results[].variants[].runs`、`probes`）。');
 push('');
 
@@ -187,7 +189,7 @@ push('## 5. 方法与判定');
 push('');
 push('- 每个场景同一份网表喂给 LTspice（`-Run -b`）与 ngspice（`ngspice_con -b`）作为外部参考，native 用 dist 原生引擎（进程内）运行；所有运行 headless。');
 push('- 分析：AC 环路增益用串联注入 `T=-v(fb)/v(n_inv)`（DC 增益/交越频率/相位裕度/增益裕度）；时域 FFT 与 FRA 用同一套后处理（Hann+DFT / 正交锁相）对所有求解器的波形计算——**native 本身没有 FFT/.four/FRA 功能，报告中的"native FFT/FRA"都是对 native 瞬态波形的后处理结果**。');
-push('- 状态判定：`measuredStatus` 由实测最差相对偏差对照 case 阈值得到；`status = max(measuredStatus, expectationStatus)`，能力预期来自本轮已确认的 native 边界（非线性 AC、.ic、FFT/.four、FRA、器件电荷模型）。');
+push('- 状态判定：`measuredStatus` 由实测最差相对偏差对照 case 阈值得到；`status = max(measuredStatus, expectationStatus)`，能力预期来自本轮已确认的 native 边界（非线性 AC、FFT/.four、FRA、器件电荷模型；.ic/.nodeset 自 release/v0.12.0 起已支持）。');
 push('- 外部参考本身也有模型差异：LTspice/ngspice 的器件默认参数不完全相同，报告单列 `externalAgreementMax`（本次全部 < 1.2%）；参考不是"真值"。');
 push('');
 push('复现命令：');

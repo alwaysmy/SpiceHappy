@@ -19,7 +19,7 @@ from it and must never be edited by hand.
 | Bode / stability / phase margin | `pa88_loop_gain` (PA88-like two-pole macro, loop-gain injection → DC gain/crossover/PM), `pa88_undercompensated_step` (low PM → ringing), `nonlinear_ac_probe` (AC with diodes — native must reject) |
 | FFT / spectrum | `buck_switch_node_fft` (switch-node DFT), `bjt_amp_fft` (BJT amplifier THD) |
 | Time-domain FRA | `fra_rc` (RC low-pass, stepped sine + lock-in), `fra_pa88_loop` (composite-op-amp loop FRA) |
-| Oscillators | `lc_oscillator` (~503 kHz, `.ic` startup), `rc_phase_shift_osc` (~380 Hz, `.ic` startup) |
+| Oscillators | `lc_oscillator` (~503 kHz, `.ic` startup), `rc_phase_shift_osc` (~380 Hz, `.ic` startup) — native implements `.ic`/`.nodeset` since release/v0.12.0 (05166d7), so these are now reproduced by all solvers |
 | PA88-like composite op-amp | `pa88_large_signal_step` (closed-loop gain 100) |
 | Probe | `.four` directive support (LTspice executes, ngspice ignores with a log note, native rejects) |
 
@@ -93,6 +93,8 @@ node bench/complex-scenarios/run.mjs --only=fra_rc,lc_oscillator
 
 - All external runs are headless; no GUI, no TINA (TINA cannot consume plain
   SPICE netlists and needs a Frida environment — recorded, not faked).
+- Data baseline: release/v0.12.0 (commit 05166d7); `.ic`/`.nodeset` native support
+  and the zener .tran/.dc fix are included, so oscillator startup is now trusted.
 - Bench is standalone ESM importing `dist/`; no core behaviour is changed and
   `npm run check` stays green.
 - Results are valid on this machine/solver versions only; not portable.
