@@ -38,7 +38,15 @@
   (`out+=(40,0) out-=(40,40) in+=(0,0) in-=(0,40)`) and decoding orientation from `flags2`;
   22/22 sampled `E` lines match the tina-export oracle node order exactly and all 37
   typeId20 files become build-ok.
-- **Native `.ic` / `.nodeset` initial conditions.** The native backend now honours
+- **TSC controlled sources (typeId 161) now actually emitted**: the component block carries
+  its own pin records (`N1/N2` controls, `O(...)` outputs) plus aliases and expression text;
+  these are decoded to `E ... VALUE = {...}` and, when the block carries a u16 count + doubles
+  table, to `G ... TABLE {V(net,0)} = (...)` (BQ25504). 13/13 typeId161 files build ok and the
+  sampled E lines match the tina-export oracle verbatim.
+- **Net naming aligned with TINA**: power/ground ports (type 3/33/58) and macro-pin names
+  (type57) now participate in net naming (VDD/VSS/VIN_DC), making E/G expressions and other
+  oracle comparisons name-identical. BJT symbols left at the default "SPICE-BJT" also emit
+  their default `Q__NPN_N_1`/`Q__PNP_P_1` model cards (LM4702/LME49810/LME49811 restored).- **Native `.ic` / `.nodeset` initial conditions.** The native backend now honours
   `.ic v(node)=x` (UIC transient capacitor voltages, derived from node-voltage
   differences) and `.ic i(Lname)=y` (inductor initial current, sign = first→second
   node; native extension — ngspice's `.ic` rejects `i(L)`), plus `.nodeset v(node)=x`
@@ -103,15 +111,15 @@
   TINA values stay `null`.
 - Speed table shows sub-millisecond native values with 3 decimals (e.g. divider `.op` =
   **0.040 ms**, not "0.0 ms") and a "net compute = median − process floor" approximation.
-- 1482-file TSC static survey: build error **185 → 115**, ok **1285 → 1355**, files with an
-  unsupported real-device typeId **88 → 25** (43/44/64, 87/88 and 20 removed from that set).
+- 1482-file TSC static survey: build error **185 → 102**, ok **1285 → 1368**, files with an
+  unsupported real-device typeId **88 → 12** (43/44/64, 87/88, 20 and 161 removed from that set).
 - Diode 2-pin candidate scoring now uses the same low ground weight as resistors,
   fixing candidates that attached a diode pin to ground instead of the signal net.
 
 ### Notes
 
 - **TSC is not "done by failing"**: 43/44/64 diode classes and 87/88 BJTs are now actually
-  emitted (survey ok 1285 → 1355, error 185 → 115). Still fail-closed: 161, 36, 89, 12, 17, 85,
+  emitted (survey ok 1285 → 1368, error 185 → 102). Still fail-closed: 36, 89, 12, 17, 85,
   20/36, 85/17 (62 files). Pin-geometry calibration is reusable; 89 needs more effective
   samples (UC28600 type89 record not parsed), 161/20/36 have enough samples for the next
   round, 12/17/85 remain underdetermined — recorded as evidence, not as "done".
@@ -657,6 +665,7 @@
 
 Initial internal milestone: multi-solver drivers (LTspice/ngspice/QSPICE), raw parsing,
 measurement layer, cross-validation, sweep/MC over external solvers, TINA model decryption.
+
 
 
 
