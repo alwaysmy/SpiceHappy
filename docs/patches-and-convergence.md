@@ -120,7 +120,9 @@ dbreak 是第一个完成此流程的案例。
 - LTspice 对上述多数不支持（无角度选择语义）；**ngspice 原生支持 .lib 角度选择**
   和多数 HSPICE 构造
 - 策略：兼容层加 HSPICE 方言探测器（发现 .LIB corner 语法/AGAUSS/.ALTER →
-  标记 hspice 方言）→ 路由 ngspice + 自动生成角选择包装（默认 tt）
+  标记 hspice 方言）→ 路由 ngspice；`.lib 'file' corner` **原样保留**（不生成包装）并在 warning
+  提示库内需要对应 corner 段。早期计划里的"自动生成角选择包装（默认 tt）"**未实现**——
+  `makeNgspiceCornerWrapper()` 目前没有调用者（见 `docs/hspice-coverage.md` §3.1）。
 
 ### 实现记录（2026-10-20，`sim -s hspice`）
 
@@ -131,4 +133,10 @@ dbreak 是第一个完成此流程的案例。
   `.TRAN ... SWEEP`（无等价语义）；未检测到 HSPICE 方言却请求 hspice 也直接失败，不静默换后端。
 - 结果标注：`run.solver='ngspice'` + `run.routedFrom='hspice'`；路由 warning 进顶层/run warnings。
 - 实测：ngspice-46 对含 `.option`/`.probe`/`$` 的 HSPICE 风格网表自动选 "Compatibility modes selected: hs"，
-  最小 RC 网表 + `.meas` 经路由正常出波形/测量（`tests/sim-hspice-route.test.ts`，8 项）。
+  最小 RC 网表 + `.meas` 经路由正常出波形/测量（`tests/sim-hspice-route.test.ts` 9 项 +
+  `tests/hspice-detect.test.ts` 4 项，共 13 项；其中 2 个真实 ngspice e2e）。
+- **范围与限制**：该路由是"**HSPICE 方言 → ngspice 单引擎**"的映射，不是模型混合仿真；
+  模型/`.include`/`.lib` 原样交给 ngspice。检测只认 6 类信号；`.FUNC`/`.MACRO`/`.STEP` 等
+  未拦截项可能被 ngspice 静默忽略（`.FUNC` 未求值、`.MACRO` 未展开但 run 仍可能 `ok`）。
+  完整矩阵（44 合成样例 + 15 探针）、模型 LEVEL 实测与限制见
+  [`hspice-coverage.md`](hspice-coverage.md)。

@@ -16,6 +16,7 @@
 | 新增 CLI 命令 | [`DEVELOPMENT.md`](DEVELOPMENT.md) §2 分层原则 + §4.2 文档更新要求 |
 | 改测量/统计逻辑 | [`measurement-playbook.md`](measurement-playbook.md)（先看有哪些坑） |
 | 处理模型补丁 | [`patches-and-convergence.md`](patches-and-convergence.md)（补丁分级与溯源流程） |
+| 改 HSPICE 路由 / 评估 HSPICE 兼容性 | [`hspice-coverage.md`](hspice-coverage.md)（支持矩阵 + 实测限制 + 静默风险） |
 | 碰 TINA 相关 | [`tina-research.md`](tina-research.md) + [`tina-automation.md`](tina-automation.md) |
 
 ## 我在排查问题
@@ -26,6 +27,7 @@
 | 测量值不对 / `.meas` 不生效 | [`measurement-playbook.md`](measurement-playbook.md)（`.meas` 的 4 个坑） |
 | 扫描/MC 结果奇怪 | 同上（采样器设计与可复现性） |
 | 求解器路径找不到 | [`../HANDOVER.md`](../HANDOVER.md) §3 + `spicehappy doctor` |
+| HSPICE 网表结果可疑 / 想确认支持范围 | [`hspice-coverage.md`](hspice-coverage.md)（单引擎事实、fail-closed、静默风险清单） |
 | TINA 自动化失败 | [`tina-automation.md`](tina-automation.md)（实现要点与三个坑） |
 | TINA 有什么遗留问题 | [`tina-issues.md`](tina-issues.md)（18 项清单 + 处理顺序） |
 
