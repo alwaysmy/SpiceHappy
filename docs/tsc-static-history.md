@@ -428,3 +428,14 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   `TSPICE.LIB` PotMeter 子电路 @195；`TINA.PDB` OP-07C @145,047；**PotMeter 不在两个索引中**。
 - 下一轮第一步：解析 SPMACROS.IND 索引并用 offset 去 MACROLIB/SPMACROS.LIB/TINA.PDB 验证记录归属，
   解析 OP-07C pin 表并用 85 oracle 验证格式；再从 CLCF.CAT 取 IRFR222（89）、从 TINA.PDB/exe 找 PotMeter（36）。
+
+## 20. task-62：TINA.PDB 解析为 part→pin（名称/顺序），2026-10-21
+
+- 新增 `src/core/tina/pdb.ts`（+`tests/tina-pdb.test.ts`）：解析 TINA ASCII PDB
+  `PART=PKG (1@NAME 2@NAME ...);`，支持 `number@name` 与无编号（按顺序编号）；7 个 PDB、15,499 个 part 可解析。
+- 目标 pin 表（`audit/scratch/fix-tsc-last12/pdb-pins.json`）：OP-07C/uA741C=DIP8(NC In- In+ V- NC Out V+ NC)；
+  IRFR222=TO252AA(G D S)；2N6756=TO204AA(G S D)；TPS65563A=QFN16；UC1901=DIP16。PotMeter/CCCS 不在 PDB。
+- **仍不能生成**：PDB 只有 pin 名/顺序、无 dx/dy；85/89/12/17 的 TSC 属性块 dump 也只有型号/参数、无 pin 记录
+  （`dump-blocks-85-89-12-17.ts`）；TSC/PDB 均无符号坐标，需符号模板或布局搜索。
+- 下一轮：89 三样本（M 行 [D,G,S,S] + TSC 端点 + netAt 名称）搜索 4-pin 公共布局（8 朝向），
+  85 用 OP-07C 5 pin（In-/In+/V-/V+/Out）同法；唯一则实现生成并用 3 个 oracle 对账。
