@@ -312,51 +312,61 @@ export async function runSweepScenarios({ mcRepeats = 2, externalSweepPoints = 1
  * MCP over stdio
  * ------------------------------------------------------------------ */
 
-export async function runMcpScenarios({ toolsListRepeats = 5 } = {}) {
-  const result = await withMcpStdio(['dist/cli/index.js', 'mcp'], async (mcp) => {
-    const spawnToReady = await new Promise(async (resolve) => {
-      // `send` resolves on the JSON-RPC response; the promise resolves when data arrives.
-      const init = mcp.send(1, 'initialize', {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'spicehappy-bench', version: '1.0.0' },
-      });
-      const response = await init;
-      resolve({ response, at: mcp.timeSinceSpawn() });
-    });
-    const init = spawnToReady.response;
-    if (!init.result) throw new Error(`initialize failed: ${JSON.stringify(init).slice(0, 300)}`);
-    mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+export async function runMcpScenarios({ toolsListRepeats = 5, coldRuns = 3 } = {}) {
+  // 冷启动用多次独立 spawn 的 median：单次样本会被 GC/杀软扫描/系统负载定义结论。
+  const coldInitializeSamples = [];
+  const rtts = [];
+  let toolCount = 0;
 
-    const rtts = [];
-    let toolCount = 0;
-    for (let i = 0; i < toolsListRepeats; i++) {
-      const t0 = performance.now();
-      const msg = await mcp.send(100 + i, 'tools/list', {});
-      rtts.push(performance.now() - t0);
-      const tools = msg.result?.tools;
-      if (!Array.isArray(tools) || tools.length === 0) throw new Error('tools/list returned no tools');
-      toolCount = tools.length;
-    }
-    return { coldInitializeMs: spawnToReady.at, rtts, toolCount };
-  });
+  for (let run = 0; run < coldRuns; run++) {
+    const result = await withMcpStdio(['dist/cli/index.js', 'mcp'], async (mcp) => {
+      const spawnToReady = await new Promise(async (resolve) => {
+        // `send` resolves on the JSON-RPC response; the promise resolves when data arrives.
+        const init = mcp.send(1, 'initialize', {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'spicehappy-bench', version: '1.0.0' },
+        });
+        const response = await init;
+        resolve({ response, at: mcp.timeSinceSpawn() });
+      });
+      const init = spawnToReady.response;
+      if (!init.result) throw new Error(`initialize failed: ${JSON.stringify(init).slice(0, 300)}`);
+      mcp.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+      const runRtts = [];
+      let runToolCount = 0;
+      for (let i = 0; i < toolsListRepeats; i++) {
+        const t0 = performance.now();
+        const msg = await mcp.send(100 + i, 'tools/list', {});
+        runRtts.push(performance.now() - t0);
+        const tools = msg.result?.tools;
+        if (!Array.isArray(tools) || tools.length === 0) throw new Error('tools/list returned no tools');
+        runToolCount = tools.length;
+      }
+      return { coldInitializeMs: spawnToReady.at, rtts: runRtts, toolCount: runToolCount };
+    });
+    coldInitializeSamples.push(result.coldInitializeMs);
+    rtts.push(...result.rtts);
+    toolCount = result.toolCount;
+  }
 
   return [
     {
       name: 'MCP spawn→initialize response (cold)',
       group: 'mcp',
       unit: 'ms',
-      samples: [result.coldInitializeMs],
-      stats: statsOf([result.coldInitializeMs]),
-      note: 'node dist/cli/index.js mcp: process spawn + JSON-RPC initialize round-trip',
+      samples: coldInitializeSamples,
+      stats: statsOf(coldInitializeSamples),
+      note: `node dist/cli/index.js mcp: process spawn + JSON-RPC initialize; median of ${coldRuns} independent spawns`,
     },
     {
       name: 'MCP tools/list round-trip',
       group: 'mcp',
       unit: 'ms',
-      samples: result.rtts,
-      stats: statsOf(result.rtts),
-      note: `${toolsListRepeats} calls after initialize; ${result.toolCount} exposed tools`,
+      samples: rtts,
+      stats: statsOf(rtts),
+      note: `${toolsListRepeats} calls after initialize × ${coldRuns} runs; ${toolCount} exposed tools`,
     },
   ];
 }
