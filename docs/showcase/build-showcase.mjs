@@ -12,12 +12,14 @@
  * The page never contains hand-typed benchmark numbers: every accuracy/speed/convergence
  * number is read from results.json at build time. Run: `node docs/showcase/build-showcase.mjs`.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const results = JSON.parse(readFileSync(path.join(root, 'bench/solver-comparison/results.json'), 'utf8'));
 const facts = JSON.parse(readFileSync(path.join(root, 'docs/showcase/facts.json'), 'utf8'));
+const complexPath = path.join(root, 'bench/complex-scenarios/results.json');
+const complex = existsSync(complexPath) ? JSON.parse(readFileSync(complexPath, 'utf8')) : null;
 
 const esc = (value) =>
   String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -269,7 +271,7 @@ const html = `<!DOCTYPE html>
   <defs><linearGradient id="g1" x1="0" x2="1"><stop stop-color="#56d6ff"/><stop offset="1" stop-color="#b39bff"/></linearGradient></defs>
 </svg>
 <header class="top"><div class="wrap top-inner"><div class="brand"><span class="dot"></span>SpiceHappy</div>
-<nav class="nav"><a href="#trust">可信范围</a><a href="#evidence">证据</a><a href="#speed">速度</a><a href="#accuracy">准确度</a><a href="#convergence">收敛</a><a href="#scope">覆盖</a><a href="#impl">实现</a><a href="#limits">不可信处</a><a href="#roadmap">路线图</a><a href="#repro">复现</a></nav></div></header>
+<nav class="nav"><a href="#trust">可信范围</a><a href="#complex">复杂场景</a><a href="#evidence">证据</a><a href="#speed">速度</a><a href="#accuracy">准确度</a><a href="#convergence">收敛</a><a href="#scope">覆盖</a><a href="#impl">实现</a><a href="#limits">不可信处</a><a href="#roadmap">路线图</a><a href="#repro">复现</a></nav></div></header>
 
 <main class="wrap">
 <section class="hero">
@@ -299,6 +301,23 @@ const html = `<!DOCTYPE html>
   </tbody></table></div>
   <div class="callout"><b>因此，当前不能声称：</b>"SpiceHappy 可以替代 LTspice 做开关电源/运放稳定性/振荡器/FFT 分析"。能声称的是：线性 RLC/运放宏的 DC/TRAN/AC 已量化验证（见下），以及 TS/WASM 引擎在小电路上的速度与稀疏求解能力；复杂模拟与电源场景走 LTspice/ngspice（同一契约统一调用）。</div>
 </section>
+
+${complex
+  ? `<section id="complex">
+  <div class="sec-head"><h2>复杂场景：不是所有电路都能交给 native</h2></div>
+  <p class="sec-sub">独立对照（同机、headless、LTspice/ngspice 为参考）：开关电源、Bode/相位裕度、FFT、时域 FRA、振荡器、PA88 类复合运放。结论按"可信 / 不可信 / 不可用"三态，失败原文保留。</p>
+  <div class="card"><table class="data"><thead><tr><th style="text-align:left">场景</th><th>类别</th><th>外部参考</th><th>native 结论</th><th>最大偏差</th><th style="text-align:left">原因 / 错误原文</th></tr></thead><tbody>
+  ${(complex.capabilityMatrix ?? []).map((row) => {
+    const cls = row.nativeStatus === 'trusted' ? 'good' : row.nativeStatus === 'unusable' ? 'bad' : 'warn';
+    const label = row.nativeStatus === 'trusted' ? '可信' : row.nativeStatus === 'unusable' ? '不可用' : '不可信';
+    const dev = typeof row.maxNativeDeviation === 'number' ? `${(row.maxNativeDeviation * 100).toFixed(3)}%` : '—';
+    return `<tr><td style="text-align:left">${esc(row.title ?? row.case)}</td><td>${esc(row.category)}</td><td>${row.externalReferenceOk ? '<span class="pill-ok">OK</span>' : '<span class="pill-bad">FAIL</span>'}</td><td class="${cls}">${label}</td><td class="mono">${dev}</td><td style="text-align:left"><span class="note-small">${esc(row.nativeReason ?? row.nativeError ?? '')}</span></td></tr>`;
+  }).join('')}
+  </tbody></table>
+  <p class="note-small">数据：<a href="../../bench/complex-scenarios/report.md">complex-scenarios/report.md</a> · <a href="../../bench/complex-scenarios/results.json">results.json</a>（版本/commit/环境在其中）。被标为"不可信"的场景即使 native 能跑，也不能用于定量设计。</p>
+  </div>
+</section>`
+  : ''}
 
 <section id="evidence">
   <div class="sec-head"><h2>证据从哪来</h2></div>

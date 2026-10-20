@@ -2,15 +2,15 @@
 
 # SpiceHappy 求解器量化对比（LTspice / ngspice / native / TINA）
 
-数据源：`bench/solver-comparison/results.json`（原始样本，2026-10-20T16:45:53.750Z）+ `bench/solver-comparison/report.mjs` 生成。**页面/报告中的所有数字都来自 results.json，禁止手改。**
+数据源：`bench/solver-comparison/results.json`（原始样本，2026-10-20T17:03:37.828Z）+ `bench/solver-comparison/report.mjs` 生成。**页面/报告中的所有数字都来自 results.json，禁止手改。**
 
 ## 0. 结论摘要
 
 | 求解器 | 可用 | 版本 | 准确度（中位相对误差） | 准确度（最大相对误差） | 端到端中位耗时 | 收敛成功 | 警告 | 可重复性（最大相对差） |
 |---|---|---|---|---|---|---|---|---|
-| LTspice | ✅ | 24.1.3.0 | 0.00% | 0.02% | 497.4 ms | 15/15 | 5 | 0.0000 |
-| ngspice | ✅ | ngspice-46 | 0.00% | 2.50% | 77.8 ms | 15/15 | 0 | 0.0000 |
-| native | ✅ | 0.11.0 | 0.00% | 0.58% | 7.5 ms | 14/15 | 0 | 0.0000 |
+| LTspice | ✅ | 24.1.3.0 | 0.00% | 0.02% | 486.1 ms | 15/15 | 5 | 0.0000 |
+| ngspice | ✅ | ngspice-46 | 0.00% | 2.50% | 68.2 ms | 15/15 | 0 | 0.0000 |
+| native | ✅ | 0.11.0 | 0.00% | 0.58% | 6.1 ms | 14/15 | 35 | 0.0000 |
 | TINA | ❌ | 9.0.0.0 | — | — | — | — | 0 | — |
 
 环境：win32 10.0.19045 (x64) · Node v24.16.0 · AMD Ryzen 9 7945HX with Radeon Graphics         x32。所有测量在同一台机器、同一进程调用方式下完成；外部求解器耗时包含进程启动（进程启动地板见 §4）。
@@ -22,7 +22,8 @@
 - **LTspice 收敛警告**：`mos_diffpair`(5)。
 - **ngspice 最大准确度偏差**：`buck_converter.v_out_ripple` 相对误差 2.50%（测得 0.0364，参考 0.0355）。
 - **native 收敛失败**：`mos_diffpair/op`（共 1 个电路×分析失败，失败样本保留在 results.json 的 convergence/rawRuns 中）。
-- **native 端到端比 ngspice 慢的电路**：`buck_converter`（native 670.8 ms vs ngspice 151.7 ms）。
+- **native 收敛警告**：`rc_step`(5)、`rl_step`(5)、`diode_rectifier`(5)、`diode_clipper`(5)、`bjt_switch`(5)、`mos_inverter`(5)、`buck_converter`(5)。
+- **native 端到端比 ngspice 慢的电路**：`buck_converter`（native 479.6 ms vs ngspice 143.2 ms）。
 - **TINA 不参与对比**：tina-run only batch-executes .TSC TINA schematics; this benchmark feeds plain SPICE .cir netlists, which are not accepted as tina-run input。所有 TINA 值为 null，未伪造。
 
 ## 2. 逐电路结果
@@ -31,21 +32,21 @@
 
 | 电路 | 类别 | 分析 | 参考 | LTspice 准确度(最大) | ngspice 准确度(最大) | native 准确度(最大) | LTspice ms | ngspice ms | native ms | 收敛 LT/NG/NA |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `rc_lowpass` | linear | ac | analytic | 0.00% | 0.00% | 0.00% | 495.2 | 56.4 | 0.6 | ok/ok/ok |
-| `rc_step` | linear | tran | analytic | 0.00% | 0.00% | 0.00% | 497.7 | 93.6 | 8.1 | ok/ok/ok |
-| `rl_step` | linear | tran | analytic | 0.02% | 0.00% | 0.00% | 512.1 | 104.1 | 7.5 | ok/ok/ok |
-| `rlc_bandpass` | linear | ac | analytic | 0.01% | 0.00% | 0.00% | 484.3 | 83.1 | 5.1 | ok/ok/ok |
-| `divider_op` | linear | op | analytic | 0.00% | 0.00% | 0.00% | 485.0 | 67.5 | 0.0 | ok/ok/ok |
-| `opamp_inverting` | opamp | ac | analytic | 0.00% | 0.00% | 0.00% | 483.1 | 73.3 | 0.5 | ok/ok/ok |
-| `sallen_key` | opamp | ac | analytic | 0.00% | 0.00% | 0.00% | 525.3 | 88.3 | 9.4 | ok/ok/ok |
-| `diode_rectifier` | nonlinear | tran | cross | 0.00% | 0.33% | 0.58% | 482.1 | 70.4 | 14.4 | ok/ok/ok |
-| `diode_clipper` | nonlinear | tran | cross | 0.00% | 0.33% | 0.58% | 498.8 | 77.8 | 26.7 | ok/ok/ok |
-| `bjt_ce` | nonlinear | op | cross | 0.00% | 0.00% | 0.02% | 481.7 | 65.6 | 0.2 | ok/ok/ok |
-| `bjt_switch` | switching | tran | cross | 0.00% | 0.01% | 0.05% | 926.7 | 921.2 | 575.4 | ok/ok/ok |
-| `mos_inverter` | nonlinear | tran | cross | 0.00% | 0.00% | 0.00% | 564.3 | 143.5 | 50.8 | ok/ok/ok |
-| `mos_diffpair` | nonlinear | op | cross | 0.00% | 0.00% | — | 497.4 | 57.9 | 0.1 | ok/ok/FAIL 0/5 |
-| `zener_clamp` | nonlinear | op | cross | 0.00% | 0.00% | 0.00% | 479.9 | 73.8 | 0.2 | ok/ok/ok |
-| `buck_converter` | switching | tran | cross | 0.00% | 2.50% | 0.16% | 604.7 | 151.7 | 670.8 | ok/ok/ok |
+| `rc_lowpass` | linear | ac | analytic | 0.00% | 0.00% | 0.00% | 489.3 | 57.4 | 0.6 | ok/ok/ok |
+| `rc_step` | linear | tran | analytic | 0.00% | 0.00% | 0.00% | 498.4 | 90.6 | 7.8 | ok/ok/ok |
+| `rl_step` | linear | tran | analytic | 0.02% | 0.00% | 0.00% | 496.4 | 95.0 | 6.1 | ok/ok/ok |
+| `rlc_bandpass` | linear | ac | analytic | 0.01% | 0.00% | 0.00% | 480.4 | 72.1 | 4.5 | ok/ok/ok |
+| `divider_op` | linear | op | analytic | 0.00% | 0.00% | 0.00% | 464.6 | 55.9 | 0.0 | ok/ok/ok |
+| `opamp_inverting` | opamp | ac | analytic | 0.00% | 0.00% | 0.00% | 467.1 | 59.6 | 0.1 | ok/ok/ok |
+| `sallen_key` | opamp | ac | analytic | 0.00% | 0.00% | 0.00% | 477.6 | 80.7 | 8.1 | ok/ok/ok |
+| `diode_rectifier` | nonlinear | tran | cross | 0.00% | 0.33% | 0.58% | 486.1 | 64.2 | 15.0 | ok/ok/ok |
+| `diode_clipper` | nonlinear | tran | cross | 0.00% | 0.33% | 0.58% | 480.8 | 68.2 | 19.2 | ok/ok/ok |
+| `bjt_ce` | nonlinear | op | cross | 0.00% | 0.00% | 0.02% | 475.0 | 60.2 | 0.2 | ok/ok/ok |
+| `bjt_switch` | switching | tran | cross | 0.00% | 0.01% | 0.05% | 904.9 | 895.5 | 623.4 | ok/ok/ok |
+| `mos_inverter` | nonlinear | tran | cross | 0.00% | 0.00% | 0.00% | 565.8 | 138.0 | 47.4 | ok/ok/ok |
+| `mos_diffpair` | nonlinear | op | cross | 0.00% | 0.00% | — | 483.2 | 60.7 | 0.0 | ok/ok/FAIL 0/5 |
+| `zener_clamp` | nonlinear | op | cross | 0.00% | 0.00% | 0.00% | 487.4 | 58.2 | 0.1 | ok/ok/ok |
+| `buck_converter` | switching | tran | cross | 0.00% | 2.50% | 0.16% | 541.8 | 143.2 | 479.6 | ok/ok/ok |
 
 ## 3. 准确度明细（每个指标）
 
@@ -97,72 +98,72 @@
 
 | 求解器 | 进程启动地板中位 ms | 最小 ms | 说明 |
 |---|---|---|---|
-| LTspice | 463.2 | 454.5 | 含进程启动 |
-| ngspice | 65.7 | 64.1 | 含进程启动 |
+| LTspice | 527.5 | 505.8 | 含进程启动 |
+| ngspice | 60.6 | 60.0 | 含进程启动 |
 | native | 0.0 | 0.0 | 进程内（无进程启动） |
 
 | 电路 | 分析 | 求解器 | 层 | 中位 ms | 最小 ms | 样本数 |
 |---|---|---|---|---|---|---|
-| `rc_lowpass` | ac | LTspice | end-to-end | 495.2 | 465.2 | 5 |
-| `rc_lowpass` | ac | ngspice | end-to-end | 56.4 | 55.0 | 5 |
-| `rc_lowpass` | ac | native | end-to-end | 0.6 | 0.5 | 5 |
-| `rc_lowpass` | ac | native | engine | 0.3 | 0.3 | 5 |
-| `rc_step` | tran | LTspice | end-to-end | 497.7 | 477.8 | 5 |
-| `rc_step` | tran | ngspice | end-to-end | 93.6 | 92.5 | 5 |
-| `rc_step` | tran | native | end-to-end | 8.1 | 5.6 | 5 |
-| `rc_step` | tran | native | engine | 6.5 | 5.7 | 5 |
-| `rl_step` | tran | LTspice | end-to-end | 512.1 | 477.5 | 5 |
-| `rl_step` | tran | ngspice | end-to-end | 104.1 | 92.3 | 5 |
-| `rl_step` | tran | native | end-to-end | 7.5 | 6.3 | 5 |
+| `rc_lowpass` | ac | LTspice | end-to-end | 489.3 | 480.1 | 5 |
+| `rc_lowpass` | ac | ngspice | end-to-end | 57.4 | 55.6 | 5 |
+| `rc_lowpass` | ac | native | end-to-end | 0.6 | 0.4 | 5 |
+| `rc_lowpass` | ac | native | engine | 0.4 | 0.3 | 5 |
+| `rc_step` | tran | LTspice | end-to-end | 498.4 | 472.6 | 5 |
+| `rc_step` | tran | ngspice | end-to-end | 90.6 | 84.4 | 5 |
+| `rc_step` | tran | native | end-to-end | 7.8 | 6.0 | 5 |
+| `rc_step` | tran | native | engine | 5.8 | 5.2 | 5 |
+| `rl_step` | tran | LTspice | end-to-end | 496.4 | 485.1 | 5 |
+| `rl_step` | tran | ngspice | end-to-end | 95.0 | 91.5 | 5 |
+| `rl_step` | tran | native | end-to-end | 6.1 | 5.9 | 5 |
 | `rl_step` | tran | native | engine | 6.7 | 5.9 | 5 |
-| `rlc_bandpass` | ac | LTspice | end-to-end | 484.3 | 464.1 | 5 |
-| `rlc_bandpass` | ac | ngspice | end-to-end | 83.1 | 79.1 | 5 |
-| `rlc_bandpass` | ac | native | end-to-end | 5.1 | 4.5 | 5 |
-| `rlc_bandpass` | ac | native | engine | 4.3 | 4.0 | 5 |
-| `divider_op` | op | LTspice | end-to-end | 485.0 | 482.9 | 5 |
-| `divider_op` | op | ngspice | end-to-end | 67.5 | 63.6 | 5 |
+| `rlc_bandpass` | ac | LTspice | end-to-end | 480.4 | 464.0 | 5 |
+| `rlc_bandpass` | ac | ngspice | end-to-end | 72.1 | 71.4 | 5 |
+| `rlc_bandpass` | ac | native | end-to-end | 4.5 | 4.1 | 5 |
+| `rlc_bandpass` | ac | native | engine | 4.0 | 3.5 | 5 |
+| `divider_op` | op | LTspice | end-to-end | 464.6 | 446.5 | 5 |
+| `divider_op` | op | ngspice | end-to-end | 55.9 | 54.6 | 5 |
 | `divider_op` | op | native | end-to-end | 0.0 | 0.0 | 5 |
 | `divider_op` | op | native | engine | 0.0 | 0.0 | 5 |
-| `opamp_inverting` | ac | LTspice | end-to-end | 483.1 | 468.0 | 5 |
-| `opamp_inverting` | ac | ngspice | end-to-end | 73.3 | 68.9 | 5 |
-| `opamp_inverting` | ac | native | end-to-end | 0.5 | 0.4 | 5 |
-| `opamp_inverting` | ac | native | engine | 0.1 | 0.1 | 5 |
-| `sallen_key` | ac | LTspice | end-to-end | 525.3 | 485.3 | 5 |
-| `sallen_key` | ac | ngspice | end-to-end | 88.3 | 85.5 | 5 |
-| `sallen_key` | ac | native | end-to-end | 9.4 | 8.7 | 5 |
-| `sallen_key` | ac | native | engine | 8.3 | 8.0 | 5 |
-| `diode_rectifier` | tran | LTspice | end-to-end | 482.1 | 477.7 | 5 |
-| `diode_rectifier` | tran | ngspice | end-to-end | 70.4 | 67.3 | 5 |
-| `diode_rectifier` | tran | native | end-to-end | 14.4 | 13.2 | 5 |
-| `diode_rectifier` | tran | native | engine | 13.3 | 12.7 | 5 |
-| `diode_clipper` | tran | LTspice | end-to-end | 498.8 | 469.2 | 5 |
-| `diode_clipper` | tran | ngspice | end-to-end | 77.8 | 70.3 | 5 |
-| `diode_clipper` | tran | native | end-to-end | 26.7 | 25.1 | 5 |
-| `diode_clipper` | tran | native | engine | 20.3 | 18.7 | 5 |
-| `bjt_ce` | op | LTspice | end-to-end | 481.7 | 463.4 | 5 |
-| `bjt_ce` | op | ngspice | end-to-end | 65.6 | 58.9 | 5 |
+| `opamp_inverting` | ac | LTspice | end-to-end | 467.1 | 459.6 | 5 |
+| `opamp_inverting` | ac | ngspice | end-to-end | 59.6 | 57.2 | 5 |
+| `opamp_inverting` | ac | native | end-to-end | 0.1 | 0.1 | 5 |
+| `opamp_inverting` | ac | native | engine | 0.2 | 0.1 | 5 |
+| `sallen_key` | ac | LTspice | end-to-end | 477.6 | 457.4 | 5 |
+| `sallen_key` | ac | ngspice | end-to-end | 80.7 | 79.0 | 5 |
+| `sallen_key` | ac | native | end-to-end | 8.1 | 7.5 | 5 |
+| `sallen_key` | ac | native | engine | 7.8 | 7.0 | 5 |
+| `diode_rectifier` | tran | LTspice | end-to-end | 486.1 | 477.6 | 5 |
+| `diode_rectifier` | tran | ngspice | end-to-end | 64.2 | 63.6 | 5 |
+| `diode_rectifier` | tran | native | end-to-end | 15.0 | 12.2 | 5 |
+| `diode_rectifier` | tran | native | engine | 11.4 | 11.0 | 5 |
+| `diode_clipper` | tran | LTspice | end-to-end | 480.8 | 463.3 | 5 |
+| `diode_clipper` | tran | ngspice | end-to-end | 68.2 | 67.4 | 5 |
+| `diode_clipper` | tran | native | end-to-end | 19.2 | 19.2 | 5 |
+| `diode_clipper` | tran | native | engine | 17.5 | 17.2 | 5 |
+| `bjt_ce` | op | LTspice | end-to-end | 475.0 | 449.5 | 5 |
+| `bjt_ce` | op | ngspice | end-to-end | 60.2 | 58.3 | 5 |
 | `bjt_ce` | op | native | end-to-end | 0.2 | 0.2 | 5 |
 | `bjt_ce` | op | native | engine | 0.2 | 0.2 | 5 |
-| `bjt_switch` | tran | LTspice | end-to-end | 926.7 | 895.2 | 5 |
-| `bjt_switch` | tran | ngspice | end-to-end | 921.2 | 889.9 | 5 |
-| `bjt_switch` | tran | native | end-to-end | 575.4 | 553.1 | 5 |
-| `bjt_switch` | tran | native | engine | 664.1 | 612.9 | 5 |
-| `mos_inverter` | tran | LTspice | end-to-end | 564.3 | 540.1 | 5 |
-| `mos_inverter` | tran | ngspice | end-to-end | 143.5 | 129.8 | 5 |
-| `mos_inverter` | tran | native | end-to-end | 50.8 | 43.4 | 5 |
-| `mos_inverter` | tran | native | engine | 49.1 | 42.7 | 5 |
-| `mos_diffpair` | op | LTspice | end-to-end | 497.4 | 487.0 | 5 |
-| `mos_diffpair` | op | ngspice | end-to-end | 57.9 | 54.1 | 5 |
-| `mos_diffpair` | op | native | end-to-end | 0.1 | 0.0 | 5 |
+| `bjt_switch` | tran | LTspice | end-to-end | 904.9 | 884.0 | 5 |
+| `bjt_switch` | tran | ngspice | end-to-end | 895.5 | 880.7 | 5 |
+| `bjt_switch` | tran | native | end-to-end | 623.4 | 596.0 | 5 |
+| `bjt_switch` | tran | native | engine | 677.8 | 655.0 | 5 |
+| `mos_inverter` | tran | LTspice | end-to-end | 565.8 | 525.8 | 5 |
+| `mos_inverter` | tran | ngspice | end-to-end | 138.0 | 135.6 | 5 |
+| `mos_inverter` | tran | native | end-to-end | 47.4 | 46.1 | 5 |
+| `mos_inverter` | tran | native | engine | 49.2 | 46.4 | 5 |
+| `mos_diffpair` | op | LTspice | end-to-end | 483.2 | 476.1 | 5 |
+| `mos_diffpair` | op | ngspice | end-to-end | 60.7 | 59.6 | 5 |
+| `mos_diffpair` | op | native | end-to-end | 0.0 | 0.0 | 5 |
 | `mos_diffpair` | op | native | engine | — | — | 0 |
-| `zener_clamp` | op | LTspice | end-to-end | 479.9 | 459.5 | 5 |
-| `zener_clamp` | op | ngspice | end-to-end | 73.8 | 66.8 | 5 |
-| `zener_clamp` | op | native | end-to-end | 0.2 | 0.1 | 5 |
+| `zener_clamp` | op | LTspice | end-to-end | 487.4 | 476.5 | 5 |
+| `zener_clamp` | op | ngspice | end-to-end | 58.2 | 56.1 | 5 |
+| `zener_clamp` | op | native | end-to-end | 0.1 | 0.1 | 5 |
 | `zener_clamp` | op | native | engine | 0.1 | 0.1 | 5 |
-| `buck_converter` | tran | LTspice | end-to-end | 604.7 | 540.1 | 5 |
-| `buck_converter` | tran | ngspice | end-to-end | 151.7 | 145.7 | 5 |
-| `buck_converter` | tran | native | end-to-end | 670.8 | 648.2 | 5 |
-| `buck_converter` | tran | native | engine | 674.5 | 650.0 | 5 |
+| `buck_converter` | tran | LTspice | end-to-end | 541.8 | 526.5 | 5 |
+| `buck_converter` | tran | ngspice | end-to-end | 143.2 | 142.0 | 5 |
+| `buck_converter` | tran | native | end-to-end | 479.6 | 462.5 | 5 |
+| `buck_converter` | tran | native | engine | 496.0 | 488.9 | 5 |
 
 ## 5. 收敛性 / 扫描稳定性
 
@@ -173,10 +174,10 @@
 | `rc_lowpass` | ac | native | ✅ | 5/5 | 0 | — |
 | `rc_step` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `rc_step` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `rc_step` | tran | native | ✅ | 5/5 | 0 | — |
+| `rc_step` | tran | native | ✅ | 5/5 | 5 | — |
 | `rl_step` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `rl_step` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `rl_step` | tran | native | ✅ | 5/5 | 0 | — |
+| `rl_step` | tran | native | ✅ | 5/5 | 5 | — |
 | `rlc_bandpass` | ac | LTspice | ✅ | 5/5 | 0 | — |
 | `rlc_bandpass` | ac | ngspice | ✅ | 5/5 | 0 | — |
 | `rlc_bandpass` | ac | native | ✅ | 5/5 | 0 | — |
@@ -191,19 +192,19 @@
 | `sallen_key` | ac | native | ✅ | 5/5 | 0 | — |
 | `diode_rectifier` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `diode_rectifier` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `diode_rectifier` | tran | native | ✅ | 5/5 | 0 | — |
+| `diode_rectifier` | tran | native | ✅ | 5/5 | 5 | — |
 | `diode_clipper` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `diode_clipper` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `diode_clipper` | tran | native | ✅ | 5/5 | 0 | — |
+| `diode_clipper` | tran | native | ✅ | 5/5 | 5 | — |
 | `bjt_ce` | op | LTspice | ✅ | 5/5 | 0 | — |
 | `bjt_ce` | op | ngspice | ✅ | 5/5 | 0 | — |
 | `bjt_ce` | op | native | ✅ | 5/5 | 0 | — |
 | `bjt_switch` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `bjt_switch` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `bjt_switch` | tran | native | ✅ | 5/5 | 0 | — |
+| `bjt_switch` | tran | native | ✅ | 5/5 | 5 | — |
 | `mos_inverter` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `mos_inverter` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `mos_inverter` | tran | native | ✅ | 5/5 | 0 | — |
+| `mos_inverter` | tran | native | ✅ | 5/5 | 5 | — |
 | `mos_diffpair` | op | LTspice | ✅ | 5/5 | 5 | — |
 | `mos_diffpair` | op | ngspice | ✅ | 5/5 | 0 | — |
 | `mos_diffpair` | op | native | ❌ | 0/5 | 0 | matrix factorization failed: matrix is singular |
@@ -212,7 +213,7 @@
 | `zener_clamp` | op | native | ✅ | 5/5 | 0 | — |
 | `buck_converter` | tran | LTspice | ✅ | 5/5 | 0 | — |
 | `buck_converter` | tran | ngspice | ✅ | 5/5 | 0 | — |
-| `buck_converter` | tran | native | ✅ | 5/5 | 0 | — |
+| `buck_converter` | tran | native | ✅ | 5/5 | 5 | — |
 
 ### 幅度扫描（每点一个独立网表变体，20 点）
 
@@ -226,7 +227,7 @@
 | `diode_rectifier` | native | 20/20 | 100.00% | — |
 | `mos_inverter` | LTspice | 20/20 | 100.00% | — |
 | `mos_inverter` | ngspice | 20/20 | 100.00% | — |
-| `mos_inverter` | native | 18/20 | 90.00% | 3.8: transient Newton did not converge at t=0.0005001000000000001; 4: transient Newton did not converge at t=1.0000000000000001e-7 |
+| `mos_inverter` | native | 20/20 | 100.00% | — |
 
 ## 6. 可重复性（同输入重复 3 次，指标最大相对差）
 

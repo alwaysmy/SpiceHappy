@@ -147,9 +147,9 @@
     },
     {
       "area": "振荡器（.ic/.nodeset 起振）",
-      "native": "🟡 外部 LC/RC 可起振（.ic/.nodeset 已实现；器件无结电容/电荷，真实晶体管振荡器不可用）",
+      "native": "🟡 外部 LC/RC 可起振（.ic/.nodeset 已实现，频率对拍）；真实晶体管振荡器不可用",
       "external": "✅",
-      "note": ""
+      "note": "v0.12 实现 .ic/.nodeset；器件无结电容/电荷，仅验证外部 LC/RC"
     },
     {
       "area": "开关电源瞬态定量精度",
