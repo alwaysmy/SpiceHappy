@@ -217,10 +217,19 @@ task-38（v0.10）：
 
 task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可信度问题。
 
-- **复核证据（≥3 个 tina-export oracle 的类别）**：
-  - 43 ZenerDiode：3 个样本 `DZ1/DZ2 → D_1N5228B_1 / D_BZV80_1`（VoltageLimiter、WienBridge、WienBridge started with PS）；
-  - 44 RLED：3 个样本 `DLED1..3 → D_CQX35A_1`（LED Controller、TL4242、Fast LED Driver）；
-  - 87/88 BJT、89 NMOS、161 E VALUE、12 K、64 二极管：oracle 行见 § 报告；
+- **复核证据（tina-export oracle 抽样，实例数/文件数）**：
+  - 43 ZenerDiode：3 文件 / 5 实例 `DZ1/DZ2 → D_1N5228B_1 / D_BZV80_1`
+    （VoltageLimiter、WienBridge、WienBridge started with PS）；
+  - 44 RLED：3 文件 / 5 实例 `DLED1..3 → D_CQX35A_1`（LED Controller、TL4242、Fast LED Driver）；
+  - 64 二极管：TPS61000_STEP `DSD1 … D_MBRM120L_1`（模型卡逐字一致）；TLC551 `DSD1 1 2 D_BAS40_1`
+    （TSC 未存模型文本 → 按新策略 fail-closed）；
+  - 87 NPN：3 文件 `QT4/QT1 → Q_QN2222A_N_1 / Q_BD237_N_1`（UCC3803 ×2、4-20mA Loop Analyzer）；
+  - 88 PNP：3 文件 `QT1 → Q_QN2907A_P_1 / Q_PN2906A_P_1`（UCC3803 ×2、Active Current Mirror）；
+  - 89 NMOS：3 文件 `MT1/MT2/MIRFRC20 → ME_2N6756_N_1 / ME_IRFR222_N_1`（4 引脚 + 模型参数）；
+  - 161 受控源：4 文件，同一 typeId 有 **E VALUE** 形态（`ECS1 … VALUE={(V(VSS,0)+V(VDD,0))*0.5}`）
+    与 **G TABLE** 形态（`GCS1 VIN_DC 0 TABLE {…}`，BQ25504）；
+  - 12 变压器：2 个文件（该类型全部文件）`LM1_1/LM1_2/KM1`；
+  - 17 CCCS：oracle `VCCCS1_in 18 20` + `FCCCS1 Top_FB 0 VCCCS1_in 800M`（F + 0V 控制源形态）。
 - **止血**：真实器件 typeId {12,43,44,64,87,88,89,161} 从 `SKIP_TYPE_IDS` 移除；
   另把 20/36/85/17 与未知 typeId 的“warning 后静默丢器件”改为 **fail-closed error**；
   仪器/虚拟符号保留跳过（12 个 typeId：32/35/46/47/52/59/60/61/81/83/86/96）。
@@ -228,10 +237,11 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   解析后按 oracle 命名 `D_<base>_1` 生成 D 行并内联模型卡。TPS61000 oracle 对账：
   `DSD1 VSW VOut D_MBRM120L_1` 与 `.MODEL D_MBRM120L_1 D(IS=1.52E-8 N=0.638 BV=20 IBV=0.0004
   RS=0.0406 CJ=3E-10 VJ=0.374 MJ=0.379 TT=0.0)` 完全一致；30 个含 typeId64 的文件中
-  19 个不再因该类型报错（其余 11 个模型文本不可解析 → 仍 fail-closed）。
+  19 个不再因该类型报错（其余 11 个如 TLC551 模型文本不在 TSC → 仍 fail-closed）。
 - **证据化 fail-closed**（不静默）：43/44 模型卡只在 TINA 模型库（TSC 仅存型号名）；
   87/88 有内嵌模型但 3 引脚 C/B/E 几何未解；89 无模型参数文本且 4 引脚几何未解；
-  161 表达式 N1/N2 别名映射未解；12 需展开 L1/L2+K（绕组节点配对未解）。
+  161 需把表达式里 N1/N2 别名映射到网名，且存在 E VALUE/G TABLE 两形态；
+  12 需展开 L1/L2+K（绕组节点配对未解）；17 需生成 F + 0V 控制源，但 4 引脚顺序未解。
 - **survey 前后（1482 文件）**：
   - build error **90 → 185**、ok **1380 → 1285**（新增 error 均为真实器件 fail-closed，
     不再有静默丢器件；其中 typeId64 已修复 19 文件，43/44/87/88/89/161/12 及 20/36/85/17 报错可见）；
