@@ -50,15 +50,31 @@ describe('typeId 映射', () => {
     expect(deviceLines(built.text).some((l) => l.startsWith('INST1'))).toBe(false);
   });
 
-  it('typeId 36（PotMeter 宏）：Res 可解码，但引脚顺序/Percent 字段不可信 → fail-closed', () => {
+  it('typeId 36（PotMeter 宏）：Res/Percent 可解码，但引脚顺序未定 → fail-closed', () => {
     const { built } = buildWith([{ typeId: 36, name: 'P1', value: 50, pinCount: 3 }]);
     expect(built.errors).toEqual([]);
     expect(built.warnings.some((w) => w.includes('typeId=36') && w.includes('Res=50') && w.includes('fail-closed'))).toBe(true);
     expect(deviceLines(built.text).some((l) => /P1/.test(l))).toBe(false);
   });
 
-  it.each([37, 85])('typeId=%i 宏/带模型器件：专用 warning 且不产生器件行', (typeId) => {
-    const { built } = buildWith([{ typeId, name: 'U1', value: 0, pinCount: typeId === 85 ? 5 : 2 }]);
+  it('typeId 37（带 TINA 内部模型名电容）：解出容值并按纯 C 导出 + warning', () => {
+    const { built } = buildWith([{ typeId: 37, name: 'C3', value: 47e-6, pinCount: 2 }]);
+    expect(built.errors).toEqual([]);
+    const line = deviceLines(built.text).find((l) => /^C3\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line!.split(/\s+/)).toHaveLength(4); // name + 2 nodes + value
+    expect(line).toContain('0.000047');
+    expect(built.warnings.some((w) => w.includes('typeId37') && w.includes('纯电容'))).toBe(true);
+  });
+
+  it('typeId 85（IC741 宏）：模型名/描述从属性块解出，但引脚顺序不可解 → fail-closed', () => {
+    const { built } = buildWith([{ typeId: 85, name: 'OP1', value: 0, pinCount: 5 }]);
+    expect(built.errors).toEqual([]);
+    expect(built.warnings.some((w) => w.includes('typeId=85') && w.includes('fail-closed'))).toBe(true);
+    expect(deviceLines(built.text).some((l) => /^X?OP1\b/.test(l))).toBe(false);
+  });
+  it.each([85])('typeId=%i 宏：专用 warning 且不产生器件行', (typeId) => {
+    const { built } = buildWith([{ typeId, name: 'U1', value: 0, pinCount: 5 }]);
     expect(built.errors).toEqual([]);
     expect(built.warnings.some((w) => w.includes(`typeId=${typeId}`))).toBe(true);
     expect(deviceLines(built.text).some((l) => /^X?U1\b/.test(l))).toBe(false);
@@ -69,5 +85,8 @@ describe('typeId 映射', () => {
     expect(built.warnings.some((w) => w.includes('unsupported component typeId=99'))).toBe(true);
   });
 });
+
+
+
 
 

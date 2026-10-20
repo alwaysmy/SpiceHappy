@@ -180,3 +180,35 @@ task-32（v0.9）：
 - **survey**：build error 90 / ok 1380（不变）；分析卡解码 1482/1482；
   含未覆盖 typeId 文件 **21 → 10**（36×6、37×2、17×1、85×1）；跳过符号覆盖 200 文件。
 - 测试：`tsc-analysis` 14 项（+旧布局）、`tsc-typeid` 26 项（20 个跳过 + 36/37/85 专用 warning）。
+
+## 10. TSC 最后 10 文件：PotMeter 字段定案、带模型电容导出、宏/CCCS 证据（2026-10-21，`feat/tsc-final10`）
+
+task-38（v0.10）：
+
+- **typeId36 PotMeter（6 文件，oracle 抽样 6 个）**：
+  - `Res` = 属性块值字段（ver0x36 → +0x34）：6/6 样本命中（50/50/50/50000/20000/100）；
+  - `Percent` = 值字段 **+0x0e** 处 double / 100：6/6 命中（块内 1.0 ⇒ oracle `Percent=10M`=0.01）。
+    用 TSC 字节改写实验（把 0x8fe8+0x42 的 1.0 改成 0.25 再 tina-export）得到 oracle
+    `Percent=2.5M`，把 Res 改成 12345 得到 `Res=12.345K`，确认字段语义与 tina-export 一致。
+  - 宏行为见 TINA `EXAMPLES/SPICE/TSPICE.LIB`：`.SUBCKT PotMeter A B C PARAMS: Res=1, Percent=1`
+    （R1 A C {Res*Percent}，R2 B C {Res*(1-Percent)}）。
+  - **引脚顺序未解**：TSC 不存 typeId36 的引脚记录；TINA 符号模板不在 TSC/库文本内；
+    XML 导出（cmd 0x1C）本机没有产出；“oracle 节点映射 + 附近导线端点”的跨 6 样本
+    几何拟合（8 种朝向）无一致解。→ 保持 fail-closed，warning 携带已解 Res/Percent。
+- **typeId37（2 文件）**：`C3 V+ 0 C_CAP_2 47U IC=0` / `C4 0 V- C_CAP_1 47U IC=0`；
+  值字段 47µ 全命中；`C_CAP_*` 模型卡参数为惰性 TC（TC1=TC2=T_REL_GLOBAL≈1.4e-293，
+  等价 0），按纯 C + 容值导出（带 warning 说明模型名未内联）。
+- **typeId85（1 文件）**：属性块按“长度前缀字符串”解出模型名 `OP-07C`、描述
+  `Macro NPN input`；无引脚记录、5 引脚顺序不可解；模型子电路只在 TINA 模型库
+  （TI.LIB `.SUBCKT OP-07C/301`，与 oracle 行引用名不同）→ fail-closed + 专用 warning。
+- **typeId17（1 文件）**：`CCCS1` = 电流控制电流源（4 引脚，增益 0.8 已解码）；
+  SPICE F 器件需要控制电压源名，TSC 未存引用 → fail-closed + 专用 warning。
+- **.DC**：维持“只解 start/stop、不出卡”。本轮排除：F2 标签 0x80..0xff 实际只到 0x92；
+  源名仅作为组件记录名出现；旧版 81f2 尾部带源名但 DC 关闭样本 d3e648/fd581 也带；
+  字段改写方法已在 PotMeter 上验证可行，但 DC 没有可枚举的启用位候选。
+- **survey**：1482 文件 build error 90 / ok 1380（不变）；含未覆盖 typeId 文件 **10 → 8**
+  （36×6、17×1、85×1）；typeId37 的 2 文件清零。
+- **旧跳过集审计**：v0.9 的跳过集里 43/44/64/87/88/89/12/161 经 oracle 复核是真实器件
+  （D/Q/M/E 行），当前会被静默丢弃；映射修复需要引脚顺序（Q/M 3~4 引脚）与模型名，
+  列入后续任务（见 `audit/exec/fix-tsc-final10.md`）。
+- 测试：`tsc-typeid` 27 项（新增 typeId37 导出、typeId85 证据化 warning）。

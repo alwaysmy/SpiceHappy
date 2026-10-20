@@ -164,7 +164,7 @@ typeId 映射（同批 20 个 oracle 样本监督，同名器件对齐）：
 |---|---|
 | 20 | VCVS（`E` 器件，4 引脚，增益在属性块 +0x34/版本偏移）；**引脚顺序不可靠 → 默认 fail-closed 跳过** |
 | 32/35/43/44/47/52/59/61/64/81/83/87/88/161 | TINA 仪器/虚拟测试/开关符号：oracle 网表中**不出现** → 跳过 + warning（190 个文件含这些符号） |
-| 36 | PotMeter 宏（`XP1 … PotMeter PARAMS:`）：Res 在属性块值偏移可解（oracle 50/50/50K 三例命中）、Percent 恒 10M、3 引脚顺序不可信 → fail-closed + 专用 warning（6 文件） |`n| 37 | 带内部模型名的电容（oracle `C3 … C_CAP_2 47U IC=0`）：模型名由 TINA 内部生成、TSC 无字符串 → fail-closed（2 文件） |`n| 85 | 运放宏（模型名如 OP-07C 在属性块，但无引脚记录）→ fail-closed（1 文件） |`n| 17 | 仅 1 个 5.4MB 文件，未定性 |
+| 36 | PotMeter 宏：**Res/Percent 已定案**（Res=值字段；Percent=值字段+0x0e 的 double/100，6/6 oracle 命中；δ 改写实验 0.25⇒2.5M）；3 引脚几何/顺序未解 → fail-closed + 专用 warning（6 文件） |`n| 37 | 带 TINA 内部模型名电容：值字段 47µ 命中；`C_CAP_*` 模型为惰性 TC（≈0）→ 按纯 C + 容值导出（2 文件清零） |`n| 85 | IC741 符号：属性块解出模型 `OP-07C`、描述 `Macro NPN input`；无引脚记录、模型只在 TINA 库（OP-07C/301）→ fail-closed（1 文件） |`n| 17 | CCCS 电流控制电流源：增益 0.8 已解；F 器件缺控制电压源名 → fail-closed（1 文件） |`n| 37 | 带内部模型名的电容（oracle `C3 … C_CAP_2 47U IC=0`）：模型名由 TINA 内部生成、TSC 无字符串 → fail-closed（2 文件） |`n| 85 | 运放宏（模型名如 OP-07C 在属性块，但无引脚记录）→ fail-closed（1 文件） |`n| 17 | 仅 1 个 5.4MB 文件，未定性 |
 
 ## 3. 实现架构
 
@@ -216,9 +216,10 @@ src/cli/
 4. TINA 6/7 旧记录布局未支持：静态扫描得到 0 组件，`tsc-export` 以
    `no components decoded (legacy TINA 6/7 layout not supported)` 非零退出，不写空网表。
 5. 层次图/多页/总线未支持。
-6. 晶体管、受控源、数字/混合信号器件未完整覆盖：typeId20(VCVS) 已识别但引脚顺序不可靠，仍 fail-closed 跳过；仪器/虚拟/开关符号（14 个 typeId）按 TINA 行为跳过；剩余 21 个文件的 typeId 未覆盖（Top：36 电位器 6 + 89/12/37/46/60/86…）。
+6. 晶体管、受控源、数字/混合信号器件未完整覆盖：typeId20(VCVS)/36(PotMeter) 已解码字段但引脚顺序不可靠，仍 fail-closed；**旧跳过集中的 43/44/64/87/88/89/12/161 经 oracle 复核是真实器件，当前跳过会丢器件（待修）**；剩余 8 个文件含未覆盖 typeId（36×6、17、85）。
 7. 比较器当前只解析 R/C/L/V/I/D/X 顶层器件，且不比较 X 引脚顺序；
    对含其他类型或引脚顺序敏感的图，MATCH 不能当作完整等价。
 8. 不保证 100% 覆盖；目标是一个可验证子集，未覆盖项明确失败。
+
 
 
