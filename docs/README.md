@@ -17,6 +17,7 @@
 | 改测量/统计逻辑 | [`measurement-playbook.md`](measurement-playbook.md)（先看有哪些坑） |
 | 处理模型补丁 | [`patches-and-convergence.md`](patches-and-convergence.md)（补丁分级与溯源流程） |
 | 改 HSPICE 路由 / 评估 HSPICE 兼容性 | [`hspice-coverage.md`](hspice-coverage.md)（支持矩阵 + 实测限制 + 静默风险） |
+| 改 native 引擎 / 评估算法差距 | [`native-engine.md`](native-engine.md)（能力边界）+ [`native-engine-architecture.md`](native-engine-architecture.md)（分层/迁移/测试矩阵）+ [`solver-algorithms.md`](solver-algorithms.md)（LTspice/ngspice 算法对照与来源） |
 | 碰 TINA 相关 | [`tina-research.md`](tina-research.md) + [`tina-automation.md`](tina-automation.md) |
 
 ## 我在排查问题
@@ -79,5 +80,7 @@
 | [`tsc-static-plan.md`](tsc-static-plan.md) | 计划/决策/状态 | 决策、阶段、状态变化时 |
 | [`tsc-static-design.md`](tsc-static-design.md) | 格式与架构 | 格式事实/架构变化时 |
 | [`tsc-static-history.md`](tsc-static-history.md) | 历史结果 | 新批跑/修复归档时 |
+| [`solver-algorithms.md`](solver-algorithms.md) | 算法调研（含来源分级） | 新增参考实现事实/差距变化时 |
+| [`native-engine-architecture.md`](native-engine-architecture.md) | 架构评审 + 迁移步骤 + 可靠性矩阵 | 分层/迁移/测试计划变化时 |
 
 **维护机制细则见 [`DEVELOPMENT.md`](DEVELOPMENT.md) §4**（含提交前检查清单）。
