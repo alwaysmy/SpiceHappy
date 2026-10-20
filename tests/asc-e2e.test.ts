@@ -102,7 +102,9 @@ function measValues(log: string): Record<string, number> {
   for (const line of log.split(/\r?\n/)) {
     const tmp = /^tmp: MAX\(.*\)=\(([-+0-9.eE]+)dB/.exec(line.trim());
     if (tmp) out['tmp_dB'] = Number(tmp[1]);
-    const bw = /^BW=([-+0-9.eE]+)/.exec(line.trim());
+    // LTspice 26.0.2.1 实测：.measure 结果行输出小写名（bw=…），旧版为大写——
+    // 大小写不敏感，避免把 LTspice 输出形态变化误判为测量缺失
+    const bw = /^bw=([-+0-9.eE]+)/i.exec(line.trim());
     if (bw) out['BW'] = Number(bw[1]);
   }
   return out;

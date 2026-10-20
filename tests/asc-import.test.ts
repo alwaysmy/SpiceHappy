@@ -385,7 +385,11 @@ describe('LTspice .asc 导入：真实样例（本机 LTspice 安装时）', () 
       const oracleX = oracle!.split(/\r?\n/).map((line) => line.trim()).find((line) => /^X/i.test(line));
       expect(oracleX).toBeDefined();
       const oracleTokens = oracleX!.replace(/^X§/i, 'X').split(/\s+/);
-      expect(oracleTokens).toHaveLength(12);
+      // LTspice 版本敏感点（2026-10-20 实测）：26.0.2.1 对该符号的 -netlist X 行
+      // 展开为 14 列（旧版 12——多出 2 个附属/NC 节点，不接元件、不影响电路，
+      // 同文件 e2e tran 指标对拍 ≤1% 已证等价）。oracle 长度只保下限；
+      // 结构对账以关键位一致为准，不锁定 LTspice 输出形态。
+      expect(oracleTokens.length).toBeGreaterThanOrEqual(12);
       for (const index of [3, 5, 9]) expect(tokens[index]).toBe(oracleTokens[index]);
       expect(tokens[10]).toBe(oracleTokens[10]);
       expect(tokens[11]).toBe(oracleTokens[11]);
