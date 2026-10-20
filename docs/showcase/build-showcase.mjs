@@ -389,7 +389,7 @@ const html = `<!DOCTYPE html>
       <li><b>器件</b>：R/C/L、独立 V/I、E/G/F/H 受控源、D 二极管、Q BJT、M MOSFET。</li>
       <li><b>分析</b>：DC/OP、TRAN、AC、MC/LHS；常用 <code>.meas</code> 子集；<code>.tran tstart/tmax</code> 窗口。</li>
       <li><b>数值</b>：改进节点分析（MNA）+ 稀疏 LU（Eigen SparseLU/WASM）；AC 符号复用（v0.10）。</li>
-      <li><b>不做</b>：齐纳击穿、HSPICE 专有模型、行为级宏（.FUNC/.MACRO 等）。</li>
+      <li><b>简化/不支持</b>：RS/结电容/TT/面积/温度（非 27°C fail-closed）、BJT Early、MOS 体效应；HSPICE 专有模型、行为级宏（.FUNC/.MACRO）。齐纳 BV/IBV 已实现并在 .op/.dc/.tran 对拍。</li>
     </ul></div>
     <div class="card"><h3>外部求解器与导入</h3><ul class="facts">
       <li><b>LTspice</b>：网表与 <code>.asc</code> v1.1（含层次图）；<code>-Run -b</code> 无头。</li>

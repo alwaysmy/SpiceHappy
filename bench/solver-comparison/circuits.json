@@ -717,7 +717,7 @@
       "id": "zener_clamp",
       "title": "Zener clamp (operating point)",
       "category": "nonlinear",
-      "description": "10 V through 1k into a 5.1 V zener (BV=5.1, IBV=0.05). Cross-solver = LTspice; native backend has no breakdown model (expected negative result).",
+      "description": "10 V through 1k into a 5.1 V zener (BV=5.1, IBV=0.05). Cross-solver = LTspice; native now implements the continuous BV/IBV knee and is expected to match the reference.",
       "analysis": [
         "op"
       ],
@@ -725,7 +725,7 @@
       "reference": {
         "kind": "cross",
         "solver": "ltspice",
-        "note": "cross-solver: LTspice values are the reference; native lacks BV"
+        "note": "cross-solver: LTspice values are the reference; native BV/IBV model validated in .op/.dc/.tran (tests/native-zener.test.ts)"
       },
       "metrics": [
         {

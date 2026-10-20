@@ -61,6 +61,8 @@ export interface NativeNetlist {
   warnings: string[];
   /** Raw `.meas` cards (evaluated after the analysis by native/meas.ts). */
   meas: string[];
+  /** Circuit temperature from `.temp` / `.options temp` (default 27 °C). */
+  temperatureC: number;
 }
 
 const SCALE: Record<string, number> = {
@@ -165,6 +167,7 @@ export function parseNativeNetlist(text: string): NativeNetlist {
   const models = new Map<string, NativeModel>();
   const elements: NativeElement[] = [];
   const meas: string[] = [];
+  let temperatureC = 27;
 
   // Join continuation lines before scanning.
   const joined: string[] = [];
@@ -194,10 +197,45 @@ export function parseNativeNetlist(text: string): NativeNetlist {
       const type = m[2]!.toLowerCase();
       const params = parseParams(tokenize(m[3] ?? ''));
       models.set(name, { name, type, params });
+      const supported: Record<string, Set<string>> = {
+        d: new Set(['is', 'n', 'bv', 'ibv']),
+        q: new Set(['is', 'bf', 'br']),
+        m: new Set(['vto', 'kp', 'lambda']),
+      };
+      const allowed = supported[type];
+      if (allowed) {
+        const ignored = Object.keys(params).filter((k) => !allowed.has(k));
+        if (ignored.length > 0) {
+          warnings.push(`model ${name} (${type}): parameters ignored by native backend: ${ignored.join(', ')}`);
+        }
+      }
       continue;
     }
     if (line.startsWith('.')) {
-      if (/^\.(options|option|temp|title)\b/i.test(line)) continue;
+      if (/^\.temp\b/i.test(line)) {
+        const values = tokenize(line.replace(/^\.temp\b/i, ''));
+        if (values.length !== 1) {
+          throw new Error(`native backend supports only a single .temp value (got ${values.length}) — use an external solver for temperature sweeps`);
+        }
+        temperatureC = parseSpiceNumber(values[0]!);
+        if (!Number.isFinite(temperatureC)) throw new Error(`invalid .temp value: ${line}`);
+        continue;
+      }
+      if (/^\.(options|option)\b/i.test(line)) {
+        const opts = tokenize(line.replace(/^\.(options|option)\b/i, ''));
+        for (const opt of opts) {
+          const kv = /^([^=]+)=(.+)$/.exec(opt);
+          if (kv && kv[1]!.toLowerCase() === 'temp') {
+            temperatureC = parseSpiceNumber(kv[2]!);
+            if (!Number.isFinite(temperatureC)) throw new Error(`invalid .options temp value: ${line}`);
+          } else {
+            warnings.push(`directive ignored by native backend: ${line}`);
+            break;
+          }
+        }
+        continue;
+      }
+      if (/^\.title\b/i.test(line)) continue;
       if (/^\.meas(?:ure)?\b/i.test(line)) {
         // Kept for post-analysis evaluation (native/meas.ts); unsupported
         // constructs fail closed there instead of being silently dropped.
@@ -354,5 +392,10 @@ export function parseNativeNetlist(text: string): NativeNetlist {
   }
 
   if (elements.length === 0) throw new Error('native backend found no supported elements in the netlist');
-  return { elements, models, warnings, meas };
+  if (Math.abs(temperatureC - 27) > 1e-9) {
+    throw new Error(
+      `native backend does not model temperature dependence yet (.temp ${temperatureC} °C) — use an external solver rather than silently simulating at 27 °C`,
+    );
+  }
+  return { elements, models, warnings, meas, temperatureC };
 }

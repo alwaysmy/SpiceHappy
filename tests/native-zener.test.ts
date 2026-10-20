@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { NativeCircuit } from '../src/core/native/circuit.js';
+import { parseNativeNetlist } from '../src/core/native/netlist.js';
+
+function circuit(text: string): NativeCircuit {
+  return new NativeCircuit(parseNativeNetlist(text));
+}
+
+const ZENER = '* zener clamp\nV1 in 0 10\nR1 in out 1k\nD1 0 out DZ\n.model DZ D(Is=1e-14 N=1 BV=5.1 IBV=0.05)\n';
+const REFERENCE_V = 5.0402348; // LTspice 24.1.3 / ngspice-46 for this netlist
+
+describe('native zener / diode breakdown', () => {
+  it('DC operating point matches the external reference', () => {
+    const c = circuit(`${ZENER}.op\n.end\n`);
+    const { voltages } = c.solveDc();
+    expect(voltages['out']! / REFERENCE_V - 1).toBeLessThan(1e-4);
+    c.dispose();
+  });
+
+  it('DC sweep starting at 0 V converges and reaches breakdown', () => {
+    const c = circuit(`${ZENER}.dc V1 0 10 0.1\n.end\n`);
+    const { voltages } = c.solveDc({ name: 'V1', value: 10 });
+    expect(voltages['out']! / REFERENCE_V - 1).toBeLessThan(1e-4);
+    c.dispose();
+  });
+
+  it('transient starts from the DC operating point and does not fail at the knee', () => {
+    const c = circuit(`${ZENER}.tran 10u 1m\n.end\n`);
+    const result = c.solveTran(1e-5, 1e-3, 'trap');
+    const out = result.voltages['out']!;
+    const last = out[out.length - 1]!;
+    expect(last / REFERENCE_V - 1).toBeLessThan(1e-4);
+    c.dispose();
+  });
+
+  it('uses SPICE default IBV=1e-3 when IBV is omitted (not IS)', () => {
+    const c = circuit('* ibv default\nV1 in 0 10\nR1 in out 1k\nD1 0 out DZ\n.model DZ D(Is=1e-14 N=1 BV=5.1)\n.op\n.end\n');
+    const { voltages } = c.solveDc();
+    // ngspice-46 with the same netlist: 5.14089 V; the old IS fallback gave 5.79 V.
+    expect(voltages['out']! / 5.14089 - 1).toBeLessThan(2e-4);
+    c.dispose();
+  });
+
+  it('fails closed for nonzero .temp instead of silently staying at 27 C', () => {
+    expect(() => parseNativeNetlist('* temp\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1)\n.temp 100\n.op\n.end\n')).toThrow(/temperature dependence/);
+  });
+
+  it('warns when model parameters are ignored (RS/CJO/TT etc.)', () => {
+    const nl = parseNativeNetlist('* ignored\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 RS=10 CJO=100p TT=100n)\n.op\n.end\n');
+    expect(nl.warnings.join('\n')).toMatch(/parameters ignored by native backend:.*(rs|cjo|tt)/i);
+  });
+});

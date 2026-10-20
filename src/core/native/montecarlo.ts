@@ -219,6 +219,7 @@ function cloneNetlist(nl: NativeNetlist): NativeNetlist {
     warnings: [],
     // .meas 与拓扑无关；保留以便每轮后处理语义一致（MC 本身读 metrics）。
     meas: [...nl.meas],
+    temperatureC: nl.temperatureC,
     elements: nl.elements.map((e) => ({
       ...e,
       nodes: [...e.nodes],

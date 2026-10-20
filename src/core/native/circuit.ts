@@ -704,7 +704,7 @@ export class NativeCircuit {
         const nvt = (params['n'] ?? DEFAULT_N) * VT;
         const vdi = o.vd?.[d] ?? 0;
         const bv = params['bv'];
-        const ibv = params['ibv'] ?? isat;
+        const ibv = params['ibv'] ?? 1e-3; // SPICE default IBV, not IS
         // Forward/reverse Shockley current (junction voltage is clamped only in
         // the forward exponential to avoid overflow).
         const v = Math.max(Math.min(vdi, 40 * nvt), -50 * nvt);
@@ -1194,7 +1194,7 @@ export class NativeCircuit {
         const e = this.diodes[d]!;
         const next = this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!);
         const bv = this.paramsOf(e)['bv'];
-        nvd[d] = NativeCircuit.limit(next, vd[d]!, bv !== undefined && bv > 0 ? 0.02 : 0.2);
+        nvd[d] = NativeCircuit.limit(next, vd[d]!, 0.2);
       }
       const nvb = new Float64Array(vb.length);
       for (let q = 0; q < this.bjts.length; q++) {
@@ -1335,6 +1335,22 @@ export class NativeCircuit {
     let stateVd = new Float64Array(this.diodes.length);
     let stateVb = new Float64Array(this.bjts.length * 2);
     let stateVm = new Float64Array(this.mosfets.length * 2);
+    // Newton state must start from the DC operating point (or the UIC initial
+    // state), not zero: a 5.1 V zener cannot travel 5 V within the per-step
+    // junction limit, so a zero start made every realistic zener .tran fail.
+    this.diodes.forEach((e, d) => {
+      stateVd[d] = this.nodeVoltage(stateV, e.nodes[0]!) - this.nodeVoltage(stateV, e.nodes[1]!);
+    });
+    this.bjts.forEach((e, q) => {
+      const [c, b, em] = e.nodes as [string, string, string];
+      stateVb[2 * q] = this.nodeVoltage(stateV, b) - this.nodeVoltage(stateV, em);
+      stateVb[2 * q + 1] = this.nodeVoltage(stateV, b) - this.nodeVoltage(stateV, c);
+    });
+    this.mosfets.forEach((e, m) => {
+      const [d, gate, s] = e.nodes as [string, string, string];
+      stateVm[2 * m] = this.nodeVoltage(stateV, gate) - this.nodeVoltage(stateV, s);
+      stateVm[2 * m + 1] = this.nodeVoltage(stateV, d) - this.nodeVoltage(stateV, s);
+    });
 
     const outLen = steps + 1 - firstIndex;
     const times = new Float64Array(outLen);
@@ -1402,7 +1418,7 @@ export class NativeCircuit {
         let vm = stateVm;
         let converged = false;
         x = new Float64Array(n + nb);
-        for (let iter = 0; iter < 100; iter++) {
+        for (let iter = 0; iter < 300; iter++) {
           const { A, z } = this.assembleReal('tran', { dt: dtEff, method: stepMethod, stateV, stateI, stateIc, stateVl, vd, vb, vm, time: (step + 1) * dtEff });
           x = this.solveReal(A, z);
           const v = x.subarray(0, n);
@@ -1413,7 +1429,7 @@ export class NativeCircuit {
             nvd[d] = NativeCircuit.limit(
               this.nodeVoltage(v, e.nodes[0]!) - this.nodeVoltage(v, e.nodes[1]!),
               vd[d]!,
-              bv !== undefined && bv > 0 ? 0.02 : 0.2,
+              0.2,
             );
           }
           const nvb = new Float64Array(vb.length);
