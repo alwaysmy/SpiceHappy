@@ -477,3 +477,13 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   再修 typeId 生成/命名，之后 2N6756 4-tuple×8 朝向 incident jaccard≥0.95、85 OP-07C 5pin、36 PotMeter。
 - `diff-top.ts` 已写但本轮 shell 引号损坏未跑通；下一轮用 write 工具落盘后重跑。
 - survey 不变（error 102 / ok 1368 / 未覆盖 10）；IRFR222 仍是本会话唯一 89 增量。
+
+## 25. task-67：P0 电源源 VPos/Vps_DC 根因定位（未修复），2026-10-21
+
+- 实测 inventory：PowerSupplyLimit components = C1:t10 R1:t9 R2:t9 Iload:t34 T1:t89 RL:t9 U1:t57（**无 VPos/无 type3/33/58**）；
+  CurrentSink = C1:t10 R1:t9 R2:t9 Iload:t34 T2:t89 R2:t9 Vps:t16 U1:t57（**无 Vps_DC**）。
+  两样本 warnings 为空 → 电源源被静默丢失。
+- 根因：这两个 power 符号不是任何已解析 typeId，`readTscInventory` 的组件扫描未收集这类记录；
+  生成阶段“看不见”它们，无法只在生成分支检测。名称 VPos/Vps_DC 在 TSC 中不存在（TINA 自动命名）。
+- 下一轮：在 TSC 搜 double 28.0/50.0 + wires nameLen=0 记录 + 与 XML/另存 diff，确定该记录 type/字段；
+  扩展 reader 生成 V... 或对未知记录 fail-closed error。
