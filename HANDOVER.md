@@ -60,13 +60,17 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > 跳过，typeId64 二极管已映射（19 文件修复），其余显式 fail-closed；survey 从"ok 1380/error 90"
 > 变为"ok 1285/error 185"，用可见失败替代假覆盖；TSC typeId36 Res/Percent、37 已解码。
 > v0.12.0（进行中）：**可信边界收口**——native 齐纳反向击穿连续模型落地（zener_clamp
-> 5.04026V vs LTspice 5.0402V；基准 native 最大误差 98.4%→0.58%）；native `.ic`/`.nodeset`
-> 已实现并验证两个**外部** LC/RC 振荡器（LC 5032.966Hz vs 解析 5032.921/ngspice 5032.966；
-> RC 相移 38983.43Hz vs 解析 38984.84/ngspice 38983.54；器件仍无结电容/电荷模型，真实
-> 晶体管振荡器不在可信范围，见 `docs/native-engine.md` §1.2）；展示页"可信范围"矩阵同步；
+> 5.04026V vs LTspice 5.0402V；基准 native 最大误差 98.4%→0.58%，20 点扫描 20/20）；补齐
+> `.tran/.dc` 齐纳结构性收敛（DC OP 初值/limiter/迭代）、缺省 IBV=1e-3、温度非 27°C
+> fail-closed、忽略模型参数 warning；native `.ic`/`.nodeset` 已实现并验证两个**外部**
+> LC/RC 振荡器（LC 5032.966Hz vs 解析 5032.921/ngspice 5032.966；RC 相移 38983.43Hz vs
+> 解析 38984.84/ngspice 38983.54；器件仍无结电容/电荷模型，真实晶体管振荡器不在可信范围，
+> 见 `docs/native-engine.md` §1.2）；复杂场景对照（开关电源/Bode/FFT/FRA/振荡器/PA88）
+> 12 案例：可信 7 / 不可信 4 / 不可用 1；**TSC 43/44/64 已实际生成**（survey ok 1285→1305，
+> error 185→165），剩余 75 文件阻塞于内置符号引脚坐标，正在做 pin 几何标定；算法调研
+> `docs/solver-algorithms.md` + 引擎架构/重构规划 `docs/native-engine-architecture.md` 已入库。
 > 明确 native 不支持非线性 AC/Bode/稳定性、FFT、时域 FRA、真实器件振荡器、开关电源定量精度；
-> 速度页区分进程地板与净计算；**TSC 仍不算完成**：剩余真实器件映射列为 v0.13 工作项，
-> 不以 fail-closed 充当完成。算法对比与引擎结构化重构列为 v0.12 研究项。
+> 速度页区分进程地板与净计算。**TSC 仍不算完成**：不以 fail-closed 充当完成。
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
 
@@ -112,7 +116,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **60 个测试文件 / 647 个测试**（`npm run check`：646 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **60 个测试文件 / 649 个测试**（`npm run check`：648 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---

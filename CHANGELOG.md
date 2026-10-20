@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v0.13.0
+## 0.12.0 — Unreleased
 
 ### Added
 
@@ -28,10 +28,6 @@
   from TSC and XML; symbol templates live in TINA's binary resources / `CLCF.CAT`, whose
   catalogue layer is decoded but whose model records remain opaque.
 
-## 0.12.0 — Unreleased
-
-### Added
-
 - **Native `.ic` / `.nodeset` initial conditions.** The native backend now honours
   `.ic v(node)=x` (UIC transient capacitor voltages, derived from node-voltage
   differences) and `.ic i(Lname)=y` (inductor initial current, sign = first→second
@@ -47,6 +43,19 @@
   validated — device junction capacitance/charge models do not exist, so real
   transistor oscillators remain out of scope (see `docs/native-engine.md` §1.2,
   `tests/native-ic.test.ts`).
+- **Complex-scenario benchmark** (`bench/complex-scenarios/`, 12 cases + probe): switching
+  supplies (buck/boost), Bode/phase margin (PA88-like two-pole loop), FFT/THD, time-domain
+  FRA, LC/RC oscillators and a composite op-amp large-signal step, run against
+  LTspice/ngspice with failure text retained. Verdicts: **trusted 7 / untrusted 4 /
+  unusable 1**. Oscillators are trusted after `.ic` (0.39 % and 1.40 % max deviation);
+  nonlinear AC is still rejected by native, FFT/FRA are harness post-processing, switching
+  supply waveforms/efficiency stay untrusted because device charge/capacitance models are
+  absent; boost is untrusted because LTspice and ngspice disagree by 11.2 % on efficiency.
+- **Algorithm/architecture studies**: `docs/solver-algorithms.md` (LTspice/ngspice MNA,
+  sparse solvers, LTE adaptive stepping, continuation/gmin/source stepping, convergence
+  criteria, charge integration, FFT, parallelism; sources graded A–D) and
+  `docs/native-engine-architecture.md` (circuit.ts 1555-line monolith review, target layers,
+  6-step migration, reliability test matrix).
 
 ### Fixed
 
@@ -55,17 +64,30 @@
   10 V (98.4 % error in the solver comparison). The model now adds a continuous
   `-IBV·exp(-(vd+BV)/(N·VT))` reverse knee (no hard `if (vd < -BV)` switch, which made
   damped Newton oscillate across the discontinuity). `zener_clamp` now gives
-  **5.04026 V** vs LTspice/ngspice reference **5.0402 V** (relative error ≈1.2e-5);
-  regression test added; benchmark re-run: native max relative error drops
-  **98.40 % → 0.58 %** (remaining worst case is a diode-rectifier mean-current metric;
-  the one remaining convergence failure is still `mos_diffpair .op`).
+  **5.04026 V** vs LTspice/ngspice reference **5.0402 V** (relative error ≈1.2e-5).
+- **Zener `.tran`/`.dc` structural convergence bugs** (found by independent audit): transient
+  Newton state started at 0 V instead of the DC operating point, and the 0.02 V junction
+  limiter × 100/200 iterations capped the travel at 2/4 V, so every realistic zener
+  `.tran` and zero-start `.dc` failed. The transient state now starts from the DC OP, the
+  limiter is back to 0.2 V, and the transient Newton budget is 300 iterations.
+  `.op`/`.dc`/`.tran` are covered by `tests/native-zener.test.ts`.
+- **Missing default `IBV`**: SPICE default is `1e-3`, not `IS`; the old fallback gave a
+  silent +12.7 % zener clamp error (5.79 V vs 5.14 V). Now uses 1e-3 and matches ngspice.
+- **Temperature was silently ignored.** `.temp`/`.options temp` other than 27 °C now fail
+  closed with an explicit error instead of silently simulating at 27 °C (audit: 100 °C
+  diode VF was 21.2 % off).
+- **Ignored model parameters are no longer silent**: `.model` parameters that native does
+  not implement (RS/CJO/TT/M/VAF/GAMMA/...) produce an explicit warning; unsupported
+  `.options` are warned about. Benchmark re-run: native max relative error
+  **98.40 % → 0.58 %**, all 20-point sweeps 20/20; only `mos_diffpair .op` still fails.
 
 ### Changed
 
-- **Showcase starts with an explicit trust boundary** (`#trust`): native is documented as
-  unsuitable for nonlinear AC/Bode/stability, FFT/`.four`, time-domain FRA, oscillator
-  `.ic/.nodeset` startup, and quantitative switching-supply simulation; these must go to
-  LTspice/ngspice. The page explains that LTspice's ~741 ms end-to-end time is mostly its
+- **Showcase starts with an explicit trust boundary** (`#trust`) plus a complex-scenario
+  table (`#complex`): native is documented as unsuitable for nonlinear AC/Bode/stability,
+  FFT/`.four`, time-domain FRA, transistor-level oscillators and quantitative
+  switching-supply simulation; `.ic`-started external LC/RC oscillators are now supported
+  and measured. The page explains that LTspice's ~741 ms end-to-end time is mostly its
   **721 ms process-start floor** (≈20 ms compute), so "slower" does not mean "more
   accurate"; TINA-TI remains unmeasurable here (missing Frida + `.TSC`-only input) and all
   TINA values stay `null`.
@@ -74,12 +96,17 @@
 
 ### Notes
 
-- **TSC is not "done by failing"**: v0.11 intentionally turned silent device loss into
-  visible fail-closed errors; the remaining real-device mappings (43/44/64 missing-model
-  cases, 87/88, 89, 161, 12, 20/36, 85/17) are explicit v0.13 work. Build-ok counts will be
-  claimed as restored only when those devices are actually emitted.
-- Missing capabilities (nonlinear AC, stability, FFT, FRA, oscillators, switching-supply
-  accuracy) are tracked as v0.12/v0.14 work, not presented as working features.
+- **TSC is not "done by failing"**: 43/44/64 diode classes are now actually emitted
+  (survey ok 1285 → 1305, error 185 → 165). Still fail-closed: 87/88, 89, 161, 12, 20/36,
+  85/17 (75 files). The blocker is documented with evidence: TSC/XML do not store built-in
+  symbol pin coordinates; symbol templates live in TINA binary resources / `CLCF.CAT`.
+  Task-49 is attempting a pin-geometry calibration from multiple oracle instances; it will
+  not be called complete unless devices are actually generated or a formal impossibility is
+  proven.
+- Missing capabilities are stated as boundaries, not planned substitutes: nonlinear AC,
+  solver-side FFT/`.four`, built-in FRA, device charge/capacitance models, temperature
+  dependence, zener `.tran/.dc` are now covered by tests where fixed; the remaining ones are
+  v0.14+ work.
 
 ## 0.11.0 — 2026-10-21
 
