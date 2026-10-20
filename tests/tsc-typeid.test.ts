@@ -26,26 +26,14 @@ const deviceLines = (text: string): string[] => text.split(/\r?\n/).filter((l) =
 const TPS61000 = tinaExample('Smps', 'QS Manual Circuits', 'Input Step Transient TPS61000.TSC');
 
 describe('typeId 映射', () => {
-  it('typeId 20（VCVS/E）：增益可解码，默认 fail-closed（error 不丢器件）', () => {
-    const { inv } = buildWith([{ typeId: 20, name: 'Ein1', value: 0.5, pinCount: 4 }]);
+  it('typeId 20（VCVS/E）：增益解码 + 标定矩形布局 → 生成 E 行（4 节点 + 增益）', () => {
+    const { inv, built } = buildWith([{ typeId: 20, name: 'Ein1', value: 0.5, pinCount: 4 }]);
     expect(inv.components.find((c) => c.typeId === 20)!.value).toBeCloseTo(0.5, 12);
-    const { built } = buildWith([{ typeId: 20, name: 'Ein1', value: 0.5, pinCount: 4 }]);
-    expect(built.errors.some((e) => e.includes('typeId=20') && e.includes('fail-closed'))).toBe(true);
-    expect(deviceLines(built.text).some((l) => /^Ein1\b/.test(l))).toBe(false);
-  });
-
-  it('typeId 20：实验开关下按候选布局生成 E 行（4 节点 + 增益）', () => {
-    vi.stubEnv('TSC_E_EXPERIMENTAL', '1');
-    try {
-      const { built } = buildWith([{ typeId: 20, name: 'Ein1', value: 0.25, pinCount: 4 }]);
-      const line = deviceLines(built.text).find((l) => /^Ein1\b/.test(l));
-      expect(line).toBeDefined();
-      expect(line!.split(/\s+/)).toHaveLength(6); // name + 4 nodes + gain
-      expect(line).toContain('0.25');
-      expect(built.errors).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const line = deviceLines(built.text).find((l) => /^Ein1\b/.test(l));
+    expect(line).toBeDefined();
+    expect(line!.split(/\s+/)).toHaveLength(6); // name + 4 nodes + gain
+    expect(line).toContain('0.5');
+    expect(built.errors).toEqual([]);
   });
 
   it.each([32, 35, 46, 47, 52, 59, 60, 61, 81, 83, 86, 96])('仪器/虚拟符号 typeId=%i 跳过且不产生器件行', (typeId) => {
@@ -197,5 +185,6 @@ describe('typeId 映射', () => {
     expect(built.text).toContain('.MODEL D_MBRM120L_1 D(IS=1.52E-8 N=0.638 BV=20');
   });
 });
+
 
 

@@ -136,10 +136,14 @@ function baseOffsets(c: TscComponentRecord): Pt[] {
     const { orientation, mirrored } = componentOrientation(c);
     return orientPins(q, orientation, mirrored);
   }
-  // typeId 20 已识别为 VCVS（E 器件），但 20 个 oracle 样本里每个实例的朝向/引脚顺序
-  // 不能仅凭组件记录可靠判定（两实例镜像方向不同）——默认 fail-closed 跳过，
-  // 不生成可能接错节点的器件；研究阶段可用 TSC_E_EXPERIMENTAL=1 打开候选布局。
-  if (c.typeId === 20) return process.env['TSC_E_EXPERIMENTAL'] === '1' ? eSourcePins() : [];
+  // typeId 20 = VCVS（E）：4 引脚矩形布局（40×40 角点），经 THS4509/THS4513/THS4520
+  // 6 实例 oracle 结构对账（out+ out- in+ in-）；朝向由 flags2 解码。研究期仍可用 TSC_E_PINS 覆盖。
+  if (c.typeId === 20) {
+    if (process.env['TSC_E_PINS']) return eSourcePins();
+    const e = [{ x: 40, y: 0 }, { x: 40, y: 40 }, { x: 0, y: 0 }, { x: 0, y: 40 }];
+    const { orientation, mirrored } = componentOrientation(c);
+    return orientPins(e, orientation, mirrored);
+  }
   // Potmeter（typeId36）引脚几何尚未定案：默认 fail-closed；研究阶段用 TSC_POT_PINS 覆盖。
   if (c.typeId === 36) return potmeterPins();
   if (TWO_PIN_TYPES.has(c.typeId)) return [{ x: 0, y: 0 }, { x: 0, y: 40 }];
@@ -901,6 +905,7 @@ export function buildTscNetlist(
     ...(debugInfo ? { debug: debugInfo } : {}),
   };
 }
+
 
 
 

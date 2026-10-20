@@ -302,3 +302,18 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
 | 12 变压器 | 全语料 2 实例（TPS65563A/UC1901） | L1/L2/K 参数 + 4 pin 配对，2 样本欠定 |
 | 17 CCCS / 85 IC741 | 各 1 实例 | 单样本无法区分变换/引脚顺序；需符号库或合成标定样本 |
 | 20 VCVS / 36 PotMeter | 样本充足（20:37 文件、36:6 文件），但本轮聚焦 Q；现有实验布局未做留出验证 | 下一轮可直接复用本标定流水线（4 引脚/3 引脚） |
+
+## 14. task-52：VCVS（20）标定生成；剩余 25 文件收口，2026-10-21，`feat/tsc-complete`
+
+- **typeId20 VCVS（E）已生成**：符号 pin 布局为 40×40 矩形角点，顺序 `out+=(40,0) out-=(40,40)
+  in+=(0,0) in-=(0,40)`（局部坐标，y 向下）；朝向仍由 `flags2` 解码（低位 3 位=旋转象限、bit8=镜像）。
+  标定/验证：THS4509/THS4513/THS4520/LME49726 等 **22/22 条 E 行节点顺序与 oracle 完全一致**
+  （含 `E_E1/E_U2` 等内部 E 器件对照）；1482 survey 中 **37/37 个 type20 文件转 build ok**。
+- **1482 survey（相对 task-49 的 152 error / 1318 ok）**：error **152 → 115**、ok **1318 → 1355**、
+  含未覆盖真实器件文件 **62 → 25**。
+- **剩余 25 文件**：typeId161（13：E/G 两形态 + 4 引脚别名，两阶段标定未完成；块内已有
+  `N1/N2/O(V)/Out(V)`、`V_N1/V_N2`、表达式）；typeId36（6：oracle 导出为 `XPn A B C PotMeter
+  PARAMS: Res= Percent=`，TSPICE.LIB 子电路 `R1 A-C / R2 B-C` 已知；结构标定用 flags2 朝向规则
+  仅 3/6 命中，需符号 pin 表或 XML 朝向真值）；typeId89（3：4 引脚 D/G/S/S，样本只有 3）；
+  typeId12（2：L1/L2/K 配对）；typeId17/85（各 1，单样本欠定）。
+- 下一轮可直接复用标定工具（`struct-fit-36.ts` / `calib-q.ts` / `validate-20.ts`）并补 oracle 样本。
