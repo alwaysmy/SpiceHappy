@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **LTspice `.asc` cross-file hierarchy** (`src/core/import/ltspice-asc.ts`): a
+  hierarchical block (an `.asy` with no `Prefix` attribute, referenced by the same-name
+  `.asc`) is resolved recursively; child `IOPIN` + same-coordinate `FLAG` records define
+  the ports and the child netlist is emitted as a `.subckt` block plus an `X<InstName>`
+  instance, matching the structure of LTspice `-netlist` line by line (verified on the
+  `hier_divider` and `hier_nested` fixtures, including nested block ordering and
+  child `.param` placement). `SYMATTR SpiceModel <file.asc>` on the instance can point
+  to an explicit child file. Port mapping is validated both ways; cycles (path stack),
+  depth limit (`maxHierarchyDepth`, default 16), missing child sheets, `IOPIN` without a
+  matching `FLAG`, port mismatches and block-name conflicts fail closed (HIERARCHY).
+  Child analysis directives are hoisted to the top level; child relative `.include/.lib`
+  paths are resolved against the child directory and rewritten relative to the top sheet
+  so `materializeAscInput` keeps the netlist self-contained. `report.hierarchy` exposes
+  instances/blocks/ports. End-to-end (`-Run -b` direct `.asc` vs converted netlist) FLAG
+  metrics match with 0 relative difference for both fixtures; ngspice runs the converted
+  hierarchical netlist. No real hierarchical `.asc` samples exist in the installed
+  LTspice example set (4401-entry examples.zip scan + IOPIN scan = 0), so the oracle
+  evidence uses purpose-built fixtures (documented in `audit/exec/fix-asc-hierarchy.md`).
+  Docs: `docs/architecture.md` §7c, `docs/deliverable-design.md` §4, README.
 ## 0.8.0 — 2026-10-20
 
 ### Added

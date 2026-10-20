@@ -508,7 +508,7 @@ v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐�
 
 | .asc 记录 | 处理 |
 |---|---|
-| `SYMBOL <type> <x> <y> <ORIENT>` | 器件；`ORIENT` ∈ R0/R90/R180/R270/M0/M90/M180/M270；`*.asc` 子图符号 → HIERARCHY fail-closed |
+| `SYMBOL <type> <x> <y> <ORIENT>` | 器件；`ORIENT` ∈ R0/R90/R180/R270/M0/M90/M180/M270；**块符号**（`.asy` 无 Prefix）→ 跨文件层次子图（v0.9） |
 | `SYMATTR InstName/Value/Value2/SpiceLine/SpiceLine2` | 器件名 / 值。值 = 四者顺序拼接（Value2 既可能是 `AC 1`，也可能是长 PWL 的续行） |
 | `SYMATTR SpiceModel/ModelFile` | Prefix X 子电路：模型名 / 模型库文件（v1.1） |
 | `WIRE x1 y1 x2 y2` | 导线；端点/内部 T 型结点连接（正交线段，v1 语义保留） |
@@ -516,7 +516,7 @@ v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐�
 | `BUSTAP x1 y1 x2 y2` | 总线分支：一端在总线图形上，另一端接成员线（v1.1） |
 | `TEXT x y <align> <size> !<directive>` | SPICE 指令（去掉 `!`；字面 `\n` 拆成多条卡片；`!;`/`!*` 视为注释） |
 | 多个 `SHEET` | 同文件多页 → 平面化合并（v1.1；跨页只通过 FLAG 名连接） |
-| `IOPIN` | 层次图子页端口 → HIERARCHY fail-closed（v1.1 边界，不假装支持） |
+| `IOPIN` | 层次子图端口（与同坐标 FLAG 配对，v0.9）；顶层原理图单独导入时仍是端口 → HIERARCHY |
 | `WINDOW/LINE/RECTANGLE/CIRCLE/ARC/DATAFLAG` | 忽略（`WINDOW` 不切断属性归属） |
 
 ### 坐标与符号
@@ -577,12 +577,34 @@ v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐�
   却出现 `B[9]`）；对角线总线分支无法归类；总线范围超过 256 比特。`B[i]` 若没有对应的
   总线声明，则按普通网络名处理（合法）。
 
-### 多页与层次边界（v1.1）
+### 多页与跨文件层次（v0.9）
 
 - **同文件多页**：一个 `.asc` 内多个 `SHEET` 记录 = 平面多页，按页独立坐标平面化合并；
   跨页仅通过 FLAG 网络名连接（LTspice `-netlist` 实测同行为）。`report.pages` 记录页数。
-- **跨文件层次图保持 fail-closed**：`IOPIN`（子页端口）或 `SYMBOL …*.asc`（子图符号）→
-  HIERARCHY，提示先在 LTspice 中展平或用 `-netlist` 导出。不假装支持层次展开。
+- **跨文件层次图（v0.9 起支持）**：LTspice 的层次规则（`LTspiceHelp/rulesofhierarchy.htm`）：
+  子图 `child.asc` 在父图里由**同名、无属性的块符号** `child.asy` 引用；块符号引脚名 =
+  子图网络名；子图用 `IOPIN <x> <y> <In|Out|BiDir>` + 同坐标 FLAG 标注端口。
+  导入器递归加载子 `.asc`（相对父图目录解析，`SYMATTR SpiceModel <file.asc>` 可显式指定），
+  生成与 LTspice `-netlist` 结构一致的输出：
+
+  ```spice
+  XU1 IN OUT child          ; X<InstName> <块符号引脚 SpiceOrder 顺序> <块名>
+
+  * block symbol definitions
+  .subckt child IN OUT      ; 端口 = 块符号引脚名（与 oracle 逐行一致）
+  R1 IN OUT 1k
+  .param CVAL=1u            ; 子图 .param/.model 留在块内
+  .ends child
+  ```
+
+  - 块名 = 符号名（显式 `SpiceModel=*.asc` 时取子图文件名）；同块多实例只生成一份 `.subckt`；
+    嵌套层次按"父块在前、子块随后"平铺为多个 `.subckt`（与 oracle 顺序一致）。
+  - 端口映射双向校验：块符号每个引脚必须是子图 IOPIN/FLAG 端口；子图每个端口必须有块符号
+    引脚（多余端口无法连接 → fail-closed）；父图引脚未连接沿用 `UNCONNECTED_PIN`。
+  - 子图的分析指令（`.tran/.ac/...`）上提到顶层（SPICE 不允许 subckt 内分析卡，附 warning）；
+    子图相对 `.include/.lib` 按子图目录解析并改写为顶层相对路径（materialize 会复制依赖）。
+  - fail-closed：循环引用（路径栈）、嵌套超过 `maxHierarchyDepth`（默认 16）、子图缺失、
+    IOPIN 无同坐标 FLAG、端口不匹配、块名冲突、块符号缺 `.asy`/引脚。
 
 ### 实测验证
 
@@ -590,6 +612,7 @@ v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐�
   astable / SoftDiodeRecovery 等 7/7 MATCH；v1.1 新增：
   - 合成夹具 `x_subckt` / `x_modelfile` / `bus_taps` / `multipage`：与 `-netlist` 输出
     **逐行一致**（除 `X§` 实例标记与 `.backanno`）。
+  - 层次夹具 `hier_divider` / `hier_nested`：与 `-netlist` 输出**逐行一致**（含 `.subckt` 块、块内 `.param`、嵌套块顺序）。
   - 真实样例 `Applications/AD4000.asc`（Prefix X + ModelFile + SpiceOrder 空洞）：
     X 行 **12 token**（`XU1` + 9 节点 + `AD4000` + `EN_Hi_Z=1`），FLAG 命名节点位置
     （IN / 0 / Vout）与 oracle 逐位一致，`.lib AD4000.sub` 一致。
@@ -604,6 +627,8 @@ v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐�
   | `bus_taps`（总线成员） | v(D[1]) `.op` 指标 | 0 |
   | `multipage`（同文件多页） | v(IN) `.op` 指标 | 0 |
   | **AD4000（真实 X 样例）** | v(IN)/v(Vout) tran 指标（10 项） | 0 |
+  | `hier_divider`（跨文件层次） | v(IN)/v(OUT) `.op` 指标 | 0 |
+  | `hier_nested`（三层 top→mid→leaf） | v(IN)/v(MID)/v(OUT) `.op` 指标 | 0 |
 
 - **性能**：fixture 导入为毫秒级（v1 实测 15 器件 6.4 ms / TwoTau 3.5 ms / MeasureBW 3.2 ms）；
   v1.1 的递归 `.asy` 索引只在首次符号解析时建索引，见 `audit/exec/fix-asc-v11.md` 实测。
@@ -613,7 +638,7 @@ v1.1 的 X 子电路 / 总线 / 多页语义均用本机 LTspice `-netlist` 逐�
 
 ### 已知限制（v1.1 明确 fail-closed 或文档化）
 
-1. 跨文件层次图（IOPIN / `.asc` 子图）不展开 → HIERARCHY（上节边界）。
+1. 跨文件层次图已支持（上节）；块符号缺 `.asy`、循环/深度超限、端口不匹配、块名冲突等功能性错误 fail-closed。
 2. Prefix X 只覆盖 `.asy Prefix X` 符号：要求 SpiceOrder 完整、模型名可确定；加密/厂商
    模型文件可定位时按原样 `.lib` 输出（`MODEL_NOT_VERIFIED` warning，由 LTspice 解析）。
 3. 自动网络名 N### 与 LTspice `-netlist` 的自动命名顺序不保证一致：跨转换稳定的是 FLAG
