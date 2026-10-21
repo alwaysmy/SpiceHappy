@@ -14,6 +14,11 @@ export interface SimCliOptions {
   keep?: boolean;
   json?: boolean;
   config?: string;
+  /**
+   * OFFLINE DIAGNOSTICS ONLY: downgrade unsupported native model/instance
+   * parameters to non-deliverable warnings. Never use in benchmarks/releases.
+   */
+  allowUnsupportedModelParams?: boolean;
 }
 
 function collect(value: string, previous: string[]): string[] {
@@ -112,6 +117,9 @@ export async function simCommand(netlist: string, opts: SimCliOptions): Promise<
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
         keepArtifacts: opts.keep === true,
+        ...(opts.allowUnsupportedModelParams === true
+          ? { nativeOptions: { allowUnsupportedModelParams: true } }
+          : {}),
       },
       { config },
     );

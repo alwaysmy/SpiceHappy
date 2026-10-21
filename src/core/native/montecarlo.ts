@@ -217,6 +217,7 @@ function cloneNetlist(nl: NativeNetlist): NativeNetlist {
   return {
     models: nl.models,
     warnings: [],
+    modelParamIssues: [...nl.modelParamIssues],
     // .meas 与拓扑无关；保留以便每轮后处理语义一致（MC 本身读 metrics）。
     meas: [...nl.meas],
     four: [...nl.four],
@@ -248,7 +249,7 @@ export function runMonteCarlo(req: McRequest): McResult {
     }
   }
 
-  const parsed = parseNativeNetlist(req.netlist);
+  const parsed = parseNativeNetlist(req.netlist, { ...(req.nativeOptions ?? {}) });
   const byName = new Map(parsed.elements.map((e) => [e.name, e]));
   const warnings: string[] = [];
   for (const v of req.variations) {

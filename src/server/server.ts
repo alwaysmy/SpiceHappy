@@ -18,7 +18,7 @@ import {
   type SimSolverChoice,
 } from '../core/validate/request.js';
 import { simulate } from '../core/sim/execute.js';
-import type { CircuitSource, SimRequest, SimSolverId } from '../core/sim/contract.js';
+import type { CircuitSource, SimNativeOptions, SimRequest, SimSolverId } from '../core/sim/contract.js';
 import { detectAll } from '../solvers/registry.js';
 import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
 
@@ -298,7 +298,7 @@ async function loadServerConfig(explicitPath: string | undefined): Promise<Spice
  * 路由
  * ------------------------------------------------------------------ */
 
-const SIM_FIELDS = ['circuit', 'solvers', 'analyses', 'measures', 'timeoutMs', 'maxConcurrency', 'keepArtifacts'] as const;
+const SIM_FIELDS = ['circuit', 'solvers', 'analyses', 'measures', 'timeoutMs', 'maxConcurrency', 'keepArtifacts', 'nativeOptions'] as const;
 const RUN_FIELDS = ['netlist', 'solvers', 'timeoutMs'] as const;
 const COMPARE_FIELDS = ['netlist', 'solvers', 'reference', 'tolerances', 'timeoutMs'] as const;
 const COMPARE_RAW_FIELDS = ['files', 'reference', 'tolerances'] as const;
@@ -315,6 +315,21 @@ async function handleHealth(res: http.ServerResponse, opts: ServerOptions): Prom
   sendJson(res, 200, { ok: true, service: 'spicehappy', solvers });
 }
 
+/** Strict parse of the optional nativeOptions body field (offline diagnostic override only). */
+function parseSimNativeOptions(raw: unknown): SimNativeOptions | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`nativeOptions must be an object, got: ${JSON.stringify(raw)}`);
+  }
+  const record = raw as Record<string, unknown>;
+  const unknown = Object.keys(record).filter((key) => key !== 'allowUnsupportedModelParams');
+  if (unknown.length > 0) {
+    throw new Error(`nativeOptions: unknown field(s): ${unknown.join(', ')} (only allowUnsupportedModelParams is supported)`);
+  }
+  const allow = parseBooleanField(record['allowUnsupportedModelParams'], { flag: 'nativeOptions.allowUnsupportedModelParams' });
+  return allow === undefined ? {} : { allowUnsupportedModelParams: allow };
+}
+
 async function handleSim(res: http.ServerResponse, body: Record<string, unknown>, opts: ServerOptions): Promise<void> {
   const config = await loadServerConfig(opts.config);
   const fields = new FieldErrors();
@@ -328,6 +343,7 @@ async function handleSim(res: http.ServerResponse, body: Record<string, unknown>
   const timeoutMs = fields.field('timeoutMs', () => parseTimeoutMs(body['timeoutMs'], { flag: 'timeoutMs' }));
   const maxConcurrency = fields.field('maxConcurrency', () => parsePositiveInt(body['maxConcurrency'], { flag: 'maxConcurrency' }));
   const keepArtifacts = fields.field('keepArtifacts', () => parseBooleanField(body['keepArtifacts'], { flag: 'keepArtifacts' }));
+  const nativeOptions = fields.field('nativeOptions', () => parseSimNativeOptions(body['nativeOptions']));
   fields.throwIfAny();
 
   const request: SimRequest = {
@@ -338,6 +354,7 @@ async function handleSim(res: http.ServerResponse, body: Record<string, unknown>
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
     ...(keepArtifacts !== undefined ? { keepArtifacts } : {}),
+    ...(nativeOptions !== undefined ? { nativeOptions } : {}),
   };
   const result = await simulate(request, { config });
   sendJson(res, 200, result);

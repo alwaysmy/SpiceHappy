@@ -72,10 +72,57 @@ export interface NativeInitialConditions {
   inductorCurrents: Map<string, number>;
 }
 
+/** Model family the native engine actually implements (NPN/NMOS only). */
+export type NativeModelFamily = 'd' | 'q' | 'm';
+
+/** Parameters the native device equations consume (whitelist, lower-case). */
+export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
+  d: ['is', 'n', 'bv', 'ibv'],
+  q: ['is', 'bf', 'br'],
+  m: ['vto', 'kp', 'lambda'],
+};
+
+/**
+ * Annotation-only model parameters: they do not change the native equations but
+ * document intent (mostly temperature annotations, while temperature dependence
+ * is not modelled). They are listed as "not modelled" in docs/native-engine.md
+ * §1.3 and downgrade to a visible warning instead of a hard error.
+ */
+export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['tnom', 'xti', 'eg', 'xtb'];
+
+export type NativeModelParamIssueKind =
+  | 'unsupported-param'
+  | 'annotation-param'
+  | 'unsupported-model-type'
+  | 'unsupported-instance-param';
+
+/** One unsupported-parameter finding collected during native netlist parsing. */
+export interface NativeModelParamIssue {
+  kind: NativeModelParamIssueKind;
+  model?: string;
+  modelType?: string;
+  element?: string;
+  params: string[];
+  /** Human-readable impact hint used in error messages. */
+  impact: string;
+}
+
+/** Options accepted by `parseNativeNetlist` (strict by default). */
+export interface NativeParseOptions {
+  /**
+   * OFFLINE DIAGNOSTICS ONLY: downgrade unsupported model/instance parameters to
+   * warnings instead of failing closed. Results are explicitly marked as
+   * non-deliverable; benchmarks/regression/release paths must not use this.
+   */
+  allowUnsupportedModelParams?: boolean;
+}
+
 export interface NativeNetlist {
   elements: NativeElement[];
   models: Map<string, NativeModel>;
   warnings: string[];
+  /** Unsupported model/instance parameter findings (see docs/native-engine.md §1.3). */
+  modelParamIssues: NativeModelParamIssue[];
   /** Raw `.meas` cards (evaluated after the analysis by native/meas.ts). */
   meas: string[];
   /** Raw `.four` cards (Fourier post-processing of the last transient period). */
@@ -225,9 +272,95 @@ function parseInitialConditionEntries(line: string, directive: 'ic' | 'nodeset')
   return entries;
 }
 
+/** Map a `.model` type token to the native family it would use, or null if unsupported. */
+export function modelFamilyOfType(type: string): NativeModelFamily | null {
+  const t = type.trim().toLowerCase();
+  if (t === 'd') return 'd';
+  if (t === 'npn' || t === 'q') return 'q';
+  if (t === 'nmos' || t === 'm') return 'm';
+  return null;
+}
+
+function elementFamily(kind: string): NativeModelFamily | null {
+  if (kind === 'D') return 'd';
+  if (kind === 'Q') return 'q';
+  if (kind === 'M') return 'm';
+  return null;
+}
+
+const DYNAMIC_PARAMS = new Set(['cjo', 'cj', 'cjp', 'cjsw', 'tt', 'tr', 'ct', 'fc', 'pe', 'xc', 'mj', 'mjsw', 'tf']);
+const DC_PARAMS = new Set([
+  'rs',
+  'rd',
+  'rsh',
+  'rb',
+  'rc',
+  're',
+  'vaf',
+  'var',
+  'gamma',
+  'phi',
+  'ikf',
+  'ikr',
+  'ise',
+  'ne',
+  'nk',
+  'isc',
+  'nc',
+  'irb',
+  'rbm',
+  'w',
+  'l',
+  'ad',
+  'as',
+  'pd',
+  'ps',
+]);
+const INSTANCE_PARAMS = new Set(['temp', 'dtemp', 'm', 'area', 'off']);
+
+function impactOfParam(param: string): string {
+  if (INSTANCE_PARAMS.has(param)) return 'instance temperature / area / multiplier';
+  if (DYNAMIC_PARAMS.has(param)) return 'device charge/capacitance or transit time (affects AC/transient dynamics)';
+  if (DC_PARAMS.has(param)) return 'DC/conductance/gain parameter (affects operating point and gain)';
+  return 'not modelled by the native engine';
+}
+
+function describeIssue(issue: NativeModelParamIssue): string {
+  const where =
+    issue.kind === 'unsupported-instance-param'
+      ? `element ${issue.element ?? '?'}`
+      : `model ${issue.model ?? '?'}${issue.modelType ? ` (${issue.modelType})` : ''}`;
+  if (issue.kind === 'unsupported-model-type') return `${where}: ${issue.impact}`;
+  return `${where}: ${issue.params.join(', ')} — ${issue.impact}`;
+}
+
+/**
+ * Build the actionable fail-closed message for unsupported model/instance
+ * parameters (model name, parameter names, impact, analysis type, next step).
+ */
+export function formatUnsupportedModelParamsError(issues: readonly NativeModelParamIssue[], analysisKind?: string): string {
+  const lines = [
+    `native backend cannot run${analysisKind ? ` .${analysisKind}` : ''} with unsupported model/instance parameters (fail-closed by default):`,
+    ...issues.map((issue) => `  - ${describeIssue(issue)}`),
+    'Native models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.',
+    'Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.',
+  ];
+  return lines.join('\n');
+}
+
+/** Warnings that must accompany any run performed with the offline override. */
+export function nonDeliverableModelParamWarnings(issues: readonly NativeModelParamIssue[]): string[] {
+  const details = issues.map((issue) => describeIssue(issue)).join('; ');
+  return [
+    `NON-DELIVERABLE: allowUnsupportedModelParams=true downgrades unsupported model parameters (${details}); these results must not be used for delivery.`,
+    'NON-DELIVERABLE: the offline model-parameter override is for diagnostics only; benchmarks, regression and release paths must run with fail-closed defaults.',
+  ];
+}
+
 /** Parse netlist text into the native engine's element list. Throws on unsupported input. */
-export function parseNativeNetlist(text: string): NativeNetlist {
+export function parseNativeNetlist(text: string, options: NativeParseOptions = {}): NativeNetlist {
   const warnings: string[] = [];
+  const modelParamIssues: NativeModelParamIssue[] = [];
   const models = new Map<string, NativeModel>();
   const elements: NativeElement[] = [];
   const meas: string[] = [];
@@ -269,21 +402,42 @@ export function parseNativeNetlist(text: string): NativeNetlist {
           `native backend does not support ${type.toUpperCase()} polarity yet (model ${name}) — use an external solver rather than silently simulating it as ${type === 'pnp' ? 'NPN' : 'NMOS'}`,
         );
       }
-      const supported: Record<string, Set<string>> = {
-        d: new Set(['is', 'n', 'bv', 'ibv']),
-        npn: new Set(['is', 'bf', 'br']),
-        q: new Set(['is', 'bf', 'br']),
-        nmos: new Set(['vto', 'kp', 'lambda']),
-        m: new Set(['vto', 'kp', 'lambda']),
-      };
-      const allowed = supported[type];
-      if (allowed) {
-        const ignored = Object.keys(params).filter((k) => !allowed.has(k));
-        if (ignored.length > 0) {
-          warnings.push(`model ${name} (${type}): parameters ignored by native backend: ${ignored.join(', ')}`);
-        }
-      } else if (type !== 'd') {
-        warnings.push(`model ${name}: unsupported model type '${type}' is not evaluated by native backend`);
+      const allowed = modelFamilyOfType(type);
+      if (allowed === null) {
+        modelParamIssues.push({
+          kind: 'unsupported-model-type',
+          model: name,
+          modelType: type,
+          params: Object.keys(params),
+          impact: `model type '${type}' is not implemented by the native engine`,
+        });
+        continue;
+      }
+      const supported = new Set(NATIVE_SUPPORTED_MODEL_PARAMS[allowed]);
+      const unsupported: string[] = [];
+      const annotations: string[] = [];
+      for (const key of Object.keys(params)) {
+        if (supported.has(key)) continue;
+        if (NATIVE_ANNOTATION_MODEL_PARAMS.includes(key)) annotations.push(key);
+        else unsupported.push(key);
+      }
+      if (unsupported.length > 0) {
+        modelParamIssues.push({
+          kind: 'unsupported-param',
+          model: name,
+          modelType: type,
+          params: unsupported.sort(),
+          impact: unsupported.map(impactOfParam).filter((v, i, a) => a.indexOf(v) === i).join('; '),
+        });
+      }
+      if (annotations.length > 0) {
+        modelParamIssues.push({
+          kind: 'annotation-param',
+          model: name,
+          modelType: type,
+          params: annotations.sort(),
+          impact: 'annotation-only parameter while temperature dependence is not modelled (listed in docs/native-engine.md §1.3)',
+        });
       }
       continue;
     }
@@ -493,21 +647,44 @@ export function parseNativeNetlist(text: string): NativeNetlist {
     }
   }
 
-  // Instance-level parameters that native does not model must not be silent.
+  // Instance-level parameters on D/Q/M: only overrides of the (small) supported
+  // model-parameter whitelist are meaningful; instance TEMP/area/m — like any
+  // other unmodelled parameter — fail closed instead of being silently ignored.
   for (const e of elements) {
-    const ignoredInstance = Object.keys(e.params).filter((k) => k === 'temp' || k === 'm' || k === 'area');
-    if (ignoredInstance.length > 0) {
-      warnings.push(`element ${e.name}: instance parameters ignored by native backend: ${ignoredInstance.join(', ')}`);
+    const family = elementFamily(e.kind);
+    if (family !== null) {
+      const model = e.model !== undefined ? models.get(e.model) : undefined;
+      const effectiveFamily = (model ? modelFamilyOfType(model.type) : null) ?? family;
+      const allowedInstance = new Set(NATIVE_SUPPORTED_MODEL_PARAMS[effectiveFamily]);
+      const unsupportedInstance = Object.keys(e.params)
+        .filter((key) => !allowedInstance.has(key))
+        .sort();
+      if (unsupportedInstance.length > 0) {
+        modelParamIssues.push({
+          kind: 'unsupported-instance-param',
+          element: e.name,
+          ...(e.model !== undefined ? { model: e.model } : {}),
+          params: unsupportedInstance,
+          impact: unsupportedInstance.map(impactOfParam).filter((v, i, a) => a.indexOf(v) === i).join('; '),
+        });
+      }
     }
     if (e.model !== undefined && !models.has(e.model)) {
-      // Legacy/compact decks sometimes put model parameters directly on the
-      // device line. Do not silently accept a typo'd model name: warn when
-      // instance parameters exist, fail closed otherwise.
-      if (Object.keys(e.params).length > 0) {
-        warnings.push(`element ${e.name} references undefined model '${e.model}' — using instance parameters only`);
-      } else {
-        throw new Error(`element ${e.name} references unknown model '${e.model}' — define it or use an external solver`);
+      const lower = e.model.toLowerCase();
+      if (lower === 'pnp' || lower === 'pmos') {
+        throw new Error(
+          `native backend does not support ${lower.toUpperCase()} polarity yet (element ${e.name}) — use an external solver rather than silently simulating it as ${lower === 'pnp' ? 'NPN' : 'NMOS'}`,
+        );
       }
+      // Legacy/compact decks name the built-in family directly on the device
+      // line (e.g. `Q1 c b 0 NPN Is=1e-14`). Keep that working, but reject any
+      // other undefined model name instead of silently using instance params.
+      const implicitFamily = modelFamilyOfType(lower);
+      const kindFamily = elementFamily(e.kind);
+      if (implicitFamily !== null && kindFamily !== null && implicitFamily === kindFamily) continue;
+      throw new Error(
+        `element ${e.name} references unknown model '${e.model}' — define the .model card or use an external solver`,
+      );
     }
   }
 
@@ -545,5 +722,21 @@ export function parseNativeNetlist(text: string): NativeNetlist {
       `native backend does not model temperature dependence yet (.temp ${temperatureC} °C) — use an external solver rather than silently simulating at 27 °C`,
     );
   }
-  return { elements, models, warnings, meas, four, temperatureC, ic, nodeset };
+  // Annotation-only parameters never change the native equations but must be
+  // visible as "not modelled" (docs/native-engine.md §1.3).
+  for (const issue of modelParamIssues) {
+    if (issue.kind !== 'annotation-param') continue;
+    warnings.push(
+      `native backend: annotation-only model parameter(s) not modelled (${describeIssue(issue)}); results do not depend on them`,
+    );
+  }
+  const errorIssues = modelParamIssues.filter((issue) => issue.kind !== 'annotation-param');
+  if (errorIssues.length > 0) {
+    if (options.allowUnsupportedModelParams === true) {
+      warnings.push(...nonDeliverableModelParamWarnings(errorIssues));
+    } else {
+      throw new Error(formatUnsupportedModelParamsError(errorIssues));
+    }
+  }
+  return { elements, models, warnings, modelParamIssues, meas, four, temperatureC, ic, nodeset };
 }

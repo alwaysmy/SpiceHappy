@@ -295,9 +295,17 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     ? planSimulation(hspiceRoute.netlist, { analyses: externalAnalyses, measures: externalMeasures })
     : null;
   const externalNames = externalMeasureNames(plan);
+  // Native model-parameter override is an offline diagnostic switch; it may
+  // arrive through the request (CLI/HTTP/MCP) or the direct API options.
+  const nativeModelParamOverride =
+    solvers.includes(NATIVE_ID) && (req.nativeOptions?.allowUnsupportedModelParams === true || opts.nativeOptions?.allowUnsupportedModelParams === true);
+  const effectiveNativeOptions =
+    nativeModelParamOverride || opts.nativeOptions
+      ? { ...(opts.nativeOptions ?? {}), ...(nativeModelParamOverride ? { allowUnsupportedModelParams: true } : {}) }
+      : undefined;
   const nativeBackend: NativeBackend = solvers.includes(NATIVE_ID)
-    ? await loadNativeBackend(opts.nativeOptions)
-    : { options: opts.nativeOptions ?? {}, dispose: () => {} };
+    ? await loadNativeBackend(effectiveNativeOptions)
+    : { options: effectiveNativeOptions ?? {}, dispose: () => {} };
   // `.meas` values are produced inside the native run (no log file to parse), so
   // they travel through this side channel keyed by solver|analysisId.
   const nativeMeasurements = new Map<string, ReadonlyArray<{ name: string; value: number }>>();
@@ -306,6 +314,11 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     ...plan.warnings,
     ...(circuit.importWarnings ?? []),
     ...(nativeBackend.warning ? [nativeBackend.warning] : []),
+    ...(nativeModelParamOverride
+      ? [
+          'NON-DELIVERABLE: allowUnsupportedModelParams=true is an offline diagnostics switch for the native engine; these results must not be used for delivery, benchmarks or releases',
+        ]
+      : []),
     ...(hspiceRoute?.warnings ?? []),
     ...(hspiceRoute && !hspiceRoute.routed ? [`hspice routing failed: ${hspiceRoute.errors.join('; ')}`] : []),
   ];

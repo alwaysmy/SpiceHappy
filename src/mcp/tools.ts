@@ -28,6 +28,8 @@ export interface SimRunArgs {
   timeoutMs?: number | undefined;
   maxConcurrency?: number | undefined;
   keepArtifacts?: boolean | undefined;
+  /** OFFLINE DIAGNOSTICS ONLY ... */
+  allowUnsupportedModelParams?: boolean | undefined;
 }
 
 export interface SweepArg {
@@ -76,6 +78,9 @@ export function buildSimRequest(args: SimRunArgs): SimRequest {
     ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
     ...(args.maxConcurrency !== undefined ? { maxConcurrency: args.maxConcurrency } : {}),
     ...(args.keepArtifacts !== undefined ? { keepArtifacts: args.keepArtifacts } : {}),
+    ...(args.allowUnsupportedModelParams !== undefined
+      ? { nativeOptions: { allowUnsupportedModelParams: args.allowUnsupportedModelParams } }
+      : {}),
   };
 }
 

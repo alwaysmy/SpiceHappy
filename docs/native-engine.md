@@ -15,14 +15,15 @@
 | V / I | `V1 a 0 5`、`V1 a 0 AC 1` | 直流值 + 交流幅值/相位 + 时域波形 |
 | E / G | `E1 out 0 in 0 100k` | VCVS / VCCS |
 | F / H | `F1 a 0 V1 2` | CCCS / CCVS，控制源必须是 V/E/H/L |
-| D | `D1 a 0 [model] [Is=.. N=..]` | 指数模型 + Newton 限幅 |
-| Q | `Q1 c b e [s] [model] [Is= Bf= Br=]` | Ebers-Moll；衬底节点忽略 |
-| M | `M1 d g s b [model] [Vto= Kp= Lambda=]` | Level 1 |
+| D | `D1 a 0 [model] [Is=.. N=.. BV=.. IBV=..]` | 指数模型 + BV/IBV 反向击穿 + Newton 限幅；参数白名单见 §1.3 |
+| Q | `Q1 c b e [s] [model] [Is= Bf= Br=]` | Ebers-Moll；衬底节点忽略；只支持 NPN（白名单见 §1.3） |
+| M | `M1 d g s b [model] [Vto= Kp= Lambda=]` | 固定平方律（无 Level/W-L/体效应；白名单见 §1.3） |
 
 时域波形：`PULSE(v1 v2 td tr tf pw per)`、`SIN(vo va freq td theta phase)`、
 `PWL(t1 v1 t2 v2 ...)`。`EXP/SFFM/AM` 明确报错。
 
-`.model NAME TYPE (IS=... BF=... VTO=...)` 会按实例参数覆盖模型参数。
+`.model NAME TYPE (...)` 的白名单内参数可按实例参数覆盖；**白名单外参数默认
+fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型计算"）。
 
 ### 分析
 
@@ -149,19 +150,52 @@ native 器件仍是简化模型：**二极管/BJT/MOS 没有结电容、扩散�
 起振条件/频率/幅度由器件寄生参数决定，native 不建模，外部求解器（LTspice/ngspice）仍是
 正确工具。所有振荡器/`.ic` 结论仅限本文表格中的两个电路与参数。
 
-#### 温度、缺省参数与忽略参数的可见性（v0.12）
+#### 模型参数支持矩阵（A2 / v0.13.2 起：默认 fail-closed）
 
-- **温度**：native 尚未实现温度依赖；`.temp` / `.options temp` 只要不是 27 °C 就
+**白名单：只有下列参数真正进入 native 方程**（其余一律视为未建模）：
+
+| 模型族 | 支持的 `.model` 参数 | 说明 |
+|---|---|---|
+| D（二极管） | `Is`, `N`, `BV`, `IBV` | 指数模型 + 连续反向击穿 knee |
+| Q（仅 NPN） | `Is`, `Bf`, `Br` | Ebers-Moll；衬底节点忽略；PNP 极性 fail-closed |
+| M（仅 NMOS） | `Vto`, `Kp`, `Lambda` | 固定平方律；PMOS 极性 fail-closed |
+
+**默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` 一致处理；错误信息列出
+模型名、参数名、影响类别、分析类型，并指路 LTspice/ngspice 与离线开关）：
+
+| 未支持参数（示例，非全部） | 所属 | 影响 | 默认行为 |
+|---|---|---|---|
+| `CJO`/`CJ`/`CJSW`/`TT`/`TR`/`TF`/`FC`/`PE`/`MJ`/`MJSW`/`XC` | D/Q/M | 器件电容/电荷/渡越时间 → AC/TRAN 动态 | **error** |
+| `RS`/`RD`/`RSH`/`RB`/`RC`/`RE` | D/Q/M | DC 导通电阻/增益 | **error** |
+| `VAF`/`VAR`/`GAMMA`/`PHI`/`IKF`/`IKR`/`ISE`/`NE`/`NK`/`ISC`/`NC` | Q/M | Early 效应/体效应/大注入 | **error** |
+| `W`/`L`/`AD`/`AS`/`PD`/`PS` | M | 几何/面积（未乘入电流） | **error** |
+| `LEVEL` | M | 模型级别选择（native 固定平方律，不解析 Level） | **error** |
+| 实例级 `TEMP`/`DTEMP`/`m`/`area`/`off` | 实例 | 实例温度/面积/并联数 | **error** |
+| `TNOM`/`XTI`/`EG`/`XTB` | D/Q/M | 温度标注（温度依赖未实现，不影响本次数值） | **warning**（列入本矩阵，不改变结果） |
+| 其他未知参数 / 未知模型类型 | — | 无法判断语义 | **error** |
+
+- **实例级参数**：只允许对白名单参数做实例覆盖（如 `Q1 ... Is= Bf=`，历史文档行为）；
+  其余实例参数（`TEMP`/`m`/`area`/`W`/`L` 等）默认 error。
+- **入口**：`parseNativeNetlist`（默认严格解析）+ `runNativeAnalysisOn`（按分析类型二次校验，
+  防止调用方先 lenient 解析绕过）；两处都会给出可操作错误。
+- **离线诊断开关**（**结果不可交付**）：`allowUnsupportedModelParams` →
+  CLI `spicehappy sim <netlist> -s native --allow-unsupported-model-params`；
+  HTTP `POST /sim { nativeOptions: { allowUnsupportedModelParams: true } }`；
+  MCP `sim_run { allowUnsupportedModelParams: true }`。开启后降级为 warning，并在结果
+  `warnings` 中写 `NON-DELIVERABLE: ...`（benchmark/回归/发布禁用）。
+- **迁移**：旧网表若含上表 error 类参数会开始报错——删/改模型参数、换 LTspice/ngspice，
+  或仅在离线诊断时显式开关。A2 实测受影响的仓库 benchmark：`bench/solver-comparison`
+  的 `mos_inverter`、`mos_diffpair` 与 `bench/complex-scenarios` 的 `boost_open_loop`
+  （均因 `NMOS(Level=1 ...)`），留给 Lead 重跑 benchmark 时处理，不伪造 native 结果。
+- **温度**：温度依赖仍未实现；`.temp` / `.options temp` 只要不是 27 °C 就
   **显式 fail-closed**（旧版静默按 27 °C 计算，独立审计实测 100 °C 二极管 VF 偏差 21.2%）。
 - **缺省 IBV**：SPICE 默认 `IBV=1e-3`；v0.12 修正了旧版误用 `IS` 的静默错误
   （`D(BV=5.1)` 无 IBV 时 5.7919 V → 5.14087 V，与 ngspice 一致）。
-- **忽略的模型参数**：`.model` 中 native 未实现的参数（RS/CJO/TT/M/VAF/GAMMA 等）会在
-  `warnings` 中逐模型列出，不再静默；`.options` 中非 temp 项也会 warning。
 - **极性**：native 只支持 NPN/NMOS；`.model PNP` / `PMOS` 显式 fail-closed（旧版会
   静默按 NPN/NMOS 计算，结果严重错误）。
-- **实例参数**：实例级 `TEMP=`、面积 `m`/`area` 会被列出为 ignored warning（不静默）。
 - **齐纳收敛**：连续 BV/IBV knee；瞬态 Newton 从 DC 工作点初始化、limiter 0.2 V、
-  迭代预算 300；`.op/.dc(0→10)/.tran` 均有 `tests/native-zener.test.ts` 回归。
+  迭代预算 300；`.op/.dc(0→10)/.tran` 均有 `tests/native-zener.test.ts` 回归，参数
+  fail-closed 有 `tests/native-model-params.test.ts` 回归。
 
 ### 指标种类（`metrics.plots[].kind`）
 
