@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased — Round 4 / A2（native 未支持模型参数默认 fail-closed）
+
+### Changed
+
+- **Native model/instance parameters are fail-closed by default** (`src/core/native/`):
+  only the parameters actually implemented by the native device equations are accepted
+  — D(`Is,N,BV,IBV`), Q/NPN(`Is,Bf,Br`), M/NMOS(`Vto,Kp,Lambda`). Everything else in a
+  `.model` card (e.g. `CJO/CJ/TT/TR`, `RS/RD/RSH`, `VAF/GAMMA`, `W/BF`-family extras,
+  `LEVEL`, unknown model types) or on a device line (`TEMP/DTEMP/m/area/off/W/L`, and any
+  non-whitelisted instance override) now raises an actionable error that names the model,
+  the parameters, their impact category, the analysis type, and points at
+  LTspice/ngspice. Previously these were only warnings and the simplified model was
+  silently used. Temperature annotations (`TNOM/XTI/EG/XTB`) remain visible warnings and
+  are listed as unmodelled in the new matrix (temperature dependence itself is still
+  fail-closed for non-27 °C).
+- `parseNativeNetlist` accepts an options object; `runNativeAnalysisOn` re-validates the
+  parsed netlist with the analysis type (defense in depth). Legacy compact device lines
+  that name the built-in family directly (`Q1 c b 0 NPN Is=...`) keep working; any other
+  undefined model name now fails closed.
+
+### Added
+
+- **Offline diagnostics override** `allowUnsupportedModelParams` (API option, CLI
+  `spicehappy sim ... --allow-unsupported-model-params`, HTTP
+  `POST /sim { nativeOptions: { allowUnsupportedModelParams: true } }`, MCP `sim_run`
+  argument). It downgrades the errors to warnings prefixed `NON-DELIVERABLE:` and is
+  explicitly forbidden for benchmarks/regression/release paths.
+- `tests/native-model-params.test.ts` (matrix default fail-closed, override +
+  non-deliverable warnings, annotation-only parameters, legacy implicit-family models,
+  analysis-type in error, CLI/HTTP/MCP plumbing). Updated the three old warning-only
+  assertions in `tests/native-zener.test.ts` to the new stricter default (no assertion
+  was removed or weakened).
+
+### Docs
+
+- `docs/native-engine.md` §1.3: D/Q/M parameter support matrix (whitelist, fail-closed
+  matrix incl. op/dc/tran/ac impact, annotation list, instance parameters, offline switch,
+  migration note). `docs/showcase/facts.json` wording updated; `HANDOVER.md` and
+  `docs/spice-research-2026.md` status synced.
+
+### Known benchmark impact (not faked)
+
+Strict defaults make the following repository benchmark cases fail until the Lead re-runs
+them (they contain `NMOS(Level=1 ...)`, and `LEVEL` is not implemented):
+`bench/solver-comparison` → `mos_inverter`, `mos_diffpair`;
+`bench/complex-scenarios` → `boost_open_loop`. Raw errors are listed in
+`audit/exec/round4-model-params.md`; benchmark harnesses must not enable the offline
+switch.
+
 ## 0.13.1 — 2026-10-21
 
 ### Fixed

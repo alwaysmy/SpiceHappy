@@ -26,9 +26,9 @@
     "native 的二极管/BJT/MOS 为简化模型（无 RS、结电容/电荷、Early 效应、体效应等）；开关电源瞬态与高频模拟只能定性，不能用于定量交付。",
     "native 非线性 AC 已支持 D/Q/M 低频线性化（v0.13），但器件无电荷/电容模型：高频滚降、开关电源定量、真实晶体管高频稳定性仍不可用；噪声/.tf/.pz、通用 FFT 频谱、时域 FRA 仍未实现。",
     "温度依赖未实现：`.temp`/`.options temp`≠27°C 显式 fail-closed（旧版静默按 27°C 计算，审计实测 21.2% 偏差）。",
-    "二极管 RS/CJO/TT/面积、BJT Early、MOS 体效应等参数被简化；运行时对忽略的 .model 参数发 warning（不再静默），但结果仍不可用于定量设计。",
-    "native 只支持 NPN/NMOS 极性：`.model PNP`/`PMOS` 显式 fail-closed（旧版会静默当 NPN/NMOS，结果错误）；实例级 `TEMP=`、面积 `m` 等参数会产生 ignored warning。",
-    "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）；boost 可收敛但 LTspice 与 ngspice 效率本身差 11.2%，外部参考无法仲裁 → 不可信；非线性 AC 不可用；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现后仅外部 LC/RC 验证通过。",
+    "二极管 RS/CJO/TT/面积、BJT Early、MOS 体效应等参数未实现：Round 4 / A2（v0.13.2）起含这些参数的 .model 或实例参数默认 fail-closed（错误列出模型/参数/分析类型并建议外部求解器）；仅离线诊断开关 allowUnsupportedModelParams 可降级为 NON-DELIVERABLE warning。",
+    "native 只支持 NPN/NMOS 极性：`.model PNP`/`PMOS` 显式 fail-closed（旧版会静默当 NPN/NMOS，结果错误）；实例级 `TEMP=`、面积 `m` 等参数 A2 起默认 fail-closed（离线开关才降级并标不可交付）。",
+    "复杂场景对照（bench/complex-scenarios）：开关电源 buck 定量偏差 2.63%（无电荷模型）；boost 可收敛但 LTspice 与 ngspice 效率本身差 11.2%，外部参考无法仲裁 → 不可信；非线性 AC 自 v0.13.1 起支持低频线性化（无电荷模型，高频滚降仍不可信）；FFT/THD 高次谐波偏差 9.3%；振荡器在 `.ic` 实现后仅外部 LC/RC 验证通过。",
     "`.four` 仅对瞬态最后整周期做 1–9 次谐波/THD 后处理，不是通用 FFT 分析卡；complex harness 的 FFT 数值是统一后处理，不是 native FFT 功能。",
     "TSC 剩余的 89/161/12/36/17/85 仍在 pin 几何标定；已生成的 43/44/64/87/88/20 均实际输出 D/Q/E 行，详细 survey 见 docs/tsc-static-history.md。",
     "TSC 最后 12 文件（36/89/12/17/85）受 TINA 内置符号模板限制：宏向导路径已实测终止（Next disabled）、File/Save 不物化 pin、差分标定被证伪；路径 B 需解析 SPMACROS.IND/CLCF.CAT/TINA.PDB 符号模板（偏移已定位）。不以 fail-closed 当完成。"
@@ -121,7 +121,7 @@
       "area": "二极管/BJT/MOS 的 DC/低频瞬态",
       "native": "🟡 简化模型（已实现 BV/IBV；无 RS/结电容/TT/Early/体效应/温度）",
       "external": "✅ 完整模型",
-      "note": "齐纳 BV/IBV 在 .op/.dc/.tran 与 LTspice 对到 1e-5；温度非 27°C 显式 fail-closed；忽略参数运行时有 warning"
+      "note": "齐纳 BV/IBV 在 .op/.dc/.tran 与 LTspice 对到 1e-5；温度非 27°C 显式 fail-closed；未支持参数（含 RS/CJO/TT/Early/体效应/Level）Round 4/A2 起默认 fail-closed（离线开关结果不可交付）"
     },
     {
       "area": "温度（.temp / .options temp）",

@@ -102,6 +102,10 @@ LTspice 24 强调速度/易用与电路稳定性分析文章；其内部求解�
 这些错误的共同点：**用"warning/继续"处理不确定语义**，导致最终网表/结果看起来正常但电气含义已错。
 对电路仿真，静默错误比硬失败危险得多。
 
+**Round 4 进展**：v0.12 / v0.13 已闭环 #3（温度）、#4（PNP/PMOS）、#5（默认 IBV）、#7（`.ic/.nodeset`）；
+Round 4 / A2（v0.13.2 开发中）闭环 #6——native `.model`/实例参数改为默认 fail-closed
+（白名单 D/Q/M + 仅离线诊断开关 `allowUnsupportedModelParams`，结果标 `NON-DELIVERABLE`）。
+
 ### 2.2 单点修复被当成"已修复"
 
 - 齐纳第一次修复只在 `.op` 验证；`.tran` 对 BV≥2V 全部失败、`.dc` 0V 起步对 BV≥4V 失败
@@ -163,8 +167,9 @@ LTspice 24 强调速度/易用与电路稳定性分析文章；其内部求解�
 
 1. **TSC reader 对 power/未知单端符号 fail-closed**：在扩展 reader 前，先扫描并报告
    "存在未解析组件记录"；PowerSupplyLimit/CurrentSink 必须报错而不是静默缺 VPos/Vps_DC。
-2. **参数语义**：对会改变 tran/AC 结果但未实现的参数（CJO/TT/RS/VAF/GAMMA 等）在
-   对应分析中明确 warning；关键参数（如 CJO）建议 fail-closed，避免"能跑但不对"。
+2. **参数语义（Round 4 / A2 已闭环）**：对未实现的模型/实例参数（CJO/CJ/TT/TR、RS/RD/RSH、
+   VAF/GAMMA、LEVEL、实例 TEMP/m/area 等）默认 fail-closed（白名单之外一律 error）；仅离线诊断
+   开关 `allowUnsupportedModelParams` 可降级为 `NON-DELIVERABLE` warning，benchmark/回归/发布禁用。
 3. **页面/CHANGELOG/测试计数自动校验**：发布前跑 `build-showcase` 并比对提交文件哈希，
    杜绝旧句/版本标签矛盾。
 
