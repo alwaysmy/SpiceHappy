@@ -41,8 +41,9 @@ function powerRecord(value: number): Buffer {
     u16(1), u16(2), u16(0), Buffer.from([symbolId.length]), symbolId,
   ]);
   const block = Buffer.alloc(0x40);
-  block.write(desc[0]!, 0);
-  const valueOffset = 1 + desc.length + 0x34;
+  block[0] = 1; // descLen
+  block[1] = 0; // desc '\0'
+  const valueOffset = 1 + 1 + 0x34;
   double(value).copy(block, valueOffset);
   return Buffer.concat([head, block]);
 }
