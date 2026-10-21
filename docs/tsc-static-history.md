@@ -495,3 +495,14 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
 - 根因：readTscInventory 未收集该符号记录 → build 无 error/warning 静默丢源。
 - 止血方案：reader 扫描全部 02 36 00 记录并与 components.offset 对账，未分类符号记录 → fail-closed error；
   先在 1482 文件验证误报=0；可解析则生成 V<name> node 0 value。本轮未实现（上下文耗尽）。
+
+## 27. Round4 A1 完成：V+ 电源记录不再静默丢失，2026-10-21
+
+- 根因：power 记录是合法 typeId=67 组件，name="V+"；`readTscInventory` 的名字正则
+  `^[A-Za-z_][A-Za-z0-9_.-]*$` 不接受 `+`，整条记录被丢弃 → 网表静默缺 VPos。
+- 修复：reader 名字允许 `+`/`-`；netlist 设计器名 sanitize（V+ → V_，按 sanitize 基名去重）。
+- 实测：PowerSupplyLimit 生成 `V_ n1 0 28`（oracle VPos 5 0 28）；CurrentSink 生成
+  `V_ n1 0 15`（oracle VPos 15）；CurrentSink 的 Vps 周期波形在无 `.TRAN` 时仍显式 error，
+  不静默。1482 survey：ok 1368 / error 102 不变（无新误报）。
+- 回归：`tests/tina-power-record.test.ts`（合成 V+ 记录 typeId/name/pin/value）。
+- 剩余：2N6756 布局仍 fail-closed；未做全量 `02 36 00` 未收集记录对账。
