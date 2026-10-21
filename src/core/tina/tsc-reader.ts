@@ -95,7 +95,7 @@ export interface TscInventory {
   polylines: TscPolyline[];
 }
 
-const COMPONENT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+const COMPONENT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.+-]*$/;
 const SYMBOL_ID_RE = /^(?:T_[0-9A-F]{8,}|[0-9A-F]{10,})$/i;
 
 /** 允许文本末尾有一个 NUL（记录里的结尾符）。 */

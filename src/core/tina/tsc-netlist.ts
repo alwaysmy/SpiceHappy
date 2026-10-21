@@ -637,10 +637,15 @@ export function buildTscNetlist(
   let debugInfo: TscNetlistResult['debug'];
   const designators = new Map<TscComponentRecord, string>();
   const nameCounts = new Map<string, number>();
+  // Power/port symbols may carry names like "V+"/"V-" (TINA's internal symbol
+  // name); SPICE designators cannot contain '+', so sanitize them for emitted
+  // device names. Connectivity comes from the pin map, not from this label.
+  const sanitizeDesignator = (name: string): string => name.replace(/[^A-Za-z0-9_.-]/g, '_');
   for (const c of inv.components) {
-    const n = (nameCounts.get(c.name) ?? 0) + 1;
-    nameCounts.set(c.name, n);
-    designators.set(c, n === 1 ? c.name : `${c.name}_${n}`);
+    const base = sanitizeDesignator(c.name);
+    const n = (nameCounts.get(base) ?? 0) + 1;
+    nameCounts.set(base, n);
+    designators.set(c, n === 1 ? base : `${base}_${n}`);
   }
   const idOf = (c: TscComponentRecord): string => designators.get(c)!;
   const parent = new Map<string, string>();
