@@ -50,6 +50,7 @@
 - [`tsc-static-plan.md`](tsc-static-plan.md) —— 目标、阶段、当前状态、决策、开放问题
 - [`tsc-static-design.md`](tsc-static-design.md) —— `.TSC` 记录结构、实现架构、边界、验收标准
 - [`tsc-static-history.md`](tsc-static-history.md) —— 历史批跑结果与修复记录
+- [`tsc-remaining-10.md`](tsc-remaining-10.md) —— 剩余 10 个未映射文件逐项核对（12 含 / 10 唯一阻塞）
 
 ## 我要把仿真接给 Agent / 做设计自动化
 
