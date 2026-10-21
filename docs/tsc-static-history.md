@@ -487,3 +487,11 @@ task-41：修复 v0.9 `SKIP_TYPE_IDS` 把真实器件当仪器跳过的 P0 可�
   生成阶段“看不见”它们，无法只在生成分支检测。名称 VPos/Vps_DC 在 TSC 中不存在（TINA 自动命名）。
 - 下一轮：在 TSC 搜 double 28.0/50.0 + wires nameLen=0 记录 + 与 XML/另存 diff，确定该记录 type/字段；
   扩展 reader 生成 V... 或对未知记录 fail-closed error。
+
+## 26. Round4 A1：power-source 记录定位（未止血），2026-10-21
+
+- PowerSupplyLimit.TSC VPos 符号记录 @0x3D31：`02 36 00` + blockLen 0x76 + x/y/h/f1 + nameLen 3 + name "V+"，
+  属性块内 **28.0 double @0x3D9C**；C1 记录 @0x3DAF 同 magic 但被 reader 收集（typeId10）。
+- 根因：readTscInventory 未收集该符号记录 → build 无 error/warning 静默丢源。
+- 止血方案：reader 扫描全部 02 36 00 记录并与 components.offset 对账，未分类符号记录 → fail-closed error；
+  先在 1482 文件验证误报=0；可解析则生成 V<name> node 0 value。本轮未实现（上下文耗尽）。
