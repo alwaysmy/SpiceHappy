@@ -27,6 +27,12 @@ export interface NativeEngineOptions {
   maxNewtonIterations?: number;
   /** false = the caller owns solver instances (shared pool); dispose() is a no-op. */
   ownsSolvers?: boolean;
+  /**
+   * OFFLINE DIAGNOSTICS ONLY: downgrade unsupported model/instance parameters to
+   * non-deliverable warnings instead of failing closed (default: strict).
+   * Benchmarks, regression and release paths must keep the default.
+   */
+  allowUnsupportedModelParams?: boolean;
 }
 
 /**

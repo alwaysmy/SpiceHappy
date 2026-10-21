@@ -11,7 +11,7 @@ import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
-import { parseNativeNetlist, parseSpiceNumber } from './netlist.js';
+import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
 
 export type NativeAnalysis =
   | { kind: 'op' }
@@ -237,6 +237,18 @@ export function runNativeAnalysisOn(
 ): NativeRunResult {
   const analysis = parseNativeAnalysis(card);
   const warnings = [...new Set(parsed.warnings)];
+  // Defense in depth: parseNativeNetlist is already strict by default, but a
+  // caller that parsed leniently (offline override) must still go through the
+  // analysis-aware check so the error names the analysis type.
+  const paramErrors = (parsed.modelParamIssues ?? []).filter((issue) => issue.kind !== 'annotation-param');
+  if (paramErrors.length > 0) {
+    if (opts.allowUnsupportedModelParams !== true) {
+      throw new Error(formatUnsupportedModelParamsError(paramErrors, analysis.kind));
+    }
+    for (const warning of nonDeliverableModelParamWarnings(paramErrors)) {
+      if (!warnings.includes(warning)) warnings.push(warning);
+    }
+  }
   const icSpecified = parsed.ic.nodeVoltages.size > 0 || parsed.ic.inductorCurrents.size > 0;
   if (icSpecified) {
     if (analysis.kind === 'tran' && !analysis.uic) {
@@ -366,5 +378,8 @@ export function runNativeAnalysis(
   card: string,
   opts: NativeEngineOptions = {},
 ): NativeRunResult {
-  return runNativeAnalysisOn(parseNativeNetlist(netlistText), card, opts);
+  // Parse leniently so the analysis-aware check in runNativeAnalysisOn can name
+  // the analysis type in the fail-closed error (parseNativeNetlist itself is strict).
+  const parsed = parseNativeNetlist(netlistText, { allowUnsupportedModelParams: true });
+  return runNativeAnalysisOn(parsed, card, opts);
 }

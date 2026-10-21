@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NativeCircuit } from '../src/core/native/circuit.js';
 import { parseNativeNetlist } from '../src/core/native/netlist.js';
+import { runNativeAnalysisOn } from '../src/core/native/analyze.js';
 
 function circuit(text: string): NativeCircuit {
   return new NativeCircuit(parseNativeNetlist(text));
@@ -45,13 +46,23 @@ describe('native zener / diode breakdown', () => {
     expect(() => parseNativeNetlist('* temp\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1)\n.temp 100\n.op\n.end\n')).toThrow(/temperature dependence/);
   });
 
-  it('warns when model parameters are ignored (RS/CJO/TT etc.)', () => {
-    const nl = parseNativeNetlist('* ignored\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 RS=10 CJO=100p TT=100n)\n.op\n.end\n');
-    expect(nl.warnings.join('\n')).toMatch(/parameters ignored by native backend:.*(rs|cjo|tt)/i);
+  it('fails closed by default for unsupported diode model params (RS/CJO/TT)', () => {
+    const NET = '* ignored\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 RS=10 CJO=100p TT=100n)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(NET)).toThrow(/unsupported model\/instance parameters/);
+    expect(() => parseNativeNetlist(NET)).toThrow(/model dm \(d\): cjo, rs, tt/i);
+    expect(() => parseNativeNetlist(NET)).toThrow(/LTspice\/ngspice/);
+    // Offline override: warning + explicit non-deliverable marking.
+    const nl = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
+    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*cjo, rs, tt/i);
+    // Runtime entry names the analysis type in the error.
+    const lenient = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
+    expect(() => runNativeAnalysisOn(lenient, '.op')).toThrow(/cannot run \.op with unsupported model\/instance parameters/);
   });
-  it('warns for standard NPN model parameters that are ignored (VAF etc.)', () => {
-    const nl = parseNativeNetlist('* npn vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n');
-    expect(nl.warnings.join('\n')).toMatch(/model qn \(npn\): parameters ignored by native backend:.*vaf/i);
+  it('fails closed by default for unsupported NPN model params (VAF)', () => {
+    const NET = '* npn vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(NET)).toThrow(/model qn \(npn\): vaf/i);
+    const nl = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
+    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*vaf/i);
   });
 
   it('fails closed for PNP/PMOS polarity instead of silently using NPN/NMOS', () => {
@@ -59,9 +70,11 @@ describe('native zener / diode breakdown', () => {
     expect(() => parseNativeNetlist('* pmos\nV1 d 0 5\nM1 d g 0 0 MP\n.model MP PMOS(Vto=-1 Kp=1m)\n.op\n.end\n')).toThrow(/PMOS polarity/);
   });
 
-  it('warns for ignored instance-level TEMP/area parameters', () => {
-    const nl = parseNativeNetlist('* inst\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM TEMP=100 m=2\n.model DM D(Is=1e-14 N=1)\n.op\n.end\n');
-    expect(nl.warnings.join('\n')).toMatch(/element D1: instance parameters ignored by native backend:.*(temp|m)/i);
+  it('fails closed by default for instance-level TEMP/area/m parameters', () => {
+    const NET = '* inst\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM TEMP=100 m=2\n.model DM D(Is=1e-14 N=1)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(NET)).toThrow(/element d1: (?:temp, m|m, temp)/i);
+    const nl = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
+    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*element d1: (?:temp, m|m, temp)/i);
   });
 
   it('fails closed when an element references an undefined model', () => {

@@ -38,6 +38,16 @@ export type CircuitSource =
     }
   | { kind: 'netlist-text'; text: string; name?: string };
 
+/** Native-engine options carried through the sim request (CLI/HTTP/MCP). */
+export interface SimNativeOptions {
+  /**
+   * OFFLINE DIAGNOSTICS ONLY: downgrade unsupported native model/instance
+   * parameters to non-deliverable warnings instead of failing closed.
+   * Benchmarks, regression and release paths must not enable this.
+   */
+  allowUnsupportedModelParams?: boolean;
+}
+
 export interface SimRequest {
   circuit: CircuitSource;
   solvers: SimRequestedSolverId[];
@@ -48,6 +58,8 @@ export interface SimRequest {
   timeoutMs?: number;
   maxConcurrency?: number;
   keepArtifacts?: boolean;
+  /** Native-backend options (offline diagnostic overrides); ignored by external solvers. */
+  nativeOptions?: SimNativeOptions;
 }
 
 export interface SimArtifactPaths {

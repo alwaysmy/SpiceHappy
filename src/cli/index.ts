@@ -220,6 +220,7 @@ program
   .option('--timeout <ms>', 'per-run timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep per-run artifacts and report their paths', false)
   .option('--json', 'emit a SimResult JSON document', false)
+  .option('--allow-unsupported-model-params', 'OFFLINE DIAGNOSTICS ONLY: downgrade unsupported native model/instance parameters to non-deliverable warnings (never use for benchmarks/release)', false)
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action(async (netlist: string, opts: Parameters<typeof simCommand>[1]) => {
     const { simCommand } = await import('./sim.js');

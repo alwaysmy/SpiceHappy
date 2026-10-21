@@ -87,6 +87,10 @@ const buildSimRunShape = (z: Zod): ZodRawShape => ({
   timeoutMs: z.number().int().positive().optional(),
   maxConcurrency: z.number().int().positive().optional(),
   keepArtifacts: z.boolean().optional(),
+  allowUnsupportedModelParams: z
+    .boolean()
+    .optional()
+    .describe('OFFLINE DIAGNOSTICS ONLY: downgrade unsupported native model/instance parameters to non-deliverable warnings (never use for benchmarks/release)'),
 });
 
 const simRunShape = lazyShape('sim_run', buildSimRunShape);
