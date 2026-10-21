@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-20T17:03:37.828Z",
+  "generatedAt": "2026-10-21T14:24:25.596Z",
   "environment": {
     "os": "win32 10.0.19045 (x64)",
     "node": "v24.16.0",
@@ -10,7 +10,7 @@
       "ltspice": "24.1.3.0",
       "ngspice": "ngspice-46",
       "tina": "TINA-TI 9.0.0.0",
-      "spicehappy": "0.11.0"
+      "spicehappy": "0.13.1"
     },
     "measurement": "same machine, same process invocation style, files under the repository; external solver wall time includes process start",
     "command": "node bench/solver-comparison/run.mjs"
@@ -30,7 +30,7 @@
     },
     "native": {
       "available": true,
-      "version": "0.11.0",
+      "version": "0.13.1",
       "backend": "dist native engine (JS/WASM hybrid)",
       "problems": []
     },
@@ -1504,19 +1504,19 @@
       "values": {
         "ltspice": 10,
         "ngspice": 9.99999998999,
-        "native": 10,
+        "native": null,
         "tina": null
       },
       "relError": {
         "ltspice": 0,
         "ngspice": 1.0009999940052694e-9,
-        "native": 0,
+        "native": null,
         "tina": null
       },
       "absDiff": {
         "ltspice": 0,
         "ngspice": 1.0009999940052694e-8,
-        "native": 0,
+        "native": null,
         "tina": null
       },
       "relativeErrorScale": null,
@@ -1535,19 +1535,19 @@
       "values": {
         "ltspice": 5.5,
         "ngspice": 5.499999994489999,
-        "native": 5.499999999999998,
+        "native": null,
         "tina": null
       },
       "relError": {
         "ltspice": 0,
         "ngspice": 1.0018184261959752e-9,
-        "native": 3.2297397080004555e-16,
+        "native": null,
         "tina": null
       },
       "absDiff": {
         "ltspice": 0,
         "ngspice": 5.510001344077864e-9,
-        "native": 1.7763568394002505e-15,
+        "native": null,
         "tina": null
       },
       "relativeErrorScale": null,
@@ -1747,14 +1747,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 489.301,
-      "minMs": 480.097,
+      "medianMs": 570.909,
+      "minMs": 507.512,
       "samples": [
-        519.371,
-        499.906,
-        488.602,
-        489.301,
-        480.097
+        515.604,
+        507.512,
+        578.47,
+        577.608,
+        570.909
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1765,14 +1765,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 57.36,
-      "minMs": 55.65,
+      "medianMs": 57.655,
+      "minMs": 56.141,
       "samples": [
-        65.349,
-        61.908,
-        57.36,
-        55.767,
-        55.65
+        65.074,
+        57.39,
+        56.141,
+        57.655,
+        58.614
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1783,14 +1783,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.631,
-      "minMs": 0.434,
+      "medianMs": 0.827,
+      "minMs": 0.565,
       "samples": [
-        2.97,
-        0.621,
-        0.631,
-        0.434,
-        0.664
+        3.277,
+        0.827,
+        0.963,
+        0.565,
+        0.596
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1801,14 +1801,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.387,
-      "minMs": 0.348,
+      "medianMs": 0.376,
+      "minMs": 0.305,
       "samples": [
-        0.348,
-        0.364,
-        0.387,
-        0.538,
-        0.595
+        0.305,
+        0.34,
+        0.376,
+        0.436,
+        0.668
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1819,14 +1819,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 498.382,
-      "minMs": 472.604,
+      "medianMs": 605.515,
+      "minMs": 581.607,
       "samples": [
-        472.604,
-        504.926,
-        514.027,
-        493.485,
-        498.382
+        581.607,
+        605.515,
+        602.933,
+        614.316,
+        629.389
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1837,14 +1837,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 90.642,
-      "minMs": 84.422,
+      "medianMs": 84.269,
+      "minMs": 83.363,
       "samples": [
-        103.577,
-        90.642,
-        87.444,
-        92.716,
-        84.422
+        89.933,
+        84.269,
+        83.363,
+        85.158,
+        84.026
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1855,14 +1855,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 7.805,
-      "minMs": 5.984,
+      "medianMs": 8.484,
+      "minMs": 6.224,
       "samples": [
-        15.085,
-        10.443,
-        7.805,
-        6.171,
-        5.984
+        15.311,
+        11.101,
+        8.484,
+        7.285,
+        6.224
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1873,14 +1873,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 5.833,
-      "minMs": 5.163,
+      "medianMs": 6.715,
+      "minMs": 5.878,
       "samples": [
-        5.163,
-        5.248,
-        5.833,
-        5.856,
-        6.929
+        5.878,
+        6.349,
+        6.715,
+        6.748,
+        7.078
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1891,14 +1891,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 496.413,
-      "minMs": 485.115,
+      "medianMs": 721.355,
+      "minMs": 622.435,
       "samples": [
-        485.115,
-        496.413,
-        504.047,
-        495.469,
-        510.314
+        622.435,
+        671.488,
+        721.355,
+        811.653,
+        967.283
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1909,14 +1909,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 94.982,
-      "minMs": 91.486,
+      "medianMs": 90.417,
+      "minMs": 89.274,
       "samples": [
-        108.508,
-        97.628,
-        94.982,
-        91.486,
-        92.944
+        121.299,
+        89.88,
+        89.274,
+        92.351,
+        90.417
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1927,14 +1927,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 6.144,
-      "minMs": 5.909,
+      "medianMs": 9.34,
+      "minMs": 6.518,
       "samples": [
-        11.214,
-        11.027,
-        6.144,
-        5.957,
-        5.909
+        11.742,
+        13.055,
+        7.638,
+        9.34,
+        6.518
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1945,14 +1945,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 6.677,
-      "minMs": 5.88,
+      "medianMs": 8.104,
+      "minMs": 6.142,
       "samples": [
-        5.88,
-        5.909,
-        6.677,
-        7.388,
-        9.24
+        6.142,
+        6.239,
+        8.104,
+        9.553,
+        10.11
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -1963,14 +1963,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 480.386,
-      "minMs": 464.016,
+      "medianMs": 1469.264,
+      "minMs": 805.102,
       "samples": [
-        554.607,
-        481.077,
-        464.016,
-        468.684,
-        480.386
+        1093.38,
+        1705.677,
+        2771.34,
+        1469.264,
+        805.102
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1981,14 +1981,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 72.066,
-      "minMs": 71.418,
+      "medianMs": 70.955,
+      "minMs": 69.909,
       "samples": [
-        81.004,
-        76.367,
-        72.066,
-        71.418,
-        71.867
+        75.199,
+        73.758,
+        69.909,
+        70.398,
+        70.955
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -1999,14 +1999,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 4.502,
-      "minMs": 4.059,
+      "medianMs": 5.195,
+      "minMs": 4.717,
       "samples": [
-        6.907,
-        5.969,
-        4.502,
-        4.059,
-        4.108
+        8.169,
+        5.284,
+        5.195,
+        4.862,
+        4.717
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2017,14 +2017,14 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 4.041,
-      "minMs": 3.54,
+      "medianMs": 4.786,
+      "minMs": 3.979,
       "samples": [
-        3.54,
-        3.781,
-        4.041,
-        4.216,
-        4.406
+        3.979,
+        4.753,
+        4.786,
+        4.816,
+        4.933
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2035,14 +2035,14 @@
       "analysis": "op",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 464.556,
-      "minMs": 446.505,
+      "medianMs": 538.214,
+      "minMs": 531.721,
       "samples": [
-        446.505,
-        464.556,
-        468.287,
-        460.493,
-        465.189
+        561.474,
+        531.721,
+        538.214,
+        536.069,
+        559.118
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2053,14 +2053,14 @@
       "analysis": "op",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 55.918,
-      "minMs": 54.597,
+      "medianMs": 55.211,
+      "minMs": 53.597,
       "samples": [
-        70.883,
-        57.766,
-        54.597,
-        55.918,
-        54.857
+        55.804,
+        53.877,
+        55.604,
+        53.597,
+        55.211
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2072,12 +2072,12 @@
       "solver": "native",
       "layer": "end-to-end",
       "medianMs": 0.028,
-      "minMs": 0.023,
+      "minMs": 0.024,
       "samples": [
-        0.214,
-        0.04,
+        0.254,
+        0.036,
         0.028,
-        0.023,
+        0.028,
         0.024
       ],
       "includesProcessStart": false,
@@ -2089,14 +2089,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.018,
-      "minMs": 0.016,
+      "medianMs": 0.024,
+      "minMs": 0.017,
       "samples": [
-        0.016,
-        0.018,
-        0.018,
-        0.023,
-        0.036
+        0.017,
+        0.02,
+        0.024,
+        0.025,
+        0.04
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2107,14 +2107,14 @@
       "analysis": "ac",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 467.117,
-      "minMs": 459.582,
+      "medianMs": 548.928,
+      "minMs": 541.205,
       "samples": [
-        465.335,
-        467.117,
-        500.468,
-        490.147,
-        459.582
+        558.101,
+        541.205,
+        548.928,
+        547.597,
+        555.279
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2125,14 +2125,14 @@
       "analysis": "ac",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 59.641,
-      "minMs": 57.162,
+      "medianMs": 54.847,
+      "minMs": 53.092,
       "samples": [
-        65.428,
-        65.049,
-        59.641,
-        57.767,
-        57.162
+        57.348,
+        54.286,
+        53.092,
+        54.847,
+        55.348
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2143,320 +2143,320 @@
       "analysis": "ac",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.15,
-      "minMs": 0.126,
+      "medianMs": 0.16,
+      "minMs": 0.12,
       "samples": [
-        0.371,
-        0.15,
-        0.126,
-        0.221,
-        0.139
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "opamp_inverting",
-      "analysis": "ac",
-      "solver": "native",
-      "layer": "engine",
-      "medianMs": 0.156,
-      "minMs": 0.096,
-      "samples": [
-        0.096,
-        0.144,
-        0.156,
+        0.473,
         0.16,
-        0.175
+        0.166,
+        0.146,
+        0.12
       ],
       "includesProcessStart": false,
       "okRuns": 5,
       "attempts": 5
     },
     {
-      "circuit": "sallen_key",
-      "analysis": "ac",
-      "solver": "ltspice",
-      "layer": "end-to-end",
-      "medianMs": 477.604,
-      "minMs": 457.419,
-      "samples": [
-        457.419,
-        477.604,
-        500.343,
-        478.226,
-        466.152
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "sallen_key",
-      "analysis": "ac",
-      "solver": "ngspice",
-      "layer": "end-to-end",
-      "medianMs": 80.658,
-      "minMs": 78.993,
-      "samples": [
-        92.968,
-        80.658,
-        80.479,
-        78.993,
-        84.172
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "sallen_key",
-      "analysis": "ac",
-      "solver": "native",
-      "layer": "end-to-end",
-      "medianMs": 8.11,
-      "minMs": 7.534,
-      "samples": [
-        9.19,
-        8.178,
-        8.11,
-        7.652,
-        7.534
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "sallen_key",
+      "circuit": "opamp_inverting",
       "analysis": "ac",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 7.766,
-      "minMs": 7.003,
+      "medianMs": 0.13,
+      "minMs": 0.107,
       "samples": [
-        7.003,
-        7.342,
-        7.766,
-        7.875,
-        9.639
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_rectifier",
-      "analysis": "tran",
-      "solver": "ltspice",
-      "layer": "end-to-end",
-      "medianMs": 486.115,
-      "minMs": 477.59,
-      "samples": [
-        490.065,
-        482.453,
-        496.278,
-        486.115,
-        477.59
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_rectifier",
-      "analysis": "tran",
-      "solver": "ngspice",
-      "layer": "end-to-end",
-      "medianMs": 64.201,
-      "minMs": 63.56,
-      "samples": [
-        72.826,
-        66.476,
-        63.56,
-        63.775,
-        64.201
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_rectifier",
-      "analysis": "tran",
-      "solver": "native",
-      "layer": "end-to-end",
-      "medianMs": 15.016,
-      "minMs": 12.202,
-      "samples": [
-        21.884,
-        15.557,
-        12.202,
-        12.786,
-        15.016
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_rectifier",
-      "analysis": "tran",
-      "solver": "native",
-      "layer": "engine",
-      "medianMs": 11.393,
-      "minMs": 11.046,
-      "samples": [
-        11.046,
-        11.342,
-        11.393,
-        11.642,
-        11.816
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_clipper",
-      "analysis": "tran",
-      "solver": "ltspice",
-      "layer": "end-to-end",
-      "medianMs": 480.838,
-      "minMs": 463.318,
-      "samples": [
-        463.318,
-        493.145,
-        470.68,
-        480.838,
-        486.246
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_clipper",
-      "analysis": "tran",
-      "solver": "ngspice",
-      "layer": "end-to-end",
-      "medianMs": 68.177,
-      "minMs": 67.406,
-      "samples": [
-        79.157,
-        68.609,
-        68.177,
-        67.738,
-        67.406
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_clipper",
-      "analysis": "tran",
-      "solver": "native",
-      "layer": "end-to-end",
-      "medianMs": 19.234,
-      "minMs": 19.183,
-      "samples": [
-        19.206,
-        19.849,
-        19.183,
-        19.84,
-        19.234
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "diode_clipper",
-      "analysis": "tran",
-      "solver": "native",
-      "layer": "engine",
-      "medianMs": 17.526,
-      "minMs": 17.216,
-      "samples": [
-        17.216,
-        17.235,
-        17.526,
-        17.954,
-        17.963
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "bjt_ce",
-      "analysis": "op",
-      "solver": "ltspice",
-      "layer": "end-to-end",
-      "medianMs": 474.967,
-      "minMs": 449.452,
-      "samples": [
-        449.452,
-        463.101,
-        474.967,
-        504.417,
-        525.877
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "bjt_ce",
-      "analysis": "op",
-      "solver": "ngspice",
-      "layer": "end-to-end",
-      "medianMs": 60.222,
-      "minMs": 58.261,
-      "samples": [
-        65.628,
-        58.261,
-        60.222,
-        59.679,
-        63.228
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "bjt_ce",
-      "analysis": "op",
-      "solver": "native",
-      "layer": "end-to-end",
-      "medianMs": 0.207,
-      "minMs": 0.196,
-      "samples": [
-        0.522,
-        0.207,
-        0.212,
-        0.201,
-        0.196
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "bjt_ce",
-      "analysis": "op",
-      "solver": "native",
-      "layer": "engine",
-      "medianMs": 0.197,
-      "minMs": 0.183,
-      "samples": [
-        0.183,
-        0.196,
+        0.107,
+        0.126,
+        0.13,
         0.197,
-        0.252,
-        0.491
+        0.45
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 555.804,
+      "minMs": 535.476,
+      "samples": [
+        556.626,
+        552.654,
+        555.804,
+        566.247,
+        535.476
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 78.284,
+      "minMs": 78.093,
+      "samples": [
+        81.998,
+        78.284,
+        81.509,
+        78.093,
+        78.147
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 8.418,
+      "minMs": 7.91,
+      "samples": [
+        26.714,
+        9.478,
+        7.91,
+        8.418,
+        8.051
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "sallen_key",
+      "analysis": "ac",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 7.553,
+      "minMs": 7.202,
+      "samples": [
+        7.202,
+        7.375,
+        7.553,
+        8.783,
+        9.478
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 554.482,
+      "minMs": 541.888,
+      "samples": [
+        554.482,
+        555.81,
+        545.282,
+        559.45,
+        541.888
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 65.499,
+      "minMs": 64.33,
+      "samples": [
+        66.983,
+        65.564,
+        65.499,
+        65.028,
+        64.33
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 13.57,
+      "minMs": 12.124,
+      "samples": [
+        26.04,
+        16.429,
+        13.57,
+        12.699,
+        12.124
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_rectifier",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 12.299,
+      "minMs": 12.011,
+      "samples": [
+        12.011,
+        12.198,
+        12.299,
+        12.632,
+        12.866
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 563.424,
+      "minMs": 549.542,
+      "samples": [
+        551.466,
+        549.542,
+        563.424,
+        574.454,
+        580.649
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 69.911,
+      "minMs": 66.548,
+      "samples": [
+        70.809,
+        66.548,
+        70.166,
+        67.589,
+        69.911
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 20.146,
+      "minMs": 18.623,
+      "samples": [
+        24.492,
+        20.8,
+        20.146,
+        19.724,
+        18.623
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "diode_clipper",
+      "analysis": "tran",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 18.774,
+      "minMs": 18.394,
+      "samples": [
+        18.394,
+        18.696,
+        18.774,
+        18.96,
+        19.955
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 553.793,
+      "minMs": 546.803,
+      "samples": [
+        558.472,
+        555.161,
+        546.803,
+        553.793,
+        548.503
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 55.465,
+      "minMs": 54.327,
+      "samples": [
+        57.963,
+        54.327,
+        57.326,
+        54.677,
+        55.465
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "end-to-end",
+      "medianMs": 0.287,
+      "minMs": 0.203,
+      "samples": [
+        0.508,
+        0.287,
+        0.328,
+        0.237,
+        0.203
+      ],
+      "includesProcessStart": false,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "bjt_ce",
+      "analysis": "op",
+      "solver": "native",
+      "layer": "engine",
+      "medianMs": 0.195,
+      "minMs": 0.168,
+      "samples": [
+        0.168,
+        0.19,
+        0.195,
+        0.22,
+        0.473
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2467,14 +2467,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 904.941,
-      "minMs": 883.97,
+      "medianMs": 993.223,
+      "minMs": 978.873,
       "samples": [
-        892.852,
-        912.109,
-        904.941,
-        883.97,
-        926.663
+        993.223,
+        992.431,
+        1014.036,
+        978.873,
+        1012.728
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2485,14 +2485,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 895.474,
-      "minMs": 880.738,
+      "medianMs": 881.212,
+      "minMs": 876.106,
       "samples": [
-        892.736,
-        880.738,
-        895.839,
-        899.853,
-        895.474
+        881.295,
+        876.106,
+        879.769,
+        929.777,
+        881.212
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2503,14 +2503,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 623.354,
-      "minMs": 596.027,
+      "medianMs": 579.211,
+      "minMs": 553.137,
       "samples": [
-        613.113,
-        596.027,
-        623.354,
-        740.508,
-        689.035
+        629.093,
+        553.137,
+        595.599,
+        579.211,
+        576.391
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2521,14 +2521,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 677.79,
-      "minMs": 654.993,
+      "medianMs": 594.608,
+      "minMs": 564.466,
       "samples": [
-        654.993,
-        660.806,
-        677.79,
-        711.192,
-        750.599
+        564.466,
+        580.091,
+        594.608,
+        600.85,
+        605.685
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2539,14 +2539,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 565.824,
-      "minMs": 525.773,
+      "medianMs": 597.781,
+      "minMs": 581.522,
       "samples": [
-        2713.466,
-        3318.873,
-        565.824,
-        550.163,
-        525.773
+        581.522,
+        597.781,
+        602.892,
+        612.127,
+        582.817
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2557,14 +2557,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 138.024,
-      "minMs": 135.581,
+      "medianMs": 126.744,
+      "minMs": 124.82,
       "samples": [
-        144.293,
-        135.581,
-        135.976,
-        142.865,
-        138.024
+        126.838,
+        124.82,
+        127.942,
+        125.673,
+        126.744
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2575,86 +2575,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 47.394,
-      "minMs": 46.134,
+      "medianMs": 0.044,
+      "minMs": 0.038,
       "samples": [
-        69.788,
-        47.057,
-        54.169,
-        46.134,
-        47.394
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "mos_inverter",
-      "analysis": "tran",
-      "solver": "native",
-      "layer": "engine",
-      "medianMs": 49.224,
-      "minMs": 46.447,
-      "samples": [
-        46.447,
-        47.365,
-        49.224,
-        51.376,
-        51.805
-      ],
-      "includesProcessStart": false,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "mos_diffpair",
-      "analysis": "op",
-      "solver": "ltspice",
-      "layer": "end-to-end",
-      "medianMs": 483.151,
-      "minMs": 476.144,
-      "samples": [
-        477.277,
-        537.071,
-        476.144,
-        483.151,
-        523.709
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "mos_diffpair",
-      "analysis": "op",
-      "solver": "ngspice",
-      "layer": "end-to-end",
-      "medianMs": 60.704,
-      "minMs": 59.642,
-      "samples": [
-        66.63,
-        59.642,
-        60.702,
-        60.704,
-        60.939
-      ],
-      "includesProcessStart": true,
-      "okRuns": 5,
-      "attempts": 5
-    },
-    {
-      "circuit": "mos_diffpair",
-      "analysis": "op",
-      "solver": "native",
-      "layer": "end-to-end",
-      "medianMs": 0.032,
-      "minMs": 0.028,
-      "samples": [
-        0.255,
+        0.186,
         0.054,
-        0.032,
-        0.029,
-        0.028
+        0.042,
+        0.044,
+        0.038
       ],
       "includesProcessStart": false,
       "okRuns": 0,
@@ -2663,11 +2591,53 @@
     {
       "circuit": "mos_diffpair",
       "analysis": "op",
+      "solver": "ltspice",
+      "layer": "end-to-end",
+      "medianMs": 551.127,
+      "minMs": 544.196,
+      "samples": [
+        544.196,
+        546.221,
+        551.127,
+        565.434,
+        563.238
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
+      "solver": "ngspice",
+      "layer": "end-to-end",
+      "medianMs": 55.375,
+      "minMs": 53.121,
+      "samples": [
+        57.019,
+        55.375,
+        53.321,
+        53.121,
+        55.422
+      ],
+      "includesProcessStart": true,
+      "okRuns": 5,
+      "attempts": 5
+    },
+    {
+      "circuit": "mos_diffpair",
+      "analysis": "op",
       "solver": "native",
-      "layer": "engine",
-      "medianMs": null,
-      "minMs": null,
-      "samples": [],
+      "layer": "end-to-end",
+      "medianMs": 0.066,
+      "minMs": 0.043,
+      "samples": [
+        0.164,
+        0.066,
+        0.08,
+        0.046,
+        0.043
+      ],
       "includesProcessStart": false,
       "okRuns": 0,
       "attempts": 5
@@ -2677,14 +2647,14 @@
       "analysis": "op",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 487.431,
-      "minMs": 476.521,
+      "medianMs": 546.809,
+      "minMs": 536.556,
       "samples": [
-        487.431,
-        517.656,
-        502.266,
-        476.521,
-        484.625
+        540.327,
+        536.556,
+        548.048,
+        556.484,
+        546.809
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2695,14 +2665,14 @@
       "analysis": "op",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 58.228,
-      "minMs": 56.104,
+      "medianMs": 56.506,
+      "minMs": 56.073,
       "samples": [
-        64.472,
-        58.228,
-        58.588,
-        57.648,
-        56.104
+        57.072,
+        57.999,
+        56.366,
+        56.506,
+        56.073
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2713,14 +2683,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 0.064,
-      "minMs": 0.062,
+      "medianMs": 0.073,
+      "minMs": 0.055,
       "samples": [
-        0.207,
-        0.104,
-        0.064,
-        0.062,
-        0.062
+        0.352,
+        0.103,
+        0.058,
+        0.055,
+        0.073
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2731,14 +2701,14 @@
       "analysis": "op",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 0.07,
-      "minMs": 0.06,
+      "medianMs": 0.054,
+      "minMs": 0.052,
       "samples": [
-        0.06,
-        0.06,
-        0.07,
-        0.077,
-        0.089
+        0.052,
+        0.053,
+        0.054,
+        0.057,
+        0.096
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2749,14 +2719,14 @@
       "analysis": "tran",
       "solver": "ltspice",
       "layer": "end-to-end",
-      "medianMs": 541.775,
-      "minMs": 526.492,
+      "medianMs": 616.183,
+      "minMs": 603.857,
       "samples": [
-        561.418,
-        550.168,
-        541.775,
-        529.437,
-        526.492
+        613.235,
+        621.005,
+        603.857,
+        616.183,
+        618.798
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2767,14 +2737,14 @@
       "analysis": "tran",
       "solver": "ngspice",
       "layer": "end-to-end",
-      "medianMs": 143.219,
-      "minMs": 142.027,
+      "medianMs": 143.655,
+      "minMs": 141.535,
       "samples": [
-        150.429,
-        143.219,
-        144.277,
-        143.146,
-        142.027
+        144.224,
+        143.395,
+        141.535,
+        143.764,
+        143.655
       ],
       "includesProcessStart": true,
       "okRuns": 5,
@@ -2785,14 +2755,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "end-to-end",
-      "medianMs": 479.557,
-      "minMs": 462.545,
+      "medianMs": 539.026,
+      "minMs": 532.951,
       "samples": [
-        489.156,
-        474.868,
-        479.557,
-        462.545,
-        493.565
+        556.511,
+        536.63,
+        539.026,
+        542.079,
+        532.951
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -2803,14 +2773,14 @@
       "analysis": "tran",
       "solver": "native",
       "layer": "engine",
-      "medianMs": 496.048,
-      "minMs": 488.912,
+      "medianMs": 526.322,
+      "minMs": 512.141,
       "samples": [
-        488.912,
-        492.769,
-        496.048,
-        505.414,
-        508.83
+        512.141,
+        512.185,
+        526.322,
+        528.027,
+        533.171
       ],
       "includesProcessStart": false,
       "okRuns": 5,
@@ -3207,11 +3177,11 @@
       "circuit": "mos_inverter",
       "analysis": "tran",
       "solver": "native",
-      "ok": true,
-      "okRuns": 5,
+      "ok": false,
+      "okRuns": 0,
       "runs": 5,
-      "warnings": 5,
-      "error": null,
+      "warnings": 0,
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "iterations": null
     },
     {
@@ -3244,7 +3214,7 @@
       "okRuns": 0,
       "runs": 5,
       "warnings": 0,
-      "error": "matrix factorization failed: matrix is singular",
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "iterations": null
     },
     {
@@ -3599,9 +3569,9 @@
       "circuit": "mos_inverter",
       "analysis": "tran",
       "solver": "native",
-      "runs": 3,
-      "maxRelDiff": 0,
-      "note": null
+      "runs": 0,
+      "maxRelDiff": null,
+      "note": "fewer than 2 successful runs"
     },
     {
       "circuit": "mos_diffpair",
@@ -3745,9 +3715,22 @@
       "circuit": "mos_inverter",
       "solver": "native",
       "points": 20,
-      "okCount": 20,
-      "successRate": 1,
-      "failed": []
+      "okCount": 0,
+      "successRate": 0,
+      "failed": [
+        {
+          "factor": 0.2,
+          "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); ever"
+        },
+        {
+          "factor": 0.4,
+          "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); ever"
+        },
+        {
+          "factor": 0.6,
+          "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); ever"
+        }
+      ]
     }
   ],
   "processFloor": [
@@ -3755,42 +3738,42 @@
       "solver": "ltspice",
       "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
       "includesProcessStart": true,
-      "medianMs": 527.485,
-      "minMs": 505.795,
+      "medianMs": 557.516,
+      "minMs": 548.017,
       "samples": [
-        509.303,
-        564.795,
-        527.485,
-        562.897,
-        505.795
+        565.498,
+        557.516,
+        548.017,
+        580.374,
+        549.4
       ]
     },
     {
       "solver": "ngspice",
       "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
       "includesProcessStart": true,
-      "medianMs": 60.603,
-      "minMs": 60.042,
+      "medianMs": 61.934,
+      "minMs": 61.321,
       "samples": [
-        66.653,
-        61.633,
-        60.586,
-        60.042,
-        60.603
+        63.909,
+        61.626,
+        61.321,
+        61.934,
+        63.821
       ]
     },
     {
       "solver": "native",
       "netlist": "* process floor / V1 in 0 1 / R1 in 0 1k / .op",
       "includesProcessStart": false,
-      "medianMs": 0.015,
-      "minMs": 0.012,
+      "medianMs": 0.018,
+      "minMs": 0.014,
       "samples": [
-        0.11,
-        0.022,
+        0.142,
+        0.026,
+        0.018,
         0.015,
-        0.013,
-        0.012
+        0.014
       ]
     }
   ],
@@ -3800,7 +3783,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 519.371,
+      "ms": 515.604,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3815,7 +3798,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 499.906,
+      "ms": 507.512,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3830,7 +3813,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 488.602,
+      "ms": 578.47,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3845,7 +3828,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 489.301,
+      "ms": 577.608,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3860,7 +3843,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 480.097,
+      "ms": 570.909,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3875,7 +3858,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 65.349,
+      "ms": 65.074,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3890,7 +3873,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 61.908,
+      "ms": 57.39,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3905,7 +3888,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 57.36,
+      "ms": 56.141,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3920,7 +3903,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 55.767,
+      "ms": 57.655,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3935,7 +3918,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 55.65,
+      "ms": 58.614,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3950,7 +3933,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 2.97,
+      "ms": 3.277,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3965,7 +3948,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.621,
+      "ms": 0.827,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3980,7 +3963,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.631,
+      "ms": 0.963,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -3995,7 +3978,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.434,
+      "ms": 0.565,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4010,7 +3993,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.664,
+      "ms": 0.596,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4025,7 +4008,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 472.604,
+      "ms": 581.607,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4039,7 +4022,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 504.926,
+      "ms": 605.515,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4053,7 +4036,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 514.027,
+      "ms": 602.933,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4067,7 +4050,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 493.485,
+      "ms": 614.316,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4081,7 +4064,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 498.382,
+      "ms": 629.389,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4095,7 +4078,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 103.577,
+      "ms": 89.933,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4109,7 +4092,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 90.642,
+      "ms": 84.269,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4123,7 +4106,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 87.444,
+      "ms": 83.363,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4137,7 +4120,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 92.716,
+      "ms": 85.158,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4151,7 +4134,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 84.422,
+      "ms": 84.026,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4165,7 +4148,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 15.085,
+      "ms": 15.311,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4181,7 +4164,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 10.443,
+      "ms": 11.101,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4197,7 +4180,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 7.805,
+      "ms": 8.484,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4213,7 +4196,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 6.171,
+      "ms": 7.285,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4229,7 +4212,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 5.984,
+      "ms": 6.224,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4245,7 +4228,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 485.115,
+      "ms": 622.435,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4258,7 +4241,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 496.413,
+      "ms": 671.488,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4271,7 +4254,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 504.047,
+      "ms": 721.355,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4284,7 +4267,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 495.469,
+      "ms": 811.653,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4297,7 +4280,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 510.314,
+      "ms": 967.283,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4310,7 +4293,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 108.508,
+      "ms": 121.299,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4323,7 +4306,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 97.628,
+      "ms": 89.88,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4336,7 +4319,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 94.982,
+      "ms": 89.274,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4349,7 +4332,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 91.486,
+      "ms": 92.351,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4362,7 +4345,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 92.944,
+      "ms": 90.417,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4375,7 +4358,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 11.214,
+      "ms": 11.742,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4390,7 +4373,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 11.027,
+      "ms": 13.055,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4405,7 +4388,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 6.144,
+      "ms": 7.638,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4420,7 +4403,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 5.957,
+      "ms": 9.34,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4435,7 +4418,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 5.909,
+      "ms": 6.518,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -4450,7 +4433,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 554.607,
+      "ms": 1093.38,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4465,7 +4448,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 481.077,
+      "ms": 1705.677,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4480,7 +4463,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 464.016,
+      "ms": 2771.34,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4495,7 +4478,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 468.684,
+      "ms": 1469.264,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4510,7 +4493,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 480.386,
+      "ms": 805.102,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4525,7 +4508,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 81.004,
+      "ms": 75.199,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4540,7 +4523,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 76.367,
+      "ms": 73.758,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4555,7 +4538,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 72.066,
+      "ms": 69.909,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4570,7 +4553,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 71.418,
+      "ms": 70.398,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4585,7 +4568,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 71.867,
+      "ms": 70.955,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4600,7 +4583,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 6.907,
+      "ms": 8.169,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4615,7 +4598,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 5.969,
+      "ms": 5.284,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4630,7 +4613,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 4.502,
+      "ms": 5.195,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4645,7 +4628,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 4.059,
+      "ms": 4.862,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4660,7 +4643,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 4.108,
+      "ms": 4.717,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4675,7 +4658,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 446.505,
+      "ms": 561.474,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4687,7 +4670,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 464.556,
+      "ms": 531.721,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4699,7 +4682,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 468.287,
+      "ms": 538.214,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4711,7 +4694,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 460.493,
+      "ms": 536.069,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4723,7 +4706,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 465.189,
+      "ms": 559.118,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4735,7 +4718,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 70.883,
+      "ms": 55.804,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4747,7 +4730,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 57.766,
+      "ms": 53.877,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4759,7 +4742,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 54.597,
+      "ms": 55.604,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4771,7 +4754,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 55.918,
+      "ms": 53.597,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4783,7 +4766,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 54.857,
+      "ms": 55.211,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4795,7 +4778,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.214,
+      "ms": 0.254,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4807,7 +4790,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.04,
+      "ms": 0.036,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4831,7 +4814,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.023,
+      "ms": 0.028,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4855,7 +4838,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 465.335,
+      "ms": 558.101,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4867,7 +4850,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 467.117,
+      "ms": 541.205,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4879,7 +4862,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 500.468,
+      "ms": 548.928,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4891,7 +4874,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 490.147,
+      "ms": 547.597,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4903,7 +4886,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 459.582,
+      "ms": 555.279,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4915,7 +4898,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 65.428,
+      "ms": 57.348,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4927,7 +4910,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 65.049,
+      "ms": 54.286,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4939,7 +4922,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 59.641,
+      "ms": 53.092,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4951,7 +4934,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 57.767,
+      "ms": 54.847,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4963,7 +4946,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 57.162,
+      "ms": 55.348,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4975,7 +4958,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.371,
+      "ms": 0.473,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4987,7 +4970,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.15,
+      "ms": 0.16,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -4999,7 +4982,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.126,
+      "ms": 0.166,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5011,7 +4994,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.221,
+      "ms": 0.146,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5023,7 +5006,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.139,
+      "ms": 0.12,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5035,7 +5018,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 457.419,
+      "ms": 556.626,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5049,7 +5032,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 477.604,
+      "ms": 552.654,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5063,7 +5046,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 500.343,
+      "ms": 555.804,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5077,7 +5060,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 478.226,
+      "ms": 566.247,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5091,7 +5074,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 466.152,
+      "ms": 535.476,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5105,7 +5088,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 92.968,
+      "ms": 81.998,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5119,7 +5102,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 80.658,
+      "ms": 78.284,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5133,7 +5116,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 80.479,
+      "ms": 81.509,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5147,7 +5130,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 78.993,
+      "ms": 78.093,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5161,7 +5144,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 84.172,
+      "ms": 78.147,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5175,7 +5158,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 9.19,
+      "ms": 26.714,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5189,7 +5172,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 8.178,
+      "ms": 9.478,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5203,7 +5186,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 8.11,
+      "ms": 7.91,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5217,7 +5200,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 7.652,
+      "ms": 8.418,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5231,7 +5214,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 7.534,
+      "ms": 8.051,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5245,7 +5228,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 490.065,
+      "ms": 554.482,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5259,7 +5242,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 482.453,
+      "ms": 555.81,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5273,7 +5256,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 496.278,
+      "ms": 545.282,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5287,7 +5270,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 486.115,
+      "ms": 559.45,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5301,7 +5284,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 477.59,
+      "ms": 541.888,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5315,7 +5298,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 72.826,
+      "ms": 66.983,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5329,7 +5312,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 66.476,
+      "ms": 65.564,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5343,7 +5326,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 63.56,
+      "ms": 65.499,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5357,7 +5340,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 63.775,
+      "ms": 65.028,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5371,7 +5354,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 64.201,
+      "ms": 64.33,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5385,7 +5368,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 21.884,
+      "ms": 26.04,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5401,7 +5384,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 15.557,
+      "ms": 16.429,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5417,7 +5400,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 12.202,
+      "ms": 13.57,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5433,7 +5416,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 12.786,
+      "ms": 12.699,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5449,7 +5432,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 15.016,
+      "ms": 12.124,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5465,7 +5448,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 463.318,
+      "ms": 551.466,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5479,7 +5462,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 493.145,
+      "ms": 549.542,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5493,7 +5476,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 470.68,
+      "ms": 563.424,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5507,7 +5490,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 480.838,
+      "ms": 574.454,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5521,7 +5504,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 486.246,
+      "ms": 580.649,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5535,7 +5518,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 79.157,
+      "ms": 70.809,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5549,7 +5532,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 68.609,
+      "ms": 66.548,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5563,7 +5546,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 68.177,
+      "ms": 70.166,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5577,7 +5560,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 67.738,
+      "ms": 67.589,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5591,7 +5574,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 67.406,
+      "ms": 69.911,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5605,7 +5588,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 19.206,
+      "ms": 24.492,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5621,7 +5604,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 19.849,
+      "ms": 20.8,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5637,7 +5620,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 19.183,
+      "ms": 20.146,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5653,7 +5636,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 19.84,
+      "ms": 19.724,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5669,7 +5652,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 19.234,
+      "ms": 18.623,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -5685,7 +5668,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 449.452,
+      "ms": 558.472,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5699,7 +5682,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 463.101,
+      "ms": 555.161,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5713,7 +5696,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 474.967,
+      "ms": 546.803,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5727,7 +5710,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 504.417,
+      "ms": 553.793,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5741,7 +5724,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 525.877,
+      "ms": 548.503,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5755,7 +5738,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 65.628,
+      "ms": 57.963,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5769,7 +5752,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 58.261,
+      "ms": 54.327,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5783,7 +5766,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 60.222,
+      "ms": 57.326,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5797,7 +5780,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 59.679,
+      "ms": 54.677,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5811,7 +5794,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 63.228,
+      "ms": 55.465,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5825,7 +5808,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.522,
+      "ms": 0.508,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5839,7 +5822,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.207,
+      "ms": 0.287,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5853,7 +5836,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.212,
+      "ms": 0.328,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5867,7 +5850,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.201,
+      "ms": 0.237,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5881,7 +5864,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.196,
+      "ms": 0.203,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5895,7 +5878,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 892.852,
+      "ms": 993.223,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5908,7 +5891,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 912.109,
+      "ms": 992.431,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5921,7 +5904,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 904.941,
+      "ms": 1014.036,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5934,7 +5917,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 883.97,
+      "ms": 978.873,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5947,7 +5930,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 926.663,
+      "ms": 1012.728,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5960,7 +5943,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 892.736,
+      "ms": 881.295,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5973,7 +5956,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 880.738,
+      "ms": 876.106,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5986,7 +5969,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 895.839,
+      "ms": 879.769,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -5999,7 +5982,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 899.853,
+      "ms": 929.777,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6012,7 +5995,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 895.474,
+      "ms": 881.212,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6025,7 +6008,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 613.113,
+      "ms": 629.093,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6040,7 +6023,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 596.027,
+      "ms": 553.137,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6055,7 +6038,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 623.354,
+      "ms": 595.599,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6070,7 +6053,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 740.508,
+      "ms": 579.211,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6085,7 +6068,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 689.035,
+      "ms": 576.391,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6100,7 +6083,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 2713.466,
+      "ms": 581.522,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6113,7 +6096,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 3318.873,
+      "ms": 597.781,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6126,7 +6109,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 565.824,
+      "ms": 602.892,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6139,7 +6122,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 550.163,
+      "ms": 612.127,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6152,7 +6135,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 525.773,
+      "ms": 582.817,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6165,7 +6148,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 144.293,
+      "ms": 126.838,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6178,7 +6161,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 135.581,
+      "ms": 124.82,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6191,7 +6174,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 135.976,
+      "ms": 127.942,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6204,7 +6187,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 142.865,
+      "ms": 125.673,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6217,7 +6200,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 138.024,
+      "ms": 126.744,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6227,247 +6210,222 @@
     },
     {
       "circuit": "mos_inverter",
-      "solver": "native",
-      "index": 0,
-      "ok": true,
-      "ms": 69.788,
-      "warnings": [
-        "directive ignored by native backend: .options plotwinsize=0"
-      ],
-      "error": null,
-      "metrics": {
-        "v_out_max": 10,
-        "v_out_min": 5.499999999999998
-      }
-    },
-    {
-      "circuit": "mos_inverter",
-      "solver": "native",
-      "index": 1,
-      "ok": true,
-      "ms": 47.057,
-      "warnings": [
-        "directive ignored by native backend: .options plotwinsize=0"
-      ],
-      "error": null,
-      "metrics": {
-        "v_out_max": 10,
-        "v_out_min": 5.499999999999998
-      }
-    },
-    {
-      "circuit": "mos_inverter",
-      "solver": "native",
-      "index": 2,
-      "ok": true,
-      "ms": 54.169,
-      "warnings": [
-        "directive ignored by native backend: .options plotwinsize=0"
-      ],
-      "error": null,
-      "metrics": {
-        "v_out_max": 10,
-        "v_out_min": 5.499999999999998
-      }
-    },
-    {
-      "circuit": "mos_inverter",
-      "solver": "native",
-      "index": 3,
-      "ok": true,
-      "ms": 46.134,
-      "warnings": [
-        "directive ignored by native backend: .options plotwinsize=0"
-      ],
-      "error": null,
-      "metrics": {
-        "v_out_max": 10,
-        "v_out_min": 5.499999999999998
-      }
-    },
-    {
-      "circuit": "mos_inverter",
-      "solver": "native",
-      "index": 4,
-      "ok": true,
-      "ms": 47.394,
-      "warnings": [
-        "directive ignored by native backend: .options plotwinsize=0"
-      ],
-      "error": null,
-      "metrics": {
-        "v_out_max": 10,
-        "v_out_min": 5.499999999999998
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ltspice",
-      "index": 0,
-      "ok": true,
-      "ms": 477.277,
-      "warnings": [
-        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
-      ],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220516204834,
-        "v_d2": 8.77779483795166,
-        "v_tail": 1.105590294387756
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ltspice",
-      "index": 1,
-      "ok": true,
-      "ms": 537.071,
-      "warnings": [
-        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
-      ],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220516204834,
-        "v_d2": 8.77779483795166,
-        "v_tail": 1.105590294387756
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ltspice",
-      "index": 2,
-      "ok": true,
-      "ms": 476.144,
-      "warnings": [
-        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
-      ],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220516204834,
-        "v_d2": 8.77779483795166,
-        "v_tail": 1.105590294387756
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ltspice",
-      "index": 3,
-      "ok": true,
-      "ms": 483.151,
-      "warnings": [
-        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
-      ],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220516204834,
-        "v_d2": 8.77779483795166,
-        "v_tail": 1.105590294387756
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ltspice",
-      "index": 4,
-      "ok": true,
-      "ms": 523.709,
-      "warnings": [
-        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
-      ],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220516204834,
-        "v_d2": 8.77779483795166,
-        "v_tail": 1.105590294387756
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ngspice",
-      "index": 0,
-      "ok": true,
-      "ms": 66.63,
-      "warnings": [],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220529401563,
-        "v_d2": 8.777794503472586,
-        "v_tail": 1.105589205012849
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ngspice",
-      "index": 1,
-      "ok": true,
-      "ms": 59.642,
-      "warnings": [],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220529401563,
-        "v_d2": 8.777794503472586,
-        "v_tail": 1.105589205012849
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ngspice",
-      "index": 2,
-      "ok": true,
-      "ms": 60.702,
-      "warnings": [],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220529401563,
-        "v_d2": 8.777794503472586,
-        "v_tail": 1.105589205012849
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ngspice",
-      "index": 3,
-      "ok": true,
-      "ms": 60.704,
-      "warnings": [],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220529401563,
-        "v_d2": 8.777794503472586,
-        "v_tail": 1.105589205012849
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
-      "solver": "ngspice",
-      "index": 4,
-      "ok": true,
-      "ms": 60.939,
-      "warnings": [],
-      "error": null,
-      "metrics": {
-        "v_d1": 9.22220529401563,
-        "v_d2": 8.777794503472586,
-        "v_tail": 1.105589205012849
-      }
-    },
-    {
-      "circuit": "mos_diffpair",
       "solver": "native",
       "index": 0,
       "ok": false,
-      "ms": 0.255,
+      "ms": 0.186,
       "warnings": [],
-      "error": "matrix factorization failed: matrix is singular",
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "metrics": null
     },
     {
-      "circuit": "mos_diffpair",
+      "circuit": "mos_inverter",
       "solver": "native",
       "index": 1,
       "ok": false,
       "ms": 0.054,
       "warnings": [],
-      "error": "matrix factorization failed: matrix is singular",
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 2,
+      "ok": false,
+      "ms": 0.042,
+      "warnings": [],
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 3,
+      "ok": false,
+      "ms": 0.044,
+      "warnings": [],
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_inverter",
+      "solver": "native",
+      "index": 4,
+      "ok": false,
+      "ms": 0.038,
+      "warnings": [],
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 0,
+      "ok": true,
+      "ms": 544.196,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 1,
+      "ok": true,
+      "ms": 546.221,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 2,
+      "ok": true,
+      "ms": 551.127,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 3,
+      "ok": true,
+      "ms": 565.434,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ltspice",
+      "index": 4,
+      "ok": true,
+      "ms": 563.238,
+      "warnings": [
+        "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+      ],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220516204834,
+        "v_d2": 8.77779483795166,
+        "v_tail": 1.105590294387756
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 0,
+      "ok": true,
+      "ms": 57.019,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 1,
+      "ok": true,
+      "ms": 55.375,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 2,
+      "ok": true,
+      "ms": 53.321,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 3,
+      "ok": true,
+      "ms": 53.121,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "ngspice",
+      "index": 4,
+      "ok": true,
+      "ms": 55.422,
+      "warnings": [],
+      "error": null,
+      "metrics": {
+        "v_d1": 9.22220529401563,
+        "v_d2": 8.777794503472586,
+        "v_tail": 1.105589205012849
+      }
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 0,
+      "ok": false,
+      "ms": 0.164,
+      "warnings": [],
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+      "metrics": null
+    },
+    {
+      "circuit": "mos_diffpair",
+      "solver": "native",
+      "index": 1,
+      "ok": false,
+      "ms": 0.066,
+      "warnings": [],
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "metrics": null
     },
     {
@@ -6475,9 +6433,9 @@
       "solver": "native",
       "index": 2,
       "ok": false,
-      "ms": 0.032,
+      "ms": 0.08,
       "warnings": [],
-      "error": "matrix factorization failed: matrix is singular",
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "metrics": null
     },
     {
@@ -6485,9 +6443,9 @@
       "solver": "native",
       "index": 3,
       "ok": false,
-      "ms": 0.029,
+      "ms": 0.046,
       "warnings": [],
-      "error": "matrix factorization failed: matrix is singular",
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "metrics": null
     },
     {
@@ -6495,9 +6453,9 @@
       "solver": "native",
       "index": 4,
       "ok": false,
-      "ms": 0.028,
+      "ms": 0.043,
       "warnings": [],
-      "error": "matrix factorization failed: matrix is singular",
+      "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "metrics": null
     },
     {
@@ -6505,7 +6463,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 487.431,
+      "ms": 540.327,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6517,7 +6475,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 517.656,
+      "ms": 536.556,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6529,7 +6487,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 502.266,
+      "ms": 548.048,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6541,7 +6499,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 476.521,
+      "ms": 556.484,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6553,7 +6511,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 484.625,
+      "ms": 546.809,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6565,7 +6523,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 64.472,
+      "ms": 57.072,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6577,7 +6535,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 58.228,
+      "ms": 57.999,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6589,7 +6547,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 58.588,
+      "ms": 56.366,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6601,7 +6559,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 57.648,
+      "ms": 56.506,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6613,7 +6571,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 56.104,
+      "ms": 56.073,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6625,7 +6583,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 0.207,
+      "ms": 0.352,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6637,7 +6595,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 0.104,
+      "ms": 0.103,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6649,7 +6607,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 0.064,
+      "ms": 0.058,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6661,7 +6619,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 0.062,
+      "ms": 0.055,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6673,7 +6631,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 0.062,
+      "ms": 0.073,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6685,7 +6643,7 @@
       "solver": "ltspice",
       "index": 0,
       "ok": true,
-      "ms": 561.418,
+      "ms": 613.235,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6698,7 +6656,7 @@
       "solver": "ltspice",
       "index": 1,
       "ok": true,
-      "ms": 550.168,
+      "ms": 621.005,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6711,7 +6669,7 @@
       "solver": "ltspice",
       "index": 2,
       "ok": true,
-      "ms": 541.775,
+      "ms": 603.857,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6724,7 +6682,7 @@
       "solver": "ltspice",
       "index": 3,
       "ok": true,
-      "ms": 529.437,
+      "ms": 616.183,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6737,7 +6695,7 @@
       "solver": "ltspice",
       "index": 4,
       "ok": true,
-      "ms": 526.492,
+      "ms": 618.798,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6750,7 +6708,7 @@
       "solver": "ngspice",
       "index": 0,
       "ok": true,
-      "ms": 150.429,
+      "ms": 144.224,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6763,7 +6721,7 @@
       "solver": "ngspice",
       "index": 1,
       "ok": true,
-      "ms": 143.219,
+      "ms": 143.395,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6776,7 +6734,7 @@
       "solver": "ngspice",
       "index": 2,
       "ok": true,
-      "ms": 144.277,
+      "ms": 141.535,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6789,7 +6747,7 @@
       "solver": "ngspice",
       "index": 3,
       "ok": true,
-      "ms": 143.146,
+      "ms": 143.764,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6802,7 +6760,7 @@
       "solver": "ngspice",
       "index": 4,
       "ok": true,
-      "ms": 142.027,
+      "ms": 143.655,
       "warnings": [],
       "error": null,
       "metrics": {
@@ -6815,7 +6773,7 @@
       "solver": "native",
       "index": 0,
       "ok": true,
-      "ms": 489.156,
+      "ms": 556.511,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6830,7 +6788,7 @@
       "solver": "native",
       "index": 1,
       "ok": true,
-      "ms": 474.868,
+      "ms": 536.63,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6845,7 +6803,7 @@
       "solver": "native",
       "index": 2,
       "ok": true,
-      "ms": 479.557,
+      "ms": 539.026,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6860,7 +6818,7 @@
       "solver": "native",
       "index": 3,
       "ok": true,
-      "ms": 462.545,
+      "ms": 542.079,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6875,7 +6833,7 @@
       "solver": "native",
       "index": 4,
       "ok": true,
-      "ms": 493.565,
+      "ms": 532.951,
       "warnings": [
         "directive ignored by native backend: .options plotwinsize=0"
       ],
@@ -6895,6 +6853,6 @@
     "TINA-TI is not usable for this comparison on this machine (see solvers.tina.reason); its values are null everywhere and were not fabricated.",
     "Warning counts are heuristic (log/stdout keyword scan), not a solver-internal convergence diagnostic.",
     "Repeatability uses 3 repeated runs of the same netlist; it does not cover thread scheduling/OS-load variance outside this session.",
-    "Some solver/circuit combinations failed; all failures are kept in convergence/rawRuns (1 rows)."
+    "Some solver/circuit combinations failed; all failures are kept in convergence/rawRuns (2 rows)."
   ]
 }

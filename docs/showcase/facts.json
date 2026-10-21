@@ -14,7 +14,7 @@
     "buildOk": 1368,
     "errors": 102,
     "uncoveredTypeIdFiles": 10,
-    "note": "v0.13.2：43/44/64 二极管、87/88 BJT、20 VCVS、161 E/G、89 IRFR222 已实际生成（survey ok 1285→1368，error 185→102，未覆盖 12→10）；剩余 36/89(2N6756)/12/17/85 继续 incident 布局搜索。"
+    "note": "TSC 已实际生成 43/44/64 二极管、87/88 BJT、20 VCVS、161 E/G、89 IRFR222；survey ok 1368 / error 102 / 未覆盖 10。剩余 36 PotMeter、89 的 2N6756、12 变压器、17 CCCS、85 IC741 仍缺符号 pin 坐标；89 的 V+ 电源记录已修复（不再静默丢源）。"
   },
   "convergenceNote": "本基准只剩 native 在 MOS 差分对 .op 不收敛；20 点幅度扫描 native 已全部 20/20（v0.12 修复瞬态初值/迭代上限后）。失败样本仍保留。",
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",

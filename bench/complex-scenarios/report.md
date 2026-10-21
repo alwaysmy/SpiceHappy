@@ -2,9 +2,9 @@
 
 # 复杂场景对照：native 在真实模拟/电源场景是否可信（LTspice / ngspice 参考）
 
-数据源：`bench/complex-scenarios/results.json`（2026-10-20T17:50:31.259Z）+ `bench/complex-scenarios/report.mjs` 生成。**所有数字来自 results.json；页面应直接消费 results.json，禁止手改。**
+数据源：`bench/complex-scenarios/results.json`（2026-10-21T14:27:08.728Z）+ `bench/complex-scenarios/report.mjs` 生成。**所有数字来自 results.json；页面应直接消费 results.json，禁止手改。**
 
-环境：win32 10.0.19045 (x64) · Node v24.16.0 · AMD Ryzen 9 7945HX with Radeon Graphics         x32；LTspice 24.1.3.0 / ngspice ngspice-46 / native 0.12.1。TINA 不参与（TINA not used for complex-scenario comparison (tina-run needs Frida and only accepts .TSC schematics; this harness feeds SPICE netlists)）。
+环境：win32 10.0.19045 (x64) · Node v24.16.0 · AMD Ryzen 9 7945HX with Radeon Graphics         x32；LTspice 24.1.3.0 / ngspice ngspice-46 / native 0.13.1。TINA 不参与（TINA not used for complex-scenario comparison (tina-run needs Frida and only accepts .TSC schematics; this harness feeds SPICE netlists)）。
 
 数据基线：release/v0.12.0 (commit 05166d7) — includes native .ic/.nodeset, zener .tran/.dc fix and temperature fail-closed。**与 task-44 首版相比，本版已包含 native .ic/.nodeset 实现——振荡器场景由"恒 0/不可信"变为"可信"。**
 
@@ -12,12 +12,14 @@
 
 ## 0. 结论摘要（能力矩阵）
 
-本次共 12 个复杂场景：**可信 8 / 不可信 4 / 不可用 0**。
+本次共 12 个复杂场景：**可信 8 / 不可信 3 / 不可用 1**。
 
 | 场景 | 类别 | external 参考 | native 最终结论 | 实测最差偏差 | native 失败/原因摘要 |
 |---|---|---|---|---|---|
 | `buck_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⚠️ 不可信 | 2.629% | native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trus |
-| `boost_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⚠️ 不可信 | 11.123% | native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficienc |
+| `boost_open_loop` | 开关电源瞬态 | LTspice(+ngspice) | ⛔ 不可用 | — | native backend cannot run with unsupported model/instance parameters (fail-closed by default):
+  - model nmos (nmos): level — not modelled by the native engine
+ |
 | `pa88_loop_gain` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 0.000% | native matches the reference within 1.0% (max deviation 0.00%); pure linear AC: E/R/C only, native supports linear complex MNA; no device charge models involved |
 | `pa88_undercompensated_step` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 3.226% | native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact eleme |
 | `nonlinear_ac_probe` | Bode / 稳定性 / 相位裕度 | LTspice(+ngspice) | ✅ 可信 | 0.000% | native matches the reference within 2.0% (max deviation 0.00%); native AC now linearizes D/Q/M at the DC OP (v0.13); no device charge terms, so validated at low |
@@ -35,12 +37,17 @@
 
 | 场景 | 最差偏差 | 结论 | 说明 |
 |---|---|---|---|
-| `boost_open_loop` | 11.123% | ⚠️ 不可信 | native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 |
+| `boost_open_loop` | — | ⛔ 不可用 | native failed / feature unsupported: native backend cannot run with unsupported model/instance parameters (fail-closed by default):
+  - model nmos (nmos): level — not mod |
 | `bjt_amp_fft` | 9.307% | ⚠️ 不可信 | native ran but is not trustworthy here (native BJT model has no Cjc/Cje charge/capacitance; distortion products are not quantitatively trustworthy (and native has no .fou |
 | `buck_open_loop` | 2.629% | ⚠️ 不可信 | native ran but is not trustworthy here (native has no device charge/capacitance models; quantitative switching-supply waveforms/ripple/efficiency cannot be trusted even w |
 | `buck_switch_node_fft` | 0.000% | ⚠️ 不可信 | native ran but is not trustworthy here (native has no FFT/.four feature; the harness DFT runs on native's transient, but switching spectra depend on device charge models  |
 | `pa88_undercompensated_step` | 3.226% | ✅ 可信 | native matches the reference within 5.0% (max deviation 3.23%); all dynamics are explicit R/C/E in this linear macro; native transient handles these exact elements |
 | `rc_phase_shift_osc` | 1.403% | ✅ 可信 | native matches the reference within 5.0% (max deviation 1.40%); native implements .ic/.nodeset since release/v0.12.0; RC oscillator starts from .ic and matches the extern |
+
+**native 直接失败/拒绝的场景（原始错误）**：
+
+- `boost_open_loop`：`native backend cannot run with unsupported model/instance parameters (fail-closed by default):   - model nmos (nmos): level — not modelled by the native engine Native models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); ever`
 
 ## 2. native 能力事实（feature-level，页面可直接渲染）
 
@@ -79,27 +86,29 @@ native 警告：
 
 ### `boost_open_loop` — Boost converter open loop (100 kHz, 10 V -> 18 V)
 
-结论：**⚠️ 不可信**（实测状态 untrusted，能力预期 untrusted；native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 MOS default semantics), so the cross-reference cannot arbitrate, and native lacks device charge models: quantitatively untrusted (no longer unusable)); max measured deviation = 11.12%）
+结论：**⛔ 不可用**（实测状态 unusable，能力预期 untrusted；native failed / feature unsupported: native backend cannot run with unsupported model/instance parameters (fail-closed by default):
+  - model nmos (nmos): level — not modelled by the native engine
+Native models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.
+Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.）
 
 | 指标 | 单位 | 参考值 | LTspice | ngspice | native | ngspice 偏差 | native 偏差 |
 |---|---|---|---|---|---|---|---|
-| vout_mean | V | 17.25342 | 17.25342 | 17.25936 | 17.22646 | 0.034% | 0.156% |
-| vout_ripple | V | 0.70321 | 0.70321 | 0.69306 | 0.70656 | 1.444% | 0.476% |
-| efficiency | ratio | 0.86935 | 0.86935 | 0.77222 | 0.77265 | 11.173% | 11.123% |
-| switch_max | V | 18.41728 | 18.41728 | 18.42350 | 18.38920 | 0.034% | 0.152% |
-| switch_min | V | 0.07501 | 0.07501 | 0.07550 | 0.07394 | 0.655% | 1.429% |
+| vout_mean | V | 17.25342 | 17.25342 | 17.25936 | — | 0.034% | — |
+| vout_ripple | V | 0.70321 | 0.70321 | 0.69306 | — | 1.444% | — |
+| efficiency | ratio | 0.86935 | 0.86935 | 0.77222 | — | 11.173% | — |
+| switch_max | V | 18.41728 | 18.41728 | 18.42350 | — | 0.034% | — |
+| switch_min | V | 0.07501 | 0.07501 | 0.07550 | — | 0.655% | — |
 
 参考来源：ltspice；external 之间最大偏差 = 11.173%。
 
-native 警告：
+native 原始错误：
 
-- `model nmos (nmos): parameters ignored by native backend: level`
-- `directive ignored by native backend: .options plotwinsize=0`
-
-外部求解器警告（去重前 3 条）：
-
-- `model nmos (nmos): parameters ignored by native backend: level`
-- `directive ignored by native backend: .options plotwinsize=0`
+```
+native backend cannot run with unsupported model/instance parameters (fail-closed by default):
+  - model nmos (nmos): level — not modelled by the native engine
+Native models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.
+Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.
+```
 
 ## 3.2 Bode / 稳定性 / 相位裕度
 

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-20T17:50:31.259Z",
+  "generatedAt": "2026-10-21T14:27:08.728Z",
   "environment": {
     "os": "win32 10.0.19045 (x64)",
     "node": "v24.16.0",
@@ -8,7 +8,7 @@
     "versions": {
       "ltspice": "24.1.3.0",
       "ngspice": "ngspice-46",
-      "native": "0.12.1",
+      "native": "0.13.1",
       "tina": "TINA-TI (not used)"
     },
     "tina": {
@@ -34,7 +34,7 @@
     },
     "native": {
       "available": true,
-      "version": "0.12.1",
+      "version": "0.13.1",
       "backend": "dist native engine"
     }
   },
@@ -221,9 +221,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-5xzped\\buck_open_loop-base.cir\nStart Time: Wed Oct 21 01:50:31 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.067 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-v1z7np\\buck_open_loop-base.cir\nStart Time: Wed Oct 21 22:27:09 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.073 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 584.3
+              "ms": 651.5
             },
             "ngspice": {
               "ok": true,
@@ -231,7 +231,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * buck converter, open loop, 100 khz, 10 v -> ~5 v, l=100u, c=10u, r=10\n\nASCII raw file \"buck_open_loop-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 5  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 175.3
+              "ms": 160.6
             },
             "native": {
               "ok": true,
@@ -241,7 +241,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 465.7
+              "ms": 492.1
             }
           },
           "metrics": {
@@ -520,9 +520,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-yyut9q\\boost_open_loop-base.cir\nStart Time: Wed Oct 21 01:50:33 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.165 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-jaqydr\\boost_open_loop-base.cir\nStart Time: Wed Oct 21 22:27:10 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.184 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 715.2
+              "ms": 752.8
             },
             "ngspice": {
               "ok": true,
@@ -530,18 +530,15 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * boost converter, open loop, 100 khz, 10 v -> ~18 v, l=220u, c=22u, r=100\n\nASCII raw file \"boost_open_loop-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 8  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 275.7
+              "ms": 274.5
             },
             "native": {
-              "ok": true,
-              "error": null,
-              "warnings": [
-                "model nmos (nmos): parameters ignored by native backend: level",
-                "directive ignored by native backend: .options plotwinsize=0"
-              ],
+              "ok": false,
+              "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+              "warnings": [],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 2684.9
+              "ms": 1
             }
           },
           "metrics": {
@@ -589,28 +586,7 @@
                 "unit": "V"
               }
             },
-            "native": {
-              "vout_mean": {
-                "value": 17.226464532930358,
-                "unit": "V"
-              },
-              "vout_ripple": {
-                "value": 0.7065643960921228,
-                "unit": "V"
-              },
-              "efficiency": {
-                "value": 0.7726534398020469,
-                "unit": "ratio"
-              },
-              "switch_max": {
-                "value": 18.38920344043947,
-                "unit": "V"
-              },
-              "switch_min": {
-                "value": 0.07393731896509526,
-                "unit": "V"
-              }
-            }
+            "native": null
           }
         }
       ],
@@ -659,28 +635,7 @@
             "unit": "V"
           }
         },
-        "native": {
-          "vout_mean": {
-            "value": 17.226464532930358,
-            "unit": "V"
-          },
-          "vout_ripple": {
-            "value": 0.7065643960921228,
-            "unit": "V"
-          },
-          "efficiency": {
-            "value": 0.7726534398020469,
-            "unit": "ratio"
-          },
-          "switch_max": {
-            "value": 18.38920344043947,
-            "unit": "V"
-          },
-          "switch_min": {
-            "value": 0.07393731896509526,
-            "unit": "V"
-          }
-        }
+        "native": null
       },
       "referenceMetrics": {
         "vout_mean": {
@@ -714,12 +669,12 @@
           "values": {
             "ltspice": 17.253420262328902,
             "ngspice": 17.25936211101519,
-            "native": 17.226464532930358
+            "native": null
           },
           "deviation": {
             "ltspice": 0,
             "ngspice": 0.00034438671266014825,
-            "native": 0.0015623412047406856
+            "native": null
           }
         },
         {
@@ -731,12 +686,12 @@
           "values": {
             "ltspice": 0.7032146453857422,
             "ngspice": 0.6930589781553316,
-            "native": 0.7065643960921228
+            "native": null
           },
           "deviation": {
             "ltspice": 0,
             "ngspice": 0.014441774353035286,
-            "native": 0.004763482570166303
+            "native": null
           }
         },
         {
@@ -748,12 +703,12 @@
           "values": {
             "ltspice": 0.8693523308019793,
             "ngspice": 0.7722187671310411,
-            "native": 0.7726534398020469
+            "native": null
           },
           "deviation": {
             "ltspice": 0,
             "ngspice": 0.11173095214610199,
-            "native": 0.11123095616564048
+            "native": null
           }
         },
         {
@@ -765,12 +720,12 @@
           "values": {
             "ltspice": 18.417280197143555,
             "ngspice": 18.42350126565227,
-            "native": 18.38920344043947
+            "native": null
           },
           "deviation": {
             "ltspice": 0,
             "ngspice": 0.0003377843222301651,
-            "native": 0.0015244789894894094
+            "native": null
           }
         },
         {
@@ -782,31 +737,28 @@
           "values": {
             "ltspice": 0.07500920444726944,
             "ngspice": 0.07550021680619572,
-            "native": 0.07393731896509526
+            "native": null
           },
           "deviation": {
             "ltspice": 0,
             "ngspice": 0.0065460280847459505,
-            "native": 0.01429005266850559
+            "native": null
           }
         }
       ],
       "native": {
-        "ok": true,
-        "error": null,
-        "warnings": [
-          "model nmos (nmos): parameters ignored by native backend: level",
-          "directive ignored by native backend: .options plotwinsize=0"
-        ],
-        "maxDeviation": 0.11123095616564048,
-        "measuredStatus": "untrusted",
+        "ok": false,
+        "error": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+        "warnings": [],
+        "maxDeviation": null,
+        "measuredStatus": "unusable",
         "expectation": {
           "status": "untrusted",
           "basis": "native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 MOS default semantics), so the cross-reference cannot arbitrate, and native lacks device charge models: quantitatively untrusted (no longer unusable)"
         },
         "externalAgreementMax": 0.11173095214610199,
-        "status": "untrusted",
-        "reason": "native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 MOS default semantics), so the cross-reference cannot arbitrate, and native lacks device charge models: quantitatively untrusted (no longer unusable)); max measured deviation = 11.12%"
+        "status": "unusable",
+        "reason": "native failed / feature unsupported: native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases."
       }
     },
     {
@@ -821,9 +773,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-0of543\\pa88_loop_gain-base.cir\nStart Time: Wed Oct 21 01:50:36 2026\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.014 seconds.\n\nFiles loaded:",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-3m6paz\\pa88_loop_gain-base.cir\nStart Time: Wed Oct 21 22:27:11 2026\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.013 seconds.\n\nFiles loaded:",
               "stdoutExcerpt": "",
-              "ms": 522.5
+              "ms": 537.2
             },
             "ngspice": {
               "ok": true,
@@ -831,7 +783,7 @@
               "warnings": [],
               "logExcerpt": "Note: vinj: has no value, DC 0 assumed\n\nNote: Compatibility modes selected: hs\n\n\nCircuit: * pa88-like composite op-amp, two-pole macro model, loop-gain injection (ac)\n\nASCII raw file \"pa88_loop_gain-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  ",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 80
+              "ms": 74.4
             },
             "native": {
               "ok": true,
@@ -839,7 +791,7 @@
               "warnings": [],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 13.3
+              "ms": 11.3
             }
           },
           "metrics": {
@@ -1054,9 +1006,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-3cxr91\\pa88_undercompensated_step-base.cir\nStart Time: Wed Oct 21 01:50:37 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.034 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-qrh9vl\\pa88_undercompensated_step-base.cir\nStart Time: Wed Oct 21 22:27:12 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.030 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 585.1
+              "ms": 589.4
             },
             "ngspice": {
               "ok": true,
@@ -1064,7 +1016,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * pa88-like composite op-amp, under-compensated (second pole 5 khz), closed-loop step\n\nASCII raw file \"pa88_undercompensated_step-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 102
+              "ms": 90.3
             },
             "native": {
               "ok": true,
@@ -1074,7 +1026,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 13.8
+              "ms": 18.3
             }
           },
           "metrics": {
@@ -1308,9 +1260,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-12yren\\nonlinear_ac_probe-base.cir\nStart Time: Wed Oct 21 01:50:38 2026\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.011 seconds.\n\nFiles loaded:",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-i8380c\\nonlinear_ac_probe-base.cir\nStart Time: Wed Oct 21 22:27:13 2026\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.011 seconds.\n\nFiles loaded:",
               "stdoutExcerpt": "",
-              "ms": 550.4
+              "ms": 582.4
             },
             "ngspice": {
               "ok": true,
@@ -1318,7 +1270,7 @@
               "warnings": [],
               "logExcerpt": "Note: v1: has no value, DC 0 assumed\n\nNote: Compatibility modes selected: hs\n\n\nCircuit: * nonlinear ac probe: diode clipper biased at its operating point (native must reject)\n\nASCII raw file \"nonlinear_ac_probe-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 6  ",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 74.6
+              "ms": 67.8
             },
             "native": {
               "ok": true,
@@ -1326,7 +1278,7 @@
               "warnings": [],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 1.3
+              "ms": 1.2
             }
           },
           "metrics": {
@@ -1468,9 +1420,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-n8fdao\\buck_switch_node_fft-base.cir\nStart Time: Wed Oct 21 01:50:38 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.067 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-smf2hq\\buck_switch_node_fft-base.cir\nStart Time: Wed Oct 21 22:27:13 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.065 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 639.8
+              "ms": 616.7
             },
             "ngspice": {
               "ok": true,
@@ -1478,7 +1430,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * buck converter, open loop, 100 khz, 10 v -> ~5 v, l=100u, c=10u, r=10\n\nASCII raw file \"buck_switch_node_fft-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 5  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 165.7
+              "ms": 155.3
             },
             "native": {
               "ok": true,
@@ -1488,7 +1440,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 499.9
+              "ms": 524.7
             }
           },
           "metrics": {
@@ -1812,9 +1764,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-040yoi\\bjt_amp_fft-base.cir\nStart Time: Wed Oct 21 01:50:40 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.045 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-mngjf0\\bjt_amp_fft-base.cir\nStart Time: Wed Oct 21 22:27:14 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nDirect Newton iteration for .op point succeeded.\nTotal elapsed time: 0.048 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 566.1
+              "ms": 585.3
             },
             "ngspice": {
               "ok": true,
@@ -1822,7 +1774,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * bjt common-emitter amplifier, 1 khz sine, fft/thd probe\n\nASCII raw file \"bjt_amp_fft-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 8  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 123.5
+              "ms": 124.3
             },
             "native": {
               "ok": true,
@@ -1832,7 +1784,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 146.2
+              "ms": 172.8
             }
           },
           "metrics": {
@@ -2156,9 +2108,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-97z16m\\fra_rc-f_1000.cir\nStart Time: Wed Oct 21 01:50:40 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.049 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-gh9y8q\\fra_rc-f_1000.cir\nStart Time: Wed Oct 21 22:27:15 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.050 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 548.9
+              "ms": 608.3
             },
             "ngspice": {
               "ok": true,
@@ -2166,7 +2118,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe: rc low-pass, sine excitation at the tested frequency\n\nASCII raw file \"fra_rc-f_1000.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 4  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 123.8
+              "ms": 116
             },
             "native": {
               "ok": true,
@@ -2176,7 +2128,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 16.2
+              "ms": 18.9
             }
           },
           "metrics": {
@@ -2219,9 +2171,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-4raabg\\fra_rc-f_10000.cir\nStart Time: Wed Oct 21 01:50:41 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.048 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-vyfs77\\fra_rc-f_10000.cir\nStart Time: Wed Oct 21 22:27:16 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.050 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 590.6
+              "ms": 596.5
             },
             "ngspice": {
               "ok": true,
@@ -2229,7 +2181,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe: rc low-pass, sine excitation at the tested frequency\n\nASCII raw file \"fra_rc-f_10000.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 4  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 119.1
+              "ms": 113
             },
             "native": {
               "ok": true,
@@ -2239,7 +2191,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 20.2
+              "ms": 20.6
             }
           },
           "metrics": {
@@ -2450,9 +2402,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-ztpa4q\\fra_pa88_loop-f_100.cir\nStart Time: Wed Oct 21 01:50:42 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.268 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-83z9ho\\fra_pa88_loop-f_100.cir\nStart Time: Wed Oct 21 22:27:17 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.284 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 827.1
+              "ms": 848.8
             },
             "ngspice": {
               "ok": true,
@@ -2460,7 +2412,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe on the pa88-like composite loop, sine at the tested frequency\n\nASCII raw file \"fra_pa88_loop-f_100.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 863.3
+              "ms": 818.4
             },
             "native": {
               "ok": true,
@@ -2470,7 +2422,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 205
+              "ms": 242.6
             }
           },
           "metrics": {
@@ -2513,9 +2465,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-7q4jbz\\fra_pa88_loop-f_1000.cir\nStart Time: Wed Oct 21 01:50:44 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.274 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-77po45\\fra_pa88_loop-f_1000.cir\nStart Time: Wed Oct 21 22:27:19 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.318 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 798
+              "ms": 895.8
             },
             "ngspice": {
               "ok": true,
@@ -2523,7 +2475,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * time-domain fra probe on the pa88-like composite loop, sine at the tested frequency\n\nASCII raw file \"fra_pa88_loop-f_1000.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 800.5
+              "ms": 830.4
             },
             "native": {
               "ok": true,
@@ -2533,7 +2485,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 171.5
+              "ms": 198.9
             }
           },
           "metrics": {
@@ -2744,9 +2696,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-yyhgzb\\lc_oscillator-base.cir\nStart Time: Wed Oct 21 01:50:45 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nPer .tran options, skipping operating point for transient analysis.\nTotal elapsed time: 0.031 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-rp62m6\\lc_oscillator-base.cir\nStart Time: Wed Oct 21 22:27:21 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nPer .tran options, skipping operating point for transient analysis.\nTotal elapsed time: 0.033 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 540.9
+              "ms": 568
             },
             "ngspice": {
               "ok": true,
@@ -2754,7 +2706,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * lc oscillator (~503 khz) with negative-resistance vccs, startup via .ic\n\nASCII raw file \"lc_oscillator-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 3  \nOperating point simulation skipped by 'uic',",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 95.2
+              "ms": 86.7
             },
             "native": {
               "ok": true,
@@ -2764,7 +2716,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 7.9
+              "ms": 134.9
             }
           },
           "metrics": {
@@ -2953,9 +2905,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-0tzwp9\\rc_phase_shift_osc-base.cir\nStart Time: Wed Oct 21 01:50:46 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nPer .tran options, skipping operating point for transient analysis.\nTotal elapsed time: 0.022 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-491dl3\\rc_phase_shift_osc-base.cir\nStart Time: Wed Oct 21 22:27:21 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\nPer .tran options, skipping operating point for transient analysis.\nTotal elapsed time: 0.023 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 589.1
+              "ms": 583.3
             },
             "ngspice": {
               "ok": true,
@@ -2963,7 +2915,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * rc phase-shift oscillator (~65 hz), diode limiter, startup via .ic\n\nASCII raw file \"rc_phase_shift_osc-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 7  \nOperating point simulation skipped by 'uic',",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 74.2
+              "ms": 68.6
             },
             "native": {
               "ok": true,
@@ -2973,7 +2925,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 29.4
+              "ms": 31.4
             }
           },
           "metrics": {
@@ -3162,9 +3114,9 @@
               "ok": true,
               "error": null,
               "warnings": [],
-              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-ast192\\pa88_large_signal_step-base.cir\nStart Time: Wed Oct 21 01:50:47 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.029 seconds.\n",
+              "logExcerpt": "LTspice 24.1.3 for Windows\nCircuit: C:\\Users\\AlwaysTS\\AppData\\Local\\Temp\\sh-complex-ltspice-lsxi8i\\pa88_large_signal_step-base.cir\nStart Time: Wed Oct 21 22:27:22 2026\nOptions: plotwinsize=0\nsolver = Normal\nMaximum thread count: 32\ntnom = 27\ntemp = 27\nmethod = modified trap\n.OP point found by inspection.\nTotal elapsed time: 0.031 seconds.\n",
               "stdoutExcerpt": "",
-              "ms": 584.7
+              "ms": 577
             },
             "ngspice": {
               "ok": true,
@@ -3172,7 +3124,7 @@
               "warnings": [],
               "logExcerpt": "\nNote: Compatibility modes selected: hs\n\n\nCircuit: * pa88-like composite op-amp (two-pole macro), large-signal step, closed-loop gain 100\n\nASCII raw file \"pa88_large_signal_step-base.raw\"\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\nUsing SPARSE 1.3 as Direct Linear Solver\nNo. of Data Columns : 12  \n",
               "stdoutExcerpt": "******\n** ngspice-46 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2025, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at https://ngspice.sourceforge.io/bugrep.html\n** Creation Date: Mar 29 2026   15:02:07\n******\n\nBatch mode",
-              "ms": 98.1
+              "ms": 96.2
             },
             "native": {
               "ok": true,
@@ -3182,7 +3134,7 @@
               ],
               "logExcerpt": "",
               "stdoutExcerpt": "",
-              "ms": 15.3
+              "ms": 12.9
             }
           },
           "metrics": {
@@ -3430,10 +3382,10 @@
         "ngspice"
       ],
       "externalReferenceOk": true,
-      "nativeStatus": "untrusted",
-      "nativeReason": "native ran but is not trustworthy here (native converges after release/v0.12.0 and tracks ngspice closely, but LTspice vs ngspice disagree by 11.2% on efficiency (Level-1 MOS default semantics), so the cross-reference cannot arbitrate, and native lacks device charge models: quantitatively untrusted (no longer unusable)); max measured deviation = 11.12%",
-      "maxNativeDeviation": 0.11123095616564048,
-      "nativeError": null,
+      "nativeStatus": "unusable",
+      "nativeReason": "native failed / feature unsupported: native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
+      "maxNativeDeviation": null,
+      "nativeError": "native backend cannot run with unsupported model/instance parameters (fail-closed by default):\n  - model nmos (nmos): level — not modelled by the native engine\nNative models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.\nUse LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.",
       "expectationStatus": "untrusted"
     },
     {

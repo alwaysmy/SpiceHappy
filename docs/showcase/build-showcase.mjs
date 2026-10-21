@@ -47,8 +47,12 @@ for (const row of results.accuracy) {
   accuracyByCircuit.get(row.circuit).push(row);
 }
 
-const endToEnd = (circuitId, solver) =>
-  results.speed.find((s) => s.circuit === circuitId && s.solver === solver && s.layer === 'end-to-end')?.medianMs ?? null;
+const speedRow = (circuitId, solver) =>
+  results.speed.find((s) => s.circuit === circuitId && s.solver === solver && s.layer === 'end-to-end') ?? null;
+const endToEnd = (circuitId, solver) => {
+  const row = speedRow(circuitId, solver);
+  return row && row.okRuns > 0 ? row.medianMs : null;
+};
 const engine = (circuitId, solver) =>
   results.speed.find((s) => s.circuit === circuitId && s.solver === solver && s.layer === 'engine')?.medianMs ?? null;
 const convergenceOf = (circuitId, solver) =>
@@ -60,7 +64,7 @@ const solverSummary = SOLVERS.map((solver) => {
     return typeof value === 'number' ? [value] : [];
   });
   const speeds = results.speed
-    .filter((s) => s.solver === solver && s.layer === 'end-to-end')
+    .filter((s) => s.solver === solver && s.layer === 'end-to-end' && s.okRuns > 0)
     .map((s) => s.medianMs);
   const conv = results.convergence.filter((c) => c.solver === solver);
   const ok = conv.filter((c) => c.ok).length;
@@ -141,10 +145,16 @@ const stat = (value, label, tone = '') =>
   `<div class="stat ${tone}"><div class="v">${value}</div><div class="k">${label}</div></div>`;
 
 function speedBar(circuitId) {
-  const values = SOLVERS.map((solver) => ({ solver, value: endToEnd(circuitId, solver) }));
+  const values = SOLVERS.map((solver) => {
+    const row = speedRow(circuitId, solver);
+    if (!row) return { solver, value: null, failed: false };
+    if (row.okRuns === 0) return { solver, value: null, failed: true };
+    return { solver, value: row.medianMs, failed: false };
+  });
   const top = Math.max(...values.map((v) => v.value ?? 0), 1);
   return `<div class="speed-row"><span class="cname">${esc(circuitId)}</span><div class="speed-bars">${values
-    .map(({ solver, value }) => {
+    .map(({ solver, value, failed }) => {
+      if (failed) return `<div class="speed-bar none"><span>${SOLVER_LABEL[solver]} FAIL</span></div>`;
       if (value === null) return `<div class="speed-bar none"><span>${SOLVER_LABEL[solver]} 不可用</span></div>`;
       const width = Math.max(1.2, (value / top) * 100);
       return `<div class="speed-bar"><span class="fill s-${solver}" style="width:${width.toFixed(2)}%"></span><span class="val">${ms(value)}</span></div>`;
