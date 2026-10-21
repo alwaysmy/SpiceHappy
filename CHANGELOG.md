@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Round 4 / A2（native 未支持模型参数默认 fail-closed）
+## Unreleased — Round 4（A1/A2/A3：静默错误清零）
 
 ### Changed
 
@@ -40,14 +40,31 @@
   migration note). `docs/showcase/facts.json` wording updated; `HANDOVER.md` and
   `docs/spice-research-2026.md` status synced.
 
-### Known benchmark impact (not faked)
+### Added
 
-Strict defaults make the following repository benchmark cases fail until the Lead re-runs
-them (they contain `NMOS(Level=1 ...)`, and `LEVEL` is not implemented):
-`bench/solver-comparison` → `mos_inverter`, `mos_diffpair`;
-`bench/complex-scenarios` → `boost_open_loop`. Raw errors are listed in
-`audit/exec/round4-model-params.md`; benchmark harnesses must not enable the offline
-switch.
+- **TSC power-source records are no longer silently lost** (`src/core/tina/tsc-reader.ts`,
+  `src/core/tina/tsc-netlist.ts`): TINA stores a +28 V/+15 V supply as a component named
+  `V+`. The reader rejected `+` in component names, so the record was dropped and the
+  generated netlist silently omitted `VPos`. The reader now accepts `+`/`-` in symbol names
+  and the netlist sanitizes the SPICE designator (`V+` → `V_`, deduplicated). PowerSupplyLimit
+  now emits `V_ … 28` and CurrentSink emits `V_ … 15`; the 1482-file survey is unchanged at
+  ok 1368 / error 102 (no new false positives). Regression: `tests/tina-power-record.test.ts`.
+- `tests/showcase-consistency.test.ts` and `npm run check:showcase`: the public page is
+  checked against `facts.json`, package version and the actual test-file count; forbidden
+  stale phrases fail the gate, and `build-showcase.mjs --check` fails if the committed page
+  differs from the generated output. `npm run check` now includes this gate.
+
+### Known benchmark impact (measured after re-run, not faked)
+
+Strict defaults make three repository benchmark cases fail because they contain
+`NMOS(Level=1 ...)`, and `LEVEL` is not implemented: `bench/solver-comparison` →
+`mos_inverter`, `mos_diffpair`; `bench/complex-scenarios` → `boost_open_loop`.
+The Lead re-ran both harnesses on 2026-10-21 without the offline switch:
+`solver-comparison` native succeeds 13/15 (the two MOS cases fail closed and are shown
+as FAIL; speed rows no longer display a misleading 0.0x ms time), and
+`complex-scenarios` is **8 trusted / 3 untrusted / 1 unusable** (boost unusable).
+Raw errors, results.json and both report.md files are updated; the showcase page was
+rebuilt from the new results and is covered by the A3 gate.
 
 ## 0.13.1 — 2026-10-21
 

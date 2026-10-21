@@ -80,12 +80,14 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 > `TINA.PDB`（OP-07C @145,047）中的符号模板，或 Shaped 导出 pin 表。**不以 fail-closed 当完成**。
 > 明确 native 不支持高频器件寄生/开关电源定量/时域 FRA/通用 FFT 频谱；**TSC 仍不算完成**：
 > 不以 fail-closed 充当完成。
-> Round 4 / A2（开发中）：native 未支持模型/实例参数改为**默认 fail-closed**（白名单
-> D(Is,N,BV,IBV)/Q(Is,Bf,Br)/M(Vto,Kp,Lambda)；CJO/TT/RS/RD/RSH/VAF/GAMMA/LEVEL/
-> 实例 TEMP/m/area 全部 error，错误信息含模型名/参数/分析类型/外部求解器建议）；仅离线
-> 诊断开关 `allowUnsupportedModelParams`（CLI/HTTP/MCP）降级为 `NON-DELIVERABLE` warning，
-> benchmark/回归/发布禁用。受影响 benchmark 待 Lead 重跑：solver-comparison
-> mos_inverter/mos_diffpair、complex-scenarios boost_open_loop（`NMOS(Level=1 …)`）。
+> Round 4（已完成，待独立复核）：**静默错误清零**——A1 修复 TSC `V+` 电源记录被 reader
+> 丢弃（PowerSupplyLimit/CurrentSink 不再静默缺 VPos；1482 survey ok 1368/error 102 不变）；
+> A2 native 未支持模型/实例参数改为**默认 fail-closed**（白名单 D(Is,N,BV,IBV)/Q(Is,Bf,Br)/
+> M(Vto,Kp,Lambda)；CJO/TT/RS/RD/RSH/VAF/GAMMA/LEVEL/实例 TEMP/m/area 全部 error，错误信息含
+> 模型名/参数/分析类型/外部求解器建议）；仅离线诊断开关 `allowUnsupportedModelParams`
+> 降级为 `NON-DELIVERABLE` warning，benchmark/回归/发布禁用。A3 页面/版本/测试计数/旧矛盾
+> 短语门禁已接入 `npm run check`。严格后 benchmark 已重跑：solver native 13/15（mos_inverter/
+> mos_diffpair FAIL 如实展示）、complex 8 可信/3 不可信/1 不可用。**待 A5 独立复核；未发布。**
 
 > 台账与验收证据见 [`docs/audit-20261020.md`](docs/audit-20261020.md)；审计原文在项目顶层
 > `audit/`（不含 git）。
@@ -133,7 +135,7 @@ QSPICE）做无头仿真、交叉验证、参数扫描与蒙特卡洛，并处�
 
 ### 代码规模
 
-- **64 个测试文件 / 672 个测试**（`npm run check`：671 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性全绿）
+- **66 个测试文件 / 677 个测试**（`npm run check`：676 passed / 1 skipped——QSPICE beta 过期环境不可用；`tsc` + `vitest` + 文档一致性 + 页面一致性全绿）
 - 测试覆盖：raw 解析 / 测量语义 / 交叉验证裁决契约 / HTTP 路由与共享校验契约（disabled solver/reference/tolerances/结构化 400）/ HSPICE 探测与路由（→ngspice，fail-closed）/ 配置优先级 / 扫描统计与对账 / 网表改写 / runner 边界 / TINA 提取 / TINA 静态解密（Blowfish + RIPEMD-256 + CFB8 尾）/ TINA 产物校验（`--check` + `--baseline` 可信哈希）/ TINA .TSC 导出后处理（规范化 + 多分析拆分）/ TSC 静态记录扫描（组件/导线/引脚）/ TSC 静态网表原型（RTD3/Divider 拓扑对账）/ TSC 纯静态 CLI 导出 / TSC fail-closed（0 组件旧布局 + 缺模型 opt-in）/ TSC 模型依赖解析（PARAMS/`_0` 宏命名）/ **TSC PWL(type9) 打包变体（单记录多对/逗号/括号/尾空记录）** / TSC 全流程（静态导出 → LTspice/ngspice AC → f3dB）/ TINA 安装路径探测（env / C:/D: known-path）/ 进程安全（禁止 /IM 批量杀）/ TSM 解析 / 解密 CLI 路由 / run 生命周期（workDir 清理 + manifest）/ sweep 输入目录隔离 / 仿真契约（分析拆分 + 任务矩阵）/ 原生引擎（DC/TRAN/AC + 非线性器件；`.tran tstart/tmax` 输出窗口与步长钳制；`.meas` 常用子集求值 + fail-closed）/ 原生 Monte Carlo（采样/统计/良率）/ 原生模型参数白名单与 fail-closed（默认 error + 离线 override `NON-DELIVERABLE`）/ WASM 构建 pin（PINS.json + size/sha256）/ MCP 工具层（含渐进式发现：暴露面 ≤5、catalog search/describe/call、stdio JSON-RPC e2e、models/measure/jobs）
 
 ---
