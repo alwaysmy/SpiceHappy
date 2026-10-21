@@ -4,8 +4,13 @@
  * The reader originally rejected names containing '+', so the record was not
  * collected and the generated netlist silently omitted the supply.
  */
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readTscInventory } from '../src/core/tina/tsc-reader.js';
+import { buildTscNetlist } from '../src/core/tina/tsc-netlist.js';
+import { extractSpiceFromTsc } from '../src/core/tina/tsc.js';
 
 function u16(n: number): Buffer {
   const b = Buffer.alloc(2);
@@ -59,3 +64,33 @@ describe('TSC power-source records', () => {
     expect(c.value).toBe(28);
   });
 });
+
+const TINA_EXAMPLES = 'D:/Program Files (x86)/DesignSoft/Tina 9 - TI/EXAMPLES';
+const REAL_POWER_CASES = [
+  ['Misc/Power Supply Current Limit.TSC', 28],
+  ['Voltage_to_Current/Constant- Current Sink.TSC', 15],
+] as const;
+
+describe.skipIf(!REAL_POWER_CASES.every(([rel]) => existsSync(path.join(TINA_EXAMPLES, rel))))(
+  'TSC power-source records (real TINA examples)',
+  () => {
+    it('emits the V+ supply into the generated netlist', async () => {
+      for (const [rel, value] of REAL_POWER_CASES) {
+        const file = path.join(TINA_EXAMPLES, rel);
+        const buf = await readFile(file);
+        const inv = readTscInventory(buf);
+        const plus = inv.components.filter((c) => c.name === 'V+');
+        expect(plus, `${rel}: V+ component missing`).toHaveLength(1);
+        expect(plus[0]!.typeId).toBe(67);
+        expect(plus[0]!.value).toBe(value);
+
+        const built = buildTscNetlist(inv, buf, {
+          modelLines: (await extractSpiceFromTsc(file)).lines,
+        });
+        expect(built.text, `${rel}: emitted source missing`).toMatch(
+          new RegExp(`^V_\\s+\\S+\\s+0\\s+${value}$`, 'm'),
+        );
+      }
+    });
+  },
+);

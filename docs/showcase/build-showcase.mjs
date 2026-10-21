@@ -427,7 +427,7 @@ ${complex
       <li><b>MCP/CLI/HTTP</b>：同一 SimRequest/SimResult 契约；<code>spicehappy schema</code> 提供 JSON Schema。</li>
     </ul></div>
   </div>
-  <div class="callout"><b>TSC 导入：诚实披露，不等于完成。</b>v0.11 的 P0 修复发现旧版把真实器件（D/Q/M/E/K）当仪器符号静默跳过——已改为：能映射则生成、不能映射则 <b>fail-closed error</b>。1482 文件 survey：build ok ${facts.tsc.buildOk} / 显式 fail-closed ${facts.tsc.errors}；${facts.tsc.uncoveredTypeIdFiles} 个文件因映射未解而报错（不再是假覆盖）。<b>这不等于 TSC 完成</b>：43/44/64/87/88/20/161 已实际生成；剩余 36/89/12/17/85 的引脚几何标定仍在进行，不以 fail-closed 充当完成。${esc(facts.tsc.note)}</div>
+  <div class="callout"><b>TSC 导入：诚实披露，不等于完成。</b>v0.11 的 P0 修复发现旧版把真实器件（D/Q/M/E/K）当仪器符号静默跳过——已改为：能映射则生成、不能映射则 <b>fail-closed error</b>。1482 文件 survey：build ok ${facts.tsc.buildOk} / 显式 fail-closed ${facts.tsc.errors}；${facts.tsc.unmappedTypeFiles} 个文件含未映射类型，其中 ${facts.tsc.uncoveredTypeIdFiles} 个文件的唯一阻塞是映射未解（另有 2 个文件还有其它错误）。<b>这不等于 TSC 完成</b>：43/44/64/87/88/20/161 已实际生成；剩余 36/89/12/17/85 的引脚几何标定仍在进行，不以 fail-closed 充当完成。${esc(facts.tsc.note)}</div>
 </section>
 
 <section id="impl">

@@ -15,6 +15,7 @@ const read = (rel: string): string => readFileSync(path.join(root, rel), 'utf8')
 const facts = JSON.parse(read('docs/showcase/facts.json')) as {
   version: string;
   tests: { files: number; total: number; passed: number; skipped: number };
+  tsc: { unmappedTypeFiles: number; uncoveredTypeIdFiles: number };
 };
 const pkg = JSON.parse(read('package.json')) as { version: string };
 const page = read('docs/showcase/spicehappy-overview.html');
@@ -52,5 +53,12 @@ describe('showcase consistency gate', () => {
   it('states the current TSC truth (generated types + remaining classes)', () => {
     expect(page).toContain('43/44/64/87/88/20/161 已实际生成');
     expect(page).toContain('剩余 36/89/12/17/85');
+  });
+
+  it('uses one definition for unmapped TSC files (12 involved / 10 sole blocker)', () => {
+    expect(facts.tsc.unmappedTypeFiles).toBe(12);
+    expect(facts.tsc.uncoveredTypeIdFiles).toBe(10);
+    expect(page).toContain('12 个文件含未映射类型');
+    expect(page).toContain('10 个文件的唯一阻塞是映射未解');
   });
 });

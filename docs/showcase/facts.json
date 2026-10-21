@@ -3,8 +3,8 @@
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
     "files": 66,
-    "total": 677,
-    "passed": 676,
+    "total": 679,
+    "passed": 678,
     "skipped": 1
   },
   "performance": {
@@ -14,7 +14,8 @@
     "buildOk": 1368,
     "errors": 102,
     "uncoveredTypeIdFiles": 10,
-    "note": "TSC 已实际生成 43/44/64 二极管、87/88 BJT、20 VCVS、161 E/G、89 IRFR222；survey ok 1368 / error 102 / 未覆盖 10。剩余 36 PotMeter、89 的 2N6756、12 变压器、17 CCCS、85 IC741 仍缺符号 pin 坐标；89 的 V+ 电源记录已修复（不再静默丢源）。"
+    "unmappedTypeFiles": 12,
+    "note": "TSC 已实际生成 43/44/64 二极管、87/88 BJT、20 VCVS、161 E/G、89 IRFR222；survey ok 1368 / error 102。12 个文件含未映射类型，其中 10 个文件的唯一阻塞是映射未解（另 2 个还有其它错误）。剩余 36 PotMeter、89 的 2N6756、12 变压器、17 CCCS、85 IC741 仍缺符号 pin 坐标；89 的 V+ 电源记录已修复（不再静默丢源）。"
   },
   "convergenceNote": "本基准只剩 native 在 MOS 差分对 .op 不收敛；20 点幅度扫描 native 已全部 20/20（v0.12 修复瞬态初值/迭代上限后）。失败样本仍保留。",
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
@@ -87,7 +88,7 @@
     {
       "capability": "TSC 静态导出",
       "code": "src/core/tina/tsc*.ts",
-      "proof": "tests/tsc-*.test.ts（真实器件不得静默跳过）；1482 survey：ok 1368 / fail-closed 102 / 未覆盖 12；oracle 对账"
+      "proof": "tests/tsc-*.test.ts（真实器件不得静默跳过）；1482 survey：ok 1368 / fail-closed 102；12 个文件含未映射类型（其中 10 个仅因此阻塞）；oracle 对账"
     },
     {
       "capability": "TINA 加密库/私有模型",
