@@ -2,9 +2,9 @@
   "version": "0.13.1",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
-    "files": 63,
-    "total": 662,
-    "passed": 661,
+    "files": 64,
+    "total": 666,
+    "passed": 665,
     "skipped": 1
   },
   "performance": {

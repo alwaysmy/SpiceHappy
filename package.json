@@ -34,7 +34,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "docs:check": "node scripts/docs-consistency.mjs",
-    "check": "tsc --noEmit && vitest run && node scripts/docs-consistency.mjs"
+    "check:showcase": "node docs/showcase/build-showcase.mjs --check",
+    "check": "tsc --noEmit && vitest run && node scripts/docs-consistency.mjs && node docs/showcase/build-showcase.mjs --check"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",

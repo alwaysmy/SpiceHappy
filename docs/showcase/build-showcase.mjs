@@ -459,7 +459,20 @@ bench/solver-comparison/report.md</pre>
 </body>
 </html>`;
 
-writeFileSync(path.join(root, 'docs/showcase/spicehappy-overview.html'), html, 'utf8');
-console.log(
-  `wrote docs/showcase/spicehappy-overview.html (${(html.length / 1024).toFixed(1)} KB; ${results.accuracy.length} accuracy rows, ${results.speed.length} speed rows, ${results.convergence.length} convergence rows)`,
-);
+const outPath = path.join(root, 'docs/showcase/spicehappy-overview.html');
+if (process.argv.includes('--check')) {
+  const existing = existsSync(outPath) ? readFileSync(outPath, 'utf8') : '';
+  if (existing !== html) {
+    console.error(
+      'showcase page is stale: docs/showcase/spicehappy-overview.html differs from the generated output. Run `node docs/showcase/build-showcase.mjs`.',
+    );
+    process.exitCode = 1;
+  } else {
+    console.log('showcase page is up to date');
+  }
+} else {
+  writeFileSync(outPath, html, 'utf8');
+  console.log(
+    `wrote docs/showcase/spicehappy-overview.html (${(html.length / 1024).toFixed(1)} KB; ${results.accuracy.length} accuracy rows, ${results.speed.length} speed rows, ${results.convergence.length} convergence rows)`,
+  );
+}
