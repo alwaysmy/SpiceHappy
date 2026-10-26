@@ -24,7 +24,10 @@ jobs:
 
       - name: Clone Eigen (pinned 3.4.0)
         run: |
-          git clone --depth 1 --branch 3.4.0 https://github.com/eigen-mirror/eigen.git wasm/third_party/eigen
+          # The GitHub mirror has no 3.4.0 tag (previous failures:
+          # "Remote branch 3.4.0 not found"). The GitLab official repo carries
+          # tag 3.4.0 = commit 3147391d..., which matches wasm/PINS.json.
+          git clone --depth 1 --branch 3.4.0 https://gitlab.com/libeigen/eigen.git wasm/third_party/eigen
 
       - name: Build prototype
         run: bash wasm/build-prototype-ci.sh
