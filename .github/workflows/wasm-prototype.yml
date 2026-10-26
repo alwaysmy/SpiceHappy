@@ -22,12 +22,17 @@ jobs:
           version: 6.0.12
           actions-cache-folder: emsdk-cache
 
-      - name: Clone Eigen (pinned 3.4.0)
+      - name: Fetch Eigen (pinned 3.4.0 commit)
         run: |
-          # The GitHub mirror has no 3.4.0 tag (previous failures:
-          # "Remote branch 3.4.0 not found"). The GitLab official repo carries
-          # tag 3.4.0 = commit 3147391d..., which matches wasm/PINS.json.
-          git clone --depth 1 --branch 3.4.0 https://gitlab.com/libeigen/eigen.git wasm/third_party/eigen
+          # GitLab was intermittently unavailable ("unable to handle this request
+          # due to load") and the GitHub mirror has no 3.4.0 tag, so fetch the
+          # pinned commit as a GitHub-generated tarball: no git clone, retryable.
+          mkdir -p wasm/third_party/eigen
+          curl -sSL --retry 3 --retry-delay 2 \
+            -o /tmp/eigen.tar.gz \
+            https://github.com/eigen-mirror/eigen/archive/3147391d946bb4b6c68edd901f2add6ac1f31f8c.tar.gz
+          tar -xzf /tmp/eigen.tar.gz -C wasm/third_party/eigen --strip-components=1
+          test -f wasm/third_party/eigen/Eigen/Sparse
 
       - name: Build prototype
         run: bash wasm/build-prototype-ci.sh
