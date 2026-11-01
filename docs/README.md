@@ -18,6 +18,7 @@
 | 处理模型补丁 | [`patches-and-convergence.md`](patches-and-convergence.md)（补丁分级与溯源流程） |
 | 改 HSPICE 路由 / 评估 HSPICE 兼容性 | [`hspice-coverage.md`](hspice-coverage.md)（支持矩阵 + 实测限制 + 静默风险） |
 | 改 native 引擎 / 评估算法差距 | [`native-engine.md`](native-engine.md)（能力边界）+ [`native-engine-architecture.md`](native-engine-architecture.md)（分层/迁移/测试矩阵）+ [`solver-algorithms.md`](solver-algorithms.md)（LTspice/ngspice 算法对照与来源） |
+| 仿真产物 / 工作区 | [`workspace.md`](workspace.md)（根目录解析、runs 布局、prune、从 %TEMP% 迁移） |
 | 碰 TINA 相关 | [`tina-research.md`](tina-research.md) + [`tina-automation.md`](tina-automation.md) |
 | 了解 SPICE 现状 / 复盘本轮错误 | [`spice-research-2026.md`](spice-research-2026.md)（ngspice/Xyce/OpenVAF 进展、静默错误清单、纠偏路线） |
 

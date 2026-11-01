@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { SpiceHappyConfig } from '../../config.js';
 import { runNetlist } from '../sim/run.js';
 import { cleanupWorkDir, markTempWorkDirOwned } from '../sim/workdir.js';
+import { createWorkspaceRunDir, finalizeWorkspaceRun } from '../sim/workspace.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import type { SolverId } from '../../solvers/types.js';
 import { expandSweep, instantiateNetlist, ltspiceMcLines, ltspiceStepLines, type McSpec, type SweepSpec } from './sweep.js';
@@ -108,14 +109,17 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
   const supportsNative = solver.capabilities.nativeStep && !opts.forceExternal;
   const useNative = supportsNative && opts.sweeps && !opts.mc;
 
-  // ---- 临时根（审计 §5.5）：注入网表与逐组合 run 目录都放工具创建的临时目录，
-  // 绝不写网表所在目录（修复前 native 注入的 *__sweep.cir 连同 raw/log 落输入目录：
-  // 污染输入、覆盖同名文件、并发扫描互踩）。
-  const { mkdtemp, writeFile, mkdir } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
+  // ---- 工作区根（审计 §5.5）：注入网表与逐组合 run 目录都放 workspace，
+  // 绝不写网表所在目录，也不再使用系统 %TEMP%。
+  const { writeFile, mkdir } = await import('node:fs/promises');
   const inputDir = path.dirname(path.resolve(netlistPath));
-  const workRoot = await mkdtemp(path.join(tmpdir(), `spicehappy-sweep-${opts.solver}-`));
-  if (!opts.keep) markTempWorkDirOwned(workRoot);
+  const created = await createWorkspaceRunDir(`sweep-${opts.solver}`, { netlistPath });
+  const workRoot = created.dir;
+  if (!opts.keep) {
+    markTempWorkDirOwned(workRoot);
+  } else {
+    await finalizeWorkspaceRun(workRoot, { keep: true }).catch(() => {});
+  }
 
   try {
     if (useNative) {

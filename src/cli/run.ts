@@ -17,6 +17,7 @@ export interface RunCliOptions {
   timeout?: string;
   keep?: boolean;
   config?: string;
+  workspace?: string;
 }
 
 interface SolverRunReport {
@@ -90,6 +91,7 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
     const result = await runNetlist(id, info.exePath, prepared.path, {
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(opts.keep ? { keepWorkDir: true } : {}),
+      ...(opts.workspace !== undefined ? { workspace: opts.workspace } : {}),
     });
     try {
       // 语义唯一来源：与 runOne/crossValidate 同一套 ok 判定（审计 §2.1 回归）。

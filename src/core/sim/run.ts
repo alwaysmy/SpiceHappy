@@ -1,22 +1,22 @@
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { access } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
 import type { SolverId } from '../../solvers/types.js';
 import { buildNgspiceControlNetlist } from './ngspice-control.js';
 import { spawnBounded, type SpawnOutcome } from './spawn-tree.js';
 import { buildManifest, describeArtifact, RUN_MANIFEST_FILE, writeRunManifest } from './manifest.js';
 import { markTempWorkDirOwned } from './workdir.js';
+import { createWorkspaceRunDir, finalizeWorkspaceRun } from './workspace.js';
 
 export interface RunOptions {
-  /** Directory to run in; defaults to a fresh temp dir (cleaned unless keepWorkDir). */
+  /** Directory to run in; defaults to a per-run directory under the workspace. */
   workDir?: string;
   /** Kill the solver after this long; default 120 s. */
   timeoutMs?: number;
   /** 中止信号：触发即与超时同路径杀进程树并标记 aborted（审计 §5.3）。 */
   signal?: AbortSignal;
-  /** true = 保留 workDir（含默认临时目录）：不登记清理，cleanupWorkDir 对其 no-op。 */
+  /** true = 保留默认 workspace 运行目录（不登记自动清理，并写入 .keep 标记）。 */
   keepWorkDir?: boolean;
   extraArgs?: string[];
   /**
@@ -25,6 +25,8 @@ export interface RunOptions {
    * 原目录解析并随行复制进 workDir，保持相对路径（审计 §5.5 隔离的配套）。
    */
   includeRoot?: string;
+  /** 显式 workspace 根目录；默认按网表项目解析，见 workspace.ts。 */
+  workspace?: string;
 }
 
 export interface RunResult {
@@ -108,16 +110,32 @@ export async function runNetlist(
   opts: RunOptions = {},
 ): Promise<RunResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const workDir = opts.workDir ?? (await mkdtemp(path.join(os.tmpdir(), `spicehappy-${solverId}-`)));
-  // 生命周期（审计 §5.5）：只有工具自建的默认临时目录登记清理；调用方指定的
-  // workDir 一律不登记（调用方拥有），keepWorkDir 的默认目录也不登记（保留）。
-  if (opts.workDir === undefined && opts.keepWorkDir !== true) {
+  const created = opts.workDir === undefined
+    ? await createWorkspaceRunDir(solverId, {
+        ...(opts.workspace !== undefined ? { explicit: opts.workspace } : {}),
+        netlistPath,
+      })
+    : null;
+  const workDir = opts.workDir ?? created!.dir;
+  // 生命周期（审计 §5.5）：默认目录位于 workspace/runs 下，只有工具自建的运行目录
+  // 登记自动清理；调用方指定的 workDir 一律不登记（调用方拥有），--keep 不登记。
+  if (created && opts.keepWorkDir !== true) {
     markTempWorkDirOwned(workDir);
   }
   await mkdir(workDir, { recursive: true });
   const destNetlist = path.join(workDir, path.basename(netlistPath));
-  if (path.resolve(destNetlist) !== path.resolve(netlistPath)) {
-    await copyFile(netlistPath, destNetlist);
+  try {
+    if (path.resolve(destNetlist) !== path.resolve(netlistPath)) {
+      await copyFile(netlistPath, destNetlist);
+    }
+  } catch (err) {
+    // 复制失败时 runNetlist 尚未返回，调用方无法 cleanup；这里必须清掉刚建的
+    // workspace 目录，避免留下空目录（真实 PGIA 网表 ENOENT 已复现）。
+    if (created !== null) {
+      await finalizeWorkspaceRun(workDir).catch(() => {});
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+    throw err;
   }
 
   // 依赖随行（审计 §5.1）：相对 .include/.lib 复制进 workDir，保持相对路径。
@@ -261,6 +279,10 @@ ${measText}
     await writeRunManifest(workDir, manifest);
   } catch (err) {
     stderr = `${stderr}\n[spicehappy] manifest write failed: ${(err as Error).message}`.trim();
+  }
+
+  if (created !== null) {
+    await finalizeWorkspaceRun(workDir, { keep: opts.keepWorkDir === true }).catch(() => {});
   }
 
   return {

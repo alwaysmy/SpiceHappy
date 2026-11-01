@@ -57,6 +57,11 @@ export interface SpiceHappyConfig {
    * 解析顺序：本字段 > env `SPICEHAPPY_PYTHON` > PATH（python/python3）。
    */
   python?: string;
+  /**
+   * 仿真工作区根目录（默认按网表项目解析到 `<project>/.spicehappy/workspace`，
+   * 找不到项目时落到 `%LOCALAPPDATA%/SpiceHappy/workspace`）。不再使用系统 %TEMP%。
+   */
+  workspaceDir?: string;
 }
 
 /** 路径来源标注，doctor 用它告诉用户"这个路径是怎么来的"。 */

@@ -9,9 +9,9 @@
  * or analysis never hides the successful ones (`status: 'partial'`).
  */
 
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import os from 'node:os';
+import { createWorkspaceRunDir, finalizeWorkspaceRun } from './workspace.js';
 import path from 'node:path';
 import type { SpiceHappyConfig } from '../../config.js';
 import { isSolverEnabled } from '../../config.js';
@@ -43,8 +43,10 @@ import { loadNativeBackend, type NativeBackend } from '../native/backend.js';
 
 export interface SimulateOptions {
   config?: SpiceHappyConfig;
-  /** Optional root for artifacts; defaults to a fresh temp directory. */
+  /** Optional root for artifacts; defaults to a per-run directory under the workspace. */
   workRoot?: string;
+  /** Explicit workspace root; defaults to project/user workspace. */
+  workspace?: string;
   signal?: AbortSignal;
   /** Injection point for WASM/dense solver factories and tests. */
   nativeOptions?: NativeEngineOptions;
@@ -409,7 +411,13 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     }
   }
 
-  const root = opts.workRoot ?? (await mkdtemp(path.join(os.tmpdir(), 'spicehappy-sim-')));
+  const created = opts.workRoot === undefined
+    ? await createWorkspaceRunDir('sim', {
+        ...(opts.workspace !== undefined ? { explicit: opts.workspace } : {}),
+        ...(circuit.sourcePath !== null ? { netlistPath: circuit.sourcePath } : {}),
+      })
+    : null;
+  const root = opts.workRoot ?? created!.dir;
   await mkdir(root, { recursive: true });
 
   const executeTask = async (task: ExecuteTask): Promise<SimRunResult> => {
@@ -650,6 +658,10 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
   // The caller owns explicit workRoots; only temp roots created here are
   // cleaned up. When keeping artifacts, everything stays on disk.
+  // 默认根位于 workspace/runs；--keepArtifacts 写 .keep，否则仍按消费后清理。
+  if (created !== null) {
+    await finalizeWorkspaceRun(root, { keep: keepArtifacts }).catch(() => {});
+  }
   if (!keepArtifacts && opts.workRoot === undefined) {
     await rm(root, { recursive: true, force: true });
     for (const run of result.runs) {

@@ -85,6 +85,9 @@ npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida
 # 仿真与测量
 npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
 npm run spicehappy -- run circuit.asc -s ltspice    # .asc 原理图自动转网表后仿真（sim/compare/sweep 同样支持）
+npm run spicehappy -- workspace path|status|prune [netlist] [--workspace <dir>] [--dry-run]
+#   仿真产物默认写到 <项目>/.spicehappy/workspace/runs/；不再使用系统 %TEMP%。
+#   --keep 保留单次运行；workspace prune 按 --max-age-days/--max-runs 清理。
 npm run spicehappy -- schematic circuit.asc -o circuit.net [--json]   # 显式"原理图→网表"（结构化 manifest：器件/网络/warnings）
 npm run spicehappy -- schema                        # 列出可用的契约 JSON Schema（sim-request / sim-result）
 npm run spicehappy -- schema sim-request            # 打印机器可读 Schema（Agent 可据此校验请求/结果）
@@ -102,7 +105,7 @@ npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /r
 #   HTTP 参数校验与 CLI 同源：非法参数 → 400 {code:'invalid_request', details:[{field,message}]}；
 #   disabled solver 显式报错（不静默过滤）；v0.3.0 没有 /sweep HTTP 路由（扫描走 CLI/MCP）
 npm run spicehappy -- mcp                           # MCP server（stdio：5 暴露 = sim_run/sim_compare/sim_sweep/inspect + spicehappy 网关；catalog 16 项按需 search/describe/call）
-# 临时工作目录在报告产出后自动清理（报告里的路径为溯源记录）；--keep 保留目录
+# 仿真产物在 <项目>/.spicehappy/workspace/runs（默认报告后清理；--keep 保留目录）
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 # solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
 #   all = 所有 enabled 的求解器；显式点名 disabled 的求解器会报错（不静默跳过/硬跑）
