@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { Command } from 'commander';
 import { packageVersion } from '../version.js';
 import type { runCommand } from './run.js';
+import type { workspaceCommand } from './workspace.js';
 import type { compareCommand, compareRawCommand } from './compare.js';
 import type { tinaExtract, tinaInventory } from './tina.js';
 import type { tinaDecrypt } from './tina-decrypt.js';
@@ -54,10 +55,24 @@ program
   .option('--json', 'emit machine-readable JSON', false)
   .option('--timeout <ms>', 'per-solver timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep the working directory (printed in output)', false)
+  .option('--workspace <dir>', 'workspace root for run artifacts (default: project .spicehappy/workspace)')
   .option('-c, --config <path>', 'path to spicehappy.json')
   .action(async (netlist: string, opts: Parameters<typeof runCommand>[1]) => {
     const { runCommand } = await import('./run.js');
     await runCommand(netlist, opts);
+  });
+
+program
+  .command('workspace [action] [netlist]')
+  .description('Inspect/prune the simulation workspace (path|status|prune; default status)')
+  .option('--workspace <dir>', 'workspace root (default: project .spicehappy/workspace)')
+  .option('--dry-run', 'show what prune would remove', false)
+  .option('--max-age-days <n>', 'prune runs older than N days', '30')
+  .option('--max-runs <n>', 'keep at most N most recent runs', '200')
+  .option('--json', 'machine-readable output', false)
+  .action(async (action: string | undefined, netlist: string | undefined, opts: Parameters<typeof workspaceCommand>[2]) => {
+    const { workspaceCommand } = await import('./workspace.js');
+    await workspaceCommand(action, netlist, opts);
   });
 
 program

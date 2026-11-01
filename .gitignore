@@ -68,3 +68,7 @@ wasm/third_party/
 
 # npm pack output
 *.tgz
+
+# simulation workspace (run artifacts, not committed)
+.spicehappy/
+
