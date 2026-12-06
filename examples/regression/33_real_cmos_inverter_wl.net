@@ -1,0 +1,10 @@
+* 33 Complementary NMOS/PMOS CMOS inverter with W/L & body effect (Gamma/Phi)
+Vdd vdd 0 5
+Vin in 0 PULSE(0 5 1u 100n 100n 4u 10u)
+Mp out in vdd vdd PM1 W=20u L=1u
+Mn out in 0 0 NM1 W=10u L=1u
+Cload out 0 5p
+.model NM1 NMOS(Level=1 Vto=0.7 Kp=120u Lambda=0.02 Gamma=0.4 Phi=0.6)
+.model PM1 PMOS(Level=1 Vto=-0.7 Kp=60u Lambda=0.02 Gamma=0.4 Phi=0.6)
+.tran 10n 15u
+.end

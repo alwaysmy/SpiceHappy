@@ -1,0 +1,9 @@
+* 06: Zener shunt voltage regulator (reverse breakdown knee, OP + DC sweep)
+VIN in 0 12
+RS in out 220
+DZ 0 out DZ5V1
+RL out 0 1k
+.model DZ5V1 D(IS=1e-14 N=1 BV=5.1 IBV=5m)
+.op
+.dc VIN 0 15 0.25
+.end

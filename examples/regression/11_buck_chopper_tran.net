@@ -1,0 +1,15 @@
+* 11: 12V->5V Buck DC-DC Chopper (NMOS switch + freewheeling diode + LC filter)
+* Tests: hard-switching PWM MOSFET, freewheeling diode commutation, inductor current ripple
+Vin in 0 12
+Vpwm gate 0 PULSE(0 18 0 500n 500n 9u 20u)
+M1 in gate sw 0 NM_PWR
+Dfw 0 sw D_SCHOTTKY
+L1 sw l_mid 220u
+Rl l_mid out 0.2
+C1 out 0 47u
+Rload out 0 10
+Rbleed sw 0 100k
+.model NM_PWR NMOS (VTO=2.0 KP=4.0 LAMBDA=0.01)
+.model D_SCHOTTKY D (IS=1e-7 N=1.05)
+.tran 250n 600u uic
+.end

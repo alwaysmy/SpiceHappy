@@ -124,7 +124,7 @@ export async function crossValidateByRun(
       }
       try {
         const buf = await readFile(result.rawPath);
-        const raw = parseRaw(buf, id === 'qspice' ? 'qspice' : undefined);
+        const raw = parseRaw(buf, id);
         metricsById.set(id, extractMetrics(raw));
         runs.push({ solver: id, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings });
       } catch (err) {
@@ -169,7 +169,7 @@ export async function runResultToSummary(solverId: SolverId, result: RunResult):
   }
   try {
     const buf = await readFile(result.rawPath);
-    parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined); // 解析即校验
+    parseRaw(buf, solverId); // 解析即校验
     return { solver: solverId, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings };
   } catch (err) {
     return {
@@ -207,7 +207,7 @@ export async function runOne(
     if (!summary.ok) return summary;
     try {
       const buf = await readFile(summary.rawPath!);
-      const raw = parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined);
+      const raw = parseRaw(buf, solverId);
       return { ...summary, metrics: extractMetrics(raw) };
     } catch (err) {
       return { ...summary, ok: false, error: `raw parse failed: ${(err as Error).message}` };
@@ -229,7 +229,7 @@ export async function runOne(
   for (const e of entries) {
     try {
       const buf = await readFile(e.path);
-      const raw = parseRaw(buf, e.solver === 'qspice' ? 'qspice' : undefined);
+      const raw = parseRaw(buf, e.solver);
       metricsById.set(e.solver, extractMetrics(raw));
       runs.push({ solver: e.solver, ok: true, durationMs: 0, rawPath: e.path, logPath: null, warnings: [] });
     } catch (err) {

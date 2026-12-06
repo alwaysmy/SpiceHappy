@@ -1,0 +1,6 @@
+* Regression 24: Inline capacitor initial condition (C1 out 0 1u IC=5)
+* Previously silently ignored inline IC= causing v(out)=0V; fixed by parsing and stamping element IC=.
+R1 out 0 1k
+C1 out 0 1u IC=5
+.tran 10u 2m uic
+.end

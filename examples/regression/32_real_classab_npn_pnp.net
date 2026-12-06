@@ -1,0 +1,16 @@
+* 32 Complementary NPN/PNP Class-AB push-pull amplifier with Vaf & Nf
+Vcc vcc 0 12
+Vee vee 0 -12
+Vin in 0 SIN(0 3 1k)
+Rbias1 vcc b1 4.7k
+D1 b1 in DMOD
+D2 in b2 DMOD
+Rbias2 b2 vee 4.7k
+Q1 vcc b1 out QN2222
+Q2 vee b2 out QP3906
+Rload out 0 1k
+.model DMOD D(Is=2.52n Rs=0.568 N=1.752)
+.model QN2222 NPN(Is=1e-14 Bf=200 Br=4 Vaf=100 Nf=1.0)
+.model QP3906 PNP(Is=1e-14 Bf=180 Br=4 Vaf=80 Nf=1.0)
+.tran 20u 2m
+.end

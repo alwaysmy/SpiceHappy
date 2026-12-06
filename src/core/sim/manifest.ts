@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SolverId } from '../../solvers/types.js';
 
@@ -7,9 +8,6 @@ import type { SolverId } from '../../solvers/types.js';
  * run manifest（审计 §5.5）：每次运行（含失败/超时/中止）在 workDir 写
  * spicehappy-run.json，给 run 一个可审计的身份——求解器、退出状态、时长、
  * 网表与产物的哈希。读取用 readRunManifest(workDir)。
- *
- * 纯函数 buildManifest 与 IO（describeArtifact / writeRunManifest）分离：
- * 成功产物形态由单元测试直接验证，不必真起一个求解器。
  */
 
 /** workDir 内的 run 清单文件名。 */
@@ -78,14 +76,21 @@ export function buildManifest(input: BuildManifestInput): RunManifest {
   };
 }
 
-/** 读文件并算 sha256；文件不可读返回 null。 */
+/** 流式读文件并算 sha256（避免大 .raw 整文件驻留内存）；文件不可读返回 null。 */
 export async function describeArtifact(
   absPath: string,
   name: string = path.basename(absPath),
 ): Promise<ManifestArtifact | null> {
   try {
-    const data = await readFile(absPath);
-    return { name, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex') };
+    const st = await stat(absPath);
+    const hash = createHash('sha256');
+    await new Promise<void>((resolve, reject) => {
+      const stream = createReadStream(absPath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', () => resolve());
+      stream.on('error', reject);
+    });
+    return { name, bytes: st.size, sha256: hash.digest('hex') };
   } catch {
     return null;
   }

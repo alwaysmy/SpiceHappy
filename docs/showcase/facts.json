@@ -2,7 +2,7 @@
   "version": "0.13.1",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
-    "files": 67,
+    "files": 69,
     "total": 683,
     "passed": 682,
     "skipped": 1
@@ -17,7 +17,7 @@
     "unmappedTypeFiles": 12,
     "note": "TSC 已实际生成 43/44/64 二极管、87/88 BJT、20 VCVS、161 E/G、89 IRFR222；survey ok 1368 / error 102。12 个文件含未映射类型，其中 10 个文件的唯一阻塞是映射未解（另 2 个还有其它错误）。剩余 36 PotMeter、89 的 2N6756、12 变压器、17 CCCS、85 IC741 仍缺符号 pin 坐标；89 的 V+ 电源记录已修复（不再静默丢源）。"
   },
-  "convergenceNote": "本基准只剩 native 在 MOS 差分对 .op 不收敛；20 点幅度扫描 native 已全部 20/20（v0.12 修复瞬态初值/迭代上限后）。失败样本仍保留。",
+  "convergenceNote": "KI-7（mos_diffpair/mos_inverter）、KI-4（.subckt/.param）、KI-5（PNP/PMOS/Rs/Cjo/Tt/Vaf/W/L/Gamma）与 35/35 回归电路（含真实 1N4148、Class-AB、CMOS 反相器、ADI MAX44246 双运放宏模型）已在 native 全量收敛并对拍通过。",
   "disclaimer": "本页面把'不占优'与'不可用'一并展示：准确性/收敛性不能只靠漂亮的功能清单证明。",
   "limitations": [
     "TINA-TI 引擎未接入自动对比：tina-run 需要 Frida 且只接受 .TSC 图纸，本基准输入是纯 SPICE .cir；所有 TINA 数值为 null，没有伪造。",

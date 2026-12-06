@@ -46,28 +46,49 @@ describe('native zener / diode breakdown', () => {
     expect(() => parseNativeNetlist('* temp\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1)\n.temp 100\n.op\n.end\n')).toThrow(/temperature dependence/);
   });
 
-  it('fails closed by default for unsupported diode model params (RS/CJO/TT)', () => {
-    const NET = '* ignored\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 RS=10 CJO=100p TT=100n)\n.op\n.end\n';
-    expect(() => parseNativeNetlist(NET)).toThrow(/unsupported model\/instance parameters/);
-    expect(() => parseNativeNetlist(NET)).toThrow(/model dm \(d\): cjo, rs, tt/i);
-    expect(() => parseNativeNetlist(NET)).toThrow(/LTspice\/ngspice/);
-    // Offline override: warning + explicit non-deliverable marking.
-    const nl = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
-    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*cjo, rs, tt/i);
-    // Runtime entry names the analysis type in the error.
-    const lenient = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
+  it('models diode RS/CJO/TT natively and fails closed for unsupported diode params (IKF/CJSW)', () => {
+    const OK_NET = '* rs cjo tt\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 RS=100 CJO=100p TT=100n)\n.op\n.end\n';
+    const okNl = parseNativeNetlist(OK_NET);
+    expect(okNl.modelParamIssues).toEqual([]);
+    const okOp = runNativeAnalysisOn(okNl, '.op');
+    const vdIdx = okOp.raw.plots[0]!.variables.findIndex((v) => v.name.toLowerCase() === 'v(d)');
+    // With RS=100 ohm and ~4mA forward current, v(d) increases by ~0.4V over ideal junction (~0.69V -> ~1.08V)
+    expect(okOp.raw.plots[0]!.series[vdIdx]!.data[0]!).toBeGreaterThan(1.0);
+
+    const BAD_NET = '* unsupported\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 CJSW=100p IKF=10m)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(BAD_NET)).toThrow(/unsupported model\/instance parameters/);
+    expect(() => parseNativeNetlist(BAD_NET)).toThrow(/model dm \(d\): cjsw, ikf/i);
+    expect(() => parseNativeNetlist(BAD_NET)).toThrow(/LTspice\/ngspice/);
+    const nl = parseNativeNetlist(BAD_NET, { allowUnsupportedModelParams: true });
+    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*cjsw, ikf/i);
+    const lenient = parseNativeNetlist(BAD_NET, { allowUnsupportedModelParams: true });
     expect(() => runNativeAnalysisOn(lenient, '.op')).toThrow(/cannot run \.op with unsupported model\/instance parameters/);
   });
-  it('fails closed by default for unsupported NPN model params (VAF)', () => {
-    const NET = '* npn vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n';
-    expect(() => parseNativeNetlist(NET)).toThrow(/model qn \(npn\): vaf/i);
-    const nl = parseNativeNetlist(NET, { allowUnsupportedModelParams: true });
-    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*vaf/i);
+
+  it('models NPN VAF natively and fails closed for unsupported BJT params (IKF/RB)', () => {
+    const OK_NET = '* npn vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(OK_NET)).not.toThrow();
+    const BAD_NET = '* npn ikf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 IKF=10m RB=50)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(BAD_NET)).toThrow(/model qn \(npn\): ikf, rb/i);
+    const nl = parseNativeNetlist(BAD_NET, { allowUnsupportedModelParams: true });
+    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*ikf, rb/i);
   });
 
-  it('fails closed for PNP/PMOS polarity instead of silently using NPN/NMOS', () => {
-    expect(() => parseNativeNetlist('* pnp\nV1 c 0 5\nQ1 c b 0 QP\n.model QP PNP(Is=1e-14 Bf=100)\n.op\n.end\n')).toThrow(/PNP polarity/);
-    expect(() => parseNativeNetlist('* pmos\nV1 d 0 5\nM1 d g 0 0 MP\n.model MP PMOS(Vto=-1 Kp=1m)\n.op\n.end\n')).toThrow(/PMOS polarity/);
+  it('models PNP and PMOS polarity natively with physical current direction', () => {
+    const pnpRes = runNativeAnalysisOn(
+      parseNativeNetlist('* pnp\nVee e 0 5\nRb b 0 100k\nRc c 0 1k\nQ1 c b e QP\n.model QP PNP(Is=1e-14 Bf=100)\n.op\n.end\n'),
+      '.op',
+    );
+    const vcIdx = pnpRes.raw.plots[0]!.variables.findIndex((v) => v.name.toLowerCase() === 'v(c)');
+    expect(pnpRes.raw.plots[0]!.series[vcIdx]!.data[0]!).toBeGreaterThan(3.0);
+
+    const pmosRes = runNativeAnalysisOn(
+      parseNativeNetlist('* pmos\nVdd s 0 5\nVg g 0 2\nRd d 0 1k\nM1 d g s s MP\n.model MP PMOS(Vto=-1 Kp=1m)\n.op\n.end\n'),
+      '.op',
+    );
+    const vdIdx = pmosRes.raw.plots[0]!.variables.findIndex((v) => v.name.toLowerCase() === 'v(d)');
+    // Vsg=3V, Vov=2V, Id_sat = 0.5*1m*4 = 2mA -> V(d) = 2V
+    expect(pmosRes.raw.plots[0]!.series[vdIdx]!.data[0]!).toBeCloseTo(2.0, 2);
   });
 
   it('fails closed by default for instance-level TEMP/area/m parameters', () => {

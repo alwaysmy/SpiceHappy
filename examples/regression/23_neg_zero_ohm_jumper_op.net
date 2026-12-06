@@ -1,0 +1,8 @@
+* Regression 23: Zero-ohm jumper resistor (R=0)
+* Previously threw 'resistor RJUMP has zero resistance'; fixed via SPICE3 1e-6 Ohm clamp.
+V1 in 0 5
+R1 in mid 1k
+Rjump mid out 0
+R2 out 0 1k
+.op
+.end

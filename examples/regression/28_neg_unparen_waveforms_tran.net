@@ -1,0 +1,10 @@
+* Regression 28: Unparenthesized PULSE & SIN waveforms (SPICE3 standard)
+* Previously threw 'unsupported numeric value PULSE/SIN'; fixed in waveform regex parser.
+V1 in1 0 PULSE 0 5 0 10u 10u 500u 1m
+R1 in1 out1 1k
+C1 out1 0 100n
+V2 in2 0 SIN 0 3 1k
+R2 in2 out2 1k
+C2 out2 0 100n
+.tran 10u 2m
+.end

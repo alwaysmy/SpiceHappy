@@ -1,0 +1,15 @@
+* 19: Convergence Killer #2 — Ultra-Fast 1ns Hard-Edge Buck Chopper (Timestep-Too-Small Stress)
+* Tests: extreme 1ns dv/dt switching edge, inductive commutation without snubber
+Vin in 0 24
+Vpwm gate 0 PULSE(0 30 0 1n 1n 8u 20u)
+M1 in gate sw 0 NM_HARD
+Dfw 0 sw D_HARD
+L1 sw l_mid 100u
+Rl l_mid out 0.1
+C1 out 0 22u
+Rload out 0 12
+Rbleed sw 0 1meg
+.model NM_HARD NMOS (VTO=2.0 KP=10.0 LAMBDA=0.01)
+.model D_HARD D (IS=1e-12 N=1.0)
+.tran 250n 400u uic
+.end

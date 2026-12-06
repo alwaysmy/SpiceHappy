@@ -27,6 +27,7 @@ import type { simCommand } from './sim.js';
 import type { mcCommand } from './mc.js';
 import type { schematicCommand } from './schematic.js';
 import type { schemaCommand } from './schema.js';
+import type { verilogCommand } from './verilog.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -228,7 +229,7 @@ program
 program
   .command('sim <netlist>')
   .description('Unified simulation contract: split analyses, run (solver × analysis) in parallel, inline measurements')
-  .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice, native, hspice (HSPICE dialect → ngspice) or all', 'ltspice')
+  .option('-s, --solver <ids>', 'solvers to run: ltspice, ngspice, qspice, native, auto, hspice (HSPICE dialect → ngspice) or all', 'ltspice')
   .option('--analysis <card>', 'raw analysis card appended to the netlist (repeatable)')
   .option('--meas <card>', 'raw .meas card appended to the netlist (repeatable)')
   .option('--jobs <n>', 'max concurrent runs (default: min(4, cpuCount))')
@@ -433,6 +434,25 @@ program
   .action(async (opts: { port: string; host?: string; config?: string }) => {
     const { serveCommand } = await import('../server/server.js');
     await serveCommand(opts);
+  });
+
+program
+  .command('verilog <action> <netlist>')
+  .description('Project SPICE digital ports as Verilog/SV top (`top`) or run SV-driven mixed-signal sim (`sim`)')
+  .option('--tb <file>', 'Verilog/SystemVerilog testbench path (required for `sim`)')
+  .option('-o, --out <file>', 'output file path for projected digital top (`top`)')
+  .option('--emit-netlist <file>', 'write the PWL-injected SPICE netlist (`sim`)')
+  .option('-s, --solver <id[,id...]>', 'solvers to run: native, ngspice, ltspice, qspice', 'native')
+  .option('--verilog', 'emit Verilog-2001 syntax instead of SystemVerilog', false)
+  .option('--vhigh <V>', 'default logic-high voltage (V)')
+  .option('--vlow <V>', 'default logic-low voltage (V)')
+  .option('--tr <sec>', 'default rise edge time (s)')
+  .option('--tf <sec>', 'default fall edge time (s)')
+  .option('--json', 'emit machine-readable JSON', false)
+  .option('-c, --config <path>', 'path to spicehappy.json')
+  .action(async (action: string, netlist: string, opts: Parameters<typeof verilogCommand>[2]) => {
+    const { verilogCommand } = await import('./verilog.js');
+    await verilogCommand(action, netlist, opts);
   });
 
 program.parseAsync(process.argv).catch(async (err: Error) => {

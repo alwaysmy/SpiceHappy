@@ -18,7 +18,7 @@ const D_CJO = `* cjo fail-closed
 V1 in 0 5
 R1 in d 1k
 D1 d 0 DM
-.model DM D(Is=1e-14 N=1 CJO=100p)
+.model DM D(Is=1e-14 N=1 CJSW=100p)
 .op
 .end
 `;
@@ -46,19 +46,19 @@ describe('native model-parameter support matrix (fail-closed default)', () => {
       message = (error as Error).message;
     }
     expect(message).toMatch(/unsupported model\/instance parameters/);
-    expect(message).toMatch(/model dm \(d\): cjo/);
+    expect(message).toMatch(/model dm \(d\): cjsw/);
     expect(message).toMatch(/charge|capacitance|transit/i);
     expect(message).toMatch(/LTspice\/ngspice/);
     expect(message).toMatch(/allowUnsupportedModelParams=true/);
   });
 
-  it('rejects unsupported Q params (VAF/gamma family) and MOS params (RD/RSH/GAMMA)', () => {
+  it('rejects unsupported Q params (IKF/RB) and MOS params (RD/RSH)', () => {
     expect(() =>
-      parseNativeNetlist('* q vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n'),
-    ).toThrow(/model qn \(npn\): vaf/);
+      parseNativeNetlist('* q ikf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 IKF=10m RB=50)\n.op\n.end\n'),
+    ).toThrow(/model qn \(npn\): ikf, rb/);
     expect(() =>
-      parseNativeNetlist('* m rd\nV1 d 0 5\nVg g 0 2\nM1 d g 0 0 MN\n.model MN NMOS(Vto=1 Kp=1m RD=10 RSH=2 GAMMA=0.5)\n.op\n.end\n'),
-    ).toThrow(/model mn \(nmos\): gamma, rd, rsh/);
+      parseNativeNetlist('* m rd\nV1 d 0 5\nVg g 0 2\nM1 d g 0 0 MN\n.model MN NMOS(Vto=1 Kp=1m RD=10 RSH=2)\n.op\n.end\n'),
+    ).toThrow(/model mn \(nmos\): rd, rsh/);
   });
 
   it('rejects instance TEMP/area/m and unsupported model types', () => {
@@ -91,7 +91,7 @@ describe('native model-parameter support matrix (fail-closed default)', () => {
 
   it('offline override downgrades to warnings and marks results NON-DELIVERABLE', () => {
     const parsed = parseNativeNetlist(D_CJO, { allowUnsupportedModelParams: true });
-    expect(parsed.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*model dm \(d\): cjo/);
+    expect(parsed.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*model dm \(d\): cjsw/);
     expect(parsed.warnings.join('\n')).toMatch(/benchmarks, regression and release paths must run with fail-closed defaults/);
     // The runtime entry keeps the same non-deliverable warning for the run.
     const run = runNativeAnalysis(D_CJO, '.op', { allowUnsupportedModelParams: true });

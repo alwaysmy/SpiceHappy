@@ -34,8 +34,8 @@ describe('native engine: values and netlist parsing', () => {
     expect(() => parseSpiceNumber('{R1}')).toThrow(/explicit numbers/);
   });
 
-  it('rejects subcircuits, includes and unsupported source waveforms', () => {
-    expect(() => parseNativeNetlist('.subckt f a b\nR1 a b 1k\n.ends\n')).toThrow(/subckt/);
+  it('rejects unknown subcircuits, includes and unsupported source waveforms', () => {
+    expect(() => parseNativeNetlist('V1 a 0 1\nX1 a 0 MISSING_SUB\n')).toThrow(/unknown subcircuit/i);
     expect(() => parseNativeNetlist('V1 a 0 1\n.include foo.lib\n')).toThrow(/does not load/);
     expect(() => parseNativeNetlist('V1 a 0 EXP(0 1 0 1n 1n 1m 2m)\nR1 a 0 1k\n')).toThrow(/not supported/);
   });

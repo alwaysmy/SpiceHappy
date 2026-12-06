@@ -1,0 +1,7 @@
+* Regression 21: Floating capacitive voltage divider (no DC path to ground on mid)
+* Previously failed in native DC OP with 'singular matrix'; fixed via automatic 1e-12 S float conductance.
+V1 in 0 SIN(0 5 1k)
+C1 in mid 1u
+C2 mid 0 1u
+.tran 10u 2m
+.end

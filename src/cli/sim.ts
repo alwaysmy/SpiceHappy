@@ -37,7 +37,9 @@ function parseSimSolvers(spec: string, config: Awaited<ReturnType<typeof loadCon
   const parts = spec.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   const ids: SimRequestedSolverId[] = [];
   for (const part of parts) {
-    if (part === 'native') {
+    if (part === 'auto') {
+      if (!ids.includes('auto')) ids.push('auto');
+    } else if (part === 'native') {
       if (!ids.includes('native')) ids.push('native');
     } else if (part === 'hspice') {
       if (!ids.includes('hspice')) ids.push('hspice');
@@ -47,7 +49,7 @@ function parseSimSolvers(spec: string, config: Awaited<ReturnType<typeof loadCon
       for (const id of parseSolverList(part, config, { context: 'sim' })) if (!ids.includes(id)) ids.push(id);
     }
   }
-  if (ids.length === 0) throw new Error(`sim: no solvers requested (use ${'ltspice,ngspice,qspice,native,hspice,all'})`);
+  if (ids.length === 0) throw new Error(`sim: no solvers requested (use ${'auto,ltspice,ngspice,qspice,native,hspice,all'})`);
   return ids;
 }
 

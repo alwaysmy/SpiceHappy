@@ -7,6 +7,8 @@
  * silently approximated — the external solvers remain the escape hatch.
  */
 
+import { preprocessNativeNetlist } from './preprocess.js';
+
 export type NativeElementKind = 'R' | 'C' | 'L' | 'V' | 'I' | 'E' | 'G' | 'F' | 'H' | 'D' | 'Q' | 'M';
 
 export type NativeSourceSpec =
@@ -72,23 +74,22 @@ export interface NativeInitialConditions {
   inductorCurrents: Map<string, number>;
 }
 
-/** Model family the native engine actually implements (NPN/NMOS only). */
+/** Model family the native engine implements (D, NPN/PNP, NMOS/PMOS). */
 export type NativeModelFamily = 'd' | 'q' | 'm';
 
 /** Parameters the native device equations consume (whitelist, lower-case). */
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
-  d: ['is', 'n', 'bv', 'ibv'],
-  q: ['is', 'bf', 'br'],
-  m: ['vto', 'kp', 'lambda'],
+  d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc'],
+  q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr'],
+  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi'],
 };
 
 /**
- * Annotation-only model parameters: they do not change the native equations but
- * document intent (mostly temperature annotations, while temperature dependence
- * is not modelled). They are listed as "not modelled" in docs/native-engine.md
- * §1.3 and downgrade to a visible warning instead of a hard error.
+ * Annotation-only model parameters: they do not change the DC/AC/transient
+ * operating equations (temperature scaling & flicker noise coefficients).
+ * Listed in docs/native-engine.md §1.3 and downgrade to a visible warning.
  */
-export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['tnom', 'xti', 'eg', 'xtb'];
+export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['tnom', 'xti', 'eg', 'xtb', 'kf', 'af'];
 
 export type NativeModelParamIssueKind =
   | 'unsupported-param'
@@ -276,8 +277,8 @@ function parseInitialConditionEntries(line: string, directive: 'ic' | 'nodeset')
 export function modelFamilyOfType(type: string): NativeModelFamily | null {
   const t = type.trim().toLowerCase();
   if (t === 'd') return 'd';
-  if (t === 'npn' || t === 'q') return 'q';
-  if (t === 'nmos' || t === 'm') return 'm';
+  if (t === 'npn' || t === 'pnp' || t === 'q') return 'q';
+  if (t === 'nmos' || t === 'pmos' || t === 'm') return 'm';
   return null;
 }
 
@@ -342,7 +343,7 @@ export function formatUnsupportedModelParamsError(issues: readonly NativeModelPa
   const lines = [
     `native backend cannot run${analysisKind ? ` .${analysisKind}` : ''} with unsupported model/instance parameters (fail-closed by default):`,
     ...issues.map((issue) => `  - ${describeIssue(issue)}`),
-    'Native models are limited to D(Is,N,BV,IBV), Q(Is,Bf,Br), M(Vto,Kp,Lambda); everything else is unmodelled.',
+    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc), Q[NPN/PNP](Is,Bf,Br,Vaf,Nf,Nr), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Gamma,Phi); everything else is unmodelled.',
     'Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.',
   ];
   return lines.join('\n');
@@ -369,9 +370,10 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   const ic: NativeInitialConditions = { nodeVoltages: new Map(), inductorCurrents: new Map() };
   const nodeset = new Map<string, number>();
 
+  const preprocessed = preprocessNativeNetlist(text);
   // Join continuation lines before scanning.
   const joined: string[] = [];
-  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+  for (const raw of preprocessed.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     if (/^\s*\+/.test(raw) && joined.length > 0) {
       joined[joined.length - 1] += ` ${raw.replace(/^\s*\+/, '').trim()}`;
     } else {
@@ -380,7 +382,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   }
 
   for (const raw of joined) {
-    const line = raw.replace(/;.*$/, '').trim();
+    const line = raw.replace(/(?:;|\s\$).*$/, '').trim();
     if (!line || line.startsWith('*')) continue;
     if (/^\s*\.end\b/i.test(line)) break;
 
@@ -391,17 +393,12 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(`native backend does not load ${line.split(/\s+/)[0]} files yet — flatten the netlist or use an external solver`);
     }
     if (/^\s*\.model\b/i.test(line)) {
-      const m = /^\.model\s+(\S+)\s+(\S+)\s*(?:\((.*)\))?\s*$/i.exec(line);
+      const m = /^\.model\s+(\S+)\s+([^\s(]+)\s*(?:\((.*)\)|(.*))?\s*$/i.exec(line);
       if (!m) throw new Error(`malformed .model line: ${line}`);
       const name = m[1]!.toLowerCase();
       const type = m[2]!.toLowerCase();
-      const params = parseParams(tokenize(m[3] ?? ''));
+      const params = parseParams(tokenize(m[3] ?? m[4] ?? ''));
       models.set(name, { name, type, params });
-      if (type === 'pnp' || type === 'pmos') {
-        throw new Error(
-          `native backend does not support ${type.toUpperCase()} polarity yet (model ${name}) — use an external solver rather than silently simulating it as ${type === 'pnp' ? 'NPN' : 'NMOS'}`,
-        );
-      }
       const allowed = modelFamilyOfType(type);
       if (allowed === null) {
         modelParamIssues.push({
@@ -418,6 +415,9 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       const annotations: string[] = [];
       for (const key of Object.keys(params)) {
         if (supported.has(key)) continue;
+        // Native MOSFET equations implement Shichman-Hodges Level 1; accept explicit Level=1
+        // while keeping Level!=1 (Level 2/3/BSIM) strictly fail-closed.
+        if (allowed === 'm' && key === 'level' && params[key] === 1) continue;
         if (NATIVE_ANNOTATION_MODEL_PARAMS.includes(key)) annotations.push(key);
         else unsupported.push(key);
       }
@@ -544,7 +544,13 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         if (p.length < 4) throw new Error(`malformed ${kind} element: ${line}`);
         const e = el();
         e.nodes = [node(p[1]!), node(p[2]!)];
-        e.value = parseSpiceNumber(p[3]!);
+        const rawVal = p[3]!;
+        const assignMatch = new RegExp(`^${kind}=(.+)$`, 'i').exec(rawVal);
+        e.value = parseSpiceNumber(assignMatch ? assignMatch[1]! : rawVal);
+        if ((kind === 'C' || kind === 'L') && p.length > 4) {
+          const extra = parseParams(p.slice(4));
+          if (extra['ic'] !== undefined) e.params['ic'] = extra['ic'];
+        }
         elements.push(e);
         break;
       }
@@ -554,33 +560,48 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         const e = el();
         e.nodes = [node(p[1]!), node(p[2]!)];
         const rest = p.slice(3).join(' ');
-        const wave = /\b(pulse|sin|pwl)\s*\(([^)]*)\)/i.exec(rest);
+        const wave =
+          /\b(pulse|sin|pwl)\s*\(([^)]*)\)/i.exec(rest) ??
+          /\b(pulse|sin|pwl)\s+((?:(?!\b(?:dc|ac)\b).)+)/i.exec(rest);
         let prefix = rest;
         if (wave) {
           e.source = parseWaveform(wave[1]!.toLowerCase(), wave[2]!, line);
-          prefix = rest.slice(0, wave.index) + rest.slice(wave.index + wave[0].length);
+          prefix = rest.slice(0, wave.index) + ' ' + rest.slice(wave.index + wave[0].length);
         }
         const prefixTokens = tokenize(prefix);
         let dc: number | null = null;
         let i = 0;
         while (i < prefixTokens.length) {
-          const tok = prefixTokens[i]!.toLowerCase();
+          const rawTok = prefixTokens[i]!;
+          const tok = rawTok.toLowerCase();
           if (tok === 'dc') {
             dc = parseSpiceNumber(prefixTokens[++i] ?? '');
             i++;
-          } else if (tok === 'ac') {
-            e.acMag = parseSpiceNumber(prefixTokens[++i] ?? '1');
+          } else if (tok.startsWith('dc=')) {
+            dc = parseSpiceNumber(rawTok.slice(3));
             i++;
-            if (prefixTokens[i] !== undefined && !isParamToken(prefixTokens[i]!)) {
-              e.acPhase = parseSpiceNumber(prefixTokens[i]!);
+          } else if (tok === 'ac') {
+            const nextTok = prefixTokens[i + 1];
+            if (nextTok !== undefined && !isParamToken(nextTok) && !/^(dc|ac)$/i.test(nextTok)) {
+              e.acMag = parseSpiceNumber(nextTok);
+              i += 2;
+              if (prefixTokens[i] !== undefined && !isParamToken(prefixTokens[i]!) && !/^(dc|ac)$/i.test(prefixTokens[i]!)) {
+                e.acPhase = parseSpiceNumber(prefixTokens[i]!);
+                i++;
+              }
+            } else {
+              e.acMag = 1;
               i++;
             }
+          } else if (tok.startsWith('ac=')) {
+            e.acMag = parseSpiceNumber(rawTok.slice(3));
+            i++;
           } else if (/^(exp|sffm|am|trnoise|trrandom)\b/i.test(tok)) {
             throw new Error(`source waveform '${tok}' is not supported by native backend yet (${name}) — use PULSE/SIN/PWL or an external solver`);
-          } else if (isParamToken(prefixTokens[i]!)) {
+          } else if (isParamToken(rawTok)) {
             i++;
           } else {
-            dc = parseSpiceNumber(prefixTokens[i]!);
+            dc = parseSpiceNumber(rawTok);
             i++;
           }
         }
@@ -657,7 +678,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       const effectiveFamily = (model ? modelFamilyOfType(model.type) : null) ?? family;
       const allowedInstance = new Set(NATIVE_SUPPORTED_MODEL_PARAMS[effectiveFamily]);
       const unsupportedInstance = Object.keys(e.params)
-        .filter((key) => !allowedInstance.has(key))
+        .filter((key) => INSTANCE_PARAMS.has(key) || !allowedInstance.has(key))
         .sort();
       if (unsupportedInstance.length > 0) {
         modelParamIssues.push({
@@ -671,11 +692,6 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     }
     if (e.model !== undefined && !models.has(e.model)) {
       const lower = e.model.toLowerCase();
-      if (lower === 'pnp' || lower === 'pmos') {
-        throw new Error(
-          `native backend does not support ${lower.toUpperCase()} polarity yet (element ${e.name}) — use an external solver rather than silently simulating it as ${lower === 'pnp' ? 'NPN' : 'NMOS'}`,
-        );
-      }
       // Legacy/compact decks name the built-in family directly on the device
       // line (e.g. `Q1 c b 0 NPN Is=1e-14`). Keep that working, but reject any
       // other undefined model name instead of silently using instance params.
@@ -687,6 +703,29 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       );
     }
   }
+
+  // Expand diode series resistance (Rs > 0) into an exact internal resistor
+  // R__RS_<name> in series with the ideal junction (standard SPICE3 topology).
+  const rsResistors: NativeElement[] = [];
+  for (const e of elements) {
+    if (e.kind !== 'D') continue;
+    const model = e.model !== undefined ? models.get(e.model) : undefined;
+    const rs = e.params['rs'] ?? model?.params['rs'] ?? 0;
+    if (rs > 0 && e.nodes[0] !== e.nodes[1]) {
+      const intNode = `__rs_${e.name.toLowerCase()}`;
+      rsResistors.push({
+        kind: 'R',
+        name: `R__RS_${e.name}`,
+        nodes: [e.nodes[0]!, intNode],
+        value: rs,
+        params: {},
+        acMag: 0,
+        acPhase: 0,
+      });
+      e.nodes[0] = intNode;
+    }
+  }
+  if (rsResistors.length > 0) elements.push(...rsResistors);
 
   // `.ic` / `.nodeset` 的目标必须在电路里真实存在（fail-closed，不静默忽略）。
   // 注意 `+` 续行已在扫描前拼接，多行 `.ic` 的每个条目都会在这里校验。

@@ -1,0 +1,23 @@
+* Mixed-Signal Example: SystemVerilog-Driven Switched-Capacitor Integrator + 2-Bit Digital Gain Selector
+*
+* Digital ports projected as SystemVerilog top module `sc_mixed_top`:
+* @digital_top sc_mixed_top
+* @digital_port phi1 input 1 node=phi1 vhigh=5 vlow=0 tr=20n tf=20n
+* @digital_port phi2 input 1 node=phi2 vhigh=5 vlow=0 tr=20n tf=20n
+* @digital_port code input 2 node=dac vhigh=3.3 vlow=0 tr=20n tf=20n
+*
+* Analog 2-bit weighted-resistor DAC summing into an RC integrator gated by phi1/phi2 NMOS switches:
+R_b0 dac_0 sum 2k
+R_b1 dac_1 sum 1k
+R_sum_gnd sum 0 2k
+
+* Non-overlapping 2-phase switched-capacitor charge-transfer stage
+M1 sum phi1 cs_top 0 MN
+M2 cs_top phi2 vout 0 MN
+Cs cs_top 0 10n
+Cint vout 0 100n
+Rbleed vout 0 1meg
+
+.model MN NMOS(Vto=1.0 Kp=5m Lambda=0.01)
+.tran 2u 600u
+.end

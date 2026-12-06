@@ -1,0 +1,22 @@
+* 15: Two-Phase Non-Overlapping Switched-Capacitor Integrator / LPF
+* Tests: phi1/phi2 non-overlapping clocks, 4x NMOS transmission switches, charge transfer
+Vin in 0 1.0
+* 100kHz two-phase non-overlapping clocks (10u period, 4u high, 1u deadtime)
+Vphi1 phi1 0 PULSE(0 10 0 100n 100n 4u 10u)
+Vphi2 phi2 0 PULSE(0 10 5u 100n 100n 4u 10u)
+* Sampling stage: M1 samples in onto Cs, M2 transfers charge to summing node
+M1 in phi1 cs_l 0 NM_SW
+M2 cs_l phi2 0 0 NM_SW
+Cs cs_l cs_r 10n
+M3 cs_r phi1 0 0 NM_SW
+M4 cs_r phi2 sum 0 NM_SW
+* Active inverting integrator (VCVS op-amp + feedback cap + leak resistor)
+Rleak_l cs_l 0 10meg
+Rleak_r cs_r 0 10meg
+Eop out 0 0 sum 1000
+Cint sum out 100n
+Rfb sum out 200k
+Rload out 0 10k
+.model NM_SW NMOS (VTO=1.5 KP=20m LAMBDA=0.01)
+.tran 200n 400u uic
+.end

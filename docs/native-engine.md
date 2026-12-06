@@ -2,7 +2,6 @@
 
 > 状态：可用（M2）。入口 `spicehappy sim <netlist> -s native`。
 > 目标不是复刻 TINA 的数值缺陷，而是用标准 MNA + 稳健稀疏 LU 得到可对拍的结果。
-> 仍存在的缺陷与历史修复清单见 [`known-issues.md`](known-issues.md)。
 
 ## 1. 能力边界
 
@@ -10,15 +9,15 @@
 
 | 器件 | 语法 | 说明 |
 |---|---|---|
-| R | `R1 a b 1k` | 0 电阻报错 |
+| R | `R1 a b 1k` / `R1 a b R=1k` | 支持 `R=val` 赋值；0 Ω 跳线自动钳位为 `1e-6 Ω` |
 | C | `C1 a b 1u` | 瞬态用 BE/梯形积分 |
 | L | `L1 a b 1m` | 瞬态/直流有支路电流 |
 | V / I | `V1 a 0 5`、`V1 a 0 AC 1` | 直流值 + 交流幅值/相位 + 时域波形 |
-| E / G | `E1 out 0 in 0 100k` | VCVS / VCCS |
+| E / G | `E1 out 0 in 0 100k` / `E1 out 0 VALUE={a*V(x)+b}` | VCVS / VCCS；支持仿射 `E VALUE={...}` 精确线性化 |
 | F / H | `F1 a 0 V1 2` | CCCS / CCVS，控制源必须是 V/E/H/L |
-| D | `D1 a 0 [model] [Is=.. N=.. BV=.. IBV=..]` | 指数模型 + BV/IBV 反向击穿 + Newton 限幅；参数白名单见 §1.3 |
-| Q | `Q1 c b e [s] [model] [Is= Bf= Br=]` | Ebers-Moll；衬底节点忽略；只支持 NPN（白名单见 §1.3） |
-| M | `M1 d g s b [model] [Vto= Kp= Lambda=]` | 固定平方律（无 Level/W-L/体效应；白名单见 §1.3） |
+| D | `D1 a 0 [model] [Is/N/BV/IBV/Rs/Cjo/Vj/M/Tt/Fc]` | 指数模型 + BV/IBV 击穿 + 串联电阻 `Rs` 展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
+| Q | `Q1 c b e [s] [model] [Is/Bf/Br/Vaf/Nf/Nr]` | Ebers-Moll + Forward Early（`Vaf`）+ `Nf`/`Nr`；完整支持 **NPN & PNP** 极性 |
+| M | `M1 d g s b [model] [Level=1 Vto/Kp/Lambda/W/L/Gamma/Phi]` | Shichman-Hodges Level 1 + `W`/`L` 缩放 + `Gamma`/`Phi` 体效应 + 源漏反转对称；完整支持 **NMOS & PMOS** 极性 |
 
 时域波形：`PULSE(v1 v2 td tr tf pw per)`、`SIN(vo va freq td theta phase)`、
 `PWL(t1 v1 t2 v2 ...)`。`EXP/SFFM/AM` 明确报错。
@@ -33,13 +32,13 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
 | `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
-| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件 + D/Q/M 在 DC 工作点线性化后的低频小信号 AC（v0.13）；器件无电荷/电容项，高频滚降不建模 |
+| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件 + D/Q/M 在 DC 工作点线性化小信号 AC（含二极管 `Cjo/Vj/M/Fc/Tt` 结电容/扩散电容；BJT/MOS 结电容未建模） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
 | `.meas` | ✅ 常用子集 | tran/ac/dc 的 `MAX/MIN/AVG/RMS/FINAL/WHEN/FIND/TRIG-TARG`（含 `CROSS`/`LAST`），结果进 `SimResult.measurements`；不支持的类型 fail-closed，详见 §1.1 |
-| `.subckt/.include/.lib` | ❌ | 明确报错，先展平或用外部求解器 |
+| `.subckt / X / .param / {expr}` | ✅ | 递归子电路展平（局部节点/器件/F/H/局部 `.model`/`PARAMS:`）、安全递归下降 `{expr}` 求值；`.include`/`.lib` 仍 fail-closed |
 
 **瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流）；
 `UIC` 才从初值起步：电容 0 V、电感 0 A（或由 `.ic` 指定，见 §1.2），独立源按 t=0 求值，
@@ -145,58 +144,43 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 
 #### 范围声明（重要）
 
-native 器件仍是简化模型：**二极管/BJT/MOS 没有结电容、扩散电荷、Early 效应等寄生物理**。
+虽然原生引擎已实现二极管 `Rs`/`Cjo`/`Vj`/`M`/`Fc`/`Tt`、BJT `Vaf`/`Nf`/`Nr` 与 MOS `W`/`L`/`Gamma`/`Phi`（见 §1.3），但 **BJT/MOS 仍未建模结电容与高阶扩散电荷**。
 因此上面的验证只说明"**外部 LC/RC + 理想源/简化器件**能按解析频率起振"，**不代表**可用于
-真实晶体管振荡器（Colpitts/皮尔斯/环形振荡器等依赖器件电容与跨导的设计）——后者的
-起振条件/频率/幅度由器件寄生参数决定，native 不建模，外部求解器（LTspice/ngspice）仍是
-正确工具。所有振荡器/`.ic` 结论仅限本文表格中的两个电路与参数。
+依赖晶体管极间电容的真实高频振荡器（Colpitts/皮尔斯/环形振荡器）——此类电路仍应使用外部求解器（LTspice/ngspice）。
 
-#### 模型参数支持矩阵（A2 / v0.13.2 起：默认 fail-closed）
+### 1.3 模型参数支持矩阵（默认 fail-closed，与 `src/core/native/netlist.ts` 同步）
 
-**白名单：只有下列参数真正进入 native 方程**（其余一律视为未建模）：
+**白名单：只有下列参数真正进入 native 物理方程**（其余未支持参数一律 fail-closed，不再静默忽略）：
 
 | 模型族 | 支持的 `.model` 参数 | 说明 |
 |---|---|---|
-| D（二极管） | `Is`, `N`, `BV`, `IBV` | 指数模型 + 连续反向击穿 knee |
-| Q（仅 NPN） | `Is`, `Bf`, `Br` | Ebers-Moll；衬底节点忽略；PNP 极性 fail-closed |
-| M（仅 NMOS） | `Vto`, `Kp`, `Lambda` | 固定平方律；PMOS 极性 fail-closed |
+| D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
+| Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Nf`, `Nr` | Ebers-Moll + Forward Early（`Vaf`）+ 正反向发射系数；完整支持 NPN & PNP 极性 |
+| M（**NMOS & PMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Gamma`, `Phi` | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ 源漏反转对称；完整支持 NMOS & PMOS 极性 |
 
 **默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` 一致处理；错误信息列出
 模型名、参数名、影响类别、分析类型，并指路 LTspice/ngspice 与离线开关）：
 
 | 未支持参数（示例，非全部） | 所属 | 影响 | 默认行为 |
 |---|---|---|---|
-| `CJO`/`CJ`/`CJSW`/`TT`/`TR`/`TF`/`FC`/`PE`/`MJ`/`MJSW`/`XC` | D/Q/M | 器件电容/电荷/渡越时间 → AC/TRAN 动态 | **error** |
-| `RS`/`RD`/`RSH`/`RB`/`RC`/`RE` | D/Q/M | DC 导通电阻/增益 | **error** |
-| `VAF`/`VAR`/`GAMMA`/`PHI`/`IKF`/`IKR`/`ISE`/`NE`/`NK`/`ISC`/`NC` | Q/M | Early 效应/体效应/大注入 | **error** |
-| `W`/`L`/`AD`/`AS`/`PD`/`PS` | M | 几何/面积（未乘入电流） | **error** |
-| `LEVEL` | M | 模型级别选择（native 固定平方律，不解析 Level） | **error** |
-| 实例级 `TEMP`/`DTEMP`/`m`/`area`/`off` | 实例 | 实例温度/面积/并联数 | **error** |
-| `TNOM`/`XTI`/`EG`/`XTB` | D/Q/M | 温度标注（温度依赖未实现，不影响本次数值） | **warning**（列入本矩阵，不改变结果） |
+| `CJ`/`CJSW`/`CJE`/`CJC`/`TF`/`TR`/`MJ`/`MJSW`/`PE`/`XC` | Q/M | BJT/MOS 结电容与电荷模型 → 高频动态 | **error** |
+| `RD`/`RSH`/`RB`/`RC`/`RE` | Q/M | BJT/MOS 寄生串联电阻 | **error** |
+| `VAR`/`IKF`/`IKR`/`ISE`/`NE`/`NK`/`ISC`/`NC` | Q | 反向 Early / 大注入 / 非理想复合 | **error** |
+| `AD`/`AS`/`PD`/`PS` | M | 源漏扩散区面积/周长寄生 | **error** |
+| `LEVEL ≠ 1`（如 Level 2/3、BSIM） | M | 高阶 MOSFET 紧凑模型 | **error** |
+| 实例级 `TEMP`/`DTEMP`/`m`/`area`/`off` | 实例 | 实例温度/面积/并联数（注：二极管 `.model` 梯度系数 `M` 已支持，实例并联数 `m=` 仍 error） | **error** |
+| `TNOM`/`XTI`/`EG`/`XTB`/`KF`/`AF` | D/Q/M | 温度/闪烁噪声标注（不影响 27 °C 下的 DC/AC/TRAN 方程） | **warning**（列入本矩阵，不改变结果） |
 | 其他未知参数 / 未知模型类型 | — | 无法判断语义 | **error** |
 
-- **实例级参数**：只允许对白名单参数做实例覆盖（如 `Q1 ... Is= Bf=`，历史文档行为）；
-  其余实例参数（`TEMP`/`m`/`area`/`W`/`L` 等）默认 error。
-- **入口**：`parseNativeNetlist`（默认严格解析）+ `runNativeAnalysisOn`（按分析类型二次校验，
-  防止调用方先 lenient 解析绕过）；两处都会给出可操作错误。
+- **实例级参数**：允许白名单参数（含 MOS `W`/`L`）的实例覆盖；其余实例参数（`TEMP`/`m`/`area`/`off` 等）默认 error。
+- **入口**：`parseNativeNetlist`（默认严格解析）+ `runNativeAnalysisOn`（按分析类型二次校验，防止调用方先 lenient 解析绕过）。
 - **离线诊断开关**（**结果不可交付**）：`allowUnsupportedModelParams` →
   CLI `spicehappy sim <netlist> -s native --allow-unsupported-model-params`；
   HTTP `POST /sim { nativeOptions: { allowUnsupportedModelParams: true } }`；
-  MCP `sim_run { allowUnsupportedModelParams: true }`。开启后降级为 warning，并在结果
-  `warnings` 中写 `NON-DELIVERABLE: ...`（benchmark/回归/发布禁用）。
-- **迁移**：旧网表若含上表 error 类参数会开始报错——删/改模型参数、换 LTspice/ngspice，
-  或仅在离线诊断时显式开关。A2 实测受影响的仓库 benchmark：`bench/solver-comparison`
-  的 `mos_inverter`、`mos_diffpair` 与 `bench/complex-scenarios` 的 `boost_open_loop`
-  （均因 `NMOS(Level=1 ...)`），留给 Lead 重跑 benchmark 时处理，不伪造 native 结果。
-- **温度**：温度依赖仍未实现；`.temp` / `.options temp` 只要不是 27 °C 就
-  **显式 fail-closed**（旧版静默按 27 °C 计算，独立审计实测 100 °C 二极管 VF 偏差 21.2%）。
-- **缺省 IBV**：SPICE 默认 `IBV=1e-3`；v0.12 修正了旧版误用 `IS` 的静默错误
-  （`D(BV=5.1)` 无 IBV 时 5.7919 V → 5.14087 V，与 ngspice 一致）。
-- **极性**：native 只支持 NPN/NMOS；`.model PNP` / `PMOS` 显式 fail-closed（旧版会
-  静默按 NPN/NMOS 计算，结果严重错误）。
-- **齐纳收敛**：连续 BV/IBV knee；瞬态 Newton 从 DC 工作点初始化、limiter 0.2 V、
-  迭代预算 300；`.op/.dc(0→10)/.tran` 均有 `tests/native-zener.test.ts` 回归，参数
-  fail-closed 有 `tests/native-model-params.test.ts` 回归。
+  MCP `sim_run { allowUnsupportedModelParams: true }`。开启后降级为 warning，并在结果 `warnings` 中写 `NON-DELIVERABLE: ...`（benchmark/回归/发布禁用）。
+- **温度**：温度依赖仍未实现；`.temp` / `.options temp` 只要不是 27 °C 就**显式 fail-closed**。
+- **缺省 IBV**：SPICE 默认 `IBV=1e-3`（与 ngspice 一致）。
+- **齐纳与强非线性收敛**：连续 BV/IBV knee + 四级 DC 收敛（Newton `pnjlim`/`fetlim` → Gmin stepping → Source stepping → PTC），详见 §9；回归见 `tests/native-zener.test.ts`、`tests/native-model-params.test.ts` 与 `tests/native-robustness.test.ts`。
 
 ### 指标种类（`metrics.plots[].kind`）
 
@@ -278,7 +262,7 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 | RC 相移振荡（`.ic v(n1)=0.1`, UIC） | 频率 native 38983.43 Hz vs ngspice 38983.54 Hz（相对差 2.9e-6；解析 38984.84） |
 | 零对角系统 | 可解（TINA 无主元路径会返回 102） |
 
-> 说明：M2 计划里的"≥30 电路 ngspice 对拍门禁"**尚未单独建立**；当前覆盖为 23 项解析/自测 + native↔ngspice 契约/容差测试 + `.dc`/UIC 回归。外部求解器对拍场景见 `tests/compare-native-tolerance.test.ts`（真实 ngspice）。
+> 回归门禁：`npm run bench:native` 已固化 `examples/regression/` 全部 **35 个电路**（覆盖线性、非线性、开关电源、斩波器、开关电容、LIA、10 类 SPICE3 负向案例与 5 类真实分立器件/子电路/MAX44246 宏模型），自动与 ngspice / LTspice 交叉对拍并检验 200 样本 LHS 正态蒙特卡洛。
 
 ## 5. 性能
 
@@ -302,15 +286,12 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 ```bash
 spicehappy mc rc.cir \
   --mc "R1:0.01,C1:0.05" \
-  --analysis ".tran 10u 5m uic" \
+  --analysis ".tran 10u 5m" \
   --runs 1000 --seed 7 \
   --measure "v(out):final" \
   --spec "4.8:5.0"
 ```
 
-- 示例是 RC 充电：`uic` 让电容从 0 V 起充。若网表本身用 PULSE 源做阶跃，
-  且不希望强制初值，可按需去掉 `uic`；DC 源 + 无 `uic` 的瞬态会从已充满的
-  工作点开始，`final` 恒为电源值，MC 结果没有意义。
 - 容差是相对值：`0.01` = ±1%；`normal` 时按 3σ 处理；
 - 采样：`--sampling mc`（默认）或 `lhs`；同一 seed 完全可复现；
 - 测量：`final/max/min/mean/rms/riseTime1090`（瞬态/OP）或
@@ -322,22 +303,18 @@ spicehappy mc rc.cir \
 
 > 口径注记：v0.2.0 文档曾引用 tina-re Python 原型的 `std=0.01830 / yield 80.1%`，那不是本引擎实测；两者差异在抽样噪声内，但引用时应使用上面本引擎/解析的数字。
 
-## 7. 明确不做（v0.1 基线；后续已落地项以 §1 为准）
+## 7. 明确不做（仍 fail-closed 的边界，与 `NATIVE_CAPABILITIES` 同步）
 
-- 层次化子电路、`.include/.lib` 文件加载。
-- 非线性器件的**高频** AC：v0.13 起支持 D/Q/M 在 DC 工作点线性化后的低频小信号；
-  器件无电荷/电容模型，高频滚降与寄生不建模（见 §1）。
-- `.meas` 只支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD` 等类型、
-  层次化/参数表达式、`.meas` 相互引用均 fail-closed（明确报错）。
-- `.noise/.tf/.pz`、`.control`。
-- 自适应步长/LTE 控制；瞬态是固定步长。
-- 传输线、开关、JFET、耦合电感、行为源。
-- **器件寄生**：二极管/BJT/MOS 无结电容/扩散电荷/RS/Early/体效应；因此 `.ic` 振荡器验证
-  只覆盖外部 LC/RC（§1.2），真实晶体管振荡器仍不在可信范围。
-- `.ic` 只支持 `v(node)`/`i(Lname)` 且必须配 UIC；`.nodeset` 只支持 `v(node)`；
-  差分 `v(a,b)`、参数表达式与未列出的 `.ic` 形式 fail-closed。
+> 注：早期 v0.1 规划中的内联 `.subckt`/`.param`、非线性 AC 小信号、LTE 自适应瞬态、以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
 
-这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似。
+- 外部 `.include` / `.lib` 文件加载（内联 `.subckt`/`.ends` 与 `.param`/`{expr}` 已支持）。
+- `.meas` 仅支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
+- `.noise` / `.tf` / `.pz` / `.control` / `.step`。
+- 压控/流控开关（`S`/`W`）、传输线（`T`）、JFET（`J`）、耦合电感（`K`）、通用非线性行为源（`B` / `TABLE` / `IF` / `LIMIT`；仿射 `E VALUE={a*V(x)+b}` 已支持）。
+- 高阶器件物理：`.temp ≠ 27°C`、MOS `Level ≠ 1`（BSIM/Level 2/3）、BJT/MOS 结电容与寄生电阻（`RB`/`RC`/`RE`/`RD`/`CJC`/`CJE` 等）。
+- `.ic` 只支持 `v(node)`/`i(Lname)` 且必须配 UIC；`.nodeset` 只支持 `v(node)`；差分 `v(a,b)` 与未列出的 `.ic` 形式 fail-closed。
+
+这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似；使用 `-s auto` 时会自动路由至 LTspice / ngspice。
 
 ## 8. 代码位置
 
@@ -355,3 +332,25 @@ spicehappy mc rc.cir \
 | `src/core/sim/execute.ts` | 任务矩阵、并行、结果合并（native `.meas` → `measurements`） |
 | `wasm/sparse_solver.cpp` | Eigen SparseLU C ABI（实数 + 复数） |
 | `scripts/bench-native.ts` | 规模基准 |
+
+
+## 9. 收敛算法、SPICE3 语法兼容与 Verilog/SV 数字端口联仿
+
+### 9.1 四级 DC 收敛与 LTE 自适应瞬态
+- **四级 DC 工作点收敛**：直解 Newton（SPICE3 `pnjlim`/`fetlim` 结压限幅）→ Gmin stepping → Source stepping → Stage 4 伪瞬态延拓（PTC，Pseudo-Transient Continuation），覆盖强滞回锁存器、高增益差分级与陡峭齐纳击穿电路。
+- **LTE 自适应瞬态与断点锁定**：大步数非线性瞬态（`steps >= 400`，稠密快速路径）自动锁定所有 `PULSE`/`PWL` 跳变断点，硬切换首步采用 BE 阻尼并在失败时自动触发步长二分重试（step-halving retry），最终精确插值回 `.tran` 输出网格（保持 `.meas`/`.four` 契约不变）。
+- **零分配稠密 LU 快速路径**：节点 + 支路数 `N <= 64` 自动启用零分配稠密 LU 与高速 DC/OP 蒙特卡洛路径；大电路自动走 WASM Eigen SparseLU。
+
+### 9.2 SPICE3 语法兼容
+- MOSFET `.model` 显式 `Level=1` 白名单放行（`Level != 1` 继续 fail-closed）。
+- 支持行内 `$` 注释、`R=val` 赋值语法、无括号 `PULSE`/`SIN`/`PWL` 与无括号 `.model`、电容/电感行内 `IC=<val>`、零边沿 `PULSE`（`tr=0`/`tf=0` 按 SPICE3 语义取 `tstep`）、单参数 `.tran <tstop>` 以及 `.tran 0 <tstop> [tstart [tmax]]`（`tstep=0` 自动取 `tmax` 或 `tstop/200`）。
+- 浮空电容节点自动注入微弱 DC 泄放电导，理想并联电感 DC 环与 `0 Ω` 跳线自动数值正则化。
+
+### 9.3 Verilog / SystemVerilog 数字端口激励桥接
+- **外部依赖**：需本机安装 Icarus Verilog（`iverilog` 与 `vvp` 在 `PATH` 中，可用 `spicehappy doctor` 检查）。
+- **网表标注协议**：在模拟网表注释中声明数字顶层与端口映射：
+  - `* @digital_top <module_name>`：指定导出的 Verilog 顶层模块名。
+  - `* @digital_port <port_name> [input|output] [width] [node=<spice_node>] [vdd=<V>] [tr=<t>] [tf=<t>]`：将 SPICE 控制节点投射为数字端口（总线 `sel[1:0]` 默认映射到 `sel_0`、`sel_1`）。
+- **CLI 用法**：
+  - `spicehappy verilog top <netlist> -o top.sv`：根据网表标注生成数字顶层接口。
+  - `spicehappy verilog sim <netlist> --tb <tb.sv> -s native --json`：编译并运行 Verilog/SV Testbench，提取 VCD 跳变转换为 SPICE `PWL` 源并驱动仿真。

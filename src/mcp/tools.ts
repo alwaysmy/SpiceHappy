@@ -1,13 +1,13 @@
 /**
  * MCP tool implementations (transport-free).
- *
- * Keeping the logic here lets the stdio server stay a thin registration layer
- * and lets tests call the tools directly.
  */
 
+import { readFile } from 'node:fs/promises';
 import { loadConfig, isSolverEnabled, resolveDecryptedDir, resolveTinaInstallDir } from '../config.js';
 import { simulate } from '../core/sim/execute.js';
-import type { CircuitSource, SimRequest, SimResult, SimSolverId } from '../core/sim/contract.js';
+import type { CircuitSource, SimRequest, SimRequestedSolverId, SimResult } from '../core/sim/contract.js';
+import { NATIVE_CAPABILITIES } from '../core/native/analyze.js';
+import { runMonteCarlo, type McMeasureMode, type McSampling } from '../core/native/montecarlo.js';
 import { runSweep } from '../core/sweep/run-sweep.js';
 import { cleanupWorkDir } from '../core/sim/workdir.js';
 import type { McSpec, SweepSpec } from '../core/sweep/sweep.js';
@@ -18,17 +18,18 @@ export interface CircuitArg {
   path?: string | undefined;
   text?: string | undefined;
   name?: string | undefined;
+  baseDir?: string | undefined;
 }
 
 export interface SimRunArgs {
   circuit: CircuitArg;
-  solvers?: SimSolverId[] | undefined;
+  solvers?: SimRequestedSolverId[] | undefined;
   analyses?: string[] | undefined;
   measures?: string[] | undefined;
   timeoutMs?: number | undefined;
   maxConcurrency?: number | undefined;
   keepArtifacts?: boolean | undefined;
-  /** OFFLINE DIAGNOSTICS ONLY ... */
+  /** OFFLINE DIAGNOSTICS ONLY */
   allowUnsupportedModelParams?: boolean | undefined;
 }
 
@@ -49,12 +50,23 @@ export interface SimSweepArgs {
   runs?: number | undefined;
   seed?: number | undefined;
   timeoutMs?: number | undefined;
+  maxConcurrency?: number | undefined;
   keep?: boolean | undefined;
+  /** Native Monte Carlo options (used when solver="native"). */
+  analysis?: string | undefined;
+  sampling?: McSampling | undefined;
+  measure?: { node: string; mode: McMeasureMode } | undefined;
+  spec?: { min?: number | undefined; max?: number | undefined } | undefined;
 }
 
 export function circuitFromArgs(arg: CircuitArg): CircuitSource {
   if (typeof arg?.text === 'string' && arg.text.trim()) {
-    return { kind: 'netlist-text', text: arg.text, ...(arg.name ? { name: arg.name } : {}) };
+    return {
+      kind: 'netlist-text',
+      text: arg.text,
+      ...(arg.name ? { name: arg.name } : {}),
+      ...(arg.baseDir ? { baseDir: arg.baseDir } : {}),
+    };
   }
   if (typeof arg?.path === 'string' && arg.path.trim()) {
     return { kind: 'netlist-path', path: arg.path };
@@ -62,11 +74,10 @@ export function circuitFromArgs(arg: CircuitArg): CircuitSource {
   throw new Error('circuit needs either `path` (netlist file) or `text` (netlist source)');
 }
 
-const NATIVE_DEFAULT: SimSolverId[] = ['native'];
+const NATIVE_DEFAULT: SimRequestedSolverId[] = ['native'];
 
 /**
  * 把 MCP 参数对象转成 core 的 `SimRequest`（sim_run 与 jobs_run 共用）。
- * 与 CLI/HTTP 走同一契约，不在这里做第二套语义。
  */
 export function buildSimRequest(args: SimRunArgs): SimRequest {
   const solvers = args.solvers && args.solvers.length > 0 ? args.solvers : NATIVE_DEFAULT;
@@ -108,9 +119,42 @@ export interface SweepToolResult {
 export async function simSweepTool(args: SimSweepArgs): Promise<SweepToolResult> {
   const config = await loadConfig();
   const solver = (args.solver ?? 'ltspice').toLowerCase();
-  if (solver === 'native') throw new Error('sim_sweep drives external solvers; use `mc` for the native Monte Carlo engine');
+  if (solver === 'native') {
+    if (!args.mc || args.mc.length === 0 || !args.measure) {
+      throw new Error('sim_sweep with solver="native" requires `mc` variations and `measure` ({ node, mode })');
+    }
+    const netlistText = await readFile(args.netlist, 'utf8');
+    const mcRes = runMonteCarlo({
+      netlist: netlistText,
+      analysis: args.analysis ?? '',
+      variations: args.mc.map((m) => ({
+        element: m.param,
+        tolerance: m.tol,
+        ...(m.distribution ? { distribution: m.distribution } : {}),
+      })),
+      runs: args.runs ?? 100,
+      ...(args.seed !== undefined ? { seed: args.seed } : {}),
+      ...(args.sampling ? { sampling: args.sampling } : {}),
+      measure: args.measure,
+      ...(args.spec
+        ? {
+            spec: {
+              ...(args.spec.min !== undefined ? { min: args.spec.min } : {}),
+              ...(args.spec.max !== undefined ? { max: args.spec.max } : {}),
+            },
+          }
+        : {}),
+    });
+    return {
+      mode: 'native-mc',
+      solver: 'native',
+      accounting: { total: mcRes.runs, completed: mcRes.completed, failed: mcRes.failed },
+      report: mcRes,
+      warnings: mcRes.warnings,
+    };
+  }
   if (!(SOLVER_IDS as readonly string[]).includes(solver)) {
-    throw new Error(`unknown solver '${solver}' (expected ${SOLVER_IDS.join(', ')})`);
+    throw new Error(`unknown solver '${solver}' (expected ${SOLVER_IDS.join(', ')}, native)`);
   }
   if (!isSolverEnabled(solver as (typeof SOLVER_IDS)[number], config)) {
     throw new Error(`solver '${solver}' is disabled in config`);
@@ -144,6 +188,7 @@ export async function simSweepTool(args: SimSweepArgs): Promise<SweepToolResult>
     ...(sweeps ? { sweeps } : {}),
     ...(mc ? { mc } : {}),
     ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+    ...(args.maxConcurrency !== undefined ? { maxConcurrency: args.maxConcurrency } : {}),
     ...(args.keep ? { keep: true } : {}),
     config,
   });
@@ -194,29 +239,18 @@ export async function inspectTool(args: InspectArgs): Promise<unknown> {
   }
   if (args.kind === 'limits') {
     return {
-      native: {
-        devices: ['R', 'C', 'L', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M'],
-        analyses: ['.op', '.tran', '.ac', '.dc'],
-        sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL'],
-        unsupported: [
-          'subcircuits / .include / .lib',
-          '.noise/.tf/.pz/.control',
-          '.meas evaluation',
-          'AC with nonlinear devices',
-          'adaptive time steps',
-          'switches/transmission lines/JFETs/coupled inductors/behavioral sources',
-        ],
-      },
-      external: ['ltspice', 'ngspice', 'qspice'],
+      native: NATIVE_CAPABILITIES,
+      external: [...SOLVER_IDS],
+      routing: ['auto', 'hspice'],
     };
   }
   if (args.kind === 'metrics') {
     return {
       ac: ['dcGainDb', 'peakGainDb', 'peakFreq', 'bw3dB', 'unityGainFreq', 'phaseAtBw'],
       tran_op: ['min', 'max', 'final', 'mean', 'rms', 'riseTime1090'],
-      dc: ['min', 'max', 'final', 'mean', 'rms', 'riseTime1090 (always null: the axis is the swept source)'],
-      noise: ['densityAt1k', 'densityAt10', 'integratedRms (band reported)'],
-      note: 'metric keys are matched across solvers by normalized variable name (v(out), i(v1), …)',
+      dc: ['min', 'max', 'final', 'mean', 'rms', 'riseTime1090 (always null: axis is swept source)'],
+      noise: ['densityAt1k', 'densityAt10', 'integratedRms'],
+      note: 'metric keys match across solvers by normalized variable name (v(out), i(v1))',
     };
   }
   if (args.kind === 'models') {
@@ -234,7 +268,6 @@ export async function inspectTool(args: InspectArgs): Promise<unknown> {
       decryptedDir: decrypted.path,
       configModelDirs: config.modelDirs ?? [],
       catalog: ['models_inventory', 'models_decrypt', 'models_extract', 'models_find'],
-      note: 'use the gateway tool (`spicehappy`, action=describe) for each models_* parameter schema',
     };
   }
   throw new Error(`inspect: unknown kind '${String((args as { kind?: string }).kind)}'`);

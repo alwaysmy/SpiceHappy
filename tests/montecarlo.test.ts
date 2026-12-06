@@ -137,3 +137,31 @@ describe('monte carlo: native transient and AC', () => {
     ).toThrow(/no multiplicative value/);
   });
 });
+
+describe('LHS normal distribution (Acklam inverse CDF)', () => {
+  it('LHS respects normal distribution with tighter std than uniform ±tol', () => {
+    const net = 'V1 in 0 5\nR1 in out 1k\nR2 out 0 2k\n.op\n.end\n';
+    const normRes = runMonteCarlo({
+      netlist: net,
+      analysis: '.op',
+      variations: [{ element: 'R1', tolerance: 0.1, distribution: 'normal' }],
+      runs: 200,
+      seed: 7,
+      sampling: 'lhs',
+      measure: { node: 'v(out)', mode: 'final' },
+    });
+    const unifRes = runMonteCarlo({
+      netlist: net,
+      analysis: '.op',
+      variations: [{ element: 'R1', tolerance: 0.1, distribution: 'uniform' }],
+      runs: 200,
+      seed: 7,
+      sampling: 'lhs',
+      measure: { node: 'v(out)', mode: 'final' },
+    });
+    expect(normRes.completed).toBe(200);
+    expect(unifRes.completed).toBe(200);
+    // Normal (tol = 3*sigma) has sigma = tol/3 vs uniform sigma = tol/sqrt(3) -> strictly smaller std
+    expect(normRes.stats.std).toBeLessThan(unifRes.stats.std * 0.75);
+  });
+});

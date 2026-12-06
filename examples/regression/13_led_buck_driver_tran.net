@@ -1,0 +1,19 @@
+* 13: 24V Switching Constant-Current LED Power Lamp Driver (Buck + 3x White LEDs)
+* Tests: multi-junction LED string load, high-voltage buck chopping, sense resistor current
+Vbus bus 0 24
+Vpwm gate 0 PULSE(0 10 0 500n 500n 8u 20u)
+* Low-side buck LED driver topology (common in AL8805/PT4115 LED lamp drivers)
+Dled1 bus led1 D_WLED
+Dled2 led1 led2 D_WLED
+Dled3 led2 led_k D_WLED
+Cled bus led_k 4.7u
+L1 led_k sw_l 470u
+Rl sw_l sw 0.5
+Dfw sw bus D_FW
+M1 sw gate sens 0 NM_LED
+Rsens sens 0 1.0
+.model D_WLED D (IS=1e-18 N=2.6)
+.model D_FW D (IS=1e-7 N=1.05)
+.model NM_LED NMOS (VTO=2.0 KP=3.0 LAMBDA=0.01)
+.tran 250n 600u uic
+.end

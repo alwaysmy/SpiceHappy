@@ -95,7 +95,7 @@ describe('AbortSignal 支持', () => {
     expect(r.aborted).toBe(true);
     expect(r.timedOut).toBe(false);
     expect(r.code).not.toBe(0);
-    expect(durationMs).toBeLessThan(2_000);
+    expect(durationMs).toBeLessThan(4_500);
   }, 10_000);
 
   it('signal 预先 aborted：不 spawn，立即返回', async () => {

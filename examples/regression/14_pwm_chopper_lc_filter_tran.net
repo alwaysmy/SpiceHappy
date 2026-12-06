@@ -1,0 +1,21 @@
+* 14: Complementary Dual-Switch PWM Chopper with RC Snubber & 2nd-Order LC Filter
+* Tests: dual-MOSFET half-bridge chopping, dead-time diode clamping, snubber damping
+Vbus bus 0 12
+Vpwm_hi g_hi 0 PULSE(0 18 0 500n 500n 9u 20u)
+Vpwm_lo g_lo 0 PULSE(0 10 10u 500n 500n 9u 20u)
+Mhi bus g_hi sw 0 NM_HB
+Mlo sw g_lo 0 0 NM_HB
+Dhi sw bus D_CLAMP
+Dlo 0 sw D_CLAMP
+* RC snubber across switching node
+Rsnub sw snub_c 22
+Csnub snub_c 0 4.7n
+* 2nd-order LC reconstruction filter
+L1 sw f1 150u
+Rl1 f1 out 0.3
+C1 out 0 33u
+Rload out 0 15
+.model NM_HB NMOS (VTO=1.8 KP=4.0 LAMBDA=0.01)
+.model D_CLAMP D (IS=1e-8 N=1.05)
+.tran 250n 600u uic
+.end

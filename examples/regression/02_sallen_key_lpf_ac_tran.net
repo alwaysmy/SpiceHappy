@@ -1,0 +1,15 @@
+* 02: 2-stage 4th-order Sallen-Key low-pass filter (VCVS macro-opamps, AC + TRAN)
+V1 in 0 DC 0 AC 1 PULSE(0 1 100u 5u 5u 2m 5m)
+R1 in n1 10k
+R2 n1 n2 10k
+C1 n1 out1 22n
+C2 n2 0 10n
+E1 out1 0 n2 out1 1e5
+R3 out1 n3 10k
+R4 n3 n4 10k
+C3 n3 out2 47n
+C4 n4 0 4.7n
+E2 out2 0 n4 out2 1e5
+.ac dec 20 1 1meg
+.tran 10u 3m UIC
+.end

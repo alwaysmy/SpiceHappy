@@ -1,0 +1,17 @@
+* 34 Hierarchical .subckt + .param + {expr} Sallen-Key 2nd-order LPF
+.param Rval=10k Cval=10n Gain=1.5
+.subckt opamp_ideal inp inm out PARAMS: Aol=1e5 Rout=100
+E1 mid 0 inp inm {Aol}
+Ro mid out {Rout}
+.ends opamp_ideal
+
+Vin in 0 AC 1
+R1 in n1 {Rval}
+R2 n1 n2 {Rval}
+C1 n1 out {Cval}
+C2 n2 0 {Cval}
+X1 n2 fb out opamp_ideal PARAMS: Aol=1e5 Rout=50
+Rf1 out fb {10k*(Gain-1)}
+Rf2 fb 0 10k
+.ac dec 20 10 1meg
+.end

@@ -1,58 +1,27 @@
-# SpiceHappy —— Agent 工作规则
+# SpiceHappy — Repository Rules
 
-> 本文件供 AI agent 读取。**每次会话开始先读本文件与 `HANDOVER.md`。**
+多求解器 SPICE 工具链（LTspice / ngspice / QSPICE / native），提供 CLI、HTTP API 与 MCP（5 暴露工具 / 16 项 catalog）。会话开始先读本文件与 `HANDOVER.md`。
 
-## 项目速览
+## 硬规范（由 `npm run check` 自动门禁）
 
-多求解器 SPICE 工具链（LTspice / ngspice / QSPICE / native），TypeScript 核心 + CLI + HTTP API + MCP（渐进式发现：5 暴露工具 / 16 项 catalog）。
-**当前阶段：v0.13.1 已发布/发布中**（非线性 AC 低频线性化、`.four` 谐波后处理、复杂场景 8/4/0、TSC 43/44/64/87/88/20 生成；剩余 TSC pin 标定与器件电荷/LTE 为后续）；后续计划见 `HANDOVER.md` §4。
+1. **提交前必跑**：`npm run check`（`tsc --noEmit` + `vitest run` + `regression-guard.mjs` + `docs-consistency.mjs` + `build-showcase.mjs --check`）。
+2. **原生引擎回归**：改动 `src/core/native/` 或 `src/core/sim/sparse-solver.ts` 后，必须跑 `npm run bench:native` 验证收敛性、精度与耗时不回退。
+3. **TS 严格约定**：相对导入必须带 `.js`（NodeNext）；`exactOptionalPropertyTypes` 下可选属性必须使用条件展开 `...(x !== undefined ? { x } : {})`。
+4. **单一真相源与方言透传**：原生能力清单统一来自 `NATIVE_CAPABILITIES`；调用 `parseRaw` 时若已知求解器必须直接透传 `solverId`（兼容无 `Command:` 头的 ngspice <44）。
+5. **测试与提示词纪律**：测试不得依赖未跟踪本地文件；回归测试只增不减；MCP 暴露面 `<= 5`。
+6. **实测与文档同步**：精度/性能主张必须给实测数据；改动 CLI/架构/补丁/待办须同步对应文档（见 `docs/DEVELOPMENT.md` §4）。
 
-## 硬性规则
+## 求解器硬陷阱
 
-1. **PowerShell 一律用 `pwsh`（PowerShell 7）**，不要用 `powershell.exe`（5.1 编码/引号坑多）。
-   ```bash
-   pwsh -NoProfile -Command "..."      # 正确
-   ```
+- **ngspice**：批处理模式运行（Windows 只用 `ngspice_con.exe -b`，严禁调用弹窗 GUI `ngspice.exe`）。
+- **LTspice**：仅无头模式（`-Run` / `-b`）；`.meas` 引用不存在节点会静默跳过瞬态；必须写 `.options plotwinsize=0`；`.meas ac` 用 `mag(v(out))` 而非 `vdb()`。
+- **TINA**：隐藏窗口用 `alpha=0`，不要用 `SW_HIDE`（会破坏库加载）。
 
-2. **提交前必须跑** `npm run check`（类型 + 测试 + 文档一致性）。
-   基线要求：干净克隆（`npm ci && npm test`）必须全绿——测试 golden 一律入库
-   （噪声 golden 见 `tests/fixtures/noise/README.md`），不得依赖开发者机器上的
-   未跟踪文件；回归测试只增不减。
-
-3. **文档持续维护**（用户明确要求）。触发即更新，详见 `docs/DEVELOPMENT.md` §4：
-   | 改了什么 | 更新哪里 |
-   |---|---|
-   | CLI 命令 | `README.md` 命令清单 |
-   | 架构决策 | `docs/architecture.md`（含实测依据） |
-   | 踩新坑 / 新技巧 | `docs/measurement-playbook.md` 或 `patches-and-convergence.md` |
-   | 模型补丁 | `docs/patches-and-convergence.md`（A/B/C/D 分级 + 溯源） |
-   | 待办状态 | `HANDOVER.md` 状态表 |
-   | TINA 问题（完成/新增） | `docs/tina-issues.md`（唯一权威清单） |
-
-4. **实测优先**：任何性能/正确性主张都要有实测数据（例如"误差 <0.3%"而非"精度良好"）。
-   失败的方案也要写进文档（避免重走），注明确切原因。
-
-5. **不要重写已验证的部分**。关键结论（求解器选型、解密方案、raw 格式细节）已固化在
-   `docs/` 与持久记忆里，改之前先读。
-
-## 关键陷阱（改代码前先扫一眼）
-
-- **ngspice 禁止 GUI**：只能用 `tools/ngspice/Spice64/bin/ngspice_con.exe`（`-b` 批处理）；
-  不要执行 `ngspice.exe`（GUI 程序，`--version` 也会弹窗；`-b` 出错仍可能弹 "Ngspice Info"）
-- **LTspice 只能无头**：`-Run` / `-b`，不得留下 GUI 窗口
-- `.meas` 引用不存在节点 → LTspice 26 **静默跳过整个瞬态分析**（结果看似不变）
-- `.options plotwinsize=0` 必须写（否则 raw 有损压缩，解析错位）
-- `.meas ac` 不支持 `vdb()` → 用 `mag(v(out))`
-- TINA 隐藏窗口会破坏库加载（`SW_HIDE` 导致解密不完整）；只能用 `alpha=0` 隐形
-- 相对导入必须带 `.js` 后缀（NodeNext）；`exactOptionalPropertyTypes` 要用展开写法
-
-完整清单：`docs/patches-and-convergence.md`、`docs/measurement-playbook.md`。
-
-## 常跑命令
+## 常用命令
 
 ```bash
-npm run spicehappy -- doctor                          # 环境检查（看路径来源）
-npm run check                                         # 类型 + 测试 + 文档一致性
+npm run check                                           # 全量门禁（类型/单测/硬规范/文档）
+npm run bench:native                                    # 原生引擎收敛/精度/耗时回归基准
+npm run spicehappy -- doctor                            # 求解器环境检查
 npm run spicehappy -- compare examples/smoke/rc_ac.net -s ltspice,ngspice
-npm run spicehappy -- sweep examples/sweep/rc_sweep.net --sweep Rval=log:1k:100k:3
 ```

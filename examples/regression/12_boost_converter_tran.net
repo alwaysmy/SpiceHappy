@@ -1,0 +1,14 @@
+* 12: 5V->12V Boost Switching Power Converter (Low-side NMOS + Boost Diode + LC)
+* Tests: inductive kickback, low-side hard switching, continuous conduction
+Vin in 0 5
+L1 in sw_l 100u
+Rl sw_l sw 0.15
+Vpwm gate 0 PULSE(0 10 0 500n 500n 11.5u 20u)
+M1 sw gate 0 0 NM_SW
+Dboost sw out D_FAST
+C1 out 0 22u
+Rload out 0 100
+.model NM_SW NMOS (VTO=1.8 KP=5.0 LAMBDA=0.01)
+.model D_FAST D (IS=5e-9 N=1.1)
+.tran 250n 600u uic
+.end

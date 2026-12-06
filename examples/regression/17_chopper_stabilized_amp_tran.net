@@ -1,0 +1,32 @@
+* 17: Chopper-Stabilized Amplifier (Modulator -> AC Amp -> Demodulator -> LPF)
+* Tests: input DC modulation, AC-coupled gain stage rejecting internal offset,
+*        synchronous output demodulation and ripple filtering
+Vin in_p 0 0.05
+* 25kHz chopper clocks (40u period)
+Vck1 ck1 0 PULSE(0 10 0 200n 200n 19.5u 40u)
+Vck2 ck2 0 PULSE(0 10 20u 200n 200n 19.5u 40u)
+* Input chopper modulator (chops DC input to square wave)
+Min1 in_p ck1 mod_n 0 NM_CH
+Min2 0 ck2 mod_n 0 NM_CH
+Rmod mod_n 0 100k
+* AC-coupled gain stage (gain = 20) with large internal DC offset (0.2V)
+Ccp1 mod_n amp_in 1u
+Rbias1 amp_in 0 100k
+Voff amp_ref 0 0.2
+Eamp amp_out amp_ref amp_in 0 20
+Ccp2 amp_out demod_in 1u
+Rbias2 demod_in 0 100k
+* Output synchronous demodulator (rectifies chopped signal, modulates offset away)
+Edem_inv demod_inv_i 0 0 demod_in 1.0
+Rdem_inv demod_inv_i demod_inv 100
+Mout1 demod_in ck1 raw_out 0 NM_CH
+Mout2 demod_inv ck2 raw_out 0 NM_CH
+Rraw raw_out 0 100k
+* Ripple suppression low-pass filter
+Rf1 raw_out f1 2k
+Cf1 f1 0 100n
+Rf2 f1 out 2k
+Cf2 out 0 100n
+.model NM_CH NMOS (VTO=1.5 KP=20m LAMBDA=0.01)
+.tran 500n 1.2m uic
+.end

@@ -85,7 +85,60 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   /** Pattern currently cached by the symbolic-reuse ABI (undefined = none). */
   private symbolic: { n: number; nnz: number } | undefined;
 
+  // Persistent WASM heap scratch buffers (grow-only, freed in dispose()) to
+  // avoid 2-4 _malloc/_free round-trips on every Newton/AC/transient iteration.
+  private capN = 0;
+  private capNnz = 0;
+  private pIndptr = 0;
+  private pIndices = 0;
+  private pDataRe = 0;
+  private pDataIm = 0;
+  private pBRe = 0;
+  private pBIm = 0;
+  private pXRe = 0;
+  private pXIm = 0;
+
   constructor(private readonly mod: EmscriptenModule) {}
+
+  private ensureN(n: number): void {
+    const need = Math.max(1, n);
+    if (need <= this.capN) return;
+    this.freeN();
+    this.pIndptr = this.mod._malloc((need + 1) * 4);
+    this.pBRe = this.mod._malloc(need * 8);
+    this.pBIm = this.mod._malloc(need * 8);
+    this.pXRe = this.mod._malloc(need * 8);
+    this.pXIm = this.mod._malloc(need * 8);
+    this.capN = need;
+  }
+
+  private ensureNnz(nnz: number): void {
+    const need = Math.max(1, nnz);
+    if (need <= this.capNnz) return;
+    this.freeNnz();
+    this.pIndices = this.mod._malloc(need * 4);
+    this.pDataRe = this.mod._malloc(need * 8);
+    this.pDataIm = this.mod._malloc(need * 8);
+    this.capNnz = need;
+  }
+
+  private freeN(): void {
+    if (this.pIndptr) this.mod._free(this.pIndptr);
+    if (this.pBRe) this.mod._free(this.pBRe);
+    if (this.pBIm) this.mod._free(this.pBIm);
+    if (this.pXRe) this.mod._free(this.pXRe);
+    if (this.pXIm) this.mod._free(this.pXIm);
+    this.pIndptr = this.pBRe = this.pBIm = this.pXRe = this.pXIm = 0;
+    this.capN = 0;
+  }
+
+  private freeNnz(): void {
+    if (this.pIndices) this.mod._free(this.pIndices);
+    if (this.pDataRe) this.mod._free(this.pDataRe);
+    if (this.pDataIm) this.mod._free(this.pDataIm);
+    this.pIndices = this.pDataRe = this.pDataIm = 0;
+    this.capNnz = 0;
+  }
 
   /** True when the loaded WASM artifact exports the symbolic-reuse ABI. */
   get supportsSymbolicReuse(): boolean {
@@ -98,39 +151,26 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indices.length !== data.length) throw new Error('indices/data length mismatch');
 
     const nnz = data.length;
-    const pIndptr = this.mod._malloc((n + 1) * 4);
-    const pIndices = this.mod._malloc(Math.max(1, nnz) * 4);
-    const pData = this.mod._malloc(Math.max(1, nnz) * 8);
-    try {
-      this.mod.HEAP32.set(indptr, pIndptr >> 2);
-      this.mod.HEAP32.set(indices, pIndices >> 2);
-      this.mod.HEAPF64.set(data, pData >> 3);
-      const rc = this.mod._slu_factorize(n, nnz, pIndptr, pIndices, pData);
-      if (rc !== 0) throw new Error(`factorize failed: ${errName(rc)}`);
-      this.n = n;
-    } finally {
-      this.mod._free(pIndptr);
-      this.mod._free(pIndices);
-      this.mod._free(pData);
-    }
+    this.ensureN(n);
+    this.ensureNnz(nnz);
+    this.mod.HEAP32.set(indptr, this.pIndptr >> 2);
+    this.mod.HEAP32.set(indices, this.pIndices >> 2);
+    this.mod.HEAPF64.set(data, this.pDataRe >> 3);
+    const rc = this.mod._slu_factorize(n, nnz, this.pIndptr, this.pIndices, this.pDataRe);
+    if (rc !== 0) throw new Error(`factorize failed: ${errName(rc)}`);
+    this.n = n;
   }
 
   solve(b: Float64Array): Float64Array {
     if (this.disposed) throw new Error('solver disposed');
     if (b.length !== this.n) throw new Error(`rhs length ${b.length} != n (${this.n})`);
-    const pb = this.mod._malloc(this.n * 8);
-    const px = this.mod._malloc(this.n * 8);
-    try {
-      this.mod.HEAPF64.set(b, pb >> 3);
-      const rc = this.mod._slu_solve(pb, px);
-      if (rc !== 0) throw new Error(`solve failed: ${errName(rc)}`);
-      const x = new Float64Array(this.n);
-      x.set(this.mod.HEAPF64.subarray(px >> 3, (px >> 3) + this.n));
-      return x;
-    } finally {
-      this.mod._free(pb);
-      this.mod._free(px);
-    }
+    this.ensureN(this.n);
+    this.mod.HEAPF64.set(b, this.pBRe >> 3);
+    const rc = this.mod._slu_solve(this.pBRe, this.pXRe);
+    if (rc !== 0) throw new Error(`solve failed: ${errName(rc)}`);
+    const x = new Float64Array(this.n);
+    x.set(this.mod.HEAPF64.subarray(this.pXRe >> 3, (this.pXRe >> 3) + this.n));
+    return x;
   }
 
   factorizeComplex(
@@ -144,28 +184,17 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
     if (indices.length !== reIn.length || reIn.length !== imIn.length) throw new Error('indices/re/im length mismatch');
 
-    // A full factorization re-creates the pattern inside WASM; drop any cached
-    // symbolic state so a later factorizeNumericComplex() cannot reuse a stale one.
     this.symbolic = undefined;
     const nnz = reIn.length;
-    const pIndptr = this.mod._malloc((n + 1) * 4);
-    const pIndices = this.mod._malloc(Math.max(1, nnz) * 4);
-    const pRe = this.mod._malloc(Math.max(1, nnz) * 8);
-    const pIm = this.mod._malloc(Math.max(1, nnz) * 8);
-    try {
-      this.mod.HEAP32.set(indptr, pIndptr >> 2);
-      this.mod.HEAP32.set(indices, pIndices >> 2);
-      this.mod.HEAPF64.set(reIn, pRe >> 3);
-      this.mod.HEAPF64.set(imIn, pIm >> 3);
-      const rc = this.mod._slu_factorize_c(n, nnz, pIndptr, pIndices, pRe, pIm);
-      if (rc !== 0) throw new Error(`complex factorize failed: ${errName(rc)}`);
-      this.nc = n;
-    } finally {
-      this.mod._free(pIndptr);
-      this.mod._free(pIndices);
-      this.mod._free(pRe);
-      this.mod._free(pIm);
-    }
+    this.ensureN(n);
+    this.ensureNnz(nnz);
+    this.mod.HEAP32.set(indptr, this.pIndptr >> 2);
+    this.mod.HEAP32.set(indices, this.pIndices >> 2);
+    this.mod.HEAPF64.set(reIn, this.pDataRe >> 3);
+    this.mod.HEAPF64.set(imIn, this.pDataIm >> 3);
+    const rc = this.mod._slu_factorize_c(n, nnz, this.pIndptr, this.pIndices, this.pDataRe, this.pDataIm);
+    if (rc !== 0) throw new Error(`complex factorize failed: ${errName(rc)}`);
+    this.nc = n;
   }
 
   /**
@@ -194,25 +223,16 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
     if (indices.length !== reIn.length || reIn.length !== imIn.length) throw new Error('indices/re/im length mismatch');
     const nnz = reIn.length;
-    const pIndptr = this.mod._malloc((n + 1) * 4);
-    const pIndices = this.mod._malloc(Math.max(1, nnz) * 4);
-    const pRe = this.mod._malloc(Math.max(1, nnz) * 8);
-    const pIm = this.mod._malloc(Math.max(1, nnz) * 8);
-    try {
-      this.mod.HEAP32.set(indptr, pIndptr >> 2);
-      this.mod.HEAP32.set(indices, pIndices >> 2);
-      this.mod.HEAPF64.set(reIn, pRe >> 3);
-      this.mod.HEAPF64.set(imIn, pIm >> 3);
-      const rc = this.mod._slu_analyze_c!(n, nnz, pIndptr, pIndices, pRe, pIm);
-      if (rc !== 0) throw new Error(`complex symbolic analysis failed: ${errNameComplex(rc)}`);
-      this.nc = n;
-      this.symbolic = { n, nnz };
-    } finally {
-      this.mod._free(pIndptr);
-      this.mod._free(pIndices);
-      this.mod._free(pRe);
-      this.mod._free(pIm);
-    }
+    this.ensureN(n);
+    this.ensureNnz(nnz);
+    this.mod.HEAP32.set(indptr, this.pIndptr >> 2);
+    this.mod.HEAP32.set(indices, this.pIndices >> 2);
+    this.mod.HEAPF64.set(reIn, this.pDataRe >> 3);
+    this.mod.HEAPF64.set(imIn, this.pDataIm >> 3);
+    const rc = this.mod._slu_analyze_c!(n, nnz, this.pIndptr, this.pIndices, this.pDataRe, this.pDataIm);
+    if (rc !== 0) throw new Error(`complex symbolic analysis failed: ${errNameComplex(rc)}`);
+    this.nc = n;
+    this.symbolic = { n, nnz };
   }
 
   /** Symbolic-reuse ABI, step 2..N: numeric factorization for the cached pattern. */
@@ -223,49 +243,34 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (reIn.length !== symbolic.nnz || imIn.length !== symbolic.nnz) {
       throw new Error(`factorizeNumericComplex: values length ${reIn.length}/${imIn.length} != analyzed nnz ${symbolic.nnz}`);
     }
-    const nnz = symbolic.nnz;
-    const pRe = this.mod._malloc(Math.max(1, nnz) * 8);
-    const pIm = this.mod._malloc(Math.max(1, nnz) * 8);
-    try {
-      this.mod.HEAPF64.set(reIn, pRe >> 3);
-      this.mod.HEAPF64.set(imIn, pIm >> 3);
-      const rc = this.mod._slu_factor_c!(pRe, pIm);
-      if (rc !== 0) throw new Error(`complex numeric factorization failed: ${errNameComplex(rc)}`);
-      this.nc = symbolic.n;
-    } finally {
-      this.mod._free(pRe);
-      this.mod._free(pIm);
-    }
+    this.ensureNnz(symbolic.nnz);
+    this.mod.HEAPF64.set(reIn, this.pDataRe >> 3);
+    this.mod.HEAPF64.set(imIn, this.pDataIm >> 3);
+    const rc = this.mod._slu_factor_c!(this.pDataRe, this.pDataIm);
+    if (rc !== 0) throw new Error(`complex numeric factorization failed: ${errNameComplex(rc)}`);
+    this.nc = symbolic.n;
   }
 
   solveComplex(bRe: Float64Array, bIm: Float64Array): { re: Float64Array; im: Float64Array } {
     if (this.disposed) throw new Error('solver disposed');
     if (bRe.length !== this.nc || bIm.length !== this.nc) throw new Error(`rhs length mismatch (expected ${this.nc})`);
     const n = this.nc;
-    const pbRe = this.mod._malloc(n * 8);
-    const pbIm = this.mod._malloc(n * 8);
-    const pxRe = this.mod._malloc(n * 8);
-    const pxIm = this.mod._malloc(n * 8);
-    try {
-      this.mod.HEAPF64.set(bRe, pbRe >> 3);
-      this.mod.HEAPF64.set(bIm, pbIm >> 3);
-      const rc = this.mod._slu_solve_c(pbRe, pbIm, pxRe, pxIm);
-      if (rc !== 0) throw new Error(`complex solve failed: ${errName(rc)}`);
-      const re = new Float64Array(n);
-      const im = new Float64Array(n);
-      re.set(this.mod.HEAPF64.subarray(pxRe >> 3, (pxRe >> 3) + n));
-      im.set(this.mod.HEAPF64.subarray(pxIm >> 3, (pxIm >> 3) + n));
-      return { re, im };
-    } finally {
-      this.mod._free(pbRe);
-      this.mod._free(pbIm);
-      this.mod._free(pxRe);
-      this.mod._free(pxIm);
-    }
+    this.ensureN(n);
+    this.mod.HEAPF64.set(bRe, this.pBRe >> 3);
+    this.mod.HEAPF64.set(bIm, this.pBIm >> 3);
+    const rc = this.mod._slu_solve_c(this.pBRe, this.pBIm, this.pXRe, this.pXIm);
+    if (rc !== 0) throw new Error(`complex solve failed: ${errName(rc)}`);
+    const re = new Float64Array(n);
+    const im = new Float64Array(n);
+    re.set(this.mod.HEAPF64.subarray(this.pXRe >> 3, (this.pXRe >> 3) + n));
+    im.set(this.mod.HEAPF64.subarray(this.pXIm >> 3, (this.pXIm >> 3) + n));
+    return { re, im };
   }
 
   dispose(): void {
     if (this.disposed) return;
+    this.freeN();
+    this.freeNnz();
     this.mod._slu_dispose();
     this.mod._slu_dispose_c();
     this.symbolic = undefined;
