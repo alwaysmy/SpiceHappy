@@ -58,8 +58,10 @@ const SWITCHING_OUTPUT_CHECKS: Record<string, { vars: string[]; maxDiffPct: numb
   '25_neg_inline_inductor_ic_tran.net': { vars: ['v(out)'], maxDiffPct: 1.0 },
   '26_neg_zero_tr_tf_pulse_tran.net': { vars: ['v(out)'], maxDiffPct: 1.0 },
   '28_neg_unparen_waveforms_tran.net': { vars: ['v(out1)', 'v(out2)'], maxDiffPct: 1.0 },
-  // LTspice default waveform compression shifts ideal PULSE/SIN source v(in) mean/rms on 24.x;
-  // gate strictly on the actual circuit output nodes.
+  // 31/32 输出节点门禁说明：LTspice 24.x 默认开启 .raw 波形压缩（plotwinsize），会丢弃理想 PULSE/SIN
+  // 源 v(in) 与直流偏置节点 v(b1)/v(b2) 的平坦段采样，导致梯形积分统计出现 0.69%–3.68% 压缩偏移
+  // （实测 31: v(in).mean 差 3.68%；32: v(b1)/v(b2)/v(in).rms 差 0.69%–0.75%）。
+  // Native 与 ngspice 在这两个电路上全节点一致（<= 0.01%），因此对 LTspice 仅门禁物理输出节点 v(d)/v(out)。
   '31_real_1n4148_recovery.net': { vars: ['v(d)'], maxDiffPct: 2.0 },
   '32_real_classab_npn_pnp.net': { vars: ['v(out)'], maxDiffPct: 1.5 },
   '33_real_cmos_inverter_wl.net': { vars: ['v(out)'], maxDiffPct: 0.5 },

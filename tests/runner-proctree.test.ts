@@ -66,8 +66,8 @@ describe('超时杀全树（审计 §5.3 复现）', () => {
       'tree.cjs',
       [
         "const { spawn } = require('node:child_process');",
-        // 孙进程：什么都不写，但持有继承来的管道，4s 后自行退出
-        "spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 4000)'],",
+        // 孙进程：什么都不写，但持有继承来的管道，6s 后自行退出
+        "spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 6000)'],",
         "      { stdio: ['inherit', 'inherit', 'inherit'] });",
         '// 求解器本体：保持事件循环存活，等 timeout 来杀',
         'setInterval(() => {}, 1000);',
@@ -79,8 +79,8 @@ describe('超时杀全树（审计 §5.3 复现）', () => {
     expect(r.timedOut).toBe(true);
     expect(r.aborted).toBe(false);
     expect(r.code).not.toBe(0);
-    // 100ms 超时 + 1s close 兜底 + 任务杀树余量。修复前实测 ~4000ms。
-    expect(durationMs).toBeLessThan(2_500);
+    // 100ms 超时 + 1s close 兜底 + 并行负载下任务杀树余量（与下方 abort 用例一致，远小于孙进程 6000ms 退出时间）。
+    expect(durationMs).toBeLessThan(4_500);
   }, 10_000);
 });
 

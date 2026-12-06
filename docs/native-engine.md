@@ -2,6 +2,7 @@
 
 > 状态：可用（M2）。入口 `spicehappy sim <netlist> -s native`。
 > 目标不是复刻 TINA 的数值缺陷，而是用标准 MNA + 稳健稀疏 LU 得到可对拍的结果。
+> 仍存在的缺陷与历史修复清单见 [`known-issues.md`](known-issues.md)。
 
 ## 1. 能力边界
 
@@ -286,12 +287,13 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 ```bash
 spicehappy mc rc.cir \
   --mc "R1:0.01,C1:0.05" \
-  --analysis ".tran 10u 5m" \
+  --analysis ".tran 10u 5m uic" \
   --runs 1000 --seed 7 \
   --measure "v(out):final" \
   --spec "4.8:5.0"
 ```
 
+- 示例是 RC 充电：`uic` 让电容从 0 V 起充。若网表本身用 PULSE 源做阶跃，且不希望强制初值，可按需去掉 `uic`；DC 源 + 无 `uic` 的瞬态会从已充满的工作点开始，`final` 恒为电源值，MC 结果没有意义。
 - 容差是相对值：`0.01` = ±1%；`normal` 时按 3σ 处理；
 - 采样：`--sampling mc`（默认）或 `lhs`；同一 seed 完全可复现；
 - 测量：`final/max/min/mean/rms/riseTime1090`（瞬态/OP）或
