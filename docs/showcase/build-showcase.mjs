@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fileURLToPath } from 'node:url';
 /**
  * Build the public-facing SpiceHappy showcase page from measured data.
  *
@@ -15,7 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-const root = path.resolve(import.meta.dirname, '..', '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const results = JSON.parse(readFileSync(path.join(root, 'bench/solver-comparison/results.json'), 'utf8'));
 const facts = JSON.parse(readFileSync(path.join(root, 'docs/showcase/facts.json'), 'utf8'));
 const complexPath = path.join(root, 'bench/complex-scenarios/results.json');

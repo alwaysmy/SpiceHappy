@@ -100,6 +100,14 @@ describe('HTTP transport basics', () => {
     expect(r.body['errors']).toMatchObject({ invalid_request: expect.any(String) });
   });
 
+  it('GET /ui serves the SpiceHappy Studio HTML workbench', async () => {
+    const res = await fetch(`http://127.0.0.1:${plain.port}/ui`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    const html = await res.text();
+    expect(html).toContain('SpiceHappy Studio');
+  });
+
   it('unknown route → 404 with code', async () => {
     const r = await post(plain, '/nope', {});
     expect(r.status).toBe(404);

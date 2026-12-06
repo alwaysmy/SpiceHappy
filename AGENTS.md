@@ -17,6 +17,15 @@
 - **LTspice**：仅无头模式（`-Run` / `-b`）；`.meas` 引用不存在节点会静默跳过瞬态；必须写 `.options plotwinsize=0`；`.meas ac` 用 `mag(v(out))` 而非 `vdb()`。
 - **TINA**：隐藏窗口用 `alpha=0`，不要用 `SW_HIDE`（会破坏库加载）。
 
+## 开发完成回归验收条件（Definition of Done）
+
+任意涉及引擎、求解器路由或解析器的改动，必须**全部**满足以下 5 项定量门禁方可合入：
+1. **静态与单测全绿**：`npm run check` 零报错退出（`tsc --noEmit` + 全量 `vitest` + `regression-guard` + `docs-consistency` + `showcase --check`），且新增功能必须配至少 1 个不依赖外部未跟踪文件的自包含单测。
+2. **原生回归基准全绿**：`npm run bench:native`（ngspice 参考）与 `npm run bench:native -- --ref=ltspice`（有 LTspice 环境时）均 `exit 0`；无任何回归电路出现不收敛（`conv=100%`）。
+3. **精度门禁**：OP/DC/AC/TRAN 主输出节点误差满足 `bench:native` 容差（线性/小信号 `<= 0.1%`，开关/整流/厂商宏模型主输出 `<= 0.5%`，解析基准 `<= 0.01%`）；放宽或排除节点必须在脚本注释与 `docs/known-issues.md` 写明物理/求解器差异原因。
+4. **性能不回退**：`bench:native` 整体耗时相对参考求解器保持加速且单片回归用例无数量级退化；`Native LHS Normal MC (200 runs)` `< 20 ms`。
+5. **契约与能力一致性**：`NATIVE_CAPABILITIES`、`canNativeHandleCircuit`（`-s auto`）、`docs/native-engine.md` 与 `docs/known-issues.md` 四处保持同步；未实现器件（如 `T/J/K/Z`、MOS `Level!=1`、缺失 `.include`）保持显式 fail-closed 报错而非静默近似。
+
 ## 常用命令
 
 ```bash

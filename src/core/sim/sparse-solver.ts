@@ -8,6 +8,12 @@ export interface SparseSolver {
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void;
   solve(b: Float64Array): Float64Array;
   dispose(): void;
+  /** Optional real-matrix symbolic-reuse ABI (analyzePattern once, numeric per Newton iter). */
+  analyzePattern?(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void;
+  /** Returns false if the sparsity pattern changed (rc=5) and caller must re-analyze. */
+  factorizeNumeric?(data: Float64Array): boolean;
+  readonly supportsRealSymbolicReuse?: boolean;
+  readonly realPatternToken?: number;
 }
 
 /** Complex counterpart used by the AC analysis (A is complex, CSC 0-based). */
@@ -49,6 +55,10 @@ interface EmscriptenModule {
   _slu_solve(b: number, x: number): number;
   _slu_dispose(): void;
   _slu_last_error(): number;
+  _slu_analyze_r?(n: number, nnz: number, indptr: number, indices: number, data: number): number;
+  _slu_factor_r?(data: number): number;
+  _slu_pattern_n_r?(): number;
+  _slu_pattern_nnz_r?(): number;
   _slu_factorize_c(n: number, nnz: number, indptr: number, indices: number, dataRe: number, dataIm: number): number;
   _slu_solve_c(bRe: number, bIm: number, xRe: number, xIm: number): number;
   _slu_dispose_c(): void;
@@ -82,8 +92,11 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private n = 0;
   private nc = 0;
   private disposed = false;
-  /** Pattern currently cached by the symbolic-reuse ABI (undefined = none). */
+  /** Pattern currently cached by the complex symbolic-reuse ABI (undefined = none). */
   private symbolic: { n: number; nnz: number } | undefined;
+  /** Pattern currently cached by the real symbolic-reuse ABI (undefined = none). */
+  private symbolicReal: { n: number; nnz: number; token: number } | undefined;
+  private nextRealToken = 1;
 
   // Persistent WASM heap scratch buffers (grow-only, freed in dispose()) to
   // avoid 2-4 _malloc/_free round-trips on every Newton/AC/transient iteration.
@@ -140,9 +153,18 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.capNnz = 0;
   }
 
-  /** True when the loaded WASM artifact exports the symbolic-reuse ABI. */
+  /** True when the loaded WASM artifact exports the complex symbolic-reuse ABI. */
   get supportsSymbolicReuse(): boolean {
     return typeof this.mod._slu_analyze_c === 'function' && typeof this.mod._slu_factor_c === 'function';
+  }
+
+  /** True when the loaded WASM artifact exports the real symbolic-reuse ABI. */
+  get supportsRealSymbolicReuse(): boolean {
+    return typeof this.mod._slu_analyze_r === 'function' && typeof this.mod._slu_factor_r === 'function';
+  }
+
+  get realPatternToken(): number {
+    return this.symbolicReal?.token ?? 0;
   }
 
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
@@ -150,6 +172,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
     if (indices.length !== data.length) throw new Error('indices/data length mismatch');
 
+    this.symbolicReal = undefined;
     const nnz = data.length;
     this.ensureN(n);
     this.ensureNnz(nnz);
@@ -159,6 +182,46 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     const rc = this.mod._slu_factorize(n, nnz, this.pIndptr, this.pIndices, this.pDataRe);
     if (rc !== 0) throw new Error(`factorize failed: ${errName(rc)}`);
     this.n = n;
+  }
+
+  analyzePattern(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
+    if (this.disposed) throw new Error('solver disposed');
+    if (!this.supportsRealSymbolicReuse) {
+      this.factorize(n, indptr, indices, data);
+      return;
+    }
+    if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
+    if (indices.length !== data.length) throw new Error('indices/data length mismatch');
+    const nnz = data.length;
+    this.ensureN(n);
+    this.ensureNnz(nnz);
+    this.mod.HEAP32.set(indptr, this.pIndptr >> 2);
+    this.mod.HEAP32.set(indices, this.pIndices >> 2);
+    this.mod.HEAPF64.set(data, this.pDataRe >> 3);
+    const rc = this.mod._slu_analyze_r!(n, nnz, this.pIndptr, this.pIndices, this.pDataRe);
+    if (rc !== 0) {
+      this.symbolicReal = undefined;
+      throw new Error(`real symbolic analysis failed: ${errNameComplex(rc)}`);
+    }
+    this.n = n;
+    this.symbolicReal = { n, nnz, token: this.nextRealToken++ };
+  }
+
+  factorizeNumeric(data: Float64Array): boolean {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (!sym || !this.supportsRealSymbolicReuse) return false;
+    if (data.length !== sym.nnz) return false;
+    this.ensureNnz(sym.nnz);
+    this.mod.HEAPF64.set(data, this.pDataRe >> 3);
+    const rc = this.mod._slu_factor_r!(this.pDataRe);
+    if (rc === 5 || rc === 2) {
+      this.symbolicReal = undefined;
+      return false;
+    }
+    if (rc !== 0) throw new Error(`real numeric factorization failed: ${errNameComplex(rc)}`);
+    this.n = sym.n;
+    return true;
   }
 
   solve(b: Float64Array): Float64Array {
@@ -274,6 +337,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.mod._slu_dispose();
     this.mod._slu_dispose_c();
     this.symbolic = undefined;
+    this.symbolicReal = undefined;
     this.disposed = true;
   }
 }
@@ -281,8 +345,9 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 /** Load the Emscripten ES6 module produced by wasm/build.ps1. */
 export async function createWasmSolver(distDir?: string): Promise<WasmSparseSolver> {
   const path = await import('node:path');
-  const { pathToFileURL } = await import('node:url');
-  const root = distDir ?? path.resolve(import.meta.dirname, '..', '..', '..', 'wasm', 'dist');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = distDir ?? path.resolve(here, '..', '..', '..', 'wasm', 'dist');
   const modulePath = path.join(root, 'sparse_solver.mjs');
   try {
     const mod = await import(pathToFileURL(modulePath).href);
