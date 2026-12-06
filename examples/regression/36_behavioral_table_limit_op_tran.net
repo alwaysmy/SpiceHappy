@@ -1,0 +1,16 @@
+* Behavioral E/G/B macromodel primitives (VALUE, LIMIT, IF, TABLE)
+Vin in 0 DC 1.5 SIN(0 3 1k)
+Rin in n1 1k
+Rpd n1 0 100k
+* Soft-clamped gain stage using LIMIT
+Eclip clip 0 VALUE={LIMIT(2*V(n1), -2.5, 2.5)}
+Rload1 clip 0 10k
+* Piecewise-linear transconductance TABLE (TI/ADI style)
+Gtbl 0 tbl TABLE {V(n1)} = (-3,-1m) (-1,-0.5m) (0,0) (1,0.5m) (3,1m)
+Rtbl tbl 0 2k
+* Conditional rectifier using IF
+Brect out 0 V=IF(V(clip)>0, V(clip), 0)
+Rout out 0 10k
+.op
+.tran 20u 2m
+.end

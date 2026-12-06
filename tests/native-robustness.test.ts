@@ -1,3 +1,6 @@
+import { NativeCircuit } from '../src/core/native/circuit.js';
+import { runMonteCarlo, runMonteCarloParallel } from '../src/core/native/montecarlo.js';
+import { createWasmSolver } from '../src/core/sim/sparse-solver.js';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -316,5 +319,275 @@ Rload out 0 10k
     expect(outa[0]!).toBeCloseTo(1.0, 3);
     expect(Math.max(...outa)).toBeCloseTo(3.0, 2);
     expect(outb[0]!).toBeCloseTo(2.0, 3);
+  });
+});
+
+describe('Vendor macromodel primitives (S/W switches, behavioral E/G/B VALUE/TABLE, .model RES, .include)', () => {
+  it('simulates behavioral E/G/B with LIMIT, TABLE, IF, and .model RES in OP, AC, and TRAN', () => {
+    const net = `* Behavioral macromodel primitives
+.model R_NOISELESS RES (T_ABS=-273.15)
+Vin in 0 DC 1.0 AC 1 SIN(0 2 1k)
+Rin in n1 R_NOISELESS 1k
+Rpd n1 0 100k
+Eclip clip 0 VALUE={LIMIT(2*V(n1), -1.5, 1.5)}
+Rload clip 0 10k
+Gtbl 0 tbl TABLE {V(n1)} = (-2,-2m) (0,0) (2,2m)
+Rtbl tbl 0 1k
+Brect out 0 V={IF(V(clip)>0, V(clip), 0)}
+Rout out 0 10k
+.op
+.end
+`;
+    const op = runNativeAnalysis(net, '.op');
+    const getOp = (name: string) => {
+      const plot = op.raw.plots[0]!;
+      const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === name);
+      const ser = plot.series[idx]!;
+      return ser.kind === 'real' ? ser.data[0]! : ser.re[0]!;
+    };
+    expect(getOp('v(clip)')).toBeCloseTo(1.5, 4);
+    expect(getOp('v(tbl)')).toBeCloseTo(100 / 101, 3);
+    expect(getOp('v(out)')).toBeCloseTo(1.5, 4);
+
+    // AC small-signal linearization of TABLE transconductance (gm = 1 mS * 1 kOhm = 1.0)
+    const ac = runNativeAnalysis(net, '.ac dec 5 100 10k');
+    const acPlot = ac.raw.plots[0]!;
+    const tblIdx = acPlot.variables.findIndex((v) => v.name.toLowerCase() === 'v(tbl)');
+    const tblSer = acPlot.series[tblIdx]!;
+    expect(tblSer.kind).toBe('complex');
+    if (tblSer.kind === 'complex') {
+      const mag = Math.hypot(tblSer.re[0]!, tblSer.im[0]!);
+      expect(mag).toBeCloseTo(100 / 101, 3);
+    }
+
+    // TRAN
+    const tr = runNativeAnalysis(net, '.tran 20u 1m');
+    expect(tr.raw.plots[0]!.nPoints).toBeGreaterThan(40);
+  });
+
+  it('simulates smooth VSWITCH (S) and ISWITCH (W) including inverted ION < IOFF', () => {
+    const net = `* VSWITCH + ISWITCH
+.model SW_V VSWITCH(RON=10 ROFF=1e9 VON=2.0 VOFF=1.0)
+.model SW_I ISWITCH(RON=10 ROFF=1e6 ION=1m IOFF=5m)
+Vin in 0 3.0
+R1 in vout 100
+S1 vout 0 in 0 SW_V
+Vsense in s1 0
+Rbias s1 0 3k
+Vbus bus 0 5.0
+R2 bus wout 100
+W1 wout 0 Vsense SW_I
+.op
+.end
+`;
+    const op = runNativeAnalysis(net, '.op');
+    const plot = op.raw.plots[0]!;
+    const val = (name: string) => {
+      const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === name);
+      const ser = plot.series[idx]!;
+      return ser.kind === 'real' ? ser.data[0]! : ser.re[0]!;
+    };
+    // V(in)=3 > VON=2 => S1 ON (10 Ohm): V(vout) = 3 * 10 / 110
+    expect(val('v(vout)')).toBeCloseTo(3 * 10 / 110, 4);
+    // I(Vsense) = 3/3k = 1mA <= ION=1m (inverted ION < IOFF) => W1 ON (10 Ohm): V(wout) = 5 * 10 / 110
+    expect(val('v(wout)')).toBeCloseTo(5 * 10 / 110, 4);
+  });
+
+  it('loads external .include library files when baseDir is provided', async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const dir = mkdtempSync(path.join(tmpdir(), 'sh-inc-'));
+    try {
+      writeFileSync(
+        path.join(dir, 'my_buf.lib'),
+        `.subckt MY_BUF in out
+E1 out 0 VALUE={LIMIT(V(in), -5, 5)}
+.ends
+`,
+      );
+      const net = `* Include test
+.include my_buf.lib
+Vin in 0 2.5
+X1 in out MY_BUF
+Rl out 0 1k
+.op
+.end
+`;
+      const op = runNativeAnalysis(net, '.op', { baseDir: dir });
+      const plot = op.raw.plots[0]!;
+      const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)');
+      const ser = plot.series[idx]!;
+      const vout = ser.kind === 'real' ? ser.data[0]! : ser.re[0]!;
+      expect(vout).toBeCloseTo(2.5, 5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Universal SPICE devices & dialect lowering', () => {
+  it('simulates mutual inductance K transformer in AC and TRAN', () => {
+    const net = `
+* 1:2 step-up transformer
+Vin in 0 AC 1 SIN(0 1 10k)
+Rs in p 1
+L1 p 0 10m
+L2 s 0 40m
+K1 L1 L2 0.999
+Rload s 0 1k
+`;
+    const ckt = new NativeCircuit(parseNativeNetlist(net));
+    const ac = ckt.solveAc([10e3]);
+    const mag = Math.hypot(ac.voltages['s']!.re[0]!, ac.voltages['s']!.im[0]!);
+    expect(mag).toBeGreaterThan(1.9);
+    expect(mag).toBeLessThan(2.05);
+
+    const tr = ckt.solveTran(300e-6, 2e-6);
+    const out = tr.voltages['s']!;
+    let peak = 0;
+    for (let i = Math.floor(out.length / 2); i < out.length; i++) {
+      peak = Math.max(peak, Math.abs(out[i]!));
+    }
+    expect(peak).toBeGreaterThan(1.85);
+    expect(peak).toBeLessThan(2.1);
+  });
+
+  it('simulates JFET (NJF & PJF) and GaAs MESFET (NMF) OP and AC', () => {
+    const jfetNet = `
+* J2N5457 common-source amplifier
+Vdd vdd 0 12
+Vg g 0 -0.5 AC 1
+Rd vdd d 2.2k
+J1 d g 0 J2N5457
+.model J2N5457 NJF(Vto=-1.8 Beta=1.125m Lambda=0.0023 Is=1e-14)
+`;
+    const jCkt = new NativeCircuit(parseNativeNetlist(jfetNet));
+    const jOp = jCkt.solveDc();
+    // Id = Beta * (Vgs - Vto)^2 * (1 + Lambda*Vds) ≈ 1.125m * 1.3^2 ≈ 1.9 mA -> Vd ≈ 7.8 V
+    expect(jOp.voltages['d']!).toBeGreaterThan(7.0);
+    expect(jOp.voltages['d']!).toBeLessThan(8.5);
+    const jAc = jCkt.solveAc([10e3]);
+    const gain = Math.hypot(jAc.voltages['d']!.re[0]!, jAc.voltages['d']!.im[0]!);
+    expect(gain).toBeGreaterThan(5.0);
+
+    const mesfetNet = `
+* GaAs MESFET LNA
+Vdd vdd 0 5
+Vg g 0 -0.5 AC 1
+Rd vdd d 100
+Z1 d g 0 ZNE76084
+.model ZNE76084 NMF(Vto=-1.5 Beta=0.025 Lambda=0.03 Alpha=2.5 B=0.3 Is=1e-14)
+`;
+    const zCkt = new NativeCircuit(parseNativeNetlist(mesfetNet));
+    const zOp = zCkt.solveDc();
+    expect(zOp.voltages['d']!).toBeGreaterThan(1.5);
+    expect(zOp.voltages['d']!).toBeLessThan(4.0);
+  });
+
+  it('simulates lossless transmission line T with exact Branin propagation delay', () => {
+    const tlineNet = `
+* 50-ohm matched 10 ns transmission line
+Vin in 0 PULSE(0 2 0 1n 1n 50n 100n)
+Rs in n1 50
+T1 n1 0 n2 0 Z0=50 TD=10n
+Rload n2 0 50
+`;
+    const ckt = new NativeCircuit(parseNativeNetlist(tlineNet));
+    const tr = ckt.solveTran(30e-9, 0.5e-9);
+    const vOut = tr.voltages['n2']!;
+    // Before 10 ns (e.g. t=5 ns, index 10): still ~0 V
+    expect(Math.abs(vOut[10]!)).toBeLessThan(0.05);
+    // After 10 ns + rise time (e.g. t=20 ns, index 40): matched 50/50 divider -> ~1.0 V
+    expect(vOut[40]!).toBeGreaterThan(0.95);
+    expect(vOut[40]!).toBeLessThan(1.05);
+  });
+
+  it('lowers POLY(n), .func, LTspice VDMOS, A-devices, and EXP/SFFM waveforms', () => {
+    const dialectNet = `
+* Combined dialect test
+.func clamp2(x) = {LIMIT(x, -2, 2)}
+Va a 0 1.5
+Vb b 0 2.0
+Emul m 0 POLY(2) (a,0) (b,0) 0 0 0 0 1
+Rm m 0 1k
+Bclamp c 0 V=clamp2(V(m))
+Rc c 0 1k
+Vdd vdd 0 12
+Vg g 0 6
+Rload vdd d 10
+M1 d g 0 0 MIRF540N
+.model MIRF540N VDMOS(Vto=3.4 Kp=12.0 Lambda=0.005)
+A1 g 0 0 0 0 0 n_inv y BUF Vhigh=5 Vlow=0 Ref=2.5
+Ry y 0 10k
+Rn n_inv 0 10k
+`;
+    const ckt = new NativeCircuit(parseNativeNetlist(dialectNet));
+    const op = ckt.solveDc();
+    expect(op.voltages['m']!).toBeCloseTo(3.0, 2);
+    expect(op.voltages['c']!).toBeCloseTo(2.0, 2);
+    expect(op.voltages['d']!).toBeLessThan(2.0);
+    expect(op.voltages['y']!).toBeGreaterThan(4.9);
+    expect(op.voltages['n_inv']!).toBeLessThan(0.1);
+
+    const waveNet = `
+* EXP & SFFM waveforms
+Vexp e 0 EXP(0 5 1u 2u 10u 2u)
+Vsffm f 0 SFFM(0 1 100k 2 10k)
+Re e 0 1k
+Rf f 0 1k
+`;
+    const wCkt = new NativeCircuit(parseNativeNetlist(waveNet));
+    const tr = wCkt.solveTran(20e-6, 0.5e-6);
+    expect(tr.voltages['e']![12]!).toBeGreaterThan(3.5);
+    expect(Math.max(...Array.from(tr.voltages['f']!))).toBeGreaterThan(0.9);
+  });
+
+  it('supports WASM real-matrix symbolic reuse (analyzePattern + factorizeNumeric)', async () => {
+    const wasm = await createWasmSolver();
+    if (!wasm.supportsRealSymbolicReuse) return;
+    const indptr = new Int32Array([0, 2, 5, 7]);
+    const indices = new Int32Array([0, 1, 0, 1, 2, 1, 2]);
+    const vals1 = new Float64Array([2, -1, -1, 2, -1, -1, 2]);
+    wasm.analyzePattern(3, indptr, indices, vals1);
+    expect(wasm.factorizeNumeric(vals1)).toBe(true);
+    const x1 = wasm.solve(new Float64Array([1, 0, 1]));
+    expect(x1[0]!).toBeCloseTo(1, 6);
+    expect(x1[1]!).toBeCloseTo(1, 6);
+    expect(x1[2]!).toBeCloseTo(1, 6);
+
+    const vals2 = new Float64Array([4, -1, -1, 4, -1, -1, 4]);
+    expect(wasm.factorizeNumeric(vals2)).toBe(true);
+    const x2 = wasm.solve(new Float64Array([3, 2, 3]));
+    expect(x2[0]!).toBeCloseTo(1, 6);
+    expect(x2[1]!).toBeCloseTo(1, 6);
+    expect(x2[2]!).toBeCloseTo(1, 6);
+  });
+
+  it('matches runMonteCarlo and runMonteCarloParallel deterministically', async () => {
+    const netlist = `
+* RC divider Monte Carlo
+Vin in 0 5
+R1 in out 10k
+R2 out 0 10k
+`;
+    const req = {
+      netlist,
+      runs: 60,
+      seed: 12345,
+      analysis: '.op',
+      measure: { node: 'out', mode: 'final' as const },
+      variations: [
+        { element: 'R1', tolerance: 0.05, distribution: 'gaussian' as const },
+        { element: 'R2', tolerance: 0.05, distribution: 'gaussian' as const },
+      ],
+    };
+    const seq = runMonteCarlo(req);
+    const par = await runMonteCarloParallel(req, 2);
+    expect(par.completed).toBe(seq.completed);
+    expect(par.stats.mean).toBeCloseTo(seq.stats.mean, 10);
+    expect(par.stats.std).toBeCloseTo(seq.stats.std, 10);
+    expect(par.stats.min).toBeCloseTo(seq.stats.min, 10);
+    expect(par.stats.max).toBeCloseTo(seq.stats.max, 10);
   });
 });

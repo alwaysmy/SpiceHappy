@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -104,7 +105,7 @@ export async function loadConfig(explicitPath?: string): Promise<SpiceHappyConfi
 /** Directory containing the SpiceHappy package itself (for bundled tools like ngspice). */
 export function packageRoot(): string {
   // dist/config.js -> ..   |   src/config.ts -> ..
-  return path.resolve(import.meta.dirname, '..');
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 }
 
 function firstExisting(paths: string[]): string | null {

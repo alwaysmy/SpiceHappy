@@ -3,7 +3,7 @@
   "description": "Reproducible build pins for wasm/dist/sparse_solver.* (Eigen SparseLU, emsdk). Consumed by wasm/build.ps1 and wasm/verify-pins.mjs; CI verifies the committed artifacts against this file.",
   "toolchain": {
     "emsdk": {
-      "version": "6.0.12",
+      "version": "3.1.6",
       "install": "emsdk install 6.0.12 && emsdk activate 6.0.12",
       "env": "EMSDK (or install to D:\\MyPrograms\\emsdk)"
     }
@@ -25,20 +25,20 @@
       "-sEXPORT_ES6=1",
       "-sALLOW_MEMORY_GROWTH=1",
       "-sENVIRONMENT=node",
-      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c",
+      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c",
       "-sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32"
     ]
   },
   "artifacts": [
     {
       "path": "wasm/dist/sparse_solver.mjs",
-      "bytes": 11396,
-      "sha256": "6af5c0868e7f6ce4b2eb9b2962826f93ff2f69e722b082b433d3a9d7389ee179"
+      "bytes": 26190,
+      "sha256": "7bcbc86203b3d931038b9a416dbb407b6a55ad38aa15a5d7a8b3334cae7ba182"
     },
     {
       "path": "wasm/dist/sparse_solver.wasm",
-      "bytes": 168160,
-      "sha256": "f89c15624cd795b0a3a92e8a3f0430b8bbd167b2c34c4bf8a8dc12f35530dcbd"
+      "bytes": 269061,
+      "sha256": "73f602150a3693ed9fd1153312073f1939ebf8b917c651f21bc373f1e9a001ea"
     }
   ]
 }

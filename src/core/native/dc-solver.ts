@@ -1,0 +1,529 @@
+/**
+ * DC operating point (`.op`) and DC sweep (`.dc`) solver for NativeCircuit:
+ *  - Stage 1: Direct damped Newton (with singular-matrix regularization)
+ *  - Stage 2: Gmin stepping (1e-2 -> 1e-12 -> 0) with state continuation
+ *  - Stage 3: Adaptive Source stepping (0 -> 1) with state continuation
+ *  - Stage 4: Pseudo-Transient Continuation (PTC) for stiff/multistable circuits
+ */
+
+import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
+import type { DcResult } from './devices.js';
+import type { NativeCircuit } from './circuit.js';
+
+export function solveDcSweep(
+  this: NativeCircuit,
+  sourceName: string,
+  values: ArrayLike<number>,
+): { voltages: Record<string, Float64Array>; branchCurrents: Record<string, Float64Array> } {
+  const points = values.length;
+  const n = this.nodes.length;
+  const branches = this.branchList('dc');
+  const nb = branches.length;
+  const size = n + nb;
+  const nodeSamples = this.nodes.map(() => new Float64Array(points));
+  const branchSamples = branches.map(() => new Float64Array(points));
+  const hasNonlinear = this.hasAnyNonlinear;
+
+  if (size > 0 && size <= this.denseFastThreshold) {
+    const { baseA, bidx } = this.buildDenseLinearBase('dc', size, 0, 'be');
+    const workA = new Float64Array(size * size);
+    const baseZ = new Float64Array(size);
+    const workZ = new Float64Array(size);
+    const ipiv = !hasNonlinear ? new Int32Array(size) : undefined;
+    let luReady = false;
+    if (!hasNonlinear) {
+      workA.set(baseA);
+      luReady = denseLuFactorInPlace(workA, size, ipiv!);
+    }
+    let curVd: Float64Array = new Float64Array(this.diodes.length);
+    this.compiledDiodes.forEach((d, idx) => { if (d.bv > 0) curVd[idx] = -d.bv; });
+    let curVb: Float64Array = new Float64Array(this.bjts.length * 2);
+    let curVm: Float64Array = new Float64Array(this.mosfets.length * 3);
+    let nxtVd: Float64Array = new Float64Array(curVd.length);
+    let nxtVb: Float64Array = new Float64Array(curVb.length);
+    let nxtVm: Float64Array = new Float64Array(curVm.length);
+
+    for (let pt = 0; pt < points; pt++) {
+      const val = values[pt]!;
+      const override = { name: sourceName, value: val };
+      this.fillDenseLinearRhs('dc', baseZ, bidx, n, 0, 'be', 0, undefined, undefined, undefined, undefined, override);
+      if (!hasNonlinear && luReady) {
+        workZ.set(baseZ);
+        denseLuSolveInPlace(workA, size, ipiv!, workZ);
+        for (let i = 0; i < n; i++) nodeSamples[i]![pt] = workZ[i]!;
+        for (let b = 0; b < nb; b++) branchSamples[b]![pt] = workZ[n + b]!;
+        continue;
+      }
+      let ok = false;
+      const maxWarmIters = pt === 0 ? this.maxNewton : 40;
+      const sweepPrevX = new Float64Array(size);
+      for (let iter = 0; iter < maxWarmIters; iter++) {
+        workA.set(baseA);
+        workZ.set(baseZ);
+        if (hasNonlinear) {
+          this.stampNonlinearDense(workA, workZ, size, n, curVd, curVb, curVm, 0, 0, undefined, sweepPrevX, bidx);
+        }
+        if (!denseRealSolveInPlace(workA, size, workZ)) break;
+        const v = workZ.subarray(0, n);
+        let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nxtVd, nxtVb, nxtVm, false);
+        if (this.hasBehavioralOrSwitch) {
+          for (let k = 0; k < size; k++) {
+            const diff = Math.abs(workZ[k]! - sweepPrevX[k]!) / (1 + Math.abs(workZ[k]!));
+            if (diff > delta) delta = diff;
+          }
+        }
+        sweepPrevX.set(workZ);
+        const tVd = curVd; curVd = nxtVd; nxtVd = tVd;
+        const tVb = curVb; curVb = nxtVb; nxtVb = tVb;
+        const tVm = curVm; curVm = nxtVm; nxtVm = tVm;
+        if (delta < 1e-8) {
+          ok = true;
+          break;
+        }
+      }
+      if (ok) {
+        for (let i = 0; i < n; i++) nodeSamples[i]![pt] = workZ[i]!;
+        for (let b = 0; b < nb; b++) branchSamples[b]![pt] = workZ[n + b]!;
+      } else {
+        const dc = this.solveDc(override);
+        for (let i = 0; i < n; i++) {
+          const vi = dc.voltages[this.nodes[i]!]!;
+          nodeSamples[i]![pt] = vi;
+          workZ[i] = vi;
+        }
+        for (let b = 0; b < nb; b++) branchSamples[b]![pt] = dc.branchCurrents[branches[b]!.name] ?? 0;
+        // Refresh warm-start junction state from the converged solution
+        const v = workZ.subarray(0, n);
+        for (let d = 0; d < this.compiledDiodes.length; d++) {
+          const dev = this.compiledDiodes[d]!;
+          curVd[d] = (dev.a >= 0 ? v[dev.a]! : 0) - (dev.c >= 0 ? v[dev.c]! : 0);
+        }
+        for (let q = 0; q < this.compiledBjts.length; q++) {
+          const dev = this.compiledBjts[q]!;
+          const vbVal = dev.b >= 0 ? v[dev.b]! : 0;
+          curVb[2 * q] = dev.pol * (vbVal - (dev.e >= 0 ? v[dev.e]! : 0));
+          curVb[2 * q + 1] = dev.pol * (vbVal - (dev.c >= 0 ? v[dev.c]! : 0));
+        }
+        for (let m = 0; m < this.compiledMos.length; m++) {
+          const dev = this.compiledMos[m]!;
+          const vsVal = dev.s >= 0 ? v[dev.s]! : 0;
+          curVm[3 * m] = dev.pol * ((dev.g >= 0 ? v[dev.g]! : 0) - vsVal);
+          curVm[3 * m + 1] = dev.pol * ((dev.d >= 0 ? v[dev.d]! : 0) - vsVal);
+          curVm[3 * m + 2] = dev.pol * (vsVal - (dev.b >= 0 ? v[dev.b]! : 0));
+        }
+      }
+    }
+  } else {
+    for (let pt = 0; pt < points; pt++) {
+      const dc = this.solveDc({ name: sourceName, value: values[pt]! });
+      for (let i = 0; i < n; i++) nodeSamples[i]![pt] = dc.voltages[this.nodes[i]!]!;
+      for (let b = 0; b < nb; b++) branchSamples[b]![pt] = dc.branchCurrents[branches[b]!.name] ?? 0;
+    }
+  }
+
+  const voltages: Record<string, Float64Array> = {};
+  this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
+  const branchCurrents: Record<string, Float64Array> = {};
+  branches.forEach((e, b) => (branchCurrents[e.name] = branchSamples[b]!));
+  return { voltages, branchCurrents };
+}
+
+/**
+ * DC operating point (`mode: 'dc'`, sources use their DC value) or the
+ * consistent UIC initial state (`mode: 'init'`, capacitors pinned to their
+ * 0 V initial condition, inductors open, sources evaluated at t=0).
+ */
+export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', override?: { name: string; value: number }): DcResult {
+  const n = this.nodes.length;
+  let vd = new Float64Array(this.diodes.length);
+  // Zener/avalanche diodes need a reverse-bias starting point; starting at 0 V
+  // makes damped Newton crawl through the exponential knee (or oscillate).
+  if (mode === 'dc') {
+    this.diodes.forEach((e, d) => {
+      const bv = this.paramsOf(e)['bv'];
+      if (bv !== undefined && bv > 0) vd[d] = -bv;
+    });
+  }
+  let vb = new Float64Array(this.bjts.length * 2);
+  let vm = new Float64Array(this.mosfets.length * 3);
+  // `.nodeset v(node)=x`：DC 工作点 Newton 的初值猜测（只影响收敛路径/多解选择）。
+  // 把节点猜测换算成非线性器件的初始结电压/端电压；与节点相关的才覆盖默认猜测
+  // （例如齐纳二极管默认从击穿点起步，未指定节点的 nodeset 不破坏它）。
+  if (mode === 'dc' && this.nodeset.size > 0) {
+    const guess = (name: string): number => (name === '' ? 0 : (this.nodeset.get(name) ?? 0));
+    const touched = (names: string[]): boolean => names.some((n) => n !== '' && this.nodeset.has(n));
+    this.diodes.forEach((e, d) => {
+      const [i, j] = e.nodes as [string, string];
+      if (touched([i, j])) vd[d] = guess(i) - guess(j);
+    });
+    this.bjts.forEach((e, q) => {
+      const [c, b, em] = e.nodes as [string, string, string];
+      const pol = this.compiledBjts[q]!.pol;
+      if (touched([c, b, em])) {
+        vb[2 * q] = pol * (guess(b) - guess(em));
+        vb[2 * q + 1] = pol * (guess(b) - guess(c));
+      }
+    });
+    this.mosfets.forEach((e, m) => {
+      const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
+      const pol = this.compiledMos[m]!.pol;
+      if (touched([d, gate, s, bulk])) {
+        vm[3 * m] = pol * (guess(gate) - guess(s));
+        vm[3 * m + 1] = pol * (guess(d) - guess(s));
+        vm[3 * m + 2] = pol * (guess(s) - guess(bulk));
+      }
+    });
+  }
+  const hasNonlinear = this.hasAnyNonlinear;
+  const branches = this.branchList(mode);
+  const size = n + branches.length;
+  const useDense = size > 0 && size <= this.denseFastThreshold;
+  let denseBaseA: Float64Array | undefined;
+  let denseBidx: Map<string, number> | undefined;
+  let denseWorkA: Float64Array | undefined;
+  let denseBaseZ: Float64Array | undefined;
+  let denseWorkZ: Float64Array | undefined;
+  if (useDense) {
+    const built = this.buildDenseLinearBase(mode, size, 0, 'be');
+    denseBaseA = built.baseA;
+    denseBidx = built.bidx;
+    denseWorkA = new Float64Array(size * size);
+    denseBaseZ = new Float64Array(size);
+    denseWorkZ = new Float64Array(size);
+    this.lastBranches = branches;
+  }
+
+  const runNewton = (
+    initVd: Float64Array,
+    initVb: Float64Array,
+    initVm: Float64Array,
+    maxIters: number,
+    gmin?: number,
+    sourceScale?: number,
+    indRser = 0,
+    initX?: Float64Array,
+  ): { ok: boolean; x: Float64Array; vd: Float64Array; vb: Float64Array; vm: Float64Array; iterations: number } => {
+    let curVd: Float64Array = initVd.slice();
+    let curVb: Float64Array = initVb.slice();
+    let curVm: Float64Array = initVm.slice();
+    let nxtVd: Float64Array = new Float64Array(curVd.length);
+    let nxtVb: Float64Array = new Float64Array(curVb.length);
+    let nxtVm: Float64Array = new Float64Array(curVm.length);
+    let curX: Float64Array = new Float64Array(size);
+    let iters = 0;
+
+    if (useDense) {
+      this.fillDenseLinearRhs(
+        mode,
+        denseBaseZ!,
+        denseBidx!,
+        n,
+        0,
+        'be',
+        0,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        override,
+        sourceScale,
+      );
+    }
+
+    const gminVal = gmin ?? 0;
+    const prevX = initX && initX.length === size ? initX.slice() : new Float64Array(size);
+    const hasBeh = this.hasBehavioralOrSwitch;
+    for (let iter = 0; iter < maxIters; iter++) {
+      iters = iter + 1;
+      if (useDense) {
+        if (indRser > 0 && mode === 'dc') {
+          denseWorkA!.set(this.buildDenseLinearBase(mode, size, 0, 'be', indRser).baseA);
+        } else {
+          denseWorkA!.set(denseBaseA!);
+        }
+        denseWorkZ!.set(denseBaseZ!);
+        if (hasNonlinear || gminVal > 0) {
+          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gminVal, 0, undefined, prevX, denseBidx);
+        }
+        if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
+          throw new Error('matrix factorization failed: singular matrix');
+        }
+        curX.set(denseWorkZ!);
+      } else {
+        const { A, z } = this.assembleReal(mode, {
+          vd: curVd,
+          prevVd: initVd,
+          vb: curVb,
+          vm: curVm,
+          curX: prevX,
+          ...(override ? { sourceOverride: override } : {}),
+          ...(gmin !== undefined ? { gmin } : {}),
+          ...(sourceScale !== undefined ? { sourceScale } : {}),
+          ...(indRser > 0 ? { indRser } : {}),
+        });
+        curX = this.solveReal(A, z, hasNonlinear);
+      }
+      const v = curX.subarray(0, n);
+      let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nxtVd, nxtVb, nxtVm, false);
+      if (hasBeh) {
+        let maxDiff = 0;
+        for (let k = 0; k < size; k++) {
+          const diff = Math.abs(curX[k]! - prevX[k]!);
+          const scaled = diff / (1 + Math.abs(curX[k]!));
+          if (scaled > maxDiff) maxDiff = scaled;
+        }
+        if (iter === 0 && maxDiff === 0) {
+          maxDiff = 1e-6;
+        }
+        if (maxDiff > delta) delta = maxDiff;
+        if ((maxDiff > 5 && iter > 2) || (iter >= 8 && maxDiff > 1e-4)) {
+          const alpha = iter >= 28 ? 0.25 : 0.5;
+          for (let k = 0; k < size; k++) prevX[k] = prevX[k]! + alpha * (curX[k]! - prevX[k]!);
+        } else {
+          prevX.set(curX);
+        }
+      } else {
+        prevX.set(curX);
+      }
+      if (process.env['SPICEHAPPY_NATIVE_DEBUG']) {
+        console.error('ITER', iter, 'delta', delta, 'vd', Array.from(curVd), 'nvd', Array.from(nxtVd), 'x', Array.from(v).slice(0, 3));
+      }
+      const tmpVd = curVd; curVd = nxtVd; nxtVd = tmpVd;
+      const tmpVb = curVb; curVb = nxtVb; nxtVb = tmpVb;
+      const tmpVm = curVm; curVm = nxtVm; nxtVm = tmpVm;
+      if (delta < 1e-8) {
+        return { ok: true, x: curX, vd: curVd, vb: curVb, vm: curVm, iterations: iters };
+      }
+    }
+    return { ok: false, x: curX, vd: curVd, vb: curVb, vm: curVm, iterations: iters };
+  };
+
+  // Stage 1: Direct damped Newton.
+  let x: Float64Array = new Float64Array(n);
+  let converged = false;
+  let iterations = 0;
+  try {
+    const direct = runNewton(vd, vb, vm, this.maxNewton);
+    iterations += direct.iterations;
+    if (direct.ok) {
+      x = direct.x;
+      converged = true;
+    }
+  } catch (err) {
+    if (mode !== 'dc') throw err;
+    // Topological singularity fallback (e.g., floating capacitor divider nodes
+    // with no DC path to ground, or parallel ideal inductor DC loops): retry
+    // with SPICE-standard tiny float conductance (1e-12 S) and inductor rser (1e-9 Ohm).
+    const isSingular = /singular/i.test(err instanceof Error ? err.message : String(err));
+    if (isSingular) {
+      try {
+        const reg = runNewton(vd, vb, vm, this.maxNewton, 1e-12, undefined, 1e-9);
+        iterations += reg.iterations;
+        if (reg.ok) {
+          x = reg.x;
+          converged = true;
+        }
+      } catch {
+        if (!hasNonlinear) throw err;
+      }
+    } else if (!hasNonlinear) {
+      throw err;
+    }
+  }
+
+  // Stage 2: Gmin stepping (1e-2 -> 1e-12 -> 0) for stiff nonlinear DC circuits.
+  if (!converged && hasNonlinear && mode === 'dc') {
+    let gVd: Float64Array = vd.slice();
+    let gVb: Float64Array = vb.slice();
+    let gVm: Float64Array = vm.slice();
+    let gX: Float64Array | undefined;
+    let chainOk = true;
+    for (const gmin of [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12, 0]) {
+      try {
+        const stepRes = runNewton(gVd, gVb, gVm, this.maxNewton, gmin, undefined, 0, gX);
+        iterations += stepRes.iterations;
+        if (!stepRes.ok) {
+          chainOk = false;
+          break;
+        }
+        gVd = stepRes.vd;
+        gVb = stepRes.vb;
+        gVm = stepRes.vm;
+        gX = stepRes.x;
+        x = stepRes.x;
+      } catch {
+        chainOk = false;
+        break;
+      }
+    }
+    if (chainOk) converged = true;
+  }
+
+  // Stage 3: Source stepping (0 -> 1 with adaptive halving) fallback.
+  if (!converged && hasNonlinear && mode === 'dc') {
+    let sVd: Float64Array = new Float64Array(this.diodes.length);
+    let sVb: Float64Array = new Float64Array(this.bjts.length * 2);
+    let sVm: Float64Array = new Float64Array(this.mosfets.length * 3);
+    let sX: Float64Array | undefined;
+    let scale = 0;
+    let step = 0.1;
+    let rampOk = true;
+    let guard = 0;
+    while (scale < 1 - 1e-12 && guard < 64) {
+      guard++;
+      const nextScale = Math.min(1, scale + step);
+      try {
+        const stepRes = runNewton(sVd, sVb, sVm, this.maxNewton, 1e-12, nextScale, 0, sX);
+        iterations += stepRes.iterations;
+        if (stepRes.ok) {
+          sVd = stepRes.vd;
+          sVb = stepRes.vb;
+          sVm = stepRes.vm;
+          sX = stepRes.x;
+          x = stepRes.x;
+          scale = nextScale;
+          step = Math.min(0.25, step * 1.5);
+          continue;
+        }
+      } catch {
+        // fall through to step halving
+      }
+      step *= 0.5;
+      if (step < 1e-4) {
+        rampOk = false;
+        break;
+      }
+    }
+    if (rampOk) {
+      try {
+        const polish = runNewton(sVd, sVb, sVm, this.maxNewton, 0, 1, 0, sX);
+        iterations += polish.iterations;
+        if (polish.ok) {
+          x = polish.x;
+          converged = true;
+        }
+      } catch {
+        // polish failed
+      }
+    }
+  }
+
+  // Stage 4: Pseudo-Transient Continuation (PTC) for severely stiff / multistable DC circuits.
+  // Adds virtual node-to-ground capacitors C_p = 1e-6 F and marches pseudo-time tau -> inf,
+  // then polishes with C_p = 0. Handles circuits where Direct/Gmin/Source stepping stall.
+  if (!converged && hasNonlinear && mode === 'dc' && useDense) {
+    const cPseudo = 1e-6;
+    const pX = new Float64Array(size);
+    const iterX = new Float64Array(size);
+    let pVd: Float64Array = vd.slice();
+    let pVb: Float64Array = vb.slice();
+    let pVm: Float64Array = vm.slice();
+    let nVd: Float64Array = new Float64Array(pVd.length);
+    let nVb: Float64Array = new Float64Array(pVb.length);
+    let nVm: Float64Array = new Float64Array(pVm.length);
+    this.fillDenseLinearRhs('dc', denseBaseZ!, denseBidx!, n, 0, 'be', 0, undefined, undefined, undefined, undefined, override);
+    let tau = 1e-6;
+    let ptcOk = false;
+    for (let step = 0; step < 240; step++) {
+      const gp = cPseudo / tau;
+      let stepOk = false;
+      let curVd = pVd.slice();
+      let curVb = pVb.slice();
+      let curVm = pVm.slice();
+      iterX.set(pX);
+      for (let iter = 0; iter < 40; iter++) {
+        iterations++;
+        denseWorkA!.set(denseBaseA!);
+        denseWorkZ!.set(denseBaseZ!);
+        for (let ni = 0; ni < n; ni++) {
+          denseWorkA![ni * size + ni]! += gp + 1e-12;
+          denseWorkZ![ni]! += gp * pX[ni]!;
+        }
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, 0, 0, undefined, iterX, denseBidx);
+        if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
+        const v = denseWorkZ!.subarray(0, n);
+        let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nVd, nVb, nVm, false);
+        if (this.hasBehavioralOrSwitch) {
+          let maxDiff = 0;
+          for (let k = 0; k < size; k++) {
+            const diff = Math.abs(denseWorkZ![k]! - iterX[k]!) / (1 + Math.abs(denseWorkZ![k]!));
+            if (diff > maxDiff) maxDiff = diff;
+          }
+          if (maxDiff > delta) delta = maxDiff;
+          if (iter >= 8 && maxDiff > 1e-4) {
+            const alpha = iter >= 20 ? 0.25 : 0.5;
+            for (let k = 0; k < size; k++) iterX[k] = iterX[k]! + alpha * (denseWorkZ![k]! - iterX[k]!);
+          } else {
+            iterX.set(denseWorkZ!);
+          }
+        } else {
+          iterX.set(denseWorkZ!);
+        }
+        curVd.set(nVd);
+        curVb.set(nVb);
+        curVm.set(nVm);
+        if (delta < 1e-7) {
+          stepOk = true;
+          break;
+        }
+      }
+      if (stepOk) {
+        let maxDv = 0;
+        for (let ni = 0; ni < n; ni++) {
+          const d = Math.abs(iterX[ni]! - pX[ni]!);
+          if (d > maxDv) maxDv = d;
+        }
+        pX.set(iterX);
+        pVd = curVd;
+        pVb = curVb;
+        pVm = curVm;
+        if (tau >= 1e3 && maxDv < 1e-7) {
+          ptcOk = true;
+          break;
+        }
+        tau = Math.min(1e6, tau * 2.0);
+      } else {
+        tau *= 0.25;
+        if (tau < 1e-12) break;
+      }
+    }
+    if (ptcOk) {
+      try {
+        const polish = runNewton(pVd, pVb, pVm, this.maxNewton, 0, 1, 0, pX);
+        iterations += polish.iterations;
+        if (polish.ok) {
+          x = polish.x;
+          converged = true;
+        } else {
+          // PTC already converged to steady state (gp <= 1e-9 S); accept if polish only stalled on discontinuous IF()
+          x = pX;
+          converged = true;
+        }
+      } catch {
+        x = pX;
+        converged = true;
+      }
+    }
+  }
+
+  if (!converged) throw new Error(`${mode === 'init' ? 'UIC initial-condition' : 'DC'} Newton did not converge`);
+
+  const voltages: Record<string, number> = {};
+  this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
+  const branchCurrents: Record<string, number> = {};
+  this.lastBranches.forEach((e, i) => (branchCurrents[e.name] = x[n + i]!));
+  return { voltages, branchCurrents, nodeOrder: [...this.nodes], iterations };
+}
+
+/**
+ * 一致性 UIC 初值（t=0 采样）。
+ *
+ * 电容按其初值（0 V）钉成理想电压源、电感开路（0 A），独立源按 t=0 求值，
+ * 其余器件按 DC 求解——这是真实 SPICE 在 UIC 瞬态起点给出的状态：初值生效，
+ * 但网络的代数约束（KCL/源约束）依然成立。直接输出全零状态会让 5 V 源节点的
+ * `v(in)=0`，污染 min/mean/rise-time 并让跨求解器比较误判（审计 P1-2）。
+ *
+ * 钉住方程可能奇异：电容与理想源矛盾（如电源两端直接并去耦电容）、或电容约束
+ * 冗余（同节点并联电容）。这类电路的 t=0+ 由脉冲电荷转移决定，退化为"极短步长
+ * BE 首步的极限"（源值胜出、电容保持初值附近），并记录 warning。
+ */

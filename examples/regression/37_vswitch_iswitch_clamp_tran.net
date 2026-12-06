@@ -1,0 +1,15 @@
+* Voltage-controlled (VSWITCH) and current-controlled (ISWITCH) switches
+.model SW_ESD VSWITCH(RON=10 ROFF=1e9 VON=1.5 VOFF=1.0)
+.model SW_CUR ISWITCH(RON=1 ROFF=1e6 ION=2m IOFF=1m)
+Vin in 0 DC 2.0 SIN(0 3 1k)
+Rser in out 100
+S1 out 0 in 0 SW_ESD
+* Current-sense branch driving ISWITCH
+Vsense in s1 0
+Rbias s1 0 500
+Vbus bus 0 5
+Rpull bus wout 1k
+W1 wout 0 Vsense SW_CUR
+.op
+.tran 20u 2m
+.end

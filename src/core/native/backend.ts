@@ -77,7 +77,7 @@ export async function loadNativeBackend(override?: NativeEngineOptions): Promise
         createRealSolver: () => shared,
         createComplexSolver: () => shared,
         ownsSolvers: false,
-        denseFastThreshold: 64,
+        denseFastThreshold: 128,
       },
       // Pooled singleton stays warm for subsequent requests; explicit release via resetNativeBackendPool().
       dispose: () => {},

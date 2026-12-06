@@ -15,11 +15,11 @@ import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError
 
 /** Single source of truth for native engine capabilities (consumed by MCP inspect). */
 export const NATIVE_CAPABILITIES = {
-  devices: ['R', 'C', 'L', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M', 'X (inline .subckt)'],
+  devices: ['R', 'C', 'L', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M', 'S', 'W', 'B', 'X (.subckt / .include / .lib)'],
   analyses: ['.op', '.tran', '.ac', '.dc'],
   sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL'],
   features: [
-    'inline .subckt/.ends expansion, .param/{expr} evaluation, affine E VALUE={a*V(x)+b}',
+    'recursive .include/.lib/.subckt expansion, .param/{expr} evaluation, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
     'real discrete device parameters: D(Rs,Cjo,Vj,M,Tt,Fc,BV,IBV), Q(NPN/PNP,Vaf,Nf,Nr), M(NMOS/PMOS,Level=1,W,L,Gamma,Phi)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
     'AC small-signal linearization around DC operating point (D/Q/M including diode Cjo/Tt)',
@@ -27,10 +27,9 @@ export const NATIVE_CAPABILITIES = {
     'LTE adaptive transient with breakpoint locking & step-halving retry',
   ],
   unsupported: [
-    'external .include / .lib file loading',
     '.noise/.tf/.pz/.control/.step',
     'temperature != 27C, MOS Level != 1 (BSIM/Level 2/3), BJT/MOS junction capacitances',
-    'switches (S/W), transmission lines (T), JFETs (J), coupled inductors (K), general nonlinear behavioral sources (B / TABLE / IF)',
+    'transmission lines (T), JFETs (J), coupled inductors (K), MESFETs (Z)',
   ],
 } as const;
 
@@ -421,6 +420,6 @@ export function runNativeAnalysis(
 ): NativeRunResult {
   // Parse leniently so the analysis-aware check in runNativeAnalysisOn can name
   // the analysis type in the fail-closed error (parseNativeNetlist itself is strict).
-  const parsed = parseNativeNetlist(netlistText, { allowUnsupportedModelParams: true });
+  const parsed = parseNativeNetlist(netlistText, { allowUnsupportedModelParams: true, ...(opts.baseDir ? { baseDir: opts.baseDir } : {}) });
   return runNativeAnalysisOn(parsed, card, opts);
 }

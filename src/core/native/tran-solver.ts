@@ -1,0 +1,857 @@
+/**
+ * Transient (`.tran`) integration engine for NativeCircuit:
+ *  - Adaptive LTE + Breakpoint-Locking Trapezoidal/BE solver
+ *  - Fixed-step LU-reuse linear fast path & nonlinear substep/cmin recovery
+ *  - UIC consistent initial state solver
+ */
+
+import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
+import type { NativeElement } from './netlist.js';
+import type { DcResult, TranResult } from './devices.js';
+import type { NativeCircuit } from './circuit.js';
+
+function solveInitialStateUic(this: NativeCircuit, dt: number, warnings: string[]): DcResult {
+  try {
+    return this.solveOperatingPoint('init');
+  } catch (err) {
+    warnings.push(
+      `UIC initial state is singular (${(err as Error).message}); t=0 sample uses the limit of a short backward-Euler step instead`,
+    );
+    return shortStepLimitUic.call(this, dt);
+  }
+}
+
+/** One backward-Euler step with a tiny step: the t→0+ limit for conflicting cap ICs. */
+function shortStepLimitUic(this: NativeCircuit, dt: number): DcResult {
+  const n = this.nodes.length;
+  const branches = this.branchList('tran');
+  const dtLimit = Math.max(dt * 1e-6, 1e-15);
+  const { A, z } = this.assembleReal('tran', {
+    dt: dtLimit,
+    method: 'be',
+    stateV: new Float64Array(n),
+    stateI: new Float64Array(branches.length),
+    stateIc: new Float64Array(this.caps.length),
+    stateVl: new Float64Array(this.inds.length),
+    vd: new Float64Array(this.diodes.length),
+    vb: new Float64Array(this.bjts.length * 2),
+    vm: new Float64Array(this.mosfets.length * 3),
+    time: 0,
+  });
+  const x = this.solveReal(A, z);
+  const voltages: Record<string, number> = {};
+  this.nodes.forEach((name, i) => (voltages[name] = x[i]!));
+  const branchCurrents: Record<string, number> = {};
+  this.lastBranches.forEach((e, i) => (branchCurrents[e.name] = x[n + i]!));
+  return { voltages, branchCurrents, nodeOrder: [...this.nodes], iterations: 1 };
+}
+
+/**
+ * Fixed-step transient.
+ *
+ * SPICE `.tran tstep tstop [tstart [tmax]]` semantics on a fixed grid:
+ *  - `tmax` caps the internal step (`dt = min(tstep, tmax)`); SPICE uses it to
+ *    bound adaptive steps, and a fixed-step engine has nothing else to adapt.
+ *  - `tstart` is the output window start: integration still runs from 0 (the
+ *    state cannot be skipped), but only samples with `t >= tstart` are emitted.
+ *    This matches SPICE, where `tstart` filters saved results, not the math.
+ */
+
+export function solveTranImpl(
+  this: NativeCircuit,
+  tstop: number,
+  dt: number,
+  method: 'be' | 'trap' = 'be',
+  opts: { uic?: boolean; tstart?: number; tmax?: number } = {},
+): TranResult {
+  if (!(tstop > 0)) throw new Error('transient stop time must be positive');
+  if (!(dt > 0)) throw new Error('transient step must be positive');
+  if (opts.tstart !== undefined && !(opts.tstart >= 0)) throw new Error('transient tstart must be >= 0');
+  if (opts.tmax !== undefined && !(opts.tmax > 0)) throw new Error('transient tmax must be positive');
+  const tstart = opts.tstart ?? 0;
+  if (tstart >= tstop) throw new Error(`transient tstart (${tstart}) must be smaller than tstop (${tstop})`);
+  // 固定步长：tmax 钳制步长（min(tstep, tmax)），与 SPICE "最大内部步长" 一致。
+  const dtEff = opts.tmax !== undefined ? Math.min(dt, opts.tmax) : dt;
+  const steps = Math.max(1, Math.round(tstop / dtEff));
+  if (steps > 5_000_000) throw new Error(`transient needs ${steps} steps; increase dt`);
+  // 输出窗口起点（以内部步为单位；向上取整保证首个采样 >= tstart）。
+  // 1e-6 的斜率宽容差把 1e-3/1e-5 = 100.00000000000001 这类浮点商当作整除；
+  // tstart 比一个步长还小时首个网格点 dt 才是 >= tstart 的采样（t=0 不能算）。
+  const firstIndex = tstart > 0
+    ? Math.max(1, Math.min(steps, Math.ceil(tstart / dtEff - 1e-6)))
+    : 0;
+  const n = this.nodes.length;
+  const branches = this.branchList('tran');
+  const nb = branches.length;
+
+  const warnings: string[] = [];
+  let stateV = new Float64Array(n);
+  let stateI = new Float64Array(nb);
+  if (!opts.uic) {
+    // SPICE semantics: the transient starts at the DC operating point, so
+    // capacitors are pre-charged and inductors carry their DC current.
+    const dc = this.solveDc();
+    this.nodes.forEach((name, i) => (stateV[i] = dc.voltages[name]!));
+    branches.forEach((e, i) => (stateI[i] = dc.branchCurrents[e.name] ?? 0));
+  } else {
+    const initial = solveInitialStateUic.call(this, dtEff, warnings);
+    this.nodes.forEach((name, i) => (stateV[i] = initial.voltages[name] ?? 0));
+    // `.ic i(L)=y` 直接指定电感初流（正方向 = 首节点→第二节点，与支路电流一致）；
+    // 初始状态求解里电感以电流源参与，但 `.ic` 的设定值才是精确的 t=0 支路电流。
+    branches.forEach((e, i) => {
+      const icCurrent = e.kind === 'L' ? (this.ic.inductorCurrents.get(e.name) ?? e.params['ic']) : undefined;
+      stateI[i] = icCurrent ?? initial.branchCurrents[e.name] ?? 0;
+    });
+  }
+  let stateIc = new Float64Array(this.caps.length);
+  let stateVl = new Float64Array(this.inds.length);
+  let stateVd: Float64Array = new Float64Array(this.diodes.length);
+  let stateVb: Float64Array = new Float64Array(this.bjts.length * 2);
+  let stateVm: Float64Array = new Float64Array(this.mosfets.length * 3);
+  // Newton state must start from the DC operating point (or the UIC initial
+  // state), not zero: a 5.1 V zener cannot travel 5 V within the per-step
+  // junction limit, so a zero start made every realistic zener .tran fail.
+  this.diodes.forEach((e, d) => {
+    stateVd[d] = this.nodeVoltage(stateV, e.nodes[0]!) - this.nodeVoltage(stateV, e.nodes[1]!);
+  });
+  this.bjts.forEach((e, q) => {
+    const [c, b, em] = e.nodes as [string, string, string];
+    const pol = this.compiledBjts[q]!.pol;
+    stateVb[2 * q] = pol * (this.nodeVoltage(stateV, b) - this.nodeVoltage(stateV, em));
+    stateVb[2 * q + 1] = pol * (this.nodeVoltage(stateV, b) - this.nodeVoltage(stateV, c));
+  });
+  this.mosfets.forEach((e, m) => {
+    const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
+    const pol = this.compiledMos[m]!.pol;
+    stateVm[3 * m] = pol * (this.nodeVoltage(stateV, gate) - this.nodeVoltage(stateV, s));
+    stateVm[3 * m + 1] = pol * (this.nodeVoltage(stateV, d) - this.nodeVoltage(stateV, s));
+    stateVm[3 * m + 2] = pol * (this.nodeVoltage(stateV, s) - this.nodeVoltage(stateV, bulk));
+  });
+
+  const outLen = steps + 1 - firstIndex;
+  const times = new Float64Array(outLen);
+  const nodeSamples = this.nodes.map(() => new Float64Array(outLen));
+  const branchSamples = branches.map(() => new Float64Array(outLen));
+  if (firstIndex === 0) {
+    // t=0 采样：逐节点填充（不能 arr.set(stateV)：那是把 stateV 当作
+    // "按时间排列的样本"，只有全节点等电位时才会凑巧正确）。
+    nodeSamples.forEach((arr, i) => arr.fill(stateV[i]!));
+    branchSamples.forEach((arr, i) => (arr[0] = stateI[i]!));
+  }
+
+  const nonlinear = this.hasAnyNonlinear;
+  const size = n + nb;
+  const useDense = size > 0 && size <= this.denseFastThreshold;
+  const tranBidx = this.branchIdxMap('tran');
+  this.lastBranches = branches;
+
+  // Pre-resolved capacitor / inductor endpoints for zero-allocation trap updates
+  if (this.compiledTlines.length > 0) {
+    const bidxTr = this.branchIdxMap('tran');
+    for (const tl of this.compiledTlines) {
+      const k1 = bidxTr.get(tl.b1Name)!;
+      const k2 = bidxTr.get(tl.b2Name)!;
+      const v1 = (tl.n1p >= 0 ? stateV[tl.n1p]! : 0) - (tl.n1m >= 0 ? stateV[tl.n1m]! : 0);
+      const v2 = (tl.n2p >= 0 ? stateV[tl.n2p]! : 0) - (tl.n2m >= 0 ? stateV[tl.n2m]! : 0);
+      const i1 = stateI[k1 - n] ?? 0;
+      const i2 = stateI[k2 - n] ?? 0;
+      tl.histT = [0];
+      tl.histV1 = [v1];
+      tl.histI1 = [i1];
+      tl.histV2 = [v2];
+      tl.histI2 = [i2];
+    }
+  }
+  const capI = new Int32Array(this.caps.length);
+  const capJ = new Int32Array(this.caps.length);
+  const capVal = new Float64Array(this.caps.length);
+  for (let c = 0; c < this.caps.length; c++) {
+    const e = this.caps[c]!;
+    capI[c] = this.index.get(e.nodes[0]!) ?? -1;
+    capJ[c] = this.index.get(e.nodes[1]!) ?? -1;
+    capVal[c] = e.value;
+  }
+  const indI = new Int32Array(this.inds.length);
+  const indJ = new Int32Array(this.inds.length);
+  for (let l = 0; l < this.inds.length; l++) {
+    const e = this.inds[l]!;
+    indI[l] = this.index.get(e.nodes[0]!) ?? -1;
+    indJ[l] = this.index.get(e.nodes[1]!) ?? -1;
+  }
+
+  // Reusable scratch buffers (zero per-step allocations)
+  const prevV = new Float64Array(n);
+  let linearCsc: { indptr: Int32Array; indices: Int32Array; data: Float64Array } | undefined;
+  let luReady = false;
+  const flatNodeIdx = useDense ? new Int32Array(0) : new Int32Array(this.elements.length * 2);
+  if (!useDense) {
+    this.elements.forEach((e, ei) => {
+      for (let p = 0; p < 2; p++) {
+        const name = e.nodes[p];
+        const at = name === undefined ? undefined : this.index.get(name);
+        flatNodeIdx[2 * ei + p] = at === undefined ? -1 : at;
+      }
+    });
+  }
+
+  // Dense fast-path prebuilt linear bases & scratch buffers
+  let denseBaseBe: Float64Array | undefined;
+  let denseBaseTrap: Float64Array | undefined;
+  let denseLuIpiv: Int32Array | undefined;
+  let denseWorkA: Float64Array | undefined;
+  let denseStepZ: Float64Array | undefined;
+  let denseWorkZ: Float64Array | undefined;
+  const denseSubBaseCache = new Map<number, Float64Array>();
+  if (useDense) {
+    denseBaseBe = this.buildDenseLinearBase('tran', size, dtEff, 'be').baseA;
+    if (method === 'trap') {
+      denseBaseTrap = this.buildDenseLinearBase('tran', size, dtEff, 'trap').baseA;
+    }
+    denseWorkA = new Float64Array(size * size);
+    denseStepZ = new Float64Array(size);
+    denseWorkZ = new Float64Array(size);
+    if (!nonlinear) {
+      denseLuIpiv = new Int32Array(size);
+      if (!denseLuFactorInPlace(denseBaseBe, size, denseLuIpiv)) {
+        throw new Error('matrix factorization failed: singular matrix');
+      }
+      if (denseBaseTrap) {
+        // Defer trap LU until step 1 (we need its own ipiv if trap is used)
+      }
+    }
+  }
+  let denseTrapIpiv: Int32Array | undefined;
+  if (useDense && !nonlinear && denseBaseTrap) {
+    denseTrapIpiv = new Int32Array(size);
+    if (!denseLuFactorInPlace(denseBaseTrap, size, denseTrapIpiv)) {
+      throw new Error('matrix factorization failed: singular matrix');
+    }
+  }
+
+  // Reusable Newton double buffers for nonlinear transient
+  const tmpVdA = new Float64Array(stateVd.length);
+  const tmpVbA = new Float64Array(stateVb.length);
+  const tmpVmA = new Float64Array(stateVm.length);
+  const tmpVdB = new Float64Array(stateVd.length);
+  const tmpVbB = new Float64Array(stateVb.length);
+  const tmpVmB = new Float64Array(stateVm.length);
+
+  const solveNonlinearSubstep = (
+    subDt: number,
+    subTime: number,
+    subMethod: 'be' | 'trap',
+    baseV: Float64Array,
+    baseI: Float64Array,
+    baseIc: Float64Array,
+    baseVl: Float64Array,
+    initVd: Float64Array,
+    initVb: Float64Array,
+    initVm: Float64Array,
+    gmin = 0,
+    maxIters = 35,
+    preBuiltBaseA?: Float64Array,
+    cmin = 0,
+  ): { ok: boolean; x: Float64Array; vd: Float64Array; vb: Float64Array; vm: Float64Array } => {
+    let curVd: Float64Array = tmpVdA;
+    let curVb: Float64Array = tmpVbA;
+    let curVm: Float64Array = tmpVmA;
+    let nxtVd: Float64Array = tmpVdB;
+    let nxtVb: Float64Array = tmpVbB;
+    let nxtVm: Float64Array = tmpVmB;
+    curVd.set(initVd);
+    curVb.set(initVb);
+    curVm.set(initVm);
+
+    let sol: Float64Array = useDense ? denseWorkZ! : new Float64Array(size);
+    const baseA = useDense
+      ? (preBuiltBaseA ?? (subMethod === 'trap' ? denseBaseTrap! : denseBaseBe!))
+      : undefined;
+    if (useDense) {
+      this.fillDenseLinearRhs('tran', denseStepZ!, tranBidx, n, subDt, subMethod, subTime, baseV, baseI, baseIc, baseVl);
+    }
+
+    const conservativeBjt = gmin > 0;
+    const stepPrevX = new Float64Array(size);
+    stepPrevX.set(baseV, 0);
+    stepPrevX.set(baseI, n);
+    const hasBeh = this.hasBehavioralOrSwitch;
+    for (let iter = 0; iter < maxIters; iter++) {
+      if (useDense) {
+        denseWorkA!.set(baseA!);
+        denseWorkZ!.set(denseStepZ!);
+        if (cmin > 0 && subDt > 0) {
+          const gC = cmin / subDt;
+          for (let ni = 0; ni < n; ni++) {
+            denseWorkA![ni * size + ni]! += gC;
+            denseWorkZ![ni]! += gC * baseV[ni]!;
+          }
+        }
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx);
+        if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
+          return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
+        }
+        sol = denseWorkZ!;
+      } else {
+        const { A, z } = this.assembleReal('tran', {
+          dt: subDt,
+          method: subMethod,
+          stateV: baseV,
+          stateI: baseI,
+          stateIc: baseIc,
+          stateVl: baseVl,
+          vd: curVd,
+          vb: curVb,
+          vm: curVm,
+          curX: stepPrevX,
+          time: subTime,
+          ...(gmin > 0 ? { gmin } : {}),
+        });
+        try {
+          sol = this.solveReal(A, z, true);
+        } catch {
+          return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
+        }
+      }
+      const v = sol.subarray(0, n);
+      let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nxtVd, nxtVb, nxtVm, conservativeBjt);
+      if (hasBeh) {
+        let maxDiff = 0;
+        for (let k = 0; k < size; k++) {
+          const diff = Math.abs(sol[k]! - stepPrevX[k]!) / (1 + Math.abs(sol[k]!));
+          if (diff > maxDiff) maxDiff = diff;
+        }
+        if (maxDiff > delta) delta = maxDiff;
+        if (iter >= 8 && maxDiff > 1e-4) {
+          const alpha = iter >= 24 ? 0.25 : 0.5;
+          for (let k = 0; k < size; k++) stepPrevX[k] = stepPrevX[k]! + alpha * (sol[k]! - stepPrevX[k]!);
+        } else {
+          stepPrevX.set(sol);
+        }
+      } else {
+        stepPrevX.set(sol);
+      }
+      const sVd = curVd; curVd = nxtVd; nxtVd = sVd;
+      const sVb = curVb; curVb = nxtVb; nxtVb = sVb;
+      const sVm = curVm; curVm = nxtVm; nxtVm = sVm;
+      if (delta < 1e-8) return { ok: true, x: sol, vd: curVd, vb: curVb, vm: curVm };
+    }
+    return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
+  };
+
+  // Adaptive LTE + Breakpoint-Locking transient fast path for long nonlinear runs (N <= denseFastThreshold).
+  // Locks onto every PULSE/PWL breakpoint, dampens hard-switching edges with 1 BE step,
+  // stretches steps up to hMax in flat regions, and linearly interpolates onto the exact
+  // requested .tran output grid (100% preserving output contract, .meas, and .four).
+  if (useDense && nonlinear && steps >= 400) {
+    const { staticBaseA, capStamps, indDiagStamps } = this.buildDenseStaticTranBase(size);
+    const { points: bps, minPulsePeriod, maxSinFreq } = this.collectBreakpoints(tstop);
+    const stepBaseA = new Float64Array(size * size);
+    const vPrev = new Float64Array(n);
+    const iPrev = new Float64Array(nb);
+    const vPred = new Float64Array(n);
+    const vBeforePrev = new Float64Array(n);
+    vBeforePrev.set(stateV);
+
+    let hMax = opts.tmax !== undefined ? Math.min(opts.tmax, dtEff * 8) : Math.min(tstop / 50, dtEff * 8);
+    if (Number.isFinite(minPulsePeriod) && minPulsePeriod > 0) {
+      hMax = Math.min(hMax, minPulsePeriod * 0.2);
+    }
+    if (maxSinFreq > 0) {
+      hMax = Math.min(hMax, 1 / (40 * maxSinFreq));
+    }
+    if (hMax < dtEff) hMax = dtEff;
+    const hMin = Math.max(dtEff * 1e-5, 1e-14);
+    const tTol = Math.max(tstop * 1e-13, 1e-16);
+
+    let t = 0;
+    let h = Math.min(dtEff, hMax);
+    let hPrev = 0;
+    let bpIdx = 0;
+    let forceBe = true; // First step always BE
+    let nextOutStep = Math.max(1, firstIndex);
+    let totalAccepted = 0;
+    const maxAdaptiveSteps = Math.max(steps * 12, 200_000);
+
+    // Scratch state arrays for Newton inside adaptive loop
+    let adCurVd: Float64Array = tmpVdA;
+    let adCurVb: Float64Array = tmpVbA;
+    let adCurVm: Float64Array = tmpVmA;
+    let adNxtVd: Float64Array = tmpVdB;
+    let adNxtVb: Float64Array = tmpVbB;
+    let adNxtVm: Float64Array = tmpVmB;
+
+    while (t < tstop - tTol) {
+      if (totalAccepted > maxAdaptiveSteps) {
+        throw new Error(`adaptive transient exceeded step limit at t=${t}`);
+      }
+      while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) bpIdx++;
+      const nextBp = bpIdx < bps.length ? bps[bpIdx]! : tstop;
+      let hitBp = false;
+      let hTry = h;
+      if (t + hTry >= nextBp - tTol) {
+        hTry = nextBp - t;
+        hitBp = true;
+      }
+      if (t + hTry > tstop) {
+        hTry = tstop - t;
+        hitBp = true;
+      }
+      if (hTry <= 0) break;
+
+      let accepted = false;
+      let gmin = 0;
+      let tryMethod: 'be' | 'trap' = method === 'be' || forceBe ? 'be' : 'trap';
+
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const tNext = t + hTry;
+        // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
+        stepBaseA.set(staticBaseA);
+        const scale = (tryMethod === 'trap' ? 2 : 1) / hTry;
+        for (let c = 0; c < capStamps.length; c++) {
+          const cs = capStamps[c]!;
+          const y = scale * cs.val;
+          if (cs.i >= 0) stepBaseA[cs.i * size + cs.i]! += y;
+          if (cs.j >= 0) stepBaseA[cs.j * size + cs.j]! += y;
+          if (cs.i >= 0 && cs.j >= 0) {
+            stepBaseA[cs.i * size + cs.j]! -= y;
+            stepBaseA[cs.j * size + cs.i]! -= y;
+          }
+        }
+        for (let l = 0; l < indDiagStamps.length; l++) {
+          const ls = indDiagStamps[l]!;
+          stepBaseA[ls.k * size + ls.k]! -= scale * ls.val;
+        }
+
+        this.fillDenseLinearRhs('tran', denseStepZ!, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl);
+
+        // Linear extrapolation predictor for LTE check & warm-start
+        const extrapRatio = hPrev > 0 ? Math.min(2.0, hTry / hPrev) : 0;
+        if (extrapRatio > 0) {
+          for (let i = 0; i < n; i++) vPred[i] = stateV[i]! + (stateV[i]! - vBeforePrev[i]!) * extrapRatio;
+        } else {
+          vPred.set(stateV);
+        }
+
+        adCurVd.set(stateVd);
+        adCurVb.set(stateVb);
+        adCurVm.set(stateVm);
+
+        let convergedStep = false;
+        let itersUsed = 0;
+        const maxIters = gmin > 0 ? 120 : 25;
+        const conservativeBjt = attempt >= 2;
+        const adPrevX = new Float64Array(size);
+        adPrevX.set(stateV, 0);
+        adPrevX.set(stateI, n);
+        const hasBehAd = this.hasBehavioralOrSwitch;
+        for (let iter = 0; iter < maxIters; iter++) {
+          itersUsed = iter + 1;
+          denseWorkA!.set(stepBaseA);
+          denseWorkZ!.set(denseStepZ!);
+          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx);
+          if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
+          const v = denseWorkZ!.subarray(0, n);
+          let delta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
+          if (hasBehAd) {
+            let maxDiff = 0;
+            for (let k = 0; k < size; k++) {
+              const diff = Math.abs(denseWorkZ![k]! - adPrevX[k]!) / (1 + Math.abs(denseWorkZ![k]!));
+              if (diff > maxDiff) maxDiff = diff;
+            }
+            if (maxDiff > delta) delta = maxDiff;
+          }
+          adPrevX.set(denseWorkZ!);
+          const sVd = adCurVd; adCurVd = adNxtVd; adNxtVd = sVd;
+          const sVb = adCurVb; adCurVb = adNxtVb; adNxtVb = sVb;
+          const sVm = adCurVm; adCurVm = adNxtVm; adNxtVm = sVm;
+          if (delta < 1e-8) {
+            convergedStep = true;
+            break;
+          }
+        }
+
+        if (!convergedStep) {
+          hTry *= 0.5;
+          hitBp = false;
+          tryMethod = 'be';
+          gmin = gmin === 0 ? 1e-12 : Math.min(1e-6, gmin * 10);
+          if (hTry < hMin) throw new Error(`transient Newton did not converge at t=${tNext}`);
+          continue;
+        }
+
+        // LTE check (skip on BE damping steps or very small steps)
+        let maxErr = 0;
+        if (tryMethod === 'trap' && hPrev > 0 && hTry > hMin * 2) {
+          for (let i = 0; i < n; i++) {
+            const vi = denseWorkZ![i]!;
+            const vp = vPred[i]!;
+            const scaleV = 2e-3 * Math.max(Math.abs(vi), Math.abs(vp)) + 2e-3;
+            const err = Math.abs(vi - vp) / scaleV;
+            if (err > maxErr) maxErr = err;
+          }
+          if (maxErr > 4.0 && hTry > dtEff * 0.5) {
+            hTry = Math.max(dtEff * 0.5, hTry * 0.5);
+            hitBp = false;
+            continue;
+          }
+        }
+
+        // Accept step!
+        vPrev.set(stateV);
+        iPrev.set(stateI);
+        vBeforePrev.set(stateV);
+        for (let i = 0; i < n; i++) stateV[i] = denseWorkZ![i]!;
+        for (let b = 0; b < nb; b++) stateI[b] = denseWorkZ![n + b]!;
+        stateVd.set(adCurVd);
+        stateVb.set(adCurVb);
+        stateVm.set(adCurVm);
+
+        if (method === 'trap') {
+          for (let c = 0; c < this.caps.length; c++) {
+            const ci = capI[c]!;
+            const cj = capJ[c]!;
+            const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
+              - ((ci >= 0 ? vPrev[ci]! : 0) - (cj >= 0 ? vPrev[cj]! : 0));
+            stateIc[c] = tryMethod === 'be' ? (capVal[c]! / hTry) * dv : (2 * capVal[c]! / hTry) * dv - stateIc[c]!;
+          }
+          for (let l = 0; l < this.inds.length; l++) {
+            const li = indI[l]!;
+            const lj = indJ[l]!;
+            stateVl[l] = (li >= 0 ? stateV[li]! : 0) - (lj >= 0 ? stateV[lj]! : 0);
+          }
+        }
+
+        // Interpolate onto exact requested .tran output grid points in (t, tNext]
+        const tPrev = t;
+        t = tNext;
+        const invSpan = 1 / hTry;
+        while (nextOutStep <= steps) {
+          const tOut = nextOutStep * dtEff;
+          if (tOut > t + tTol) break;
+          const alpha = Math.max(0, Math.min(1, (tOut - tPrev) * invSpan));
+          const outIdx = nextOutStep - firstIndex;
+          if (outIdx >= 0 && outIdx < outLen) {
+            times[outIdx] = tOut;
+            const oneMinus = 1 - alpha;
+            for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = vPrev[i]! * oneMinus + stateV[i]! * alpha;
+            for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = iPrev[b]! * oneMinus + stateI[b]! * alpha;
+          }
+          nextOutStep++;
+        }
+
+        hPrev = hTry;
+        totalAccepted++;
+        // Update next step size
+        if (hitBp && t < tstop - tTol) {
+          // Just landed on a breakpoint: damp next step with BE and cap step to resolve edge
+          forceBe = true;
+          const nextEdge = bpIdx + 1 < bps.length ? bps[bpIdx + 1]! - t : dtEff;
+          h = Math.max(hMin, Math.min(dtEff, nextEdge > 0 ? nextEdge : dtEff));
+        } else {
+          forceBe = false;
+          if (itersUsed <= 6 && maxErr < 0.5) {
+            h = Math.min(hMax, Math.max(hTry * 1.6, dtEff * 0.5));
+          } else if (itersUsed > 14 || maxErr > 2.0) {
+            h = Math.max(dtEff * 0.25, hTry * 0.75);
+          } else {
+            h = Math.min(hMax, Math.max(hTry * 1.25, dtEff * 0.5));
+          }
+        }
+        accepted = true;
+        break;
+      }
+      if (!accepted) throw new Error(`transient Newton did not converge at t=${t}`);
+    }
+
+    // Fill any final sample clipped by floating-point rounding
+    while (nextOutStep <= steps) {
+      const outIdx = nextOutStep - firstIndex;
+      if (outIdx >= 0 && outIdx < outLen) {
+        times[outIdx] = nextOutStep * dtEff;
+        for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
+        for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
+      }
+      nextOutStep++;
+    }
+
+    const voltages: Record<string, Float64Array> = {};
+    this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
+    const branchCurrents: Record<string, Float64Array> = {};
+    branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
+    return { times, voltages, branchCurrents, warnings };
+  }
+
+  // Reusable substep recovery buffers
+  const subCurV = new Float64Array(n);
+  const subCurI = new Float64Array(nb);
+  const subCurIc = new Float64Array(this.caps.length);
+  const subCurVl = new Float64Array(this.inds.length);
+  const subCurVd = new Float64Array(stateVd.length);
+  const subCurVb = new Float64Array(stateVb.length);
+  const subCurVm = new Float64Array(stateVm.length);
+  const subLastX = new Float64Array(size);
+
+  // Collect discontinuous sources (PULSE/PWL) for SPICE-style breakpoint damping:
+  // stepping across a hard switching edge with pure trapezoidal causes +/-2Δt
+  // ringing on inductors/capacitors; taking 1 Backward-Euler step at transitions
+  // eliminates ringing while preserving 2nd-order accuracy everywhere else.
+  const pulseSources = nonlinear
+    ? this.elements.filter((e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl'))
+    : [];
+  const prevSrcVals = new Float64Array(pulseSources.length);
+  for (let p = 0; p < pulseSources.length; p++) prevSrcVals[p] = this.sourceAt(pulseSources[p]!, 0);
+  let dampNextStep = false;
+
+  for (let step = 0; step < steps; step++) {
+    const tTarget = (step + 1) * dtEff;
+    let isTransition = false;
+    for (let p = 0; p < pulseSources.length; p++) {
+      const curVal = this.sourceAt(pulseSources[p]!, tTarget);
+      if (curVal !== prevSrcVals[p]!) {
+        isTransition = true;
+        prevSrcVals[p] = curVal;
+      }
+    }
+    const useBeStep = method === 'be' || step === 0 || isTransition || dampNextStep;
+    const stepMethod: 'be' | 'trap' = useBeStep ? 'be' : 'trap';
+    dampNextStep = isTransition;
+    prevV.set(stateV);
+
+    let x: Float64Array;
+    let usedStepHalving = false;
+    if (!nonlinear) {
+      if (useDense) {
+        this.fillDenseLinearRhs('tran', denseWorkZ!, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl);
+        if (stepMethod === 'trap') {
+          denseLuSolveInPlace(denseBaseTrap!, size, denseTrapIpiv!, denseWorkZ!);
+        } else {
+          denseLuSolveInPlace(denseBaseBe!, size, denseLuIpiv!, denseWorkZ!);
+        }
+        x = denseWorkZ!;
+      } else {
+        const needMatrix = step === 0 || (method === 'trap' && step === 1);
+        if (needMatrix) {
+          const { A, z } = this.assembleReal('tran', {
+            dt: dtEff,
+            method: stepMethod,
+            stateV,
+            stateI,
+            stateIc,
+            stateVl,
+            time: tTarget,
+          });
+          linearCsc = A.build();
+          x = this.solveRealCsc(linearCsc, z);
+          luReady = true;
+        } else {
+          const z = this.assembleRhsReal({
+            dt: dtEff,
+            method: stepMethod,
+            stateV,
+            stateI,
+            stateIc,
+            stateVl,
+            time: tTarget,
+            nodeIdx: flatNodeIdx,
+            bidx: tranBidx,
+            branches,
+          });
+          x = this.solveRealCsc(linearCsc!, z, luReady);
+        }
+      }
+    } else {
+      const primary = solveNonlinearSubstep(
+        dtEff,
+        tTarget,
+        stepMethod,
+        stateV,
+        stateI,
+        stateIc,
+        stateVl,
+        stateVd,
+        stateVb,
+        stateVm,
+        0,
+        35,
+      );
+      if (primary.ok) {
+        x = primary.x;
+        stateVd.set(primary.vd);
+        stateVb.set(primary.vb);
+        stateVm.set(primary.vm);
+      } else {
+        // Adaptive step-halving retry (up to 64 substeps with Backward Euler damping)
+        // to cross stiff switching edges without failing the entire transient.
+        let recovered = false;
+        x = subLastX;
+        for (const subCount of [2, 4, 8, 16, 32, 64]) {
+          const subDt = dtEff / subCount;
+          let subBaseA: Float64Array | undefined;
+          if (useDense) {
+            subBaseA = denseSubBaseCache.get(subCount);
+            if (!subBaseA) {
+              subBaseA = this.buildDenseLinearBase('tran', size, subDt, 'be').baseA;
+              denseSubBaseCache.set(subCount, subBaseA);
+            }
+          }
+          subCurV.set(stateV);
+          subCurI.set(stateI);
+          subCurIc.set(stateIc);
+          subCurVl.set(stateVl);
+          subCurVd.set(stateVd);
+          subCurVb.set(stateVb);
+          subCurVm.set(stateVm);
+          let allOk = true;
+          for (let sub = 0; sub < subCount; sub++) {
+            const subTime = step * dtEff + (sub + 1) * subDt;
+            const res = solveNonlinearSubstep(
+              subDt,
+              subTime,
+              'be',
+              subCurV,
+              subCurI,
+              subCurIc,
+              subCurVl,
+              subCurVd,
+              subCurVb,
+              subCurVm,
+              1e-12,
+              50,
+              subBaseA,
+            );
+            if (!res.ok) {
+              allOk = false;
+              break;
+            }
+            subLastX.set(res.x);
+            for (let c = 0; c < this.caps.length; c++) {
+              const ci = capI[c]!;
+              const cj = capJ[c]!;
+              const dv = (ci >= 0 ? subLastX[ci]! : 0) - (cj >= 0 ? subLastX[cj]! : 0)
+                - ((ci >= 0 ? subCurV[ci]! : 0) - (cj >= 0 ? subCurV[cj]! : 0));
+              subCurIc[c] = (capVal[c]! / subDt) * dv;
+            }
+            for (let i = 0; i < n; i++) subCurV[i] = subLastX[i]!;
+            for (let b = 0; b < nb; b++) subCurI[b] = subLastX[n + b]!;
+            for (let l = 0; l < this.inds.length; l++) {
+              const li = indI[l]!;
+              const lj = indJ[l]!;
+              subCurVl[l] = (li >= 0 ? subCurV[li]! : 0) - (lj >= 0 ? subCurV[lj]! : 0);
+            }
+            subCurVd.set(res.vd);
+            subCurVb.set(res.vb);
+            subCurVm.set(res.vm);
+          }
+          if (allOk) {
+            x = subLastX;
+            stateVd.set(subCurVd);
+            stateVb.set(subCurVb);
+            stateVm.set(subCurVm);
+            recovered = true;
+            usedStepHalving = true;
+            break;
+          }
+        }
+        if (!recovered && useDense) {
+          // Final SPICE-style cshunt/gmin recovery for zero-cap snap-through / fast switching edges
+          for (const cfg of [
+            { subCount: 16, gmin: 1e-8, cmin: 1e-12 },
+            { subCount: 32, gmin: 1e-7, cmin: 1e-11 },
+            { subCount: 64, gmin: 1e-6, cmin: 1e-10 },
+          ]) {
+            const subDt = dtEff / cfg.subCount;
+            const subBaseA = this.buildDenseLinearBase('tran', size, subDt, 'be').baseA;
+            subCurV.set(stateV);
+            subCurI.set(stateI);
+            subCurIc.set(stateIc);
+            subCurVl.set(stateVl);
+            subCurVd.set(stateVd);
+            subCurVb.set(stateVb);
+            subCurVm.set(stateVm);
+            let allOk = true;
+            for (let sub = 0; sub < cfg.subCount; sub++) {
+              const subTime = step * dtEff + (sub + 1) * subDt;
+              const res = solveNonlinearSubstep(
+                subDt, subTime, 'be',
+                subCurV, subCurI, subCurIc, subCurVl, subCurVd, subCurVb, subCurVm,
+                cfg.gmin, 120, subBaseA, cfg.cmin,
+              );
+              if (!res.ok) { allOk = false; break; }
+              subLastX.set(res.x);
+              for (let c = 0; c < this.caps.length; c++) {
+                const ci = capI[c]!; const cj = capJ[c]!;
+                const dv = (ci >= 0 ? subLastX[ci]! : 0) - (cj >= 0 ? subLastX[cj]! : 0)
+                  - ((ci >= 0 ? subCurV[ci]! : 0) - (cj >= 0 ? subCurV[cj]! : 0));
+                subCurIc[c] = (capVal[c]! / subDt) * dv;
+              }
+              for (let i = 0; i < n; i++) subCurV[i] = subLastX[i]!;
+              for (let b = 0; b < nb; b++) subCurI[b] = subLastX[n + b]!;
+              for (let l = 0; l < this.inds.length; l++) {
+                const li = indI[l]!; const lj = indJ[l]!;
+                subCurVl[l] = (li >= 0 ? subCurV[li]! : 0) - (lj >= 0 ? subCurV[lj]! : 0);
+              }
+              subCurVd.set(res.vd); subCurVb.set(res.vb); subCurVm.set(res.vm);
+            }
+            if (allOk) {
+              x = subLastX;
+              stateVd.set(subCurVd); stateVb.set(subCurVb); stateVm.set(subCurVm);
+              recovered = true;
+              usedStepHalving = true;
+              break;
+            }
+          }
+        }
+        if (!recovered) throw new Error(`transient Newton did not converge at t=${tTarget}`);
+      }
+    }
+
+    for (let i = 0; i < n; i++) stateV[i] = x[i]!;
+    for (let b = 0; b < nb; b++) stateI[b] = x[n + b]!;
+    if (method === 'trap') {
+      if (usedStepHalving) {
+        stateIc.set(subCurIc);
+        dampNextStep = true;
+      } else {
+        for (let c = 0; c < this.caps.length; c++) {
+          const ci = capI[c]!;
+          const cj = capJ[c]!;
+          const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
+            - ((ci >= 0 ? prevV[ci]! : 0) - (cj >= 0 ? prevV[cj]! : 0));
+          stateIc[c] = stepMethod === 'be' ? (capVal[c]! / dtEff) * dv : (2 * capVal[c]! / dtEff) * dv - stateIc[c]!;
+        }
+      }
+      for (let l = 0; l < this.inds.length; l++) {
+        const li = indI[l]!;
+        const lj = indJ[l]!;
+        stateVl[l] = (li >= 0 ? stateV[li]! : 0) - (lj >= 0 ? stateV[lj]! : 0);
+      }
+    }
+
+    if (this.compiledTlines.length > 0) {
+      const bidxTr = this.branchIdxMap('tran');
+      for (const tl of this.compiledTlines) {
+        const k1 = bidxTr.get(tl.b1Name)!;
+        const k2 = bidxTr.get(tl.b2Name)!;
+        tl.histT.push(tTarget);
+        tl.histV1.push((tl.n1p >= 0 ? stateV[tl.n1p]! : 0) - (tl.n1m >= 0 ? stateV[tl.n1m]! : 0));
+        tl.histI1.push(stateI[k1 - n] ?? 0);
+        tl.histV2.push((tl.n2p >= 0 ? stateV[tl.n2p]! : 0) - (tl.n2m >= 0 ? stateV[tl.n2m]! : 0));
+        tl.histI2.push(stateI[k2 - n] ?? 0);
+      }
+    }
+
+    // 只保存 tstart 之后的采样（内部积分不跳过：固定步长引擎没有稳态捷径）。
+    const outIdx = step + 1 - firstIndex;
+    if (outIdx >= 0) {
+      times[outIdx] = tTarget;
+      for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
+      for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
+    }
+  }
+
+  const voltages: Record<string, Float64Array> = {};
+  this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
+  const branchCurrents: Record<string, Float64Array> = {};
+  branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
+  return { times, voltages, branchCurrents, warnings };
+}

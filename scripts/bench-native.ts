@@ -1,4 +1,5 @@
 #!/usr/bin/env npx tsx
+import { fileURLToPath } from 'node:url';
 /**
  * bench-native.ts —— 原生引擎收敛性 / 精度 / 耗时回归基准脚本。
  *
@@ -16,7 +17,7 @@ import type { SolverId } from '../src/solvers/types.js';
 import { simulate } from '../src/core/sim/execute.js';
 import { runMonteCarlo } from '../src/core/native/montecarlo.js';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGRESSION_DIR = path.join(ROOT, 'examples', 'regression');
 
 /**

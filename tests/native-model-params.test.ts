@@ -69,8 +69,8 @@ describe('native model-parameter support matrix (fail-closed default)', () => {
       parseNativeNetlist('* inst area\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM area=2\n.model DM D(Is=1e-14 N=1)\n.op\n.end\n'),
     ).toThrow(/element d1: area/i);
     expect(() =>
-      parseNativeNetlist('* unknown type\nV1 a 0 1\n.model SWX SW\nD1 a 0 DM\n.model DM D(Is=1e-14 N=1)\n.op\n.end\n'),
-    ).toThrow(/model swx \(sw\): model type 'sw' is not implemented/);
+      parseNativeNetlist('* unknown type\nV1 a 0 1\n.model U1M BOGUS_DEV\nD1 a 0 DM\n.model DM D(Is=1e-14 N=1)\n.op\n.end\n'),
+    ).toThrow(/model u1m \(bogus_dev\): model type 'bogus_dev' is not implemented/);
   });
 
   it('names the analysis type in the runtime error (defense in depth)', () => {

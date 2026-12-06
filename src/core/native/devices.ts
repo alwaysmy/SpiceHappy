@@ -1,0 +1,730 @@
+/**
+ * Pure device evaluators, CSC matrix accumulators, and AC plan helpers
+ * for the native MNA engine.
+ */
+
+import type { NativeElement } from './netlist.js';
+import { evalBehavioralDual, type CompiledBehavioralExpr } from './behavioral.js';
+
+export const VT = 0.025852;
+export const DEFAULT_IS = 1e-14;
+export const DEFAULT_N = 1.0;
+
+/**
+ * Real MNA matrix accumulator (COO → CSC on build).
+ *
+ * `add()` is the hottest routine of the engine (every matrix entry of every
+ * Newton iteration / frequency point), so entries are accumulated in a
+ * slot-indexed Map + flat number arrays instead of a `Map<key, ([i,j],v)>`
+ * structure: no per-entry tuple allocation, one hash lookup per add, and
+ * `build()` uses a counting sort (no per-column arrays of tuples). Output is
+ * the same CSC matrix as before (columns ordered by column index, rows
+ * ascending inside a column).
+ */
+export class RealCscBuilder {
+  private readonly slotOf = new Map<number, number>();
+  private readonly keys: number[] = [];
+  private readonly values: number[] = [];
+
+  constructor(readonly n: number) {}
+
+  add(i: number, j: number, v: number): void {
+    if (v === 0 || !Number.isFinite(v)) return;
+    const key = i * this.n + j;
+    const slot = this.slotOf.get(key);
+    if (slot === undefined) {
+      this.slotOf.set(key, this.keys.length);
+      this.keys.push(key);
+      this.values.push(v);
+    } else {
+      this.values[slot]! += v;
+    }
+  }
+
+  build(): { indptr: Int32Array; indices: Int32Array; data: Float64Array } {
+    const n = this.n;
+    const count = this.keys.length;
+    const indptr = new Int32Array(n + 1);
+    for (let s = 0; s < count; s++) indptr[(this.keys[s]! % n) + 1]!++;
+    for (let j = 0; j < n; j++) indptr[j + 1]! += indptr[j]!;
+    const nnz = indptr[n]!;
+    const order = new Int32Array(count);
+    const pos = indptr.slice(0, n);
+    for (let s = 0; s < count; s++) {
+      const j = this.keys[s]! % n;
+      order[pos[j]!++] = s;
+    }
+    // insertion sort inside each column (columns are tiny: a handful of nodes)
+    for (let j = 0; j < n; j++) {
+      for (let a = indptr[j]! + 1; a < indptr[j + 1]!; a++) {
+        const slot = order[a]!;
+        const key = this.keys[slot]!;
+        let b = a - 1;
+        while (b >= indptr[j]! && this.keys[order[b]!]! > key) {
+          order[b + 1] = order[b]!;
+          b--;
+        }
+        order[b + 1] = slot;
+      }
+    }
+    const indices = new Int32Array(nnz);
+    const data = new Float64Array(nnz);
+    for (let k = 0; k < nnz; k++) {
+      const slot = order[k]!;
+      const key = this.keys[slot]!;
+      indices[k] = Math.floor(key / n);
+      data[k] = this.values[slot]!;
+    }
+    return { indptr, indices, data };
+  }
+}
+
+/** Complex counterpart of `RealCscBuilder` (AC matrices). */
+export class ComplexCscBuilder {
+  private readonly slotOf = new Map<number, number>();
+  private readonly keys: number[] = [];
+  private readonly reValues: number[] = [];
+  private readonly imValues: number[] = [];
+
+  constructor(readonly n: number) {}
+
+  add(i: number, j: number, re: number, im: number): void {
+    if ((re === 0 && im === 0) || !Number.isFinite(re) || !Number.isFinite(im)) return;
+    const key = i * this.n + j;
+    const slot = this.slotOf.get(key);
+    if (slot === undefined) {
+      this.slotOf.set(key, this.keys.length);
+      this.keys.push(key);
+      this.reValues.push(re);
+      this.imValues.push(im);
+    } else {
+      this.reValues[slot]! += re;
+      this.imValues[slot]! += im;
+    }
+  }
+
+  build(): { indptr: Int32Array; indices: Int32Array; re: Float64Array; im: Float64Array } {
+    const n = this.n;
+    const count = this.keys.length;
+    const indptr = new Int32Array(n + 1);
+    for (let s = 0; s < count; s++) indptr[(this.keys[s]! % n) + 1]!++;
+    for (let j = 0; j < n; j++) indptr[j + 1]! += indptr[j]!;
+    const nnz = indptr[n]!;
+    const order = new Int32Array(count);
+    const pos = indptr.slice(0, n);
+    for (let s = 0; s < count; s++) {
+      const j = this.keys[s]! % n;
+      order[pos[j]!++] = s;
+    }
+    for (let j = 0; j < n; j++) {
+      for (let a = indptr[j]! + 1; a < indptr[j + 1]!; a++) {
+        const slot = order[a]!;
+        const key = this.keys[slot]!;
+        let b = a - 1;
+        while (b >= indptr[j]! && this.keys[order[b]!]! > key) {
+          order[b + 1] = order[b]!;
+          b--;
+        }
+        order[b + 1] = slot;
+      }
+    }
+    const indices = new Int32Array(nnz);
+    const re = new Float64Array(nnz);
+    const im = new Float64Array(nnz);
+    for (let k = 0; k < nnz; k++) {
+      const slot = order[k]!;
+      const key = this.keys[slot]!;
+      indices[k] = Math.floor(key / n);
+      re[k] = this.reValues[slot]!;
+      im[k] = this.imValues[slot]!;
+    }
+    return { indptr, indices, re, im };
+  }
+}
+
+export interface DcResult {
+  voltages: Record<string, number>;
+  branchCurrents: Record<string, number>;
+  nodeOrder: string[];
+  /**
+   * Newton 迭代次数（诊断用：`.nodeset` 初值猜测会改变收敛路径但不改变线性系统的
+   * 唯一解；测试用这个计数证明猜测真的被使用）。
+   */
+  iterations: number;
+}
+
+export interface TranResult {
+  times: Float64Array;
+  /** node name → samples (length = times.length) */
+  voltages: Record<string, Float64Array>;
+  branchCurrents: Record<string, Float64Array>;
+  /** Non-fatal notes (e.g. UIC initial state had to fall back to a short-step limit). */
+  warnings: string[];
+}
+
+export interface AcResult {
+  freqs: Float64Array;
+  /** node name → complex samples */
+  voltages: Record<string, { re: Float64Array; im: Float64Array }>;
+  branchCurrents: Record<string, { re: Float64Array; im: Float64Array }>;
+}
+
+/**
+ * One element pre-resolved for AC assembly: node/branch indices are looked up
+ * once per circuit instead of once per element per frequency point (the AC sweep
+ * reassembles the same pattern at every frequency). `-1` means "ground / absent".
+ */
+export interface AcPlanEntry {
+  e: NativeElement;
+  ii: number;
+  jj: number;
+  ci: number;
+  cmi: number;
+  /** own branch row (V/E/H), -1 when the element has none */
+  k: number;
+  /** controlling branch row (F/H), -1 otherwise */
+  kv: number;
+}
+
+/**
+ * Linearized small-signal stamps for nonlinear devices at the DC operating
+ * point (v0.13). Only conductance/gm/gds terms exist because the native device
+ * models have no charge/capacitance parameters yet; the AC matrix is therefore
+ * frequency-independent for D/Q/M, but the DC operating point and small-signal
+ * gains are real.
+ */
+export interface AcSmallSignal {
+  diodes: Array<{ a: number; c: number; gd: number; cd: number }>;
+  bjts: Array<{ c: number; b: number; e: number; gbe: number; gbc: number; gm: number; gmr: number }>;
+  mosfets: Array<{ d: number; g: number; s: number; b: number; gm: number; gds: number; gmb: number }>;
+  triplets: Array<{ r: number; c: number; g: number }>;
+}
+
+/**
+ * AC coefficient codes. One definition shared by the direct builder path and the
+ * cached position-table path, so the two cannot diverge.
+ */
+export const AC_COEF_CONST = 0; // (1, 0) — voltage-source / VCVS / CCVS branch stamp
+export const AC_COEF_R = 1; // (1/R, 0)
+export const AC_COEF_C = 2; // (s.re*C, s.im*C)
+export const AC_COEF_L = 3; // (ar/den, -ai/den) — see acCoeff
+export const AC_COEF_VALUE = 4; // (e.value, 0) — E/G/F/H gain
+export const AC_COEF_SOURCE = 5; // (acMag*cos, acMag*sin) — V/I source RHS
+
+/** Scratch pair returned by `acCoeff` (no per-stamp object allocation). */
+export const AC_COEF = new Float64Array(2);
+
+/** Evaluate one AC coefficient pair into `AC_COEF`. */
+export function acCoeff(code: number, e: NativeElement, sRe: number, sIm: number): void {
+  switch (code) {
+    case AC_COEF_CONST:
+      AC_COEF[0] = 1;
+      AC_COEF[1] = 0;
+      return;
+    case AC_COEF_R:
+      AC_COEF[0] = 1 / e.value;
+      AC_COEF[1] = 0;
+      return;
+    case AC_COEF_C:
+      AC_COEF[0] = sRe * e.value;
+      AC_COEF[1] = sIm * e.value;
+      return;
+    case AC_COEF_L: {
+      const ar = sRe * e.value;
+      const ai = sIm * e.value;
+      const den = ar * ar + ai * ai;
+      if (den === 0) throw new Error(`inductor ${e.name} cannot be evaluated at DC in AC analysis`);
+      AC_COEF[0] = ar / den;
+      AC_COEF[1] = -ai / den;
+      return;
+    }
+    case AC_COEF_VALUE:
+      AC_COEF[0] = e.value;
+      AC_COEF[1] = 0;
+      return;
+    default: {
+      const mag = e.acMag;
+      const ph = e.acPhase * Math.PI / 180;
+      AC_COEF[0] = mag * Math.cos(ph);
+      AC_COEF[1] = mag * Math.sin(ph);
+    }
+  }
+}
+
+/** Stamp sink used by `emitAcEntry`: writes matrix/RHS directly, or records stamps. */
+export interface AcEmitter {
+  pair(e: NativeElement, i: number, j: number, code: number, sign: 1 | -1): void;
+  rhs(e: NativeElement, i: number, code: number, sign: 1 | -1): void;
+}
+
+export function emitAcBranch(emit: AcEmitter, e: NativeElement, pi: number, mi: number, k: number): void {
+  if (pi >= 0) {
+    emit.pair(e, pi, k, AC_COEF_CONST, 1);
+    emit.pair(e, k, pi, AC_COEF_CONST, 1);
+  }
+  if (mi >= 0) {
+    emit.pair(e, mi, k, AC_COEF_CONST, -1);
+    emit.pair(e, k, mi, AC_COEF_CONST, -1);
+  }
+}
+
+/**
+ * The single definition of every element's AC MNA stamps. `assembleAc` (builder
+ * path, first frequency / fallback) and `buildAcFast` (position-table recorder)
+ * both drive this function.
+ */
+export function emitAcEntry(entry: AcPlanEntry, emit: AcEmitter): void {
+  const { e, ii, jj, ci, cmi, k, kv } = entry;
+  switch (e.kind) {
+    case 'R':
+            if (ii >= 0) emit.pair(e, ii, ii, AC_COEF_R, 1);
+      if (jj >= 0) emit.pair(e, jj, jj, AC_COEF_R, 1);
+      if (ii >= 0 && jj >= 0) {
+        emit.pair(e, ii, jj, AC_COEF_R, -1);
+        emit.pair(e, jj, ii, AC_COEF_R, -1);
+      }
+      break;
+    case 'C':
+      if (ii >= 0) emit.pair(e, ii, ii, AC_COEF_C, 1);
+      if (jj >= 0) emit.pair(e, jj, jj, AC_COEF_C, 1);
+      if (ii >= 0 && jj >= 0) {
+        emit.pair(e, ii, jj, AC_COEF_C, -1);
+        emit.pair(e, jj, ii, AC_COEF_C, -1);
+      }
+      break;
+    case 'L':
+      if (ii >= 0) emit.pair(e, ii, ii, AC_COEF_L, 1);
+      if (jj >= 0) emit.pair(e, jj, jj, AC_COEF_L, 1);
+      if (ii >= 0 && jj >= 0) {
+        emit.pair(e, ii, jj, AC_COEF_L, -1);
+        emit.pair(e, jj, ii, AC_COEF_L, -1);
+      }
+      break;
+    case 'I':
+      if (ii >= 0) emit.rhs(e, ii, AC_COEF_SOURCE, -1);
+      if (jj >= 0) emit.rhs(e, jj, AC_COEF_SOURCE, 1);
+      break;
+    case 'V':
+      emitAcBranch(emit, e, ii, jj, k);
+      emit.rhs(e, k, AC_COEF_SOURCE, 1);
+      break;
+    case 'E':
+      emitAcBranch(emit, e, ii, jj, k);
+      if (ci >= 0) emit.pair(e, k, ci, AC_COEF_VALUE, -1);
+      if (cmi >= 0) emit.pair(e, k, cmi, AC_COEF_VALUE, 1);
+      break;
+    case 'G':
+      if (ii >= 0) {
+        if (ci >= 0) emit.pair(e, ii, ci, AC_COEF_VALUE, 1);
+        if (cmi >= 0) emit.pair(e, ii, cmi, AC_COEF_VALUE, -1);
+      }
+      if (jj >= 0) {
+        if (ci >= 0) emit.pair(e, jj, ci, AC_COEF_VALUE, -1);
+        if (cmi >= 0) emit.pair(e, jj, cmi, AC_COEF_VALUE, 1);
+      }
+      break;
+    case 'F':
+      if (ii >= 0) emit.pair(e, ii, kv, AC_COEF_VALUE, 1);
+      if (jj >= 0) emit.pair(e, jj, kv, AC_COEF_VALUE, -1);
+      break;
+    case 'H':
+      emitAcBranch(emit, e, ii, jj, k);
+      emit.pair(e, k, kv, AC_COEF_VALUE, -1);
+      break;
+  }
+}
+
+/** One per-frequency write of a C/L stamp into the cached CSC data array. */
+export interface AcVarWrite {
+  /** data-array position in the cached CSC */
+  pos: number;
+  /** 0 = real part, 1 = imaginary part */
+  comp: 0 | 1;
+  sign: 1 | -1;
+}
+
+/** A C/L element plus the matrix writes it performs at every frequency. */
+export interface AcVaryingElement {
+  e: NativeElement;
+  code: number;
+  writes: AcVarWrite[];
+}
+
+/**
+ * Cached AC matrix pattern + precomputed constant part.
+ *
+ * Everything except C/L stamps is frequency independent (R, branch rows,
+ * controlled-source gains, V/I source RHS), so those contributions live in
+ * `baseRe/baseIm` / `zRe/zIm` and are computed once. Each frequency only copies
+ * the base and applies the C/L writes at cached CSC positions — no Map lookups,
+ * no COO accumulation, no counting sort, and the symbolic pattern is reused.
+ */
+export interface AcFastPattern {
+  size: number;
+  indptr: Int32Array;
+  indices: Int32Array;
+  baseRe: Float64Array;
+  baseIm: Float64Array;
+  re: Float64Array;
+  im: Float64Array;
+  zRe: Float64Array;
+  zIm: Float64Array;
+  varying: AcVaryingElement[];
+}
+
+export interface CompiledDiode {
+  a: number;
+  c: number;
+  isat: number;
+  nvt: number;
+  vcrit: number;
+  bv: number;
+  ibv: number;
+  vcritBv: number;
+  cjo: number;
+  vj: number;
+  mj: number;
+  fc: number;
+  tt: number;
+  hasCap: boolean;
+}
+
+export interface CompiledBjt {
+  c: number;
+  b: number;
+  e: number;
+  pol: number;
+  isat: number;
+  bf: number;
+  br: number;
+  vaf: number;
+  vtf: number;
+  vtr: number;
+  vcrit: number;
+}
+
+export interface CompiledMos {
+  d: number;
+  g: number;
+  s: number;
+  b: number;
+  pol: number;
+  vto0: number;
+  beta: number;
+  lam: number;
+  gamma: number;
+  phi: number;
+}
+
+/** Exact SPICE3 diode depletion + diffusion charge and small-signal capacitance. */
+export function diodeChargeAndCap(
+  dev: CompiledDiode,
+  vd: number,
+  idFwd: number,
+  gdFwd: number,
+): { q: number; cap: number } {
+  let q = dev.tt * idFwd;
+  let cap = dev.tt * gdFwd;
+  if (dev.cjo > 0) {
+    const vj = dev.vj;
+    const mj = dev.mj;
+    const fc = dev.fc;
+    const fcpb = fc * vj;
+    if (vd < fcpb) {
+      const u = Math.max(1e-6, 1 - vd / vj);
+      cap += dev.cjo * Math.pow(u, -mj);
+      q += Math.abs(1 - mj) < 1e-6
+        ? -dev.cjo * vj * Math.log(u)
+        : (dev.cjo * vj / (1 - mj)) * (1 - Math.pow(u, 1 - mj));
+    } else {
+      const f1 = Math.pow(1 - fc, -1 - mj);
+      const qFcpb = Math.abs(1 - mj) < 1e-6
+        ? -dev.cjo * vj * Math.log(1 - fc)
+        : (dev.cjo * vj / (1 - mj)) * (1 - Math.pow(1 - fc, 1 - mj));
+      const f2 = 1 - fc * (1 + mj);
+      const f3 = mj / vj;
+      const dv = vd - fcpb;
+      cap += dev.cjo * f1 * (f2 + f3 * vd);
+      q += qFcpb + dev.cjo * f1 * (f2 * dv + 0.5 * f3 * (vd * vd - fcpb * fcpb));
+    }
+  }
+  return { q, cap };
+}
+
+/** Polarity-normalized Shichman-Hodges Level 1 MOSFET evaluation (supports forward & reverse Vds + body effect). */
+export function evalMosLevel1(
+  dev: CompiledMos,
+  vgsIn: number,
+  vdsIn: number,
+  vsbIn: number,
+): { idd: number; gm: number; gds: number; gmb: number } {
+  const rev = vdsIn < 0;
+  const vds = rev ? -vdsIn : vdsIn;
+  const vgs = rev ? vgsIn - vdsIn : vgsIn;
+  const vsb = rev ? vsbIn + vdsIn : vsbIn;
+
+  let vth = dev.vto0;
+  let dvthDvsb = 0;
+  if (dev.gamma > 0 && dev.b !== dev.s) {
+    const arg = Math.max(0.01, dev.phi + vsb);
+    const sArg = Math.sqrt(arg);
+    vth = dev.vto0 + dev.gamma * (sArg - Math.sqrt(dev.phi));
+    dvthDvsb = dev.gamma / (2 * sArg);
+  }
+
+  const vov = vgs - vth;
+  let idd = 0;
+  let gm = 0;
+  let gds = 0;
+  if (vov > 0) {
+    const beta = dev.beta;
+    const lam = dev.lam;
+    const onePlusLam = 1 + lam * vds;
+    if (vds < vov) {
+      const quad = vov * vds - 0.5 * vds * vds;
+      idd = beta * quad * onePlusLam;
+      gm = beta * vds * onePlusLam;
+      gds = beta * (vov - vds) * onePlusLam + beta * quad * lam;
+    } else {
+      const halfVov2 = 0.5 * vov * vov;
+      idd = beta * halfVov2 * onePlusLam;
+      gm = beta * vov * onePlusLam;
+      gds = beta * halfVov2 * lam;
+    }
+  }
+  const gmb = gm * dvthDvsb;
+  if (!rev) return { idd, gm, gds, gmb };
+  // Reverse mode: id_phys = -idd_rev; d(-idd_rev)/d(vgsIn) = -gm,
+  // d(-idd_rev)/d(vdsIn) = gds + gm - gmb, d(-idd_rev)/d(vsbIn) = gmb -> d/d(vbsIn) = -gmb
+  return { idd: -idd, gm: -gm, gds: gds + gm + gmb, gmb: -gmb };
+}
+
+export interface CompiledSwitch {
+  kind: 'S' | 'W';
+  a: number;
+  b: number;
+  ca: number;
+  cb: number;
+  ctrlSrc?: string;
+  lnGoff: number;
+  lnGon: number;
+  voff: number;
+  von: number;
+}
+
+export interface CompiledBehavioral {
+  e: NativeElement;
+  kind: 'v' | 'i';
+  a: number;
+  b: number;
+  expr: CompiledBehavioralExpr;
+  varValues: Float64Array;
+  grad: Float64Array;
+}
+
+export function evalBehavioralMna(
+  beh: CompiledBehavioral,
+  curX: Float64Array,
+  nodeIndex: Map<string, number>,
+  bidx: Map<string, number>,
+): { val: number; partials: Map<number, number> } {
+  const vars = beh.expr.vars;
+  const vv = beh.varValues;
+  for (let i = 0; i < vars.length; i++) {
+    const vr = vars[i]!;
+    if (vr.kind === 'v') {
+      const ia = vr.pos ? (nodeIndex.get(vr.pos) ?? -1) : -1;
+      const ib = vr.neg ? (nodeIndex.get(vr.neg) ?? -1) : -1;
+      vv[i] = (ia >= 0 ? curX[ia]! : 0) - (ib >= 0 ? curX[ib]! : 0);
+    } else {
+      const kb = bidx.get(vr.source) ?? -1;
+      vv[i] = kb >= 0 ? curX[kb]! : 0;
+    }
+  }
+  const grad = beh.grad;
+  const val = evalBehavioralDual(beh.expr, vv, grad);
+  const partials = new Map<number, number>();
+  for (let i = 0; i < vars.length; i++) {
+    const g = grad[i]!;
+    if (g === 0 || !Number.isFinite(g)) continue;
+    const vr = vars[i]!;
+    if (vr.kind === 'v') {
+      const ia = vr.pos ? (nodeIndex.get(vr.pos) ?? -1) : -1;
+      const ib = vr.neg ? (nodeIndex.get(vr.neg) ?? -1) : -1;
+      if (ia >= 0) partials.set(ia, (partials.get(ia) ?? 0) + g);
+      if (ib >= 0) partials.set(ib, (partials.get(ib) ?? 0) - g);
+    } else {
+      const kb = bidx.get(vr.source) ?? -1;
+      if (kb >= 0) partials.set(kb, (partials.get(kb) ?? 0) + g);
+    }
+  }
+  return { val: Number.isFinite(val) ? val : 0, partials };
+}
+
+export function evalSmoothSwitch(sw: CompiledSwitch, ctrl: number): { g: number; dg: number } {
+  const span = sw.von - sw.voff;
+  if (Math.abs(span) < 1e-12) {
+    const g = ctrl >= sw.von ? Math.exp(sw.lnGon) : Math.exp(sw.lnGoff);
+    return { g, dg: 0 };
+  }
+  const uRaw = (ctrl - sw.voff) / span;
+  if (uRaw <= 0) return { g: Math.exp(sw.lnGoff), dg: 0 };
+  if (uRaw >= 1) return { g: Math.exp(sw.lnGon), dg: 0 };
+  const s = uRaw * uRaw * (3 - 2 * uRaw);
+  const dsDu = 6 * uRaw * (1 - uRaw);
+  const dLnG = sw.lnGon - sw.lnGoff;
+  const g = Math.exp(sw.lnGoff + s * dLnG);
+  const dg = (g * dLnG * dsDu) / span;
+  return { g, dg };
+}
+
+export interface CompiledLinear {
+  e: NativeElement;
+  kind: 'R' | 'C' | 'L' | 'V' | 'I' | 'E' | 'G' | 'F' | 'H';
+  i: number;
+  j: number;
+  ci: number;
+  cmi: number;
+  value: number;
+  capIdx: number;
+  indIdx: number;
+  icVcap: number;
+  icIind: number;
+}
+
+
+export interface CompiledJfet {
+  d: number;
+  g: number;
+  s: number;
+  pol: number;
+  isMesfet: boolean;
+  vto: number;
+  beta: number;
+  lambda: number;
+  alpha: number;
+  b: number;
+  isat: number;
+  nvt: number;
+}
+
+export interface CompiledCoupling {
+  l1Name: string;
+  l2Name: string;
+  m: number;
+}
+
+export interface CompiledTline {
+  name: string;
+  n1p: number;
+  n1m: number;
+  n2p: number;
+  n2m: number;
+  z0: number;
+  td: number;
+  b1Name: string;
+  b2Name: string;
+  histT: number[];
+  histV1: number[];
+  histI1: number[];
+  histV2: number[];
+  histI2: number[];
+}
+
+export function evalJfetOrMesfet(
+  dev: CompiledJfet,
+  vgsRaw: number,
+  vdsRaw: number,
+): { id: number; gm: number; gds: number; igs: number; ggs: number; igd: number; ggd: number } {
+  const vgs = dev.pol * vgsRaw;
+  const vds = dev.pol * vdsRaw;
+  const vgd = vgs - vds;
+
+  const argGs = Math.max(Math.min(vgs / dev.nvt, 40), -50);
+  const exGs = Math.exp(argGs);
+  const igs = dev.isat * (exGs - 1) + 1e-12 * vgs;
+  const ggs = (dev.isat / dev.nvt) * exGs + 1e-12;
+
+  const argGd = Math.max(Math.min(vgd / dev.nvt, 40), -50);
+  const exGd = Math.exp(argGd);
+  const igd = dev.isat * (exGd - 1) + 1e-12 * vgd;
+  const ggd = (dev.isat / dev.nvt) * exGd + 1e-12;
+
+  const rev = vds < 0;
+  const vdsEff = rev ? -vds : vds;
+  const vgsEff = rev ? vgd : vgs;
+  const vgst = vgsEff - dev.vto;
+
+  let ids = 0;
+  let gmEff = 0;
+  let gdsEff = 1e-12;
+
+  if (vgst > 0) {
+    if (dev.isMesfet) {
+      const denom = 1 + dev.b * vgst;
+      const base = (dev.beta * vgst * vgst) / denom;
+      const dBaseDvg = (dev.beta * vgst * (2 + dev.b * vgst)) / (denom * denom);
+      const lam = 1 + dev.lambda * vdsEff;
+      const th = Math.tanh(dev.alpha * vdsEff);
+      const dThDvds = dev.alpha * (1 - th * th);
+      ids = base * lam * th;
+      gmEff = dBaseDvg * lam * th;
+      gdsEff = base * (dev.lambda * th + lam * dThDvds) + 1e-12;
+    } else {
+      const lam = 1 + dev.lambda * vdsEff;
+      if (vdsEff < vgst) {
+        const quad = vdsEff * (2 * vgst - vdsEff);
+        ids = dev.beta * quad * lam;
+        gmEff = 2 * dev.beta * vdsEff * lam;
+        gdsEff = dev.beta * (2 * (vgst - vdsEff) * lam + quad * dev.lambda) + 1e-12;
+      } else {
+        ids = dev.beta * vgst * vgst * lam;
+        gmEff = 2 * dev.beta * vgst * lam;
+        gdsEff = dev.beta * vgst * vgst * dev.lambda + 1e-12;
+      }
+    }
+  }
+
+  let id: number;
+  let gm: number;
+  let gds: number;
+  if (!rev) {
+    id = ids;
+    gm = gmEff;
+    gds = gdsEff;
+  } else {
+    id = -ids;
+    gm = -gmEff;
+    gds = gmEff + gdsEff;
+  }
+
+  return { id, gm, gds, igs, ggs, igd, ggd };
+}
+
+export function interpTlineHistory(tl: CompiledTline, tDelayed: number): { v1: number; i1: number; v2: number; i2: number } {
+  const ht = tl.histT;
+  const len = ht.length;
+  if (len === 0) return { v1: 0, i1: 0, v2: 0, i2: 0 };
+  if (tDelayed <= ht[0]!) {
+    return { v1: tl.histV1[0]!, i1: tl.histI1[0]!, v2: tl.histV2[0]!, i2: tl.histI2[0]! };
+  }
+  if (tDelayed >= ht[len - 1]!) {
+    return { v1: tl.histV1[len - 1]!, i1: tl.histI1[len - 1]!, v2: tl.histV2[len - 1]!, i2: tl.histI2[len - 1]! };
+  }
+  let lo = 0;
+  let hi = len - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (ht[mid]! <= tDelayed) lo = mid;
+    else hi = mid;
+  }
+  const span = ht[hi]! - ht[lo]!;
+  const a = span > 0 ? (tDelayed - ht[lo]!) / span : 0;
+  return {
+    v1: tl.histV1[lo]! + a * (tl.histV1[hi]! - tl.histV1[lo]!),
+    i1: tl.histI1[lo]! + a * (tl.histI1[hi]! - tl.histI1[lo]!),
+    v2: tl.histV2[lo]! + a * (tl.histV2[hi]! - tl.histV2[lo]!),
+    i2: tl.histI2[lo]! + a * (tl.histI2[hi]! - tl.histI2[lo]!),
+  };
+}
+
