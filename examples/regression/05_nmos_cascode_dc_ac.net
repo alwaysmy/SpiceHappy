@@ -1,0 +1,12 @@
+* 05: NMOS cascode amplifier (stacked MOSFETs, OP + DC sweep + AC)
+VDD vdd 0 5
+VG2 g2 0 3.2
+VIN in 0 DC 1.8 AC 1m
+RD vdd out 1.5k
+M2 out g2 mid 0 NM
+M1 mid in 0 0 NM
+.model NM NMOS(VTO=0.7 KP=2m LAMBDA=0.02)
+.op
+.dc VIN 0 4 0.1
+.ac dec 15 10 1meg
+.end

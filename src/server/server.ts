@@ -18,7 +18,10 @@ import {
   type SimSolverChoice,
 } from '../core/validate/request.js';
 import { simulate } from '../core/sim/execute.js';
-import type { CircuitSource, SimNativeOptions, SimRequest, SimSolverId } from '../core/sim/contract.js';
+import type { CircuitSource, SimNativeOptions, SimRequest, SimRequestedSolverId } from '../core/sim/contract.js';
+import { runSweep } from '../core/sweep/run-sweep.js';
+import { cleanupWorkDir } from '../core/sim/workdir.js';
+import type { McSpec, SweepSpec } from '../core/sweep/sweep.js';
 import { detectAll } from '../solvers/registry.js';
 import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
 
@@ -42,7 +45,7 @@ import { SOLVER_IDS, type SolverId } from '../solvers/types.js';
  * 注意：v0.3.0 没有 `/sweep` HTTP 路由（扫描只在 CLI/MCP 有），本文件不新增端点。
  */
 
-const MAX_BODY = 1 << 20; // 1 MB
+const MAX_BODY = Number(process.env['SPICEHAPPY_MAX_BODY']) || (8 << 20); // 8 MB default
 
 /* ------------------------------------------------------------------ *
  * 错误模型
@@ -197,11 +200,11 @@ function rejectUnknownFields(body: Record<string, unknown>, allowed: readonly st
   }
 }
 
-const CIRCUIT_FIELDS = ['kind', 'path', 'text', 'name'] as const;
+const CIRCUIT_FIELDS = ['kind', 'path', 'text', 'name', 'baseDir'] as const;
 
 function parseCircuitSource(value: unknown): CircuitSource {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error("must be an object: { kind: 'netlist-path', path } or { kind: 'netlist-text', text, name? }");
+    throw new Error("must be an object: { kind: 'netlist-path', path } or { kind: 'netlist-text', text, name?, baseDir? }");
   }
   const rec = value as Record<string, unknown>;
   const unknown = Object.keys(rec).filter((k) => !(CIRCUIT_FIELDS as readonly string[]).includes(k));
@@ -217,7 +220,16 @@ function parseCircuitSource(value: unknown): CircuitSource {
     if (rec['path'] !== undefined) throw new Error("circuit.path is only valid with kind='netlist-path'");
     const name = rec['name'];
     if (name !== undefined && typeof name !== 'string') throw new Error(`circuit.name must be a string, got: ${JSON.stringify(name)}`);
-    return { kind: 'netlist-text', text: requireNonEmptyString(rec['text'], 'circuit.text'), ...(name ? { name } : {}) };
+    const baseDir = rec['baseDir'];
+    if (baseDir !== undefined && typeof baseDir !== 'string') {
+      throw new Error(`circuit.baseDir must be a string, got: ${JSON.stringify(baseDir)}`);
+    }
+    return {
+      kind: 'netlist-text',
+      text: requireNonEmptyString(rec['text'], 'circuit.text'),
+      ...(name ? { name } : {}),
+      ...(baseDir ? { baseDir } : {}),
+    };
   }
   throw new Error(`circuit.kind must be 'netlist-path' or 'netlist-text', got: ${JSON.stringify(kind)}`);
 }
@@ -302,6 +314,7 @@ const SIM_FIELDS = ['circuit', 'solvers', 'analyses', 'measures', 'timeoutMs', '
 const RUN_FIELDS = ['netlist', 'solvers', 'timeoutMs'] as const;
 const COMPARE_FIELDS = ['netlist', 'solvers', 'reference', 'tolerances', 'timeoutMs'] as const;
 const COMPARE_RAW_FIELDS = ['files', 'reference', 'tolerances'] as const;
+const SWEEP_FIELDS = ['netlist', 'solver', 'sweeps', 'mc', 'runs', 'seed', 'timeoutMs', 'maxConcurrency', 'keep'] as const;
 
 async function handleHealth(res: http.ServerResponse, opts: ServerOptions): Promise<void> {
   const config = await loadServerConfig(opts.config);
@@ -330,7 +343,12 @@ function parseSimNativeOptions(raw: unknown): SimNativeOptions | undefined {
   return allow === undefined ? {} : { allowUnsupportedModelParams: allow };
 }
 
-async function handleSim(res: http.ServerResponse, body: Record<string, unknown>, opts: ServerOptions): Promise<void> {
+async function handleSim(
+  res: http.ServerResponse,
+  body: Record<string, unknown>,
+  opts: ServerOptions,
+  signal: AbortSignal,
+): Promise<void> {
   const config = await loadServerConfig(opts.config);
   const fields = new FieldErrors();
   fields.field('body', () => rejectUnknownFields(body, SIM_FIELDS, 'POST /sim'));
@@ -348,7 +366,7 @@ async function handleSim(res: http.ServerResponse, body: Record<string, unknown>
 
   const request: SimRequest = {
     circuit: circuit!,
-    solvers: solvers! as SimSolverId[],
+    solvers: solvers! as SimRequestedSolverId[],
     ...(analyses !== undefined ? { analyses } : {}),
     ...(measures !== undefined ? { measures } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -356,8 +374,74 @@ async function handleSim(res: http.ServerResponse, body: Record<string, unknown>
     ...(keepArtifacts !== undefined ? { keepArtifacts } : {}),
     ...(nativeOptions !== undefined ? { nativeOptions } : {}),
   };
-  const result = await simulate(request, { config });
-  sendJson(res, 200, result);
+  const result = await simulate(request, { config, signal });
+  if (!res.writableEnded) sendJson(res, 200, result);
+}
+
+async function handleSweep(
+  res: http.ServerResponse,
+  body: Record<string, unknown>,
+  opts: ServerOptions,
+  signal: AbortSignal,
+): Promise<void> {
+  const config = await loadServerConfig(opts.config);
+  const fields = new FieldErrors();
+  fields.field('body', () => rejectUnknownFields(body, SWEEP_FIELDS, 'POST /sweep'));
+  const netlist = fields.field('netlist', () => requireNonEmptyString(body['netlist'], 'netlist'));
+  const solverRaw = body['solver'] === undefined || body['solver'] === null ? 'ltspice' : body['solver'];
+  const solver = fields.field('solver', () => {
+    const id = parseSolverId(solverRaw, { flag: 'solver' });
+    if (!id) throw new Error('solver is required');
+    if (!isSolverEnabled(id, config)) throw new Error(`solver '${id}' is disabled in config`);
+    return id;
+  });
+  const timeoutMs = fields.field('timeoutMs', () => parseTimeoutMs(body['timeoutMs'], { flag: 'timeoutMs' }));
+  const maxConcurrency = fields.field('maxConcurrency', () => parsePositiveInt(body['maxConcurrency'], { flag: 'maxConcurrency' }));
+  const keep = fields.field('keep', () => parseBooleanField(body['keep'], { flag: 'keep' }));
+  const runs = fields.field('runs', () => parsePositiveInt(body['runs'], { flag: 'runs' }));
+  const seed = body['seed'] === undefined || body['seed'] === null ? undefined : Number(body['seed']);
+  const sweeps = body['sweeps'] as SweepSpec[] | undefined;
+  const mcList = body['mc'] as Array<{ param: string; nominal: number; tol: number; distribution?: 'uniform' | 'normal' }> | undefined;
+  if ((!sweeps || sweeps.length === 0) && (!mcList || mcList.length === 0)) {
+    fields.field('sweeps', () => {
+      throw new Error('POST /sweep requires `sweeps` or `mc`');
+    });
+  }
+  fields.throwIfAny();
+  await assertNetlistExists(netlist!);
+
+  const mc: McSpec | undefined = mcList
+    ? {
+        params: mcList,
+        runs: runs ?? 100,
+        ...(seed !== undefined && Number.isInteger(seed) ? { seed } : {}),
+      }
+    : undefined;
+
+  const result = await runSweep(netlist!, {
+    solver: solver!,
+    ...(sweeps ? { sweeps } : {}),
+    ...(mc ? { mc } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
+    ...(keep ? { keep: true } : {}),
+    signal,
+    config,
+  });
+  try {
+    if (!res.writableEnded) {
+      sendJson(res, 200, {
+        mode: result.mode,
+        solver: result.solver,
+        accounting: result.accounting,
+        report: result.report,
+        warnings: result.warnings,
+        ...(keep ? { workRoot: result.workRoot } : {}),
+      });
+    }
+  } finally {
+    if (!keep) await cleanupWorkDir({ workDir: result.workRoot });
+  }
 }
 
 async function handleRun(res: http.ServerResponse, body: Record<string, unknown>, opts: ServerOptions): Promise<void> {
@@ -443,6 +527,7 @@ function handleIndex(res: http.ServerResponse): void {
     endpoints: {
       'GET /health': 'solver availability',
       'POST /sim': '{ circuit, solvers?, analyses?, measures?, timeoutMs?, maxConcurrency?, keepArtifacts? } → SimResult',
+      'POST /sweep': '{ netlist, solver?, sweeps?, mc?, runs?, seed?, timeoutMs?, maxConcurrency?, keep? }',
       'POST /run': '{ netlist, solvers?, timeoutMs? }',
       'POST /compare': '{ netlist, solvers?, reference?, tolerances?, timeoutMs? }',
       'POST /compare-raw': '{ files: [{solver, path}], reference?, tolerances? }',
@@ -455,13 +540,22 @@ function handleIndex(res: http.ServerResponse): void {
   });
 }
 
-async function route(req: http.IncomingMessage, res: http.ServerResponse, opts: ServerOptions): Promise<void> {
+async function route(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  opts: ServerOptions,
+  signal: AbortSignal,
+): Promise<void> {
   const url = req.url ?? '/';
   if (req.method === 'GET' && url === '/health') return handleHealth(res, opts);
   if (req.method === 'GET' && url === '/') return handleIndex(res);
-  if (req.method === 'POST' && (url === '/sim' || url === '/run' || url === '/compare' || url === '/compare-raw')) {
+  if (
+    req.method === 'POST' &&
+    (url === '/sim' || url === '/sweep' || url === '/run' || url === '/compare' || url === '/compare-raw')
+  ) {
     const body = await readJsonBody(req);
-    if (url === '/sim') return handleSim(res, body, opts);
+    if (url === '/sim') return handleSim(res, body, opts, signal);
+    if (url === '/sweep') return handleSweep(res, body, opts, signal);
     if (url === '/run') return handleRun(res, body, opts);
     if (url === '/compare') return handleCompare(res, body, opts);
     return handleCompareRaw(res, body);
@@ -470,9 +564,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, opts: 
 }
 
 async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, opts: ServerOptions): Promise<void> {
+  const controller = new AbortController();
+  const onClose = (): void => {
+    if (!res.writableEnded) controller.abort();
+  };
+  req.on('close', onClose);
   try {
-    await route(req, res, opts);
+    await route(req, res, opts, controller.signal);
   } catch (err) {
+    if (res.writableEnded) return;
     if (err instanceof RequestValidationError) {
       sendError(res, 400, 'invalid_request', `invalid request: ${err.message}`, err.details);
       return;
@@ -482,6 +582,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return;
     }
     sendError(res, 500, 'internal_error', (err as Error).message);
+  } finally {
+    req.off('close', onClose);
   }
 }
 

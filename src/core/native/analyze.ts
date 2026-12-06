@@ -13,6 +13,27 @@ import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
 
+/** Single source of truth for native engine capabilities (consumed by MCP inspect). */
+export const NATIVE_CAPABILITIES = {
+  devices: ['R', 'C', 'L', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M', 'X (inline .subckt)'],
+  analyses: ['.op', '.tran', '.ac', '.dc'],
+  sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL'],
+  features: [
+    'inline .subckt/.ends expansion, .param/{expr} evaluation, affine E VALUE={a*V(x)+b}',
+    'real discrete device parameters: D(Rs,Cjo,Vj,M,Tt,Fc,BV,IBV), Q(NPN/PNP,Vaf,Nf,Nr), M(NMOS/PMOS,Level=1,W,L,Gamma,Phi)',
+    '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
+    'AC small-signal linearization around DC operating point (D/Q/M including diode Cjo/Tt)',
+    '4-stage DC convergence chain (Newton + pnjlim/fetlim -> Gmin stepping -> Source stepping -> PTC)',
+    'LTE adaptive transient with breakpoint locking & step-halving retry',
+  ],
+  unsupported: [
+    'external .include / .lib file loading',
+    '.noise/.tf/.pz/.control/.step',
+    'temperature != 27C, MOS Level != 1 (BSIM/Level 2/3), BJT/MOS junction capacitances',
+    'switches (S/W), transmission lines (T), JFETs (J), coupled inductors (K), general nonlinear behavioral sources (B / TABLE / IF)',
+  ],
+} as const;
+
 export type NativeAnalysis =
   | { kind: 'op' }
   | { kind: 'tran'; tstep: number; tstop: number; tstart: number; tmax: number | null; uic: boolean }
@@ -48,12 +69,16 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
   if (kind === 'tran') {
     const uic = p.some((t) => t.toLowerCase() === 'uic');
     const args = p.filter((t) => t.toLowerCase() !== 'uic');
-    if (args.length < 2) throw new Error(`.tran needs tstep and tstop: ${trimmed}`);
-    const tstep = parseNativeNumber(args[0]!);
-    const tstop = parseNativeNumber(args[1]!);
+    if (args.length < 1) throw new Error(`.tran needs at least tstop: ${trimmed}`);
+    const tstop = args.length === 1 ? parseNativeNumber(args[0]!) : parseNativeNumber(args[1]!);
+    const rawStep = args.length === 1 ? tstop / 200 : parseNativeNumber(args[0]!);
     const tstart = args[2] ? parseNativeNumber(args[2]) : 0;
     const tmax = args[3] ? parseNativeNumber(args[3]) : null;
-    if (!(tstep > 0) || !(tstop > 0)) throw new Error(`.tran needs positive tstep/tstop: ${trimmed}`);
+    if (!(tstop > 0)) throw new Error(`.tran needs positive tstep/tstop: ${trimmed}`);
+    if (!(rawStep >= 0)) throw new Error(`.tran needs positive tstep/tstop: ${trimmed}`);
+    if (tmax !== null && !(tmax > 0)) throw new Error(`.tran tmax must be positive: ${trimmed}`);
+    // SPICE3/LTspice allow `.tran 0 <tstop> <tstart> <tmax>` (0 means auto step from tmax or tstop/200)
+    const tstep = rawStep > 0 ? rawStep : (tmax ?? tstop / 200);
     if (!(tstart >= 0)) throw new Error(`.tran tstart must be >= 0: ${trimmed}`);
     if (tstart >= tstop) throw new Error(`.tran tstart (${tstart}) must be smaller than tstop (${tstop}): ${trimmed}`);
     if (tmax !== null && !(tmax > 0)) throw new Error(`.tran tmax must be positive: ${trimmed}`);
@@ -195,6 +220,32 @@ function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnin
       continue;
     }
     const want = parts.length > 0 ? parts : plot.variables.filter((v) => /^v\(/i.test(v.name)).map((v) => v.name);
+    // Precompute harmonic cos/sin tables once per .four card via Chebyshev recurrence
+    // (shared across all variables instead of 9*N*V transcendentals).
+    const cosTab = Array.from({ length: 10 }, () => new Float64Array(n));
+    const sinTab = Array.from({ length: 10 }, () => new Float64Array(n));
+    for (let j = 0; j < n; j++) {
+      const theta = (-2 * Math.PI * j) / n;
+      const c1 = Math.cos(theta);
+      const s1 = Math.sin(theta);
+      const twoC1 = 2 * c1;
+      let cPrev = 1;
+      let sPrev = 0;
+      let cCurr = c1;
+      let sCurr = s1;
+      cosTab[1]![j] = c1;
+      sinTab[1]![j] = s1;
+      for (let k = 2; k <= 9; k++) {
+        const cNext = twoC1 * cCurr - cPrev;
+        const sNext = twoC1 * sCurr - sPrev;
+        cosTab[k]![j] = cNext;
+        sinTab[k]![j] = sNext;
+        cPrev = cCurr;
+        sPrev = sCurr;
+        cCurr = cNext;
+        sCurr = sNext;
+      }
+    }
     for (const varName of want) {
       const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === varName.toLowerCase());
       const series = idx >= 0 ? plot.series[idx] : undefined;
@@ -207,11 +258,11 @@ function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnin
       const im = new Float64Array(10);
       let dc = 0;
       for (let j = 0; j < n; j++) {
-        dc += x[i0 + j]!;
-        const theta = (-2 * Math.PI * j) / n;
+        const xj = x[i0 + j]!;
+        dc += xj;
         for (let k = 1; k <= 9; k++) {
-          re[k]! += x[i0 + j]! * Math.cos(theta * k);
-          im[k]! += x[i0 + j]! * Math.sin(theta * k);
+          re[k]! += xj * cosTab[k]![j]!;
+          im[k]! += xj * sinTab[k]![j]!;
         }
       }
       dc /= n;
@@ -331,25 +382,15 @@ export function runNativeAnalysisOn(
       const points = Math.max(1, Math.floor(span + 1e-9) + 1);
       if (points > 100_000) throw new Error(`.dc needs ${points} points; increase the step`);
       const axis = new Float64Array(points);
-      const nodeData: Record<string, Float64Array> = {};
-      circuit.nodes.forEach((n) => (nodeData[n] = new Float64Array(points)));
-      const branchData: Record<string, Float64Array> = {};
-      for (let i = 0; i < points; i++) {
-        const value = analysis.start + analysis.step * i;
-        axis[i] = value;
-        const dc = circuit.solveDc({ name: analysis.source, value });
-        circuit.nodes.forEach((n) => (nodeData[n]![i] = dc.voltages[n]!));
-        for (const [name, v] of Object.entries(dc.branchCurrents)) {
-          (branchData[name] ??= new Float64Array(points))[i] = v;
-        }
-      }
+      for (let i = 0; i < points; i++) axis[i] = analysis.start + analysis.step * i;
+      const sweepRes = circuit.solveDcSweep(analysis.source, axis);
       const plot = rawPlot(
         'DC transfer characteristic',
         'DC transfer characteristic',
         card,
         analysis.source.toLowerCase(),
         axis,
-        [...nodeSeries(circuit, nodeData), ...branchSeries(branchData)],
+        [...nodeSeries(circuit, sweepRes.voltages), ...branchSeries(sweepRes.branchCurrents)],
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     }

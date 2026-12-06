@@ -99,6 +99,8 @@ npm run spicehappy -- sim circuit.cir -s "native,ngspice" --json   # 统一契�
 npm run spicehappy -- sim circuit.cir -s native --analysis ".ac dec 20 1 1meg" --meas ".meas ac f3db WHEN mag(v(out))=0.7079"
 npm run spicehappy -- sim hspice_circuit.cir -s hspice   # HSPICE 方言 → 自动预处理 → ngspice（结果标 routedFrom=hspice；不支持的指令 fail-closed）
 npm run spicehappy -- mc circuit.cir --mc "R1:0.01,C1:0.05" --runs 1000 --seed 7 --measure "v(out):final" --spec "4.8:5"
+npm run spicehappy -- verilog sim examples/digital-mixed/switched_cap_mixed.net --tb examples/digital-mixed/tb_switched_cap.sv -s native
+npm run spicehappy -- verilog top examples/digital-mixed/switched_cap_mixed.net -o sc_mixed_top.sv
 npm run spicehappy -- compare circuit.cir -s ltspice,ngspice    # 交叉验证（M2）
 npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比对
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）

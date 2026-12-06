@@ -1,0 +1,7 @@
+* 31 Real 1N4148 diode (Is/Rs/N/Cjo/M/Tt from LTspice standard.dio) switching recovery
+Vin in 0 PULSE(5 -5 100n 5n 5n 300n 800n)
+R1 in d 1k
+D1 d 0 D1N4148
+.model D1N4148 D(Is=2.52n Rs=0.568 N=1.752 Cjo=4p Vj=0.75 M=0.4 Tt=20n)
+.tran 2n 1u
+.end

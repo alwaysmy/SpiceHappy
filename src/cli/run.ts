@@ -41,7 +41,7 @@ interface SolverRunReport {
 }
 
 function parseRawForSolver(solverId: SolverId, rawPath: string): Promise<RawFile> {
-  return readFile(rawPath).then((buf) => parseRaw(buf, solverId === 'qspice' ? 'qspice' : undefined));
+  return readFile(rawPath).then((buf) => parseRaw(buf, solverId));
 }
 
 function measuresFor(plot: RawFile['plots'][number]): Record<string, unknown> | undefined {

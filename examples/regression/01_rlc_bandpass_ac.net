@@ -1,0 +1,13 @@
+* 01: Coupled 4th-order RLC bandpass filter (OP + AC)
+V1 in 0 DC 0 AC 1
+R1 in n1 100
+L1 n1 n2 10m
+C1 n2 0 1u
+E1 buf 0 n2 0 1
+R2 buf n3 100
+L2 n3 out 10m
+C2 out 0 1u
+Rload out 0 10k
+.op
+.ac dec 25 10 1meg
+.end

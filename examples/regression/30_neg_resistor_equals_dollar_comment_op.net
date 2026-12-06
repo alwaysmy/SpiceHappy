@@ -1,0 +1,7 @@
+* Regression 30: R=1k assignment syntax + SPICE3 '$' inline comments
+* Previously threw 'unsupported numeric value R=1k / $'; fixed in inline comment & R/C/L parser.
+V1 in 0 5 $ 5V supply rail
+R1 in out R=1k $ upper resistor
+R2 out 0 R=1k $ lower resistor
+.op
+.end

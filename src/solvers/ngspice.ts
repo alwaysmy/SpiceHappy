@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { resolveSolverExe } from '../config.js';
 import type { Solver, SolverCapabilities, SolverInfo } from './types.js';
@@ -14,11 +15,32 @@ const CAPABILITIES: SolverCapabilities = {
   analyses: ['.op', '.tran', '.ac', '.dc', '.noise', '.tf', '.pz'],
 };
 
+const versionCache = new Map<string, { mtimeMs: number; version: string | null }>();
+
+export function clearNgspiceDetectCache(): void {
+  versionCache.clear();
+}
+
+function fileMtime(exePath: string): number {
+  try {
+    return statSync(exePath).mtimeMs;
+  } catch {
+    return -1;
+  }
+}
+
 async function probeVersion(exePath: string): Promise<string | null> {
+  const mtimeMs = fileMtime(exePath);
+  if (mtimeMs >= 0) {
+    const cached = versionCache.get(exePath);
+    if (cached && cached.mtimeMs === mtimeMs) return cached.version;
+  }
   try {
     const { stdout } = await execFileAsync(exePath, ['-v'], { timeout: 15_000 });
     const m = /ngspice-(\d+)/.exec(stdout);
-    return m ? `ngspice-${m[1]}` : stdout.split('\n')[0]?.trim() || null;
+    const v = m ? `ngspice-${m[1]}` : stdout.split('\n')[0]?.trim() || null;
+    if (mtimeMs >= 0 && v !== null) versionCache.set(exePath, { mtimeMs, version: v });
+    return v;
   } catch {
     return null;
   }

@@ -72,37 +72,52 @@ function lazyShape(key: string, build: (z: Zod) => ZodRawShape): () => ZodRawSha
   };
 }
 
-const solverEnum = (z: Zod) => z.enum(['ltspice', 'ngspice', 'qspice', 'native']);
-const externalSolverEnum = (z: Zod) => z.enum(['ltspice', 'ngspice', 'qspice']);
+const solverEnum = (z: Zod) => z.enum(['ltspice', 'ngspice', 'qspice', 'native', 'hspice', 'auto']);
+const sweepSolverEnum = (z: Zod) => z.enum(['ltspice', 'ngspice', 'qspice', 'native']);
+const mcMeasureModeEnum = (z: Zod) =>
+  z.enum([
+    'final',
+    'max',
+    'min',
+    'mean',
+    'rms',
+    'riseTime1090',
+    'bw3dB',
+    'peakGainDb',
+    'dcGainDb',
+    'unityGainFreq',
+    'phaseAtBw',
+  ]);
 
 const buildSimRunShape = (z: Zod): ZodRawShape => ({
   circuit: z.object({
-    path: z.string().optional().describe('Path to a SPICE netlist (.cir/.net/.sp)'),
-    text: z.string().optional().describe('Raw netlist text (alternative to path)'),
-    name: z.string().optional().describe('Display name when passing text (e.g. rc.cir)'),
+    path: z.string().optional().describe('Netlist (.cir/.net/.sp) or schematic (.asc/.tsc) path'),
+    text: z.string().optional().describe('Inline netlist text'),
+    name: z.string().optional().describe('Display name for text input (e.g. rc.cir)'),
+    baseDir: z.string().optional().describe('Base dir for relative .include/.lib in text input'),
   }),
-  solvers: z.array(solverEnum(z)).optional().describe('Default: ["native"]'),
-  analyses: z.array(z.string()).optional().describe('Raw analysis cards appended to the netlist (e.g. ".ac dec 10 1 1meg")'),
-  measures: z.array(z.string()).optional().describe('Raw .meas cards appended and attributed by analysis type'),
+  solvers: z.array(solverEnum(z)).optional().describe('Default: ["native"]; use "auto" to pick automatically'),
+  analyses: z.array(z.string()).optional().describe('Extra analysis cards (e.g. ".ac dec 10 1 1meg")'),
+  measures: z.array(z.string()).optional().describe('Extra .meas cards'),
   timeoutMs: z.number().int().positive().optional(),
   maxConcurrency: z.number().int().positive().optional(),
   keepArtifacts: z.boolean().optional(),
   allowUnsupportedModelParams: z
     .boolean()
     .optional()
-    .describe('OFFLINE DIAGNOSTICS ONLY: downgrade unsupported native model/instance parameters to non-deliverable warnings (never use for benchmarks/release)'),
+    .describe('Diagnostics only: warn instead of failing on unsupported native model params'),
 });
 
 const simRunShape = lazyShape('sim_run', buildSimRunShape);
 
 const simCompareShape = lazyShape('sim_compare', (z) => ({
   ...buildSimRunShape(z),
-  solvers: z.array(solverEnum(z)).min(2).describe('At least two solvers, e.g. ["native","ngspice"]'),
+  solvers: z.array(solverEnum(z)).min(2).describe('>=2 solvers, e.g. ["native","ngspice"]'),
 }));
 
 const sweepShape = lazyShape('sim_sweep', (z) => ({
-  netlist: z.string().describe('Path to the base netlist'),
-  solver: externalSolverEnum(z).optional().describe('Default: ltspice'),
+  netlist: z.string().describe('Path to base netlist'),
+  solver: sweepSolverEnum(z).optional().describe('Default: ltspice (use "native" for in-process MC)'),
   sweeps: z
     .array(
       z.object({
@@ -128,7 +143,12 @@ const sweepShape = lazyShape('sim_sweep', (z) => ({
   runs: z.number().int().positive().optional(),
   seed: z.number().int().optional(),
   timeoutMs: z.number().int().positive().optional(),
+  maxConcurrency: z.number().int().positive().optional().describe('Max parallel external runs (default min(4, CPUs))'),
   keep: z.boolean().optional(),
+  analysis: z.string().optional().describe('Native MC only: raw analysis card (empty = .op)'),
+  sampling: z.enum(['mc', 'lhs']).optional().describe('Native MC only: sampling method'),
+  measure: z.object({ node: z.string(), mode: mcMeasureModeEnum(z) }).optional().describe('Native MC only: target node & metric'),
+  spec: z.object({ min: z.number().optional(), max: z.number().optional() }).optional().describe('Native MC only: yield spec bounds'),
 }));
 
 const jobIdField = lazyShape('job_id', (z) => ({
@@ -198,9 +218,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     title: 'Run a SPICE simulation',
     description: 'Run one circuit on one or more solvers; analyses are split per card and measurements are returned inline.',
     category: 'sim',
-    details:
-      '`circuit.path` may be a SPICE netlist OR an LTspice `.asc` schematic (imported headlessly; result.circuit.importedFrom="asc"). ' +
-      'Recommended: call `schematic_import` first to validate symbols/connectivity and read the ImportReport, then run the same `.asc` path here.',
+    details: 'Accepts netlist, .asc, or .tsc path; use solvers=["auto"] for automatic engine selection.',
     shape: simRunShape,
     examples: [
       '{"circuit":{"text":"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 1u\\n.ac dec 10 10 1meg"},"analyses":[".ac dec 10 10 1meg"]}',
@@ -222,7 +240,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     title: 'Parameter sweep / external Monte Carlo',
     description: 'Drive an external solver over parameter combinations or Monte Carlo samples.',
     category: 'sim',
-    details: 'External solvers only; the native engine has its own Monte Carlo in the CLI `mc` command.',
+    details: 'External solvers run parametric sweeps/MC in parallel; solver="native" runs in-process MC/LHS (requires mc + measure).',
     shape: sweepShape,
     handler: async (args) => (await toolsModule()).simSweepTool(args as SimSweepArgs),
   }),
@@ -241,12 +259,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     title: 'Import an LTspice schematic (.asc)',
     description: 'Convert an LTspice .asc schematic to a SPICE netlist and return the structured ImportReport (components, nets, directives, symbol sources, warnings, netlist sha256).',
     category: 'schematic',
-    details:
-      'Supports flat schematics plus v1.1 features: Prefix-X subcircuits, buses (`B[0:7]` + BUSTAP), ' +
-      'same-file multi-page, and cross-file hierarchy (IOPIN ports → `X` instance + `.subckt`; recursive, cycles/depth/port mismatches fail closed). ' +
-      'Fail-closed: unknown symbols, missing/ambiguous definitions, hierarchy cycles/depth/port mismatches, bus ambiguity and unconnected pins raise an AscImportError; ' +
-      'upstream errors are reported instead of a partial netlist. ' +
-      'Pass allowUnconnected:true to downgrade unconnected pins to warnings. Use this before sim_run to inspect connectivity; sim_run also accepts a `.asc` path directly.',
+    details: 'Supports flat, Prefix-X, buses, multi-page, and hierarchical .asc. Fail-closed on unknown symbols/unconnected pins (pass allowUnconnected:true to warn).',
     shape: lazyShape('schematic_import', (z) => ({
       file: z.string().describe('Path to an LTspice .asc schematic'),
       out: z.string().optional().describe('Write the imported netlist to this path (recommended, then pass the same path to sim_run)'),
@@ -263,9 +276,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     title: 'Export a TINA schematic (.tsc) to netlists',
     description: 'Pure-static .TSC → SPICE export (no TINA/Frida): one netlist per analysis plus a manifest with components, model libraries, warnings and per-analysis files.',
     category: 'schematic',
-    details:
-      'Fail-closed: unsupported component records or missing external model libraries reject the export unless allowMissingModels:true (the manifest then records a warning). ' +
-      'No TINA process or GUI window is started; the same code path as CLI `tsc-export`.',
+    details: 'Pure static export (no TINA GUI). Fail-closed on unsupported records or missing external libs unless allowMissingModels:true.',
     shape: lazyShape('tsc_export', (z) => ({
       file: z.string().describe('Path to a TINA .TSC schematic'),
       out: z.string().describe('Output directory (one .cir per analysis + <stem>.manifest.json)'),
@@ -412,9 +423,7 @@ export const GATEWAY_TOOL_NAME = 'spicehappy';
 export const EXPOSED_TOOL_NAMES: readonly string[] = [...CORE_TOOL_NAMES, GATEWAY_TOOL_NAME];
 
 export const GATEWAY_TOOL_DESCRIPTION =
-  'Progressive-discovery gateway: action=search returns capability names + one-line descriptions; ' +
-  'action=describe returns the full JSON parameter schema for one capability; action=call executes it. ' +
-  'Search first, describe before call, and pass only arguments that the described schema defines.';
+  'Gateway for extra capabilities: action=search (list), action=describe (schema), action=call (execute). Always describe before call.';
 
 export interface CatalogSummary {
   name: string;

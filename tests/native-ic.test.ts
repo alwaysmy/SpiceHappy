@@ -90,7 +90,7 @@ async function runNgspiceTran(netlist: string, name: string, nodeName: string): 
   const run = await runNetlist('ngspice', ngspiceInfo.exePath!, netlistPath, { workDir: dir, timeoutMs: 120_000 });
   try {
     if (!run.ok || !run.rawPath) throw new Error(`ngspice run failed (exit ${run.exitCode})`);
-    const raw = parseRaw(readFileSync(run.rawPath));
+    const raw = parseRaw(readFileSync(run.rawPath), 'ngspice');
     const plot = raw.plots[0]!;
     const t = (plot.series[0] as { data: Float64Array }).data;
     const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === nodeName.toLowerCase());

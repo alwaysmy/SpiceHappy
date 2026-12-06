@@ -1,0 +1,16 @@
+* 04: Two-stage BJT CE + emitter-follower buffer with feedback (OP + AC)
+VCC vcc 0 12
+VIN in 0 DC 0 AC 1m
+CIN in b1 10u
+R1 vcc b1 47k
+R2 b1 0 10k
+Q1 c1 b1 e1 QN
+RC1 vcc c1 2.2k
+RE1 e1 0 470
+Q2 vcc c1 out QN
+RE2 out 0 1k
+RF out b1 100k
+.model QN NPN(IS=1e-14 BF=180)
+.op
+.ac dec 15 10 1meg
+.end

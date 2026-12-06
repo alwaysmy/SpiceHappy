@@ -1,0 +1,20 @@
+* 18: Convergence Killer #1 — Stiff Cross-Coupled BJT Bistable Latch + High-Z Trigger
+* Tests: multistable positive-feedback DC operating point & fast snap-action switching
+Vcc vcc 0 5
+Rc1 vcc c1 2.2k
+Rc2 vcc c2 2.2k
+Q1 c1 b1 0 QN_STIFF
+Q2 c2 b2 0 QN_STIFF
+Rb1 c2 b1 22k
+Rb2 c1 b2 22k
+C1 c2 b1 20p
+C2 c1 b2 20p
+* Asymmetric set/reset trigger pulses through high impedance
+Vset set_in 0 PULSE(0 5 10u 10n 10n 5u 100u)
+Rset set_in b1 47k
+Vrst rst_in 0 PULSE(0 5 55u 10n 10n 5u 100u)
+Rrst rst_in b2 47k
+.model QN_STIFF NPN (IS=1e-15 BF=150 BR=2)
+.op
+.tran 200n 120u
+.end

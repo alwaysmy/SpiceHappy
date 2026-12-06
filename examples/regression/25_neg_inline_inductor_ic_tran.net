@@ -1,0 +1,6 @@
+* Regression 25: Inline inductor initial condition (L1 out 0 1m IC=0.1)
+* Previously silently ignored inline IC= causing i(L1)=0A; fixed by parsing and applying element IC=.
+R1 out 0 10
+L1 out 0 1m IC=0.1
+.tran 5u 500u uic
+.end

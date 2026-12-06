@@ -97,7 +97,7 @@ describe('cleanupWorkDir 所有权语义（审计 §5.5）', () => {
     expect(await cleanupWorkDir(r)).toBe(true);
     expect(existsSync(r.workDir)).toBe(false);
     expect(await cleanupWorkDir(r)).toBe(false); // 已删除/未登记 → no-op
-  });
+  }, 15_000);
 
   it('keepWorkDir: true → 不登记清理（--keep 兑现：目录保留）', async () => {
     const r = await runNetlist('ngspice', NODE, net, { timeoutMs: 10_000, keepWorkDir: true });

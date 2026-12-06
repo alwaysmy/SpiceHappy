@@ -1,0 +1,7 @@
+* Regression 26: Zero rise/fall time PULSE(0 5 0 0 0 50u 100u)
+* Previously produced zero-width step mismatch vs SPICE3 default tstep edge; fixed via tranDefaultEdge.
+V1 in 0 PULSE(0 5 0 0 0 50u 100u)
+R1 in out 1k
+C1 out 0 10n
+.tran 1u 300u
+.end

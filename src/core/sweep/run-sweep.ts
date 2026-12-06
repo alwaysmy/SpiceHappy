@@ -1,19 +1,26 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { SpiceHappyConfig } from '../../config.js';
-import { runNetlist } from '../sim/run.js';
+import * as simRun from '../sim/run.js';
 import { cleanupWorkDir, markTempWorkDirOwned } from '../sim/workdir.js';
 import { createWorkspaceRunDir, finalizeWorkspaceRun } from '../sim/workspace.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import type { SolverId } from '../../solvers/types.js';
-import { expandSweep, instantiateNetlist, ltspiceMcLines, ltspiceStepLines, type McSpec, type SweepSpec } from './sweep.js';
+import { expandMonteCarlo, expandSweep, instantiateNetlist, ltspiceStepLines, type McSpec, type SweepSpec } from './sweep.js';
 import { parseNgspiceMeasLog, parseQspiceMeasLog, parseSweepLog, statsOf, type SweepReport } from './stats.js';
 
 /**
  * 扫描编排：
- *  A) LTspice 原生 .step（一次启动跑完）—— 快
- *  B) 外部展开（每组合一个网表，逐次运行）—— 求解器无关，ngspice/QSPICE 必须走这条
+ *  A) LTspice/QSPICE 原生 .step（一次启动跑完）—— 快
+ *  B) 外部展开（每组合一个网表，并发池运行，依赖预解析+硬链接）—— 求解器无关
  */
+
+export interface SweepProgress {
+  completed: number;
+  failed: number;
+  total: number;
+}
 
 export interface SweepRunOptions {
   solver: SolverId;
@@ -25,61 +32,44 @@ export interface SweepRunOptions {
   keep?: boolean;
   /** 强制外部展开（即使求解器支持原生 .step） */
   forceExternal?: boolean;
+  /** 外部展开最大并发数（默认 min(4, CPU 核心数)） */
+  maxConcurrency?: number;
+  /** 取消信号：触发后停止派发新组合并中止在途求解器进程树 */
+  signal?: AbortSignal;
+  /** 外部展开逐组合完成回调 */
+  onProgress?: (progress: SweepProgress) => void;
   config?: SpiceHappyConfig;
 }
 
 export type SweepRunStatus = 'ok' | 'failed' | 'no-measures';
 
-/** 外部展开的逐组合记录：参数值 + 状态 + 失败原因（审计 §2.3：失败样本不得无声消失）。 */
 export interface SweepRunRecord {
   index: number;
   values: Record<string, number>;
   status: SweepRunStatus;
-  /** 成功样本对应的 step 号（= index） */
   step?: number;
   error?: string;
 }
 
 export interface SweepAccounting {
-  /** 请求的总组合数 */
   requested: number;
-  /** 产出有效测量的组合数 */
   completed: number;
-  /** 进程失败（非零退出/超时/无 log）的组合数 */
   failed: number;
-  /** 进程成功但未解析到任何测量的组合数 */
   noMeasures: number;
 }
 
 export interface SweepRunResult {
   mode: 'native-step' | 'external';
   solver: SolverId;
-  /** = accounting.completed（历史字段，保留兼容） */
   runs: number;
   accounting: SweepAccounting;
-  /** 外部展开模式的逐组合记录（native-step 为空数组） */
   records: SweepRunRecord[];
   report: SweepReport;
   rawPaths: string[];
   warnings: string[];
-  /**
-   * 本次扫描的临时根：native 模式的注入网表与产物、external 模式的逐组合 run 目录
-   * 都在这里（输入目录零写入，审计 §5.5）。未 keep 时已登记清理——顶层调用方
-   * （CLI/HTTP/MCP）消费完 rawPaths 后调用 cleanupWorkDir({ workDir }) 删除；
-   * runSweep 抛错路径自行清理。
-   */
   workRoot: string;
 }
 
-function stripBom(text: string): string {
-  return text.replace(/^﻿/, '');
-}
-
-/**
- * 外部展开前的清理：只剥离网表里已有的 .step（我们的展开取代它）。
- * .param 定义**保留**——instantiateNetlist 会正确覆盖目标参数的赋值，
- * 且表达式引用（如 {R*2}）依赖定义存在（审计 §3.2：旧实现删定义导致表达式悬空）。
- */
 function stripStepDirectives(text: string): string {
   return text
     .split(/\r?\n/)
@@ -88,7 +78,6 @@ function stripStepDirectives(text: string): string {
 }
 
 function injectLines(netlistText: string, lines: string[]): string {
-  // 插在 .end 之前（若无 .end 则追加）
   const endRe = /^\.end\s*$/im;
   if (endRe.test(netlistText)) {
     return netlistText.replace(endRe, `${lines.join('\n')}\n.end`);
@@ -96,22 +85,25 @@ function injectLines(netlistText: string, lines: string[]): string {
   return `${netlistText}\n${lines.join('\n')}\n.end`;
 }
 
+function defaultSweepConcurrency(): number {
+  const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  return Math.max(1, Math.min(4, cpus || 2));
+}
+
 export async function runSweep(netlistPath: string, opts: SweepRunOptions): Promise<SweepRunResult> {
+  if (opts.signal?.aborted) {
+    throw new Error('sweep aborted before start');
+  }
   const solver = SOLVERS[opts.solver];
   const info = await solver.detect(opts.config ?? {});
   if (!info.available || !info.exePath) {
     throw new Error(`solver ${opts.solver} not available: ${info.problems.join('; ')}`);
   }
-  // 剥掉 BOM（LTspice 会把它当成非法首字符）
-  const netlistText = (await readFile(netlistPath, 'utf8')).replace(/^﻿/, '');
+  const netlistText = (await readFile(netlistPath, 'utf8')).replace(/^\uFEFF/, '');
 
-  // ---- 决定模式 ----
   const supportsNative = solver.capabilities.nativeStep && !opts.forceExternal;
   const useNative = supportsNative && opts.sweeps && !opts.mc;
 
-  // ---- 工作区根（审计 §5.5）：注入网表与逐组合 run 目录都放 workspace，
-  // 绝不写网表所在目录，也不再使用系统 %TEMP%。
-  const { writeFile, mkdir } = await import('node:fs/promises');
   const inputDir = path.dirname(path.resolve(netlistPath));
   const created = await createWorkspaceRunDir(`sweep-${opts.solver}`, { netlistPath });
   const workRoot = created.dir;
@@ -122,31 +114,37 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
   }
 
   try {
+    // 预解析相对 .include/.lib 依赖一次，后续所有组合复用（避免 N 次重复 BFS）。
+    let precomputedDeps: string[] | undefined;
+    try {
+      if (typeof simRun.collectIncludeDeps === 'function') {
+        precomputedDeps = await simRun.collectIncludeDeps(netlistPath, inputDir);
+      }
+    } catch {
+      precomputedDeps = undefined;
+    }
+
     if (useNative) {
-      // A) 原生 .step：注入后单次运行。注入网表写 workRoot，走 runNetlist 常规
-      //    复制/产物机制；includeRoot 让相对 .include 依赖仍按原输入目录解析随行。
       const lines = ltspiceStepLines(opts.sweeps!);
       const injected = injectLines(netlistText, lines);
       const injectedPath = path.join(workRoot, `${path.basename(netlistPath, path.extname(netlistPath))}__sweep${path.extname(netlistPath)}`);
       await writeFile(injectedPath, injected, 'utf8');
 
-      const result = await runNetlist(opts.solver, info.exePath, injectedPath, {
+      const result = await simRun.runNetlist(opts.solver, info.exePath, injectedPath, {
         workDir: workRoot,
         includeRoot: inputDir,
+        ...(precomputedDeps !== undefined ? { precomputedDeps } : {}),
         ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
         ...(opts.keep ? { keepWorkDir: true } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
       if (!result.ok || !result.logPath) {
         throw new Error(`sweep run failed (exit=${result.exitCode}): ${(result.stdout + result.stderr).split('\n').slice(-4).join(' | ')}`);
       }
       const logText = await readFile(result.logPath, 'utf8');
-      // 日志方言按求解器分派（native .step 同样存在方言差异：LTspice 表格 /
-      // QSPICE QPOST 输出；ngspice 无 native step 不走此分支）
       const report = opts.solver === 'qspice' ? parseQspiceMeasLog(logText) : parseSweepLog(logText);
       const requested = (opts.sweeps ?? []).reduce((acc, s) => acc * expandSweep(s).length, 1);
       const completed = report.samples.length;
-      // 解析期发现的无效测量（LTspice 24 的 999999 回退、FAIL'ed、QSPICE nan）
-      // 必须上抛：completed<requested 时不能只靠"没有样本"的静默结果。
       const warnings = [...report.warnings];
       if (completed === 0) {
         warnings.push('native .step run produced no measurement samples — check .meas statements in the netlist');
@@ -155,6 +153,7 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
           `native .step run parsed ${completed}/${requested} measurement samples — some .meas lines are invalid (see warnings above)`,
         );
       }
+      opts.onProgress?.({ completed, failed: 0, total: requested });
       return {
         mode: 'native-step',
         solver: opts.solver,
@@ -168,16 +167,13 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
       };
     }
 
-    // B) 外部展开
-    // 只剥离 .step（我们的展开取代它）；.param 定义保留并由 instantiateNetlist 覆盖
+    // B) 外部展开（并发池执行）
     const cleanedText = stripStepDirectives(netlistText);
 
     const combos: Array<{ index: number; values: Record<string, number> }> = [];
     if (opts.mc) {
-      const { expandMonteCarlo } = await import('./sweep.js');
       combos.push(...expandMonteCarlo(opts.mc));
     } else if (opts.sweeps && opts.sweeps.length) {
-      // 笛卡尔积
       let acc: Array<Record<string, number>> = [{}];
       for (const spec of opts.sweeps) {
         const values = expandSweep(spec);
@@ -190,6 +186,103 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
     if (combos.length === 0) throw new Error('sweep: no parameter combinations (need sweeps or mc)');
     if (combos.length > 10_000) throw new Error(`sweep: ${combos.length} combinations exceed cap 10000 (reduce points or dimensions)`);
 
+    interface ComboOutcome {
+      combo: { index: number; values: Record<string, number> };
+      record: SweepRunRecord;
+      sample?: { step: number; measures: Record<string, number> };
+      rawPath?: string;
+      warning?: string;
+      parseWarnings?: string[];
+    }
+
+    const outcomes = new Array<ComboOutcome>(combos.length);
+    const concurrency = Math.max(1, Math.min(opts.maxConcurrency ?? defaultSweepConcurrency(), combos.length));
+    let nextIdx = 0;
+    let doneOk = 0;
+    let doneFail = 0;
+    const baseName = path.basename(netlistPath);
+    const exePath = info.exePath;
+
+    // Pre-create per-run directories and instantiated netlists in deterministic order
+    // so parallel solver invocations always begin in combo index order (0, 1, 2...).
+    const prepared: Array<{ runDir: string; runNetlistPath: string }> = [];
+    for (const combo of combos) {
+      const text = instantiateNetlist(cleanedText, combo.values);
+      const runDir = path.join(workRoot, `run_${combo.index}`);
+      await mkdir(runDir, { recursive: true });
+      const runNetlistPath = path.join(runDir, baseName);
+      await writeFile(runNetlistPath, text, 'utf8');
+      prepared.push({ runDir, runNetlistPath });
+    }
+
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (opts.signal?.aborted) return;
+        const slot = nextIdx++;
+        if (slot >= combos.length) return;
+        const combo = combos[slot]!;
+        const { runDir, runNetlistPath } = prepared[slot]!;
+
+        const r = await simRun.runNetlist(opts.solver, exePath, runNetlistPath, {
+          workDir: runDir,
+          includeRoot: inputDir,
+          ...(precomputedDeps !== undefined ? { precomputedDeps } : {}),
+            ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+
+        if (!r.ok || !r.logPath) {
+          const error = `exit=${r.exitCode}${r.timedOut ? ', timed out' : ''}${r.aborted ? ', aborted' : ''}`;
+          doneFail++;
+          outcomes[slot] = {
+            combo,
+            record: { index: combo.index, values: combo.values, status: 'failed', error },
+            warning: `run ${combo.index} failed (${error})`,
+          };
+          opts.onProgress?.({ completed: doneOk, failed: doneFail, total: combos.length });
+          continue;
+        }
+
+        const logText = await readFile(r.logPath, 'utf8');
+        const rep = opts.solver === 'ngspice'
+          ? parseNgspiceMeasLog(logText)
+          : opts.solver === 'qspice'
+            ? parseQspiceMeasLog(logText)
+            : parseSweepLog(logText);
+
+        const first = rep.samples[0];
+        if (!first) {
+          const error = 'solver exited 0 but no measurements parsed from log';
+          doneFail++;
+          outcomes[slot] = {
+            combo,
+            record: { index: combo.index, values: combo.values, status: 'no-measures', error },
+            ...(r.rawPath ? { rawPath: r.rawPath } : {}),
+            warning: `run ${combo.index}: ${error}`,
+            parseWarnings: rep.warnings,
+          };
+          opts.onProgress?.({ completed: doneOk, failed: doneFail, total: combos.length });
+          continue;
+        }
+
+        doneOk++;
+        outcomes[slot] = {
+          combo,
+          record: { index: combo.index, values: combo.values, status: 'ok', step: combo.index },
+          sample: { step: combo.index, measures: first.measures },
+          ...(r.rawPath ? { rawPath: r.rawPath } : {}),
+          parseWarnings: rep.warnings,
+        };
+        opts.onProgress?.({ completed: doneOk, failed: doneFail, total: combos.length });
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+    if (opts.signal?.aborted) {
+      throw new Error('sweep aborted via AbortSignal');
+    }
+
     const warnings: string[] = [];
     const parseWarnings = new Set<string>();
     const perRun: Record<string, number[]> = {};
@@ -197,53 +290,23 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
     const records: SweepRunRecord[] = [];
     const rawPaths: string[] = [];
 
-    for (const combo of combos) {
-      const text = instantiateNetlist(cleanedText, combo.values);
-      const runDir = path.join(workRoot, `run_${combo.index}`);
-      await mkdir(runDir, { recursive: true });
-      const runNetlistPath = path.join(runDir, path.basename(netlistPath));
-      await writeFile(runNetlistPath, text, 'utf8');
-
-      const r = await runNetlist(opts.solver, info.exePath, runNetlistPath, {
-        workDir: runDir,
-        // 实例化网表在 runDir，但相对 .include 引用相对的是原输入目录
-        includeRoot: inputDir,
-        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-      });
-      if (!r.ok || !r.logPath) {
-        const error = `exit=${r.exitCode}${r.timedOut ? ', timed out' : ''}`;
-        warnings.push(`run ${combo.index} failed (${error})`);
-        records.push({ index: combo.index, values: combo.values, status: 'failed', ...(error ? { error } : {}) });
-        continue;
+    for (const o of outcomes) {
+      if (!o) continue;
+      records.push(o.record);
+      if (o.rawPath) rawPaths.push(o.rawPath);
+      if (o.warning) warnings.push(o.warning);
+      if (o.parseWarnings) {
+        for (const w of o.parseWarnings) {
+          if (parseWarnings.has(w)) continue;
+          parseWarnings.add(w);
+          warnings.push(`run ${o.combo.index}: ${w}`);
+        }
       }
-      if (r.rawPath) rawPaths.push(r.rawPath);
-      const logText = await readFile(r.logPath, 'utf8');
-      // 审计 §3.3：日志格式按引擎分派——ngspice 是 `name = value` 方言，
-      // 不得套用 LTspice 的 `Measurement:` 表 / `name: ...` 行格式
-      const rep = opts.solver === 'ngspice'
-        ? parseNgspiceMeasLog(logText)
-        : opts.solver === 'qspice'
-          ? parseQspiceMeasLog(logText)
-          : parseSweepLog(logText);
-      // 解析层的无效测量事实（哨兵/FAIL'ed/nan）去重后上抛；逐 run 重复的同一
-      // 问题只报一次，避免 10000 组合时 warnings 爆炸。
-      for (const w of rep.warnings) {
-        if (parseWarnings.has(w)) continue;
-        parseWarnings.add(w);
-        warnings.push(`run ${combo.index}: ${w}`);
-      }
-      const first = rep.samples[0];
-      if (!first) {
-        // 进程成功但 log 中没有任何 .meas 结果：样本缺失必须可见（审计 §2.3）。
-        const error = 'solver exited 0 but no measurements parsed from log';
-        warnings.push(`run ${combo.index}: ${error}`);
-        records.push({ index: combo.index, values: combo.values, status: 'no-measures', error });
-        continue;
-      }
-      samples.push({ step: combo.index, measures: first.measures });
-      records.push({ index: combo.index, values: combo.values, status: 'ok', step: combo.index });
-      for (const [k, v] of Object.entries(first.measures)) {
-        (perRun[k] ??= []).push(v);
+      if (o.sample) {
+        samples.push(o.sample);
+        for (const [k, v] of Object.entries(o.sample.measures)) {
+          (perRun[k] ??= []).push(v);
+        }
       }
     }
 
@@ -268,8 +331,6 @@ export async function runSweep(netlistPath: string, opts: SweepRunOptions): Prom
       workRoot,
     };
   } catch (err) {
-    // 抛错路径自清（审计 §5.5）：workRoot 是本工具建的临时目录，失败也不能留垃圾。
-    // keep 的 workRoot 未登记，此调用为 no-op。
     await cleanupWorkDir({ workDir: workRoot });
     throw err;
   }

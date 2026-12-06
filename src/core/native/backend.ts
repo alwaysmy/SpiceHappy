@@ -1,9 +1,13 @@
 /**
- * Native backend bootstrap: one place that decides between the bundled WASM
- * sparse solver and the dense TypeScript fallback.
+ * Native backend bootstrap: decides between the bundled WASM sparse solver and
+ * the dense TypeScript fallback.
+ *
+ * Uses a single pooled WasmSparseSolver per distDir (real and complex C++ state
+ * are independent inside the module), avoiding repeated Emscripten instantiation
+ * across MCP/HTTP requests.
  */
 
-import { createWasmSolver } from '../sim/sparse-solver.js';
+import { createWasmSolver, type WasmSparseSolver } from '../sim/sparse-solver.js';
 import type { NativeEngineOptions } from './circuit.js';
 
 export interface NativeBackend {
@@ -20,12 +24,6 @@ function wasmDisabledByEnv(): boolean {
   return normalized !== '' && normalized !== '0' && normalized !== 'false';
 }
 
-/**
- * Optional artifact directory override (A/B canary for wasm ABI experiments).
- * Default: the committed `wasm/dist`. Used by the symbolic-reuse spike
- * (`wasm/build-symbolic-prototype.ps1` produces `wasm/proto/dist`), and by tests
- * that point the engine at a different artifact without touching the repo.
- */
 function wasmDistOverride(): string | undefined {
   const value = process.env['SPICEHAPPY_WASM_DIST'];
   if (value === undefined) return undefined;
@@ -33,13 +31,32 @@ function wasmDistOverride(): string | undefined {
   return trimmed === '' ? undefined : trimmed;
 }
 
+/** Pooled WASM solver instance per distDir (reused across requests in long-lived servers). */
+const solverPool = new Map<string, Promise<WasmSparseSolver>>();
+
+export function resetNativeBackendPool(): void {
+  for (const pending of solverPool.values()) {
+    void pending.then((s) => s.dispose()).catch(() => {});
+  }
+  solverPool.clear();
+}
+
+async function getPooledWasmSolver(distDir?: string): Promise<WasmSparseSolver> {
+  const key = distDir ?? '__default__';
+  let pending = solverPool.get(key);
+  if (!pending) {
+    pending = createWasmSolver(distDir).catch((err) => {
+      solverPool.delete(key);
+      throw err;
+    });
+    solverPool.set(key, pending);
+  }
+  return pending;
+}
+
 /**
- * Load the WASM solver pair (real + complex). The instances are shared by all
- * analyses in one call; native runs are synchronous, so this is safe. When the
- * artifact is missing, fall back to dense solvers with a visible warning.
- *
- * `SPICEHAPPY_DISABLE_WASM=1` forces the dense fallback (used by tests to verify
- * the fallback warning path without moving the committed artifact).
+ * Load the WASM solver (real + complex backed by one shared module instance).
+ * Native runs are synchronous, so sharing across analyses and requests is safe.
  */
 export async function loadNativeBackend(override?: NativeEngineOptions): Promise<NativeBackend> {
   if (override) {
@@ -54,17 +71,16 @@ export async function loadNativeBackend(override?: NativeEngineOptions): Promise
   }
   try {
     const distDir = wasmDistOverride();
-    const [real, complex] = await Promise.all([createWasmSolver(distDir), createWasmSolver(distDir)]);
+    const shared = await getPooledWasmSolver(distDir);
     return {
       options: {
-        createRealSolver: () => real,
-        createComplexSolver: () => complex,
+        createRealSolver: () => shared,
+        createComplexSolver: () => shared,
         ownsSolvers: false,
+        denseFastThreshold: 64,
       },
-      dispose: () => {
-        real.dispose();
-        complex.dispose();
-      },
+      // Pooled singleton stays warm for subsequent requests; explicit release via resetNativeBackendPool().
+      dispose: () => {},
     };
   } catch (err) {
     return {

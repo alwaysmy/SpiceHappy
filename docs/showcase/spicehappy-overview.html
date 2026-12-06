@@ -87,7 +87,7 @@
   <p class="lead">SpiceHappy 是开源的多求解器 SPICE 工具链：native（TS MNA + WASM Eigen）、LTspice、ngspice 统一契约，支持 LTspice <code>.asc</code> 与 TINA <code>.tsc</code> 导入。这个页面不罗列功能清单——它给出同机、可复现的<strong>速度 / 准确度 / 收敛性</strong>数据，以及我们明确做不到的地方。</p>
   <div class="badges">
     <span class="badge">实测 <b>15 电路 × 3 求解器 × 225 原始样本</b></span>
-    <span class="badge">测试 <b>67 文件 / 683 用例</b></span>
+    <span class="badge">测试 <b>69 文件 / 683 用例</b></span>
     <span class="badge">native 5k AC engine <b>82.2 ms（5k RC，61 频点，v0.10 符号复用）</b></span>
     <span class="badge">CI <b>Windows + Ubuntu 绿（v0.10.0）</b></span>
   </div>
@@ -219,7 +219,7 @@ Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsuppo
       <table class="data"><thead><tr><th>求解器</th><th>成功 / 总</th></tr></thead><tbody>
       <tr><td>LTspice</td><td class="mono good">60/60</td></tr><tr><td>ngspice</td><td class="mono good">60/60</td></tr><tr><td>SpiceHappy native</td><td class="mono warn">40/60</td></tr><tr><td>TINA</td><td class="mono na">—</td></tr>
       </tbody></table>
-      <p class="note-small">本基准只剩 native 在 MOS 差分对 .op 不收敛；20 点幅度扫描 native 已全部 20/20（v0.12 修复瞬态初值/迭代上限后）。失败样本仍保留。</p>
+      <p class="note-small">KI-7（mos_diffpair/mos_inverter）、KI-4（.subckt/.param）、KI-5（PNP/PMOS/Rs/Cjo/Tt/Vaf/W/L/Gamma）与 35/35 回归电路（含真实 1N4148、Class-AB、CMOS 反相器、ADI MAX44246 双运放宏模型）已在 native 全量收敛并对拍通过。</p>
     </div>
   </div>
 </section>

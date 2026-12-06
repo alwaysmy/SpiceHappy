@@ -1,0 +1,16 @@
+* 09: BJT Schmitt trigger (positive feedback hysteresis, PWL + TRAN)
+VCC vcc 0 5
+VIN in 0 PWL(0 0 1m 5 2m 0 3m 5 4m 0)
+RB1 in b1 10k
+Q1 c1 b1 e QN
+RC1 vcc c1 2.2k
+C1 c1 0 10n
+RE e 0 470
+RF c1 b2 10k
+RB2 b2 0 10k
+Q2 out b2 e QN
+RC2 vcc out 2.2k
+COUT out 0 10n
+.model QN NPN(IS=1e-14 BF=150)
+.tran 10u 4m UIC
+.end

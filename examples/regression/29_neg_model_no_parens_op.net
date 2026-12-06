@@ -1,0 +1,8 @@
+* Regression 29: Parenthesis-free SPICE3 .model card (.model DMOD D IS=1e-14 N=1.0)
+* Previously threw 'malformed .model line'; fixed in .model card parser.
+V1 in 0 5
+R1 in d 1k
+D1 d 0 DMOD
+.model DMOD D IS=1e-14 N=1.0
+.op
+.end

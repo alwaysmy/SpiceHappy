@@ -1,0 +1,24 @@
+* 16: Switching Lock-In Amplifier (LIA) Synchronous Phase-Sensitive Demodulator
+* Tests: weak 10kHz signal buried in 10x stronger 500Hz interference + DC offset,
+*        MOSFET synchronous chopper demodulator + 2nd-order LPF extraction
+Vsig s_ac 0 SIN(0 0.1 10k)
+Vint s_int s_ac SIN(0.5 1.0 500)
+Rin s_int in_ac 1k
+Cac in_ac mix_in 1u
+Rbias mix_in 0 100k
+* Differential inverter for synchronous full-wave switching demodulation
+Einv mix_inv 0 0 mix_in 1.0
+* Reference 10kHz quadrature-free chopper clocks (phi_p / phi_n)
+Vref_p ref_p 0 PULSE(0 10 0 200n 200n 49u 100u)
+Vref_n ref_n 0 PULSE(0 10 50u 200n 200n 49u 100u)
+Mpos mix_in ref_p demod 0 NM_LIA
+Mneg mix_inv ref_n demod 0 NM_LIA
+Rdem demod 0 100k
+* 2nd-order RC low-pass filter extracting DC lock-in amplitude
+Rlp1 demod f1 2k
+Clp1 f1 0 100n
+Rlp2 f1 out 2k
+Clp2 out 0 100n
+.model NM_LIA NMOS (VTO=1.5 KP=20m LAMBDA=0.01)
+.tran 1u 2m uic
+.end

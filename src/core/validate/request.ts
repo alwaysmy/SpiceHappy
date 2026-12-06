@@ -117,14 +117,12 @@ export interface ParseFieldOptions {
   flag?: string;
 }
 
-/** 统一的 `.sim` 求解器 id：外部 SolverId 加内置 `native`。 */
-export type SimSolverChoice = SolverId | 'native';
+/** 统一的 `.sim` 求解器 id：外部 SolverId 加内置 `native` / 路由 `hspice` / 智能选择 `auto`。 */
+export type SimSolverChoice = SolverId | 'native' | 'hspice' | 'auto';
 
 /**
  * `/sim`（SimRequest）的求解器列表：外部 id 沿用 `parseSolverList` 的全部语义
- * （unknown/disabled/`all`/去重保序），另外接受内置 `native`（不参与
- * solvers.*.enabled 配置，始终可用）。`native` 只在 `/sim` 允许——`/run`、
- * `/compare` 等旧接口不接受它（是否允许由调用方决定，见 server.ts）。
+ * （unknown/disabled/`all`/去重保序），另外接受 `native`、`hspice`（路由到 ngspice）与 `auto`（自动选引擎）。
  */
 export function parseSimSolverList(
   spec: unknown,
@@ -134,12 +132,12 @@ export function parseSimSolverList(
   const ctx = opts.context ? `${opts.context}: ` : '';
   const tokens = solverTokens(spec, opts);
   if (tokens.length === 0) {
-    throw new Error(`${ctx}no solvers requested — pass solver ids (${SOLVER_IDS.join(', ')}, native) or 'all'`);
+    throw new Error(`${ctx}no solvers requested — pass solver ids (${SOLVER_IDS.join(', ')}, native, hspice, auto) or 'all'`);
   }
   const out: SimSolverChoice[] = [];
   for (const token of tokens) {
-    if (token === 'native') {
-      if (!out.includes('native')) out.push('native');
+    if (token === 'native' || token === 'hspice' || token === 'auto') {
+      if (!out.includes(token)) out.push(token);
       continue;
     }
     for (const id of parseSolverList([token], config, opts)) {

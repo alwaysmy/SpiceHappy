@@ -1,0 +1,11 @@
+* 08: Full-wave 4-diode floating bridge rectifier (stiff switching transient)
+V1 a b SIN(0 12 1k)
+D1 a vp DMOD
+D2 b vp DMOD
+D3 0 a DMOD
+D4 0 b DMOD
+R1 vp 0 1k
+C1 vp 0 10u
+.model DMOD D(IS=1e-14 N=1.05)
+.tran 10u 5m UIC
+.end

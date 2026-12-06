@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rm } from 'node:fs/promises';
 import { planSimulation } from '../src/core/sim/split.js';
 import { simulate } from '../src/core/sim/execute.js';
+import { NATIVE_CAPABILITIES } from '../src/core/native/analyze.js';
 import { SOLVERS } from '../src/solvers/registry.js';
 import type { SpiceHappyConfig } from '../src/config.js';
 
@@ -162,7 +163,7 @@ C1 out 0 1u
       solvers: ['native'],
     });
     expect(result.status).toBe('fail');
-    expect(result.runs[0]!.error).toMatch(/subcircuits/);
+    expect(result.runs[0]!.error).toMatch(/subcircuit/);
   });
 });
 
@@ -199,4 +200,53 @@ realDescribe('sim contract: end-to-end on ngspice', () => {  it('splits AC/TRAN,
     expect(result.runs[0]!.artifacts?.logPath).toMatch(/\.log$/);
     await rm(result.artifacts!.root!, { recursive: true, force: true });
   }, 60_000);
+});
+
+describe('auto solver routing & comparisonVerdict', () => {
+  it('routes unsupported native model params away from native in auto mode', async () => {
+    const cjswNet = '* unsupported param for auto fallback\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 CJSW=100p)\n.op\n.end\n';
+    const res = await simulate({
+      circuit: { kind: 'netlist-text', text: cjswNet },
+      solvers: ['auto'],
+    });
+    expect(res.runs[0]?.solver).not.toBe('native');
+  });
+
+  it('solvers: ["auto"] routes flat basic circuit to native and sets comparisonVerdict=none', async () => {
+    const res = await simulate({
+      circuit: { kind: 'netlist-text', text: 'V1 in 0 5\nR1 in out 1k\nR2 out 0 2k\n.op\n.end\n', name: 'div.cir' },
+      solvers: ['auto'],
+    });
+    expect(res.status).toBe('ok');
+    expect(res.comparisonVerdict).toBe('none');
+    expect(res.runs[0]!.solver).toBe('native');
+    expect(res.runs[0]!.routedFrom).toBe('auto');
+  });
+
+  it('routes unsupported .meas syntax (e.g. space-separated FROM/TO) away from native in auto mode', async () => {
+    const measNet = [
+      '* unsupported .meas syntax for native',
+      '.param Rval=1k Cval=1u',
+      'Vin in 0 DC 0 AC 1',
+      'R1 in out {Rval}',
+      'C1 out 0 {Cval}',
+      '.ac dec 10 1 100k',
+      '.meas ac gain_avg AVG mag(v(out)) FROM 1 TO 10',
+      '.end',
+      '',
+    ].join('\n');
+    const res = await simulate({
+      circuit: { kind: 'netlist-text', name: 'rc_meas.cir', text: measNet },
+      solvers: ['auto'],
+    });
+    expect(res.runs[0]?.solver).not.toBe('native');
+    expect(res.runs[0]?.routedFrom).toBe('auto');
+  });
+
+  it('NATIVE_CAPABILITIES reflects inline subckt and real device parameter support', () => {
+    expect(NATIVE_CAPABILITIES.features.some((f) => f.includes('.subckt'))).toBe(true);
+    expect(NATIVE_CAPABILITIES.features.some((f) => f.includes('Cjo'))).toBe(true);
+    expect(NATIVE_CAPABILITIES.unsupported.some((u) => u.startsWith('subcircuits'))).toBe(false);
+    expect(NATIVE_CAPABILITIES.unsupported.some((u) => u.includes('device junction capacitances'))).toBe(false);
+  });
 });

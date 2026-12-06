@@ -1,0 +1,15 @@
+* 20: Convergence Killer #3 — 1e10 Impedance Span + Dual Cascaded Zener Avalanche
+* Tests: extreme matrix conditioning (1 Ohm vs 10 GOhm) + steep dual breakdown knees
+Vin in 0 18
+R1 in z1 100
+Dz1 0 z1 DZ_6V2
+R2 z1 z2 1k
+Dz2 0 z2 DZ_3V3
+* Ultra-high impedance sense divider (10 GOhm) stressing pivot & residual accuracy
+Rhi z2 sense 10g
+Rlo sense 0 10g
+.model DZ_6V2 D (IS=1e-14 N=1.0 BV=6.2 IBV=5m)
+.model DZ_3V3 D (IS=1e-14 N=1.0 BV=3.3 IBV=5m)
+.op
+.dc Vin 0 20 0.5
+.end

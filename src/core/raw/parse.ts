@@ -1,19 +1,11 @@
 import type { RawDialect, RawFile, RawPlot, RawVariable, Series } from './types.js';
 
 /**
- * Parser for SPICE raw files, ported from the layout documentation and reference
- * behavior of Python spicelib (RawRead), supporting LTspice and ngspice dialects:
+ * Parser for SPICE raw files (LTspice, ngspice, QSPICE dialects).
  *
- * - Header: UTF-16LE (LTspice) or UTF-8 (ngspice), key/value lines, a
- *   `Variables:` block, terminated by a `Binary:` or `Values:` line.
- * - Binary data (per point, interleaved):
- *     LTspice TRAN/DC/OP: axis float64 + values float32
- *     LTspice with `double` flag: everything float64
- *     AC (complex): every entry is 2x float64 (re, im); QSPICE AC axis is float64
- *     ngspice: everything float64 (or complex) — never float32
- * - ASCII data (`Values:`): one line per value; the first line of each point is
- *   prefixed with the point index; complex values are `re,im`.
- * - Multiple plots (stepped runs) are concatenated headers+bodies; we loop.
+ * Scans headers directly on raw Buffer bytes so large binary `.raw` files are
+ * never decoded into V8 strings (avoiding 2-3x memory spikes and the ~512 MB
+ * V8 string limit). Only header slices (and ASCII `Values:` bodies) are decoded.
  */
 
 export class RawParseError extends Error {}
@@ -41,24 +33,51 @@ interface ParsedHeader {
   rawParams: Record<string, string>;
   variables: RawVariable[];
   terminator: 'binary:' | 'values:';
-  /** Char offset of the data start, relative to `fromChar`. */
-  dataOffsetChars: number;
+  /** Byte offset of the first data byte immediately following the terminator newline. */
+  dataStartByte: number;
 }
 
-function parseHeader(text: string, fromChar: number): ParsedHeader {
+/** Find the next newline byte offset in `buf` starting at `pos` (UTF-8 or UTF-16LE). */
+function findLineEndByte(buf: Buffer, pos: number, encoding: 'utf8' | 'utf16le'): { eol: number; next: number } {
+  if (encoding === 'utf8') {
+    const idx = buf.indexOf(0x0a, pos);
+    if (idx < 0) return { eol: buf.length, next: buf.length };
+    return { eol: idx, next: idx + 1 };
+  }
+  // UTF-16LE: scan 2-byte code units for 0x000A (`\n`).
+  const limit = buf.length - 1;
+  for (let i = pos; i < limit; i += 2) {
+    if (buf[i] === 0x0a && buf[i + 1] === 0x00) {
+      return { eol: i, next: i + 2 };
+    }
+  }
+  return { eol: buf.length, next: buf.length };
+}
+
+/** Locate the next `Title:` marker in `buf` at or after `fromByte`. */
+function findTitleByte(buf: Buffer, fromByte: number, encoding: 'utf8' | 'utf16le'): number {
+  const needle = encoding === 'utf16le' ? Buffer.from('Title:', 'utf16le') : Buffer.from('Title:', 'utf8');
+  return buf.indexOf(needle, fromByte);
+}
+
+/** Parse a single raw header directly from `buf` starting at `fromByte`. */
+function parseHeaderFromBuffer(buf: Buffer, fromByte: number, encoding: 'utf8' | 'utf16le'): ParsedHeader {
   const rawParams: Record<string, string> = {};
   const variables: RawVariable[] = [];
   let inVariables = false;
 
-  // Scan line by line with exact char offsets (handles \n and \r\n endings).
-  let pos = fromChar;
-  for (;;) {
-    let eol = text.indexOf('\n', pos);
-    if (eol < 0) eol = text.length;
-    const line = text.slice(pos, eol).trim();
+  let pos = fromByte;
+  while (pos < buf.length) {
+    const { eol, next } = findLineEndByte(buf, pos, encoding);
+    const line = buf.subarray(pos, eol).toString(encoding).trim();
     const lower = line.toLowerCase();
     if (lower === 'binary:' || lower === 'values:') {
-      return { rawParams, variables, terminator: lower as 'binary:' | 'values:', dataOffsetChars: eol + 1 - fromChar };
+      return {
+        rawParams,
+        variables,
+        terminator: lower as 'binary:' | 'values:',
+        dataStartByte: next,
+      };
     }
     if (inVariables) {
       if (line !== '') {
@@ -72,8 +91,8 @@ function parseHeader(text: string, fromChar: number): ParsedHeader {
       const colon = line.indexOf(':');
       if (colon > 0) rawParams[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
     }
-    if (eol >= text.length) break;
-    pos = eol + 1;
+    if (next <= pos) break;
+    pos = next;
   }
   throw new RawParseError('Raw header not terminated by Binary:/Values: line');
 }
@@ -112,7 +131,14 @@ function parseCommon(rawParams: Record<string, string>, variables: RawVariable[]
   return { plotname, flags, nPoints };
 }
 
-function plotFields(rawParams: Record<string, string>, plotname: string, flags: string[], variables: RawVariable[], nPoints: number, series: Series[]): RawPlot {
+function plotFields(
+  rawParams: Record<string, string>,
+  plotname: string,
+  flags: string[],
+  variables: RawVariable[],
+  nPoints: number,
+  series: Series[],
+): RawPlot {
   return {
     title: rawParams['Title'] ?? '',
     plotname,
@@ -131,11 +157,12 @@ function readBinaryPlot(
   rawParams: Record<string, string>,
   variables: RawVariable[],
   dialect: RawDialect,
-): RawPlot {
+): { plot: RawPlot; consumedBytes: number } {
   const { plotname, flags, nPoints } = parseCommon(rawParams, variables);
   const kind = resolveValueKind(dialect, flags, plotname);
   const recSize = recordSizeOf(kind, variables.length);
-  if (dataBuf.length < nPoints * recSize) {
+  const totalBytes = nPoints * recSize;
+  if (dataBuf.length < totalBytes) {
     throw new RawParseError(
       `Raw file truncated: need ${nPoints} * ${recSize} bytes of data but only ${dataBuf.length} remain`,
     );
@@ -143,38 +170,49 @@ function readBinaryPlot(
 
   const axis = new Float64Array(nPoints);
   const axisIm = kind.complex ? new Float64Array(nPoints) : null;
-  const values: Series[] = [];
-  for (let v = 1; v < variables.length; v++) {
-    values.push(
-      kind.complex
-        ? { kind: 'complex', re: new Float64Array(nPoints), im: new Float64Array(nPoints) }
-        : { kind: 'real', data: new Float64Array(nPoints) },
-    );
+  const nVals = variables.length - 1;
+  const values: Series[] = new Array<Series>(nVals);
+  for (let v = 0; v < nVals; v++) {
+    values[v] = kind.complex
+      ? { kind: 'complex', re: new Float64Array(nPoints), im: new Float64Array(nPoints) }
+      : { kind: 'real', data: new Float64Array(nPoints) };
   }
 
-  const view = new DataView(dataBuf.buffer, dataBuf.byteOffset, dataBuf.byteLength);
+  const view = new DataView(dataBuf.buffer, dataBuf.byteOffset, totalBytes);
   let off = 0;
-  for (let p = 0; p < nPoints; p++) {
-    if (kind.axisBytes === 16) {
+  if (kind.complex) {
+    const complexVals = values as Array<{ kind: 'complex'; re: Float64Array; im: Float64Array }>;
+    for (let p = 0; p < nPoints; p++) {
       axis[p] = view.getFloat64(off, true);
-      axisIm![p] = view.getFloat64(off + 8, true);
-      off += 16;
-    } else {
-      axis[p] = kind.axisBytes === 4 ? view.getFloat32(off, true) : view.getFloat64(off, true);
-      off += kind.axisBytes;
-    }
-    for (let v = 1; v < variables.length; v++) {
-      const s = values[v - 1]!;
-      if (s.kind === 'complex') {
+      if (kind.axisBytes === 16) {
+        axisIm![p] = view.getFloat64(off + 8, true);
+        off += 16;
+      } else {
+        off += 8;
+      }
+      for (let v = 0; v < nVals; v++) {
+        const s = complexVals[v]!;
         s.re[p] = view.getFloat64(off, true);
         s.im[p] = view.getFloat64(off + 8, true);
         off += 16;
-      } else if (kind.valueBytes === 4) {
-        s.data[p] = view.getFloat32(off, true);
-        off += 4;
+      }
+    }
+  } else {
+    const realVals = values as Array<{ kind: 'real'; data: Float64Array }>;
+    const f32 = kind.valueBytes === 4;
+    for (let p = 0; p < nPoints; p++) {
+      axis[p] = kind.axisBytes === 4 ? view.getFloat32(off, true) : view.getFloat64(off, true);
+      off += kind.axisBytes;
+      if (f32) {
+        for (let v = 0; v < nVals; v++) {
+          realVals[v]!.data[p] = view.getFloat32(off, true);
+          off += 4;
+        }
       } else {
-        s.data[p] = view.getFloat64(off, true);
-        off += 8;
+        for (let v = 0; v < nVals; v++) {
+          realVals[v]!.data[p] = view.getFloat64(off, true);
+          off += 8;
+        }
       }
     }
   }
@@ -183,16 +221,17 @@ function readBinaryPlot(
     axisIm ? { kind: 'complex', re: axis, im: axisIm } : { kind: 'real', data: axis },
     ...values,
   ];
-  return plotFields(rawParams, plotname, flags, variables, nPoints, series);
+  return { plot: plotFields(rawParams, plotname, flags, variables, nPoints, series), consumedBytes: totalBytes };
 }
 
 function readAsciiPlot(
-  text: string,
-  startChar: number,
+  buf: Buffer,
+  startByte: number,
+  encoding: 'utf8' | 'utf16le',
   rawParams: Record<string, string>,
   variables: RawVariable[],
   dialect: RawDialect,
-): { plot: RawPlot; endChar: number } {
+): { plot: RawPlot; endByte: number } {
   const { plotname, flags, nPoints } = parseCommon(rawParams, variables);
   const kind = resolveValueKind(dialect, flags, plotname);
   const isComplex = kind.complex;
@@ -208,19 +247,18 @@ function readAsciiPlot(
     );
   }
 
-  let pos = startChar;
+  let pos = startByte;
   const nextLine = (): string => {
-    let eol = text.indexOf('\n', pos);
-    if (eol < 0) eol = text.length;
-    const line = text.slice(pos, eol).trim();
-    pos = eol + 1;
+    const { eol, next } = findLineEndByte(buf, pos, encoding);
+    const line = buf.subarray(pos, eol).toString(encoding).trim();
+    pos = next;
     return line;
   };
 
   for (let p = 0; p < nPoints; p++) {
     for (let v = 0; v < variables.length; v++) {
       let line = nextLine();
-      while (line === '' && pos < text.length) line = nextLine();
+      while (line === '' && pos < buf.length) line = nextLine();
       if (line === '') throw new RawParseError(`Unexpected end of ASCII raw data at point ${p}, variable ${v}`);
       if (v === 0) {
         const tab = line.indexOf('\t');
@@ -232,7 +270,6 @@ function readAsciiPlot(
         const comma = line.indexOf(',');
         const re = Number.parseFloat(comma >= 0 ? line.slice(0, comma) : line);
         const im = comma >= 0 ? Number.parseFloat(line.slice(comma + 1)) : 0;
-        // 审计 §6: 实部与虚部都必须是有限数——'1,bogus' 不得静默变成 NaN 虚部
         if (!Number.isFinite(re) || !Number.isFinite(im)) {
           throw new RawParseError(`Invalid complex value "${line}" at point ${p}`);
         }
@@ -257,7 +294,7 @@ function readAsciiPlot(
     axisIm ? { kind: 'complex', re: axis, im: axisIm } : { kind: 'real', data: axis },
     ...values,
   ];
-  return { plot: plotFields(rawParams, plotname, flags, variables, nPoints, series), endChar: pos };
+  return { plot: plotFields(rawParams, plotname, flags, variables, nPoints, series), endByte: pos };
 }
 
 /**
@@ -266,38 +303,36 @@ function readAsciiPlot(
  */
 export function parseRaw(buf: Buffer, dialectHint?: RawDialect): RawFile {
   const encoding = detectEncoding(buf);
-  const bytesPerChar = encoding === 'utf16le' ? 2 : 1;
-  const text = encoding === 'utf16le' ? buf.toString('utf16le') : buf.toString('utf8');
-
   const plots: RawPlot[] = [];
   let rawType: RawFile['rawType'] = 'binary';
-  let cursorChar = 0;
+  let cursorByte = 0;
 
-  // 字符位置 ↔ 字节位置换算：UTF-8 头部含多字节字符（如中文 Title）时二者不相等，
-  // 二进制数据起点必须按【字节】计算（审计 §6：旧实现 dataChar * 1 当字节用，
-  // 头部每多一个多字节字符数据就错位 1+ 字节）。
-  const charToByte = (c: number): number =>
-    encoding === 'utf16le' ? c * 2 : Buffer.byteLength(text.slice(0, c), 'utf8');
-  const byteToChar = (b: number): number =>
-    encoding === 'utf16le' ? b / 2 : buf.toString('utf8', 0, b).length;
-
-  for (;;) {
-    const titleChar = text.indexOf('Title:', cursorChar);
-    if (titleChar < 0) break;
-    const header = parseHeader(text, titleChar);
+  while (cursorByte < buf.length) {
+    const titleByte = findTitleByte(buf, cursorByte, encoding);
+    if (titleByte < 0) break;
+    const header = parseHeaderFromBuffer(buf, titleByte, encoding);
     const dialect = dialectHint ?? detectDialect(header.rawParams);
-    const dataChar = titleChar + header.dataOffsetChars;
     if (header.terminator === 'binary:') {
-      const dataByte = charToByte(dataChar);
-      const plot = readBinaryPlot(buf.subarray(dataByte), header.rawParams, header.variables, dialect);
+      const { plot, consumedBytes } = readBinaryPlot(
+        buf.subarray(header.dataStartByte),
+        header.rawParams,
+        header.variables,
+        dialect,
+      );
       plots.push(plot);
-      const kind = resolveValueKind(dialect, plot.flags, plot.plotname);
-      cursorChar = byteToChar(dataByte + plot.nPoints * recordSizeOf(kind, plot.variables.length));
+      cursorByte = header.dataStartByte + consumedBytes;
       rawType = 'binary';
     } else {
-      const { plot, endChar } = readAsciiPlot(text, dataChar, header.rawParams, header.variables, dialect);
+      const { plot, endByte } = readAsciiPlot(
+        buf,
+        header.dataStartByte,
+        encoding,
+        header.rawParams,
+        header.variables,
+        dialect,
+      );
       plots.push(plot);
-      cursorChar = endChar;
+      cursorByte = endByte;
       rawType = 'ascii';
     }
   }

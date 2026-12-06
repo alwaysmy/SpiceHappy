@@ -1,0 +1,10 @@
+* Regression 22: Parallel ideal inductors forming a DC short-circuit loop
+* Previously failed in native DC OP with 'singular matrix'; fixed via automatic 1e-9 Ohm DC inductor rser.
+* Analytical DC solution: v(n1) = v(out) = 2.500 V (LTspice & native match; ngspice-39 drifts to 4.35V!).
+V1 in 0 5
+R1 in n1 10
+L1 n1 out 1m
+L2 n1 out 2m
+R2 out 0 10
+.op
+.end

@@ -1,0 +1,13 @@
+* 07: Dual-rail diode clipper with RC load (nonlinear clipping + .four THD)
+V1 in 0 SIN(0 5 1k)
+VP vp 0 2.0
+VN vn 0 -2.0
+R1 in out 1k
+D1 out vp DMOD
+D2 vn out DMOD
+R2 out 0 10k
+C1 out 0 10n
+.model DMOD D(IS=1e-14 N=1)
+.tran 10u 3m UIC
+.four 1k v(out)
+.end

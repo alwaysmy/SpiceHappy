@@ -1,19 +1,15 @@
 /**
  * MCP 异步任务表（`jobs_run` / `jobs_status` / `jobs_wait` / `jobs_cancel` / `jobs_list`）。
  *
- * 设计（docs/mcp-design.md §2.7/§2.8）：
- *  - 只做执行控制面：起任务、查状态、等结果、取消、列表；结果读取走 `result` 字段。
- *  - 状态机：queued → running → completed | failed | cancelled（终态不可再变）。
- *  - 与 CLI/HTTP 同一 `simulate()` 契约：`SimResult.status === 'fail'` 是**正常领域结果**
- *    （job state = completed），只有 runner 抛异常才是 `failed`。
- *  - 任务表在 MCP 进程内存里；进程退出即消失（不承诺跨 session 持久化）。
- *  - `runner` 可注入：测试用假 runner 覆盖取消/超时语义，不需要真跑仿真。
+ * 状态机：queued → running → completed | failed | cancelled（终态不可再变）。
+ * 受 `maxActiveJobs` 并发上限约束，超出的任务进入 queued 队列并按 FIFO 调度。
  */
 
 import { randomUUID } from 'node:crypto';
 import { simulate } from '../core/sim/execute.js';
 import { loadConfig } from '../config.js';
 import type { SimRequest, SimResult } from '../core/sim/contract.js';
+import type { SweepProgress } from '../core/sweep/run-sweep.js';
 
 export type JobState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -32,6 +28,8 @@ export interface JobSummary {
   finishedAt?: string;
   durationMs?: number;
   request: JobRequestSummary;
+  /** 批量扫描等长任务的实时进度。 */
+  progress?: SweepProgress;
   /** 任务完成后的 `SimResult`（cancelled/failed 时不存在）。 */
   result?: SimResult;
   error?: string;
@@ -52,11 +50,14 @@ interface InternalJob {
   startedAt: number | null;
   finishedAt: number | null;
   request: JobRequestSummary;
+  progress?: SweepProgress;
   result?: SimResult;
   error?: string;
   cancelRequested: boolean;
   controller: AbortController;
   done: Promise<void>;
+  resolveDone: () => void;
+  exec: () => Promise<void>;
 }
 
 const DEFAULT_WAIT_MS = 30_000;
@@ -77,11 +78,14 @@ function iso(ms: number | null): string | undefined {
 
 export class JobManager {
   private readonly jobs = new Map<string, InternalJob>();
+  private readonly queue: InternalJob[] = [];
+  private activeCount = 0;
 
   constructor(
     private readonly runner: JobRunner = async (request, opts) =>
       simulate(request, { signal: opts.signal, config: await loadConfig() }),
     private readonly maxJobs = 50,
+    private readonly maxActiveJobs = 2,
   ) {}
 
   private summary(job: InternalJob): JobSummary {
@@ -97,6 +101,7 @@ export class JobManager {
       ...(finishedAt !== undefined ? { finishedAt } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
       request: job.request,
+      ...(job.progress ? { progress: job.progress } : {}),
       ...(job.result ? { result: job.result } : {}),
       ...(job.error ? { error: job.error } : {}),
       cancelRequested: job.cancelRequested,
@@ -114,6 +119,27 @@ export class JobManager {
     if (job.state !== 'running' && job.state !== 'queued') return; // 终态不可覆盖（取消优先）
     job.state = state;
     job.finishedAt = Date.now();
+    job.resolveDone();
+  }
+
+  private launch(job: InternalJob): void {
+    if (job.state !== 'queued') return;
+    job.state = 'running';
+    job.startedAt = Date.now();
+    this.activeCount++;
+    void job.exec().finally(() => {
+      this.activeCount = Math.max(0, this.activeCount - 1);
+      this.drainQueue();
+    });
+  }
+
+  private drainQueue(): void {
+    while (this.activeCount < this.maxActiveJobs && this.queue.length > 0) {
+      const next = this.queue.shift()!;
+      if (next.state === 'queued') {
+        this.launch(next);
+      }
+    }
   }
 
   /** 淘汰最老的终态任务，避免内存无限增长。 */
@@ -128,36 +154,47 @@ export class JobManager {
     }
   }
 
-  /** 起一个异步仿真任务，立即返回 job handle。 */
+  /** 起一个异步仿真任务，立即返回 job handle（超出并发上限时进入 queued）。 */
   start(request: SimRequest): JobSummary {
     const id = `job_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const controller = new AbortController();
     const job: InternalJob = {
       id,
-      state: 'running',
+      state: 'queued',
       createdAt: Date.now(),
-      startedAt: Date.now(),
+      startedAt: null,
       finishedAt: null,
       request: summarizeRequest(request),
       cancelRequested: false,
-      controller: new AbortController(),
-      done: Promise.resolve(),
+      controller,
+      done,
+      resolveDone,
+      exec: async () => {
+        try {
+          const result = await this.runner(request, { signal: controller.signal });
+          if (job.state !== 'cancelled') {
+            job.result = result;
+            this.finish(job, 'completed');
+          }
+        } catch (err) {
+          if (job.state !== 'cancelled') {
+            job.error = (err as Error).message;
+            this.finish(job, 'failed');
+          }
+        }
+      },
     };
-    job.done = (async () => {
-      try {
-        const result = await this.runner(request, { signal: job.controller.signal });
-        if (job.state !== 'cancelled') {
-          job.result = result;
-          this.finish(job, 'completed');
-        }
-      } catch (err) {
-        if (job.state !== 'cancelled') {
-          job.error = (err as Error).message;
-          this.finish(job, 'failed');
-        }
-      }
-    })();
     this.jobs.set(id, job);
     this.evict();
+    if (this.activeCount < this.maxActiveJobs) {
+      this.launch(job);
+    } else {
+      this.queue.push(job);
+    }
     return this.summary(job);
   }
 
@@ -186,8 +223,13 @@ export class JobManager {
   cancel(id: string): JobSummary {
     const job = this.get(id);
     if (job.state !== 'running' && job.state !== 'queued') return this.summary(job);
+    const wasQueued = job.state === 'queued';
     job.cancelRequested = true;
     job.controller.abort();
+    if (wasQueued) {
+      const idx = this.queue.indexOf(job);
+      if (idx >= 0) this.queue.splice(idx, 1);
+    }
     this.finish(job, 'cancelled');
     return this.summary(job);
   }

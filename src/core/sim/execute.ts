@@ -23,9 +23,15 @@ import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES, type SolverComparison } from '../validate/compare.js';
 import { routeHspiceToNgspice } from '../compat/hspice.js';
-import { runNativeAnalysis } from '../native/analyze.js';
+import { parseNativeAnalysis, runNativeAnalysis } from '../native/analyze.js';
+import { parseNativeNetlist } from '../native/netlist.js';
+import { parseNativeMeasCard } from '../native/meas.js';
 import type { NativeEngineOptions } from '../native/circuit.js';
 import { importLtspiceAscFile } from '../import/ltspice-asc.js';
+import { readTscInventory } from '../tina/tsc-reader.js';
+import { buildTscNetlist } from '../tina/tsc-netlist.js';
+import { extractSpiceFromTsc } from '../tina/tsc.js';
+import { inlineModelDependencies } from '../tina/model-resolver.js';
 import {
   SIM_SCHEMA_VERSION,
   type SimComparison,
@@ -37,7 +43,7 @@ import {
   type SimSolverId,
 } from './contract.js';
 import { planSimulation, parseMeasureCard, type PlannedAnalysis, type SimulationPlan } from './split.js';
-import { runNetlist } from './run.js';
+import { collectIncludeDeps, runNetlist } from './run.js';
 import { cleanupWorkDir } from './workdir.js';
 import { loadNativeBackend, type NativeBackend } from '../native/backend.js';
 
@@ -89,7 +95,30 @@ function solverOrder(solvers: SimRequestedSolverId[]): SimRequestedSolverId[] {
 
 const NATIVE_ID = 'native' as const;
 const HSPICE_REQUEST_ID = 'hspice' as const;
-const ALL_SOLVER_IDS: readonly SimRequestedSolverId[] = [...SOLVER_IDS, NATIVE_ID, HSPICE_REQUEST_ID];
+const AUTO_REQUEST_ID = 'auto' as const;
+const ALL_SOLVER_IDS: readonly SimRequestedSolverId[] = [...SOLVER_IDS, NATIVE_ID, HSPICE_REQUEST_ID, AUTO_REQUEST_ID];
+const AUTO_EXTERNAL_PRIORITY: readonly SolverId[] = ['ltspice', 'ngspice', 'qspice'];
+
+/** Quick static check for whether the bundled native engine can handle this circuit. */
+function canNativeHandleCircuit(
+  text: string,
+  analyses: readonly PlannedAnalysis[],
+  extraMeasures: readonly string[] = [],
+): boolean {
+  if (!analyses.every((a) => NATIVE_ANALYSES.has(a.type))) return false;
+  if (/^\s*\.control\b/im.test(text)) return false;
+  try {
+    const net = parseNativeNetlist(text);
+    for (const card of net.meas) parseNativeMeasCard(card);
+    for (const card of extraMeasures) parseNativeMeasCard(card);
+    for (const a of analyses) {
+      if (a.card) parseNativeAnalysis(a.card);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function parseSolvers(raw: unknown): SimRequestedSolverId[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('solvers must be a non-empty array of solver ids');
@@ -118,12 +147,12 @@ interface LoadedCircuit {
   name: string;
   sha256: string;
   kind: 'netlist-path' | 'netlist-text';
-  /** Directory relative includes resolve against (null for text input). */
+  /** Directory relative includes resolve against (null for text input without baseDir). */
   baseDir: string | null;
   sourcePath: string | null;
   /** Set when the source was a schematic converted to a netlist before running. */
-  importedFrom?: 'asc';
-  /** Import-level warnings (e.g. skipped .asc records) surfaced in SimResult. */
+  importedFrom?: 'asc' | 'tsc';
+  /** Import-level warnings (e.g. skipped .asc/.tsc records) surfaced in SimResult. */
   importWarnings?: string[];
 }
 
@@ -149,9 +178,41 @@ async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit
       };
     }
     if (ext === '.tsc') {
-      throw new Error(
-        '.tsc is a TINA schematic. Run `spicehappy tsc-export <file.tsc> -o <dir>` (or `tina-export` for TINA-generated netlists) first, then pass one of the exported netlists',
-      );
+      if (!(await exists(file))) {
+        throw new Error(
+          `.tsc is a TINA schematic (file not found: ${file}). Run \`spicehappy tsc-export <file.tsc> -o <dir>\` or pass an existing .tsc path`,
+        );
+      }
+      const buf = await readFile(file);
+      const inv = readTscInventory(buf);
+      if (inv.components.length === 0) {
+        throw new Error(
+          `.tsc static import decoded 0 components (${file}). Run \`spicehappy tsc-export <file.tsc> -o <dir>\` (or \`tina-export\`) to diagnose`,
+        );
+      }
+      const embedded = (await extractSpiceFromTsc(file)).lines;
+      const built = buildTscNetlist(inv, buf, { modelLines: embedded });
+      if (built.errors.length > 0) {
+        throw new Error(
+          `.tsc static import hit unsupported records (${built.errors.slice(0, 3).join('; ')}). Run \`spicehappy tsc-export <file.tsc> -o <dir>\` to inspect`,
+        );
+      }
+      const inlined = inlineModelDependencies(built.text, []);
+      const text = inlined.text.replace(/^\uFEFF/, '');
+      const importWarnings = [
+        ...built.warnings.map((w) => `[tsc] ${w}`),
+        ...inlined.missing.map((m) => `[tsc] unresolved external model: ${m} (use tsc-export with TINA library)`),
+      ];
+      return {
+        text,
+        name: path.basename(file),
+        sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
+        kind: 'netlist-path',
+        baseDir: path.dirname(file),
+        sourcePath: file,
+        importedFrom: 'tsc',
+        ...(importWarnings.length > 0 ? { importWarnings } : {}),
+      };
     }
     if (ext === '.tsm') {
       throw new Error('.tsm is a TINA macro container, not a circuit; use `tina-extract` / `decrypt` instead');
@@ -170,16 +231,19 @@ async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit
   if (source.kind === 'netlist-text') {
     const text = source.text.replace(/^\uFEFF/, '');
     if (!text.trim()) throw new Error('netlist-text is empty');
-    // Relative .include/.lib cannot be resolved without a base directory; fail
-    // closed instead of letting the solver emit a confusing "file not found".
-    const rel = text
-      .split(/\r?\n/)
-      .map((l) => /^\s*\.(?:include|lib)\s+(.+)$/i.exec(l)?.[1]?.trim().replace(/^["']|["']$/g, ''))
-      .filter((v): v is string => !!v && !path.isAbsolute(v) && !v.startsWith('<'));
-    if (rel.length > 0) {
-      throw new Error(
-        `netlist-text has relative .include/.lib references (${rel.slice(0, 3).join(', ')}); use circuit.kind='netlist-path' so dependencies can be resolved`,
-      );
+    const baseDir = source.baseDir?.trim() ? path.resolve(source.baseDir.trim()) : null;
+    if (baseDir === null) {
+      // Relative .include/.lib cannot be resolved without a base directory; fail
+      // closed instead of letting the solver emit a confusing "file not found".
+      const rel = text
+        .split(/\r?\n/)
+        .map((l) => /^\s*\.(?:include|lib)\s+(.+)$/i.exec(l)?.[1]?.trim().replace(/^["']|["']$/g, ''))
+        .filter((v): v is string => !!v && !path.isAbsolute(v) && !v.startsWith('<'));
+      if (rel.length > 0) {
+        throw new Error(
+          `netlist-text has relative .include/.lib references (${rel.slice(0, 3).join(', ')}); provide circuit.baseDir or use circuit.kind='netlist-path' so dependencies can be resolved`,
+        );
+      }
     }
     const name = source.name?.trim() || 'circuit.cir';
     return {
@@ -187,7 +251,7 @@ async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit
       name,
       sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
       kind: 'netlist-text',
-      baseDir: null,
+      baseDir,
       sourcePath: null,
     };
   }
@@ -245,7 +309,7 @@ function unavailableRun(
   analysis: PlannedAnalysis,
   error: string,
   plan: SimulationPlan,
-  routedFrom?: 'hspice',
+  routedFrom?: 'hspice' | 'auto',
 ): SimRunResult {
   return {
     solver,
@@ -265,10 +329,10 @@ function unavailableRun(
 }
 
 interface ExecuteTask {
-  /** Backend that actually executes the netlist (hspice requests execute on ngspice). */
+  /** Backend that actually executes the netlist (hspice→ngspice, auto→native/external). */
   solver: SimSolverId;
-  /** Set when this task came from a routed pseudo-solver request (currently hspice). */
-  routedFrom?: 'hspice';
+  /** Set when this task came from a routed pseudo-solver request (hspice or auto). */
+  routedFrom?: 'hspice' | 'auto';
   version: string | null;
   exePath: string | null;
   analysis: PlannedAnalysis;
@@ -299,19 +363,33 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const externalNames = externalMeasureNames(plan);
   // Native model-parameter override is an offline diagnostic switch; it may
   // arrive through the request (CLI/HTTP/MCP) or the direct API options.
+  const autoUsesNative = solvers.includes(AUTO_REQUEST_ID) && canNativeHandleCircuit(circuit.text, plan.analyses, externalMeasures);
+  const needsNative = solvers.includes(NATIVE_ID) || autoUsesNative;
   const nativeModelParamOverride =
-    solvers.includes(NATIVE_ID) && (req.nativeOptions?.allowUnsupportedModelParams === true || opts.nativeOptions?.allowUnsupportedModelParams === true);
+    needsNative && (req.nativeOptions?.allowUnsupportedModelParams === true || opts.nativeOptions?.allowUnsupportedModelParams === true);
   const effectiveNativeOptions =
     nativeModelParamOverride || opts.nativeOptions
       ? { ...(opts.nativeOptions ?? {}), ...(nativeModelParamOverride ? { allowUnsupportedModelParams: true } : {}) }
       : undefined;
-  const nativeBackend: NativeBackend = solvers.includes(NATIVE_ID)
-    ? await loadNativeBackend(effectiveNativeOptions)
+  const estimatedNativeElements = needsNative
+    ? circuit.text.split(/\r?\n/).filter((l) => {
+        const t = l.trim();
+        return t.length > 0 && !t.startsWith('*') && !t.startsWith('.') && !t.startsWith('+');
+      }).length
+    : 0;
+  const skipWasmForSmallCircuit =
+    needsNative &&
+    !opts.nativeOptions &&
+    process.env['SPICEHAPPY_DISABLE_WASM'] === undefined &&
+    estimatedNativeElements <= 40;
+  const nativeBackend: NativeBackend = needsNative
+    ? skipWasmForSmallCircuit
+      ? { options: { ...(effectiveNativeOptions ?? {}), denseFastThreshold: 64 }, dispose: () => {} }
+      : await loadNativeBackend(effectiveNativeOptions)
     : { options: effectiveNativeOptions ?? {}, dispose: () => {} };
-  // `.meas` values are produced inside the native run (no log file to parse), so
-  // they travel through this side channel keyed by solver|analysisId.
-  const nativeMeasurements = new Map<string, ReadonlyArray<{ name: string; value: number }>>();
-  const nativeRunKey = (solver: string, analysisId: string): string => `${solver}|${analysisId}`;
+  // Measurements collected during task execution (native in-process or single-pass external log read).
+  const collectedMeasurements = new Map<string, ReadonlyArray<{ name: string; value: number }>>();
+  const runKey = (solver: string, analysisId: string): string => `${solver}|${analysisId}`;
   const globalWarnings = [
     ...plan.warnings,
     ...(circuit.importWarnings ?? []),
@@ -328,13 +406,65 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   // Detect solvers up front: one failing probe must not abort the matrix.
   const infos = await Promise.all(
     solvers.map(async (id) => {
+      if (id === AUTO_REQUEST_ID) {
+        if (autoUsesNative) {
+          return {
+            id,
+            engineId: NATIVE_ID as SimSolverId,
+            routedFrom: 'auto' as const,
+            exePath: null as string | null,
+            version: 'native-0.1',
+            available: true,
+            problems: [] as string[],
+          };
+        }
+        const tried: string[] = [];
+        for (const candidate of AUTO_EXTERNAL_PRIORITY) {
+          if (!isSolverEnabled(candidate, config)) {
+            tried.push(`${candidate}: disabled`);
+            continue;
+          }
+          const info = await SOLVERS[candidate].detect(config);
+          if (info.available && info.exePath) {
+            return {
+              id,
+              engineId: candidate as SimSolverId,
+              routedFrom: 'auto' as const,
+              exePath: info.exePath,
+              version: info.version,
+              available: true,
+              problems: [] as string[],
+            };
+          }
+          tried.push(`${candidate}: ${info.problems.join(', ') || 'unavailable'}`);
+        }
+        return {
+          id,
+          engineId: 'ltspice' as SimSolverId,
+          routedFrom: 'auto' as const,
+          exePath: null as string | null,
+          version: null as string | null,
+          available: false,
+          problems: [`auto routing requires an external solver (${tried.join('; ')})`],
+        };
+      }
       if (id === NATIVE_ID) {
-        return { id, exePath: null as string | null, version: 'native-0.1', available: true, problems: [] as string[] };
+        return {
+          id,
+          engineId: NATIVE_ID as SimSolverId,
+          routedFrom: undefined,
+          exePath: null as string | null,
+          version: 'native-0.1',
+          available: true,
+          problems: [] as string[],
+        };
       }
       if (id === HSPICE_REQUEST_ID) {
         if (hspiceRoute && !hspiceRoute.routed) {
           return {
             id,
+            engineId: 'ngspice' as SimSolverId,
+            routedFrom: 'hspice' as const,
             exePath: null as string | null,
             version: null as string | null,
             available: false,
@@ -344,6 +474,8 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
         if (!isSolverEnabled('ngspice', config)) {
           return {
             id,
+            engineId: 'ngspice' as SimSolverId,
+            routedFrom: 'hspice' as const,
             exePath: null as string | null,
             version: null as string | null,
             available: false,
@@ -353,6 +485,8 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
         const info = await SOLVERS.ngspice.detect(config);
         return {
           id,
+          engineId: 'ngspice' as SimSolverId,
+          routedFrom: 'hspice' as const,
           exePath: info.exePath,
           version: info.version,
           available: info.available,
@@ -360,17 +494,33 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
         };
       }
       if (!isSolverEnabled(id, config)) {
-        return { id, exePath: null as string | null, version: null as string | null, available: false, problems: ['disabled in config (solvers.*.enabled)'] };
+        return {
+          id,
+          engineId: id as SimSolverId,
+          routedFrom: undefined,
+          exePath: null as string | null,
+          version: null as string | null,
+          available: false,
+          problems: ['disabled in config (solvers.*.enabled)'],
+        };
       }
       const info = await SOLVERS[id].detect(config);
-      return { id, exePath: info.exePath, version: info.version, available: info.available, problems: info.problems };
+      return {
+        id,
+        engineId: id as SimSolverId,
+        routedFrom: undefined,
+        exePath: info.exePath,
+        version: info.version,
+        available: info.available,
+        problems: info.problems,
+      };
     }),
   );
 
   const tasks: Array<{ task: ExecuteTask } | { failed: SimRunResult }> = [];
   for (const info of infos) {
-    const routedFrom = info.id === HSPICE_REQUEST_ID ? ('hspice' as const) : undefined;
-    const engineId: SimSolverId = routedFrom ? 'ngspice' : (info.id as SimSolverId);
+    const routedFrom = info.routedFrom;
+    const engineId: SimSolverId = info.engineId;
     const analyses = info.id === HSPICE_REQUEST_ID ? (hspicePlan?.analyses ?? plan.analyses) : plan.analyses;
     for (const analysis of analyses) {
       if (!info.available || (engineId !== NATIVE_ID && !info.exePath)) {
@@ -420,14 +570,22 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const root = opts.workRoot ?? created!.dir;
   await mkdir(root, { recursive: true });
 
+  // Precompute include dependencies once across the (solver × analysis) matrix.
+  const hasExternalTasks = tasks.some((entry) => 'task' in entry && entry.task.solver !== NATIVE_ID);
+  const precomputedDeps =
+    hasExternalTasks && circuit.sourcePath !== null && circuit.importedFrom === undefined
+      ? await collectIncludeDeps(circuit.sourcePath, circuit.baseDir ?? undefined)
+      : undefined;
+
   const executeTask = async (task: ExecuteTask): Promise<SimRunResult> => {
     if (task.solver === NATIVE_ID) {
       const started = Date.now();
       try {
         const native = runNativeAnalysis(task.analysis.text, task.analysis.card, nativeBackend.options);
-        nativeMeasurements.set(nativeRunKey(task.solver, task.analysis.id), native.measurements);
+        collectedMeasurements.set(runKey(task.solver, task.analysis.id), native.measurements);
         return {
           solver: task.solver,
+          ...(task.routedFrom ? { routedFrom: task.routedFrom } : {}),
           solverVersion: task.version,
           analysisId: task.analysis.id,
           analysisType: task.analysis.type,
@@ -443,6 +601,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       } catch (err) {
         return {
           solver: task.solver,
+          ...(task.routedFrom ? { routedFrom: task.routedFrom } : {}),
           solverVersion: task.version,
           analysisId: task.analysis.id,
           analysisType: task.analysis.type,
@@ -491,6 +650,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       result = await runNetlist(task.solver, exePath, netlistPath, {
         workDir: runDir,
         timeoutMs,
+        ...(precomputedDeps !== undefined ? { precomputedDeps } : {}),
         ...(circuit.baseDir !== null ? { includeRoot: circuit.baseDir } : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),
       });
@@ -512,11 +672,22 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       };
     }
 
-    const routeWarnings = task.routedFrom ? (hspiceRoute?.warnings ?? []) : [];
+    const routeWarnings = task.routedFrom === 'hspice' ? (hspiceRoute?.warnings ?? []) : [];
     const warnings = [...planWarningsForRun(plan), ...routeWarnings];
     if (result.logPath) {
       try {
-        warnings.push(...logWarnings(await readFile(result.logPath, 'utf8')));
+        // Read log once for both warnings and `.meas` extraction.
+        const logText = await readFile(result.logPath, 'utf8');
+        warnings.push(...logWarnings(logText));
+        if (result.ok) {
+          const parsed = measuresFromLog(task.solver, logText);
+          const list = Object.entries(parsed)
+            .filter(([, value]) => Number.isFinite(value))
+            .map(([name, value]) => ({ name, value }));
+          if (list.length > 0) {
+            collectedMeasurements.set(runKey(task.solver, task.analysis.id), list);
+          }
+        }
       } catch {
         // log vanished/unreadable — the run status already reflects the process
       }
@@ -532,7 +703,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     let metrics: SolverMetrics | undefined;
     if (ok && result.rawPath) {
       try {
-        const raw = parseRaw(await readFile(result.rawPath), task.solver === 'qspice' ? 'qspice' : undefined);
+        const raw = parseRaw(await readFile(result.rawPath), task.solver);
         metrics = extractMetrics(raw);
       } catch (err) {
         warnings.push(`raw parse failed: ${(err as Error).message}`);
@@ -571,46 +742,22 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const measurements: SimMeasurement[] = [];
   for (const run of runResults) {
     if (!run.ok) continue;
-    if (run.solver === NATIVE_ID) {
-      // Native `.meas` results are computed in-process (no log to parse) and are
-      // reported with the same source classification as external measurements.
-      for (const m of nativeMeasurements.get(nativeRunKey(run.solver, run.analysisId)) ?? []) {
-        if (!Number.isFinite(m.value)) continue;
-        measurements.push({
-          solver: run.solver,
-          analysisId: run.analysisId,
-          name: m.name,
-          value: m.value,
-          source: externalNames.has(m.name.toLowerCase()) ? 'external-meas' : 'inline-meas',
-        });
-      }
-      continue;
-    }
-    if (!run.artifacts?.logPath) continue;
-    try {
-      const measures = measuresFromLog(run.solver, await readFile(run.artifacts.logPath, 'utf8'));
-      for (const [name, value] of Object.entries(measures)) {
-        if (!Number.isFinite(value)) continue;
-        measurements.push({
-          solver: run.solver,
-          analysisId: run.analysisId,
-          name,
-          value,
-          source: externalNames.has(name.toLowerCase()) ? 'external-meas' : 'inline-meas',
-        });
-      }
-    } catch {
-      // measurement parsing is best-effort; the run remains successful
+    for (const m of collectedMeasurements.get(runKey(run.solver, run.analysisId)) ?? []) {
+      if (!Number.isFinite(m.value)) continue;
+      measurements.push({
+        solver: run.solver,
+        analysisId: run.analysisId,
+        name: m.name,
+        value: m.value,
+        source: externalNames.has(m.name.toLowerCase()) ? 'external-meas' : 'inline-meas',
+      });
     }
   }
 
-  // Comparisons happen between actual backends: a routed hspice request executes
-  // on ngspice, so it counts as ngspice (requesting hspice + ngspice together is
-  // deduplicated into one backend — comparing a backend with itself is meaningless).
+  // Comparisons happen between actual backends (deduplicated).
   const comparisonSolvers: SimSolverId[] = [];
-  for (const id of solvers) {
-    const actual: SimSolverId = id === HSPICE_REQUEST_ID ? 'ngspice' : id;
-    if (!comparisonSolvers.includes(actual)) comparisonSolvers.push(actual);
+  for (const info of infos) {
+    if (!comparisonSolvers.includes(info.engineId)) comparisonSolvers.push(info.engineId);
   }
 
   const comparisons: SimComparison[] = [];
@@ -632,6 +779,8 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
   const okRuns = runResults.filter((r) => r.ok).length;
   const status: SimResult['status'] = okRuns === runResults.length ? 'ok' : okRuns === 0 ? 'fail' : 'partial';
+  const comparisonVerdict: SimResult['comparisonVerdict'] =
+    comparisons.length === 0 ? 'none' : comparisons.some((c) => c.verdict === 'fail') ? 'fail' : 'pass';
   // 比较失败不影响 status（status 说的是"求解是否跑成功"），但必须让它可见：
   // 否则 CLI 打印 "compare → fail" 而 status 仍是 "ok"，用户会误读（审计 P1-3）。
   globalWarnings.push(...comparisonWarnings(comparisons));
@@ -639,6 +788,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const result: SimResult = {
     schemaVersion: SIM_SCHEMA_VERSION,
     status,
+    comparisonVerdict,
     circuit: {
       kind: circuit.kind,
       ...(circuit.importedFrom ? { importedFrom: circuit.importedFrom } : {}),
