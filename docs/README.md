@@ -17,7 +17,7 @@
 | 改测量/统计逻辑 | [`measurement-playbook.md`](measurement-playbook.md)（先看有哪些坑） |
 | 处理模型补丁 | [`patches-and-convergence.md`](patches-and-convergence.md)（补丁分级与溯源流程） |
 | 改 HSPICE 路由 / 评估 HSPICE 兼容性 | [`hspice-coverage.md`](hspice-coverage.md)（支持矩阵 + 实测限制 + 静默风险） |
-| 改 native 引擎 / 评估算法差距 | [`native-engine.md`](native-engine.md)（能力边界）+ [`native-engine-architecture.md`](native-engine-architecture.md)（分层/迁移/测试矩阵）+ [`solver-algorithms.md`](solver-algorithms.md)（LTspice/ngspice 算法对照与来源） |
+| 改 native 引擎 / 评估算法差距 | [`native-engine.md`](native-engine.md)（能力边界）+ [`native-engine-architecture.md`](native-engine-architecture.md)（分层/迁移/测试矩阵）+ [`solver-algorithms.md`](solver-algorithms.md)（LTspice/ngspice 算法对照与来源）+ [`known-issues.md`](known-issues.md)（仍存在的缺陷/已修复历史） |
 | 仿真产物 / 工作区 | [`workspace.md`](workspace.md)（根目录解析、runs 布局、prune、从 %TEMP% 迁移） |
 | 碰 TINA 相关 | [`tina-research.md`](tina-research.md) + [`tina-automation.md`](tina-automation.md) |
 | 了解 SPICE 现状 / 复盘本轮错误 | [`spice-research-2026.md`](spice-research-2026.md)（ngspice/Xyce/OpenVAF 进展、静默错误清单、纠偏路线） |
@@ -29,6 +29,7 @@
 | 仿真不收敛 / 结果异常 | [`patches-and-convergence.md`](patches-and-convergence.md)（收敛技巧手册） |
 | 测量值不对 / `.meas` 不生效 | [`measurement-playbook.md`](measurement-playbook.md)（`.meas` 的 4 个坑） |
 | 扫描/MC 结果奇怪 | 同上（采样器设计与可复现性） |
+| native 结果可疑 / 想确认已知缺陷 | [`known-issues.md`](known-issues.md)（仍存在的问题 + 已修复历史 + 能力边界） |
 | 求解器路径找不到 | [`../HANDOVER.md`](../HANDOVER.md) §3 + `spicehappy doctor` |
 | HSPICE 网表结果可疑 / 想确认支持范围 | [`hspice-coverage.md`](hspice-coverage.md)（单引擎事实、fail-closed、静默风险清单） |
 | TINA 自动化失败 | [`tina-automation.md`](tina-automation.md)（实现要点与三个坑） |
@@ -85,5 +86,6 @@
 | [`tsc-static-history.md`](tsc-static-history.md) | 历史结果 | 新批跑/修复归档时 |
 | [`solver-algorithms.md`](solver-algorithms.md) | 算法调研（含来源分级） | 新增参考实现事实/差距变化时 |
 | [`native-engine-architecture.md`](native-engine-architecture.md) | 架构评审 + 迁移步骤 + 可靠性矩阵 | 分层/迁移/测试计划变化时 |
+| [`known-issues.md`](known-issues.md) | 原生引擎已知问题清单（唯一权威） | 新增/修复 native 缺陷时 |
 
 **维护机制细则见 [`DEVELOPMENT.md`](DEVELOPMENT.md) §4**（含提交前检查清单）。

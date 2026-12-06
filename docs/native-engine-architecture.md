@@ -184,9 +184,9 @@ interface AnalysisDriver<Req, Res> {
 | 非线性 .op（D/Q/M） | LTspice/ngspice `.op` | 不可收敛偏置（mos_diffpair） | 有对拍（v0.11 起） | 已知失败项未被当作负例固定 |
 | 齐纳/击穿 | LTspice/ngspice（v0.12 已修） | 反向电压超 BV、BV=0、IBV 缺失 | `native-engine.test.ts` zener | 温度/多模型组合 |
 | 开关（二极管整流） | LTspice/ngspice 波形 | 理想开关（Ron=0）、不收敛 | 展示页有对拍 | 固定步长误差无阈值 |
-| 振荡器/高 Q | LTspice/ngspice | 无 UIC 的振荡器 | ❌ | 需要 LTE 后才能对拍 |
+| 振荡器/高 Q | LTspice/ngspice（频率） | 无 UIC 的振荡器 | ✅ 外部 LC/RC + 理想源（`tests/native-ic.test.ts`） | 真实晶体管振荡器仍不可信（依赖器件寄生）；幅度不参与对拍 |
 | 线性 AC | 解析解（RC/分压/滤波）+ LTspice | 非线性器件 → 必须报错 | 有 | 单频点矩阵级断言 |
-| 非线性 AC | LTspice/ngspice | 当前必须 fail-closed | ❌（明示边界） | P2 实现后补对拍 |
+| 非线性 AC | LTspice/ngspice | v0.13 起 D/Q/M 在 DC 工作点线性化；不支持项仍 fail-closed | ✅ 低频小信号（二极管/BJT/MOS 对 ngspice ≤0.05 dB） | 无器件电荷/电容模型，高频滚降不建模；对拍样本仍少 |
 | 瞬态精度 | LTspice/ngspice 波形（同 tstep） | 步长过大导致误差超阈值 | 部分 | 波形 golden + 误差阈值 |
 | 收敛失败 | — | `maxNewtonIterations=0`、NaN/Inf 输入 | 部分 | 错误码+上下文断言 |
 | 守恒性 | 解析能量/电荷（RC 放电、电容充放电总量） | 电荷不守恒的补偿模型 | ❌ | 新增 property test |
@@ -211,7 +211,7 @@ interface AnalysisDriver<Req, Res> {
 
 - **性能**：装配热路径不能因接口抽象引入动态分派开销；`DeviceModel` 用具体函数数组/单态 switch 生成，不用 class 虚方法逐项调用（或 benchmark 门禁 ±5%）。
 - **数值一致性**：任何重构先保留旧实现作为 façade，A/B 逐位比对后才删除。
-- **发布节奏**：v0.12 承诺的可信范围文案（非线性 AC/FFT/FRA/振荡器→外部 solver）不应因重构而改变；新能力落地时同步更新展示页与本文档。
+- **发布节奏**：v0.13 起非线性 AC 与 `.four` 已落地，但器件寄生、通用 FFT 频谱、时域 FRA 与真实晶体管振荡器仍不在可信范围；新能力落地时同步更新展示页、`native-engine.md` 与 `known-issues.md`。
 - **不做的部分**：KLU 接入、器件模型编译/查表、GPU，均在 LTE/收敛/非线性 AC 之后按需评估，不作为本轮重构目标。
 
 ## 8. 结论（给决策者的 5 句话）

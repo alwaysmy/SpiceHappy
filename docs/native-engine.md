@@ -2,6 +2,7 @@
 
 > 状态：可用（M2）。入口 `spicehappy sim <netlist> -s native`。
 > 目标不是复刻 TINA 的数值缺陷，而是用标准 MNA + 稳健稀疏 LU 得到可对拍的结果。
+> 仍存在的缺陷与历史修复清单见 [`known-issues.md`](known-issues.md)。
 
 ## 1. 能力边界
 
@@ -301,12 +302,15 @@ native≈0 vs ngspice 1.4e-6 属于积分残差，不应判 fail。外部求解�
 ```bash
 spicehappy mc rc.cir \
   --mc "R1:0.01,C1:0.05" \
-  --analysis ".tran 10u 5m" \
+  --analysis ".tran 10u 5m uic" \
   --runs 1000 --seed 7 \
   --measure "v(out):final" \
   --spec "4.8:5.0"
 ```
 
+- 示例是 RC 充电：`uic` 让电容从 0 V 起充。若网表本身用 PULSE 源做阶跃，
+  且不希望强制初值，可按需去掉 `uic`；DC 源 + 无 `uic` 的瞬态会从已充满的
+  工作点开始，`final` 恒为电源值，MC 结果没有意义。
 - 容差是相对值：`0.01` = ±1%；`normal` 时按 3σ 处理；
 - 采样：`--sampling mc`（默认）或 `lhs`；同一 seed 完全可复现；
 - 测量：`final/max/min/mean/rms/riseTime1090`（瞬态/OP）或
@@ -318,10 +322,11 @@ spicehappy mc rc.cir \
 
 > 口径注记：v0.2.0 文档曾引用 tina-re Python 原型的 `std=0.01830 / yield 80.1%`，那不是本引擎实测；两者差异在抽样噪声内，但引用时应使用上面本引擎/解析的数字。
 
-## 7. 明确不做（v0.1）
+## 7. 明确不做（v0.1 基线；后续已落地项以 §1 为准）
 
 - 层次化子电路、`.include/.lib` 文件加载。
-- 非线性器件的 AC 小信号（需要先做工作点线性化）。
+- 非线性器件的**高频** AC：v0.13 起支持 D/Q/M 在 DC 工作点线性化后的低频小信号；
+  器件无电荷/电容模型，高频滚降与寄生不建模（见 §1）。
 - `.meas` 只支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD` 等类型、
   层次化/参数表达式、`.meas` 相互引用均 fail-closed（明确报错）。
 - `.noise/.tf/.pz`、`.control`。

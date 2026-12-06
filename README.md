@@ -192,6 +192,7 @@ v1.1 支持 Prefix X 子电路、总线、同文件多页，跨文件层次图�
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | 项目定位、后端选型与实测依据、组件现状、M2 交叉验证引擎 |
 | [docs/native-engine.md](docs/native-engine.md) | 原生引擎：器件/分析子集、WASM 求解器、对拍与性能、明确边界 |
+| [docs/known-issues.md](docs/known-issues.md) | 原生引擎已知问题：仍存在的缺陷、已修复历史、与外部求解器的边界 |
 | [docs/measurement-playbook.md](docs/measurement-playbook.md) | 测量闭环经验：带宽/噪声（含等效输入噪声）/MC/FFT 四类 + 17 条实测踩坑 |
 | [docs/tina-research.md](docs/tina-research.md) | TINA-TI 逆向与自动化（能力边界、消息自动化、加密库解密、触发电路） |
 | [docs/tsc-static-plan.md](docs/tsc-static-plan.md) | TSC 纯静态导出：目标、阶段、决策、当前状态 |
