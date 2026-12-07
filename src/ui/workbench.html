@@ -1,0 +1,2259 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="academic">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SpiceHappy Studio — Academic &amp; Old-School SPICE Workbench</title>
+<style>
+  :root, [data-theme="academic"] {
+    --bg: #FAF8F4;
+    --surface: #FFFFFF;
+    --surface-2: #F3EFE6;
+    --ink: #1A1D21;
+    --ink-muted: #5C626B;
+    --border: #DDD7C8;
+    --border-strong: #BFB7A4;
+    --accent: #1B4965;
+    --accent-ink: #FFFFFF;
+    --accent-soft: #E6EFF4;
+    --trace-1: #1B4965;
+    --trace-2: #9E2A2B;
+    --trace-3: #2E6F40;
+    --trace-4: #B06A00;
+    --grid: #ECE7DC;
+    --grid-major: #D7D0C0;
+    --wire: #1F2937;
+    --symbol: #1B4965;
+    --node-dot: #1A1D21;
+    --cursor-1: #9E2A2B;
+    --cursor-2: #2E6F40;
+    --font-display: Georgia, "Times New Roman", "Noto Serif SC", serif;
+    --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --radius: 4px;
+    --shadow: 0 1px 2px rgba(26, 29, 33, 0.05);
+  }
+
+  [data-theme="lab"] {
+    --bg: #0C1115;
+    --surface: #121920;
+    --surface-2: #18222B;
+    --ink: #E2ECE9;
+    --ink-muted: #8499A6;
+    --border: #243340;
+    --border-strong: #374E61;
+    --accent: #F2A93B;
+    --accent-ink: #0C1115;
+    --accent-soft: rgba(242, 169, 59, 0.14);
+    --trace-1: #F2A93B;
+    --trace-2: #48C9B0;
+    --trace-3: #58D68D;
+    --trace-4: #EC7063;
+    --grid: #17232C;
+    --grid-major: #223543;
+    --wire: #7FDBCA;
+    --symbol: #F2A93B;
+    --node-dot: #E2ECE9;
+    --cursor-1: #EC7063;
+    --cursor-2: #58D68D;
+    --font-display: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
+    --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --radius: 2px;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+
+  [data-theme="swiss"] {
+    --bg: #F6F7F9;
+    --surface: #FFFFFF;
+    --surface-2: #EEF0F4;
+    --ink: #111827;
+    --ink-muted: #6B7280;
+    --border: #E2E5EB;
+    --border-strong: #C5CBD6;
+    --accent: #0052CC;
+    --accent-ink: #FFFFFF;
+    --accent-soft: #EBF2FF;
+    --trace-1: #0052CC;
+    --trace-2: #D93829;
+    --trace-3: #00875A;
+    --trace-4: #FF8B00;
+    --grid: #F0F2F5;
+    --grid-major: #DFE3EA;
+    --wire: #1F2937;
+    --symbol: #0052CC;
+    --node-dot: #111827;
+    --cursor-1: #D93829;
+    --cursor-2: #00875A;
+    --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --radius: 6px;
+    --shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    max-width: 1680px;
+    margin: 0 auto;
+  }
+
+  /* Header Toolbar */
+  .topbar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .topbar::-webkit-scrollbar { display: none; }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-right: 6px;
+  }
+  .brand h1 {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 2px 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--ink-muted);
+    background: var(--surface-2);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .toolbar-sep {
+    width: 1px;
+    height: 20px;
+    background: var(--border);
+    margin: 0 2px;
+  }
+  .spacer { flex: 1; min-width: 8px; }
+
+  select, button, input[type="text"], input[type="number"] {
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 4px 8px;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  #presetSelect { max-width: 195px; text-overflow: ellipsis; }
+  button {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  button:hover { background: var(--surface-2); border-color: var(--ink-muted); }
+  button.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  button.primary:hover { filter: brightness(1.08); }
+
+  .segmented {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface-2);
+  }
+  .segmented button {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    padding: 5px 9px;
+    color: var(--ink-muted);
+    font-weight: 500;
+  }
+  .segmented button + button { border-left: 1px solid var(--border); }
+  .segmented button.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  /* Main Split Workspace */
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(310px, 46%) minmax(340px, 54%);
+    gap: 10px;
+    padding: 10px 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  @media (max-width: 680px) {
+    .workspace { grid-template-columns: 1fr; }
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    min-height: 460px;
+    overflow: hidden;
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    flex-wrap: wrap;
+  }
+  .panel-title {
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .panel-sub {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+
+  /* Schematic Canvas */
+  .schematic-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 310px;
+    background: var(--surface);
+    overflow: hidden;
+    user-select: none;
+  }
+  .schematic-wrap.drag-over {
+    outline: 2px dashed var(--accent);
+    outline-offset: -6px;
+    background: var(--accent-soft);
+  }
+  #schematicSvg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  #schematicSvg:active { cursor: grabbing; }
+  .sch-hint {
+    position: absolute;
+    left: 10px;
+    bottom: 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border-radius: var(--radius);
+    opacity: 0.92;
+    pointer-events: none;
+  }
+  .probe-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 7px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+    align-items: center;
+  }
+  .probe-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .probe-pill .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .probe-pill.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+
+  /* Component Inspector */
+  .inspector {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+  }
+  .inspector label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+  .inspector input[type="range"] {
+    width: 130px;
+    accent-color: var(--accent);
+  }
+  .inspector .comp-name {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  /* Right Panel Tabs */
+  .tabs {
+    display: flex;
+    gap: 2px;
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    padding: 4px 8px;
+    font-size: 12px;
+    color: var(--ink-muted);
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+  }
+  .tab-btn:hover { background: transparent; color: var(--ink); }
+  .tab-btn.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+  }
+  .tab-pane {
+    display: none;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .tab-pane.active { display: flex; }
+
+  /* Oscilloscope Plot */
+  .plot-wrap {
+    position: relative;
+    height: 300px;
+    width: 100%;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  #plotCanvas, #mcCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+
+  .cursor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 6px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    align-items: center;
+  }
+  .cursor-tag { font-weight: 700; }
+  .c1 { color: var(--cursor-1); }
+  .c2 { color: var(--cursor-2); }
+
+  /* Metrics Table */
+  .metrics-wrap {
+    padding: 8px 12px;
+    overflow-x: auto;
+    flex: 1;
+  }
+  table.metrics {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  table.metrics th, table.metrics td {
+    text-align: right;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  table.metrics th:first-child, table.metrics td:first-child { text-align: left; }
+  table.metrics th {
+    color: var(--ink-muted);
+    font-weight: 600;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* Netlist & Agent Panes */
+  .code-area {
+    flex: 1;
+    width: 100%;
+    min-height: 280px;
+    padding: 12px;
+    border: none;
+    resize: none;
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    outline: none;
+  }
+  .pane-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    align-items: center;
+  }
+
+  .mc-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .stat-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 7px 9px;
+  }
+  .stat-card .k {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-muted);
+  }
+  .stat-card .v {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 700;
+    margin-top: 2px;
+  }
+
+  .agent-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px;
+    flex: 1;
+    overflow-y: auto;
+  }
+  .agent-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .json-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .agent-log {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .agent-log div {
+    padding: 4px 8px;
+    border-left: 2px solid var(--accent);
+    background: var(--surface-2);
+  }
+
+  .toast {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    background: var(--ink);
+    color: var(--surface);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 7px 12px;
+    border-radius: var(--radius);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(6px);
+    transition: opacity 0.2s, transform 0.2s;
+    z-index: 99;
+  }
+  .toast.show { opacity: 0.95; transform: translateY(0); }
+
+  .statusbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 14px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <h1>SpiceHappy Studio</h1>
+      <span class="badge">Native MNA · WASM Ready</span>
+    </div>
+
+    <div class="toolbar-group">
+      <select id="presetSelect" aria-label="Circuit Preset">
+        <option value="buck">1. Buck Chopper 12V→5V (Switch + Diode)</option>
+        <option value="sallen">2. Sallen-Key 2nd-Order Active LPF</option>
+        <option value="sc">3. Switched-Cap Integrator (Chopper)</option>
+        <option value="tline">4. 50Ω Lossless Transmission Line (Branin)</option>
+        <option value="bandpass">5. RLC Resonant Bandpass Filter</option>
+        <option value="clamp">6. 1N4148 Diode Clipper &amp; Clamp</option>
+      </select>
+    </div>
+
+    <div class="segmented" id="modeSegment" role="group" aria-label="Analysis Mode">
+      <button type="button" data-mode="op">OP</button>
+      <button type="button" data-mode="ac">AC</button>
+      <button type="button" data-mode="tran" class="active">TRAN</button>
+    </div>
+
+    <button type="button" id="runBtn" class="primary">▶ Run</button>
+
+    <div class="toolbar-sep"></div>
+
+    <label style="display:inline-flex;align-items:center;">
+      <input type="file" id="fileInput" accept=".asc,.asy,.cir,.net,.sp,.lib" multiple style="display:none">
+      <button type="button" id="importBtn">↑ Import</button>
+    </label>
+
+    <div class="spacer"></div>
+
+    <div class="segmented" id="themeSegment" role="group" aria-label="Theme Preset">
+      <button type="button" data-theme-val="academic" class="active">Academic</button>
+      <button type="button" data-theme-val="lab">Lab CRT</button>
+      <button type="button" data-theme-val="swiss">Swiss</button>
+    </div>
+  </header>
+
+  <!-- Main 2-Column Workspace -->
+  <main class="workspace">
+    <!-- Left: Interactive Schematic + Component Inspector -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <span class="panel-title" id="schTitle">Buck Chopper 12V→5V</span>
+          <span class="panel-sub" id="schMeta">· 7 elements · 4 nodes</span>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" id="zoomOutBtn" title="Zoom Out">−</button>
+          <button type="button" id="zoomFitBtn" title="Reset View">Fit</button>
+          <button type="button" id="zoomInBtn" title="Zoom In">+</button>
+        </div>
+      </div>
+
+      <div class="schematic-wrap" id="schematicDrop">
+        <svg id="schematicSvg" viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="sch-hint">Click node to probe · Click part to tune · Drop .asc / .asy here</div>
+      </div>
+
+      <div class="probe-pills" id="probePills"></div>
+
+      <div class="inspector" id="inspectorBar">
+        <span class="panel-sub">Click any schematic component (R / C / L / V) to inspect &amp; sweep its value live.</span>
+      </div>
+    </section>
+
+    <!-- Right: Scope / Bode / Monte Carlo / Netlist / Agent MCP -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="tabs" id="rightTabs">
+          <button type="button" class="tab-btn active" data-tab="scope">Waveform / Bode</button>
+          <button type="button" class="tab-btn" data-tab="mc">Monte Carlo</button>
+          <button type="button" class="tab-btn" data-tab="netlist">Netlist &amp; .asy</button>
+          <button type="button" class="tab-btn" data-tab="agent">Agent / MCP</button>
+        </div>
+        <span class="panel-sub" id="solveBadge">Ready</span>
+      </div>
+
+      <!-- Tab 1: Waveform / Bode -->
+      <div class="tab-pane active" id="tab-scope">
+        <div class="plot-wrap">
+          <canvas id="plotCanvas"></canvas>
+        </div>
+        <div class="cursor-bar" id="cursorBar">
+          <span class="cursor-tag c1">C1: —</span>
+          <span class="cursor-tag c2">C2: —</span>
+          <span id="cursorDelta">Δ: —</span>
+          <span class="spacer"></span>
+          <button type="button" id="cursorModeBtn" style="padding:2px 7px;font-size:11px;">Place: C1</button>
+          <button type="button" id="resetCursorBtn" style="padding:2px 7px;font-size:11px;">Reset</button>
+        </div>
+        <div class="metrics-wrap">
+          <table class="metrics" id="metricsTable">
+            <thead>
+              <tr><th>Probe</th><th>Min</th><th>Max</th><th>Mean</th><th>RMS / Peak</th><th>Final</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 2: Monte Carlo -->
+      <div class="tab-pane" id="tab-mc">
+        <div class="pane-toolbar">
+          <label>Runs:
+            <select id="mcRuns">
+              <option value="100">100</option>
+              <option value="200" selected>200</option>
+              <option value="500">500</option>
+            </select>
+          </label>
+          <label>Tolerance:
+            <select id="mcTol">
+              <option value="0.01">±1%</option>
+              <option value="0.05" selected>±5%</option>
+              <option value="0.10">±10%</option>
+            </select>
+          </label>
+          <label>Dist:
+            <select id="mcDist">
+              <option value="gaussian" selected>Gaussian (3σ)</option>
+              <option value="uniform">Uniform</option>
+            </select>
+          </label>
+          <button type="button" id="runMcBtn" class="primary">Run Monte Carlo</button>
+        </div>
+        <div class="plot-wrap" style="height:240px;">
+          <canvas id="mcCanvas"></canvas>
+        </div>
+        <div class="mc-stats" id="mcStats"></div>
+      </div>
+
+      <!-- Tab 3: Netlist & .asy -->
+      <div class="tab-pane" id="tab-netlist">
+        <div class="pane-toolbar">
+          <button type="button" id="applyNetlistBtn" class="primary">Simulate Edited Netlist</button>
+          <button type="button" id="loadSampleAsyBtn">Load Sample .asy Symbol</button>
+          <button type="button" id="copyNetlistBtn">Copy .cir</button>
+        </div>
+        <textarea class="code-area" id="netlistEditor" spellcheck="false"></textarea>
+      </div>
+
+      <!-- Tab 4: Agent / MCP Bridge -->
+      <div class="tab-pane" id="tab-agent">
+        <div class="agent-grid">
+          <div>
+            <div style="font-weight:600;margin-bottom:6px;">One-Click Agent Actions (Mutates Live Schematic + Re-Simulates)</div>
+            <div class="agent-actions">
+              <button type="button" data-agent-act="tune10k">Auto-Tune Cutoff → 10 kHz</button>
+              <button type="button" data-agent-act="snubber">Add RC Snubber to Output</button>
+              <button type="button" data-agent-act="mcAudit">Run ±5% Tolerance Audit</button>
+              <button type="button" data-agent-act="copyMcp">Copy MCP sim_run JSON</button>
+            </div>
+          </div>
+          <div>
+            <div style="font-weight:600;margin-bottom:4px;">Live MCP Contract Payload (<span class="panel-sub">sim_run / schematic IR</span>)</div>
+            <pre class="json-box" id="mcpJsonBox"></pre>
+          </div>
+          <div>
+            <div style="font-weight:600;margin-bottom:4px;">Agent Action Log</div>
+            <div class="agent-log" id="agentLog"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="statusLeft">Engine: Pure-JS MNA (Browser Offline) · Drop .asc / .asy files to render</span>
+    <span id="statusRight">Theme: Academic Paper · Shortcuts: Ctrl/⌘+Enter Run</span>
+  </footer>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. SPICE NUMBER PARSING & FORMATTING
+  // =========================================================================
+  const SUFFIX = { f:1e-15, p:1e-12, n:1e-9, u:1e-6, µ:1e-6, m:1e-3, k:1e3, meg:1e6, g:1e9, t:1e12 };
+  function parseNum(raw) {
+    if (typeof raw === 'number') return raw;
+    const s = String(raw || '').trim().toLowerCase();
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|[fpnuµmkgt])?/.exec(s);
+    if (!m) return NaN;
+    return parseFloat(m[1]) * (m[2] ? SUFFIX[m[2]] : 1);
+  }
+  function fmtEng(v, unit = '') {
+    if (!Number.isFinite(v)) return '—';
+    const av = Math.abs(v);
+    if (av === 0) return '0' + unit;
+    const tiers = [
+      [1e9,'G'],[1e6,'M'],[1e3,'k'],[1,''],[1e-3,'m'],[1e-6,'µ'],[1e-9,'n'],[1e-12,'p'],[1e-15,'f']
+    ];
+    for (const [sc, pf] of tiers) {
+      if (av >= sc * 0.999) return (v / sc).toFixed(av / sc >= 100 ? 1 : av / sc >= 10 ? 2 : 3) + pf + unit;
+    }
+    return v.toExponential(2) + unit;
+  }
+
+  // =========================================================================
+  // 2. PRESET CIRCUITS (Schematic Topology + Netlist)
+  // =========================================================================
+  const PRESETS = {
+    buck: {
+      title: 'Buck Chopper 12V→5V',
+      defaultMode: 'tran',
+      defaultProbes: ['out', 'sw'],
+      netlist: `* Buck Chopper 12V -> 5V (100 kHz PWM)
+Vin in 0 12
+Vpwm gate 0 PULSE(0 5 0 40n 40n 4.2u 10u)
+S1 in sw gate 0 SW_IDEAL
+D1 0 sw D1N5819
+L1 sw out 100u
+C1 out 0 22u
+Rload out 0 5
+.model SW_IDEAL VSWITCH(Ron=0.15 Roff=1e6 Von=2.5 Voff=0.5)
+.model D1N5819 D(Is=1e-5 N=1.15 Rs=0.08)
+.tran 200n 200u
+.ac dec 20 100 1meg
+.end`,
+      schematic: {
+        nodes: { in:[90,100], gate:[170,160], sw:[270,100], out:[430,100], '0':[270,260] },
+        junctions: [[270,100],[430,100],[170,260],[270,260],[430,260]],
+        wires: [
+          [90,100,170,100], [230,100,320,100], [380,100,510,100],
+          [90,100,90,150], [90,210,90,260],
+          [170,160,170,180], [170,240,170,260],
+          [270,100,270,150], [270,210,270,260],
+          [430,100,430,150], [430,210,430,260],
+          [510,100,510,150], [510,210,510,260],
+          [90,260,510,260]
+        ],
+        dashed: [[170,160,200,160],[200,160,200,114]],
+        parts: [
+          { name:'Vin', kind:'V', x:90, y:180, rot:0, val:'12V' },
+          { name:'Vpwm', kind:'V', x:170, y:210, rot:0, val:'100kHz' },
+          { name:'S1', kind:'S', x:200, y:100, rot:90, val:'SW' },
+          { name:'D1', kind:'D', x:270, y:180, rot:180, val:'1N5819' },
+          { name:'L1', kind:'L', x:350, y:100, rot:90, val:'100u' },
+          { name:'C1', kind:'C', x:430, y:180, rot:0, val:'22u' },
+          { name:'Rload', kind:'R', x:510, y:180, rot:0, val:'5Ω' }
+        ]
+      }
+    },
+    sallen: {
+      title: 'Sallen-Key 2nd-Order Active LPF',
+      defaultMode: 'ac',
+      defaultProbes: ['out', 'n1'],
+      netlist: `* Sallen-Key 2nd-Order Butterworth LPF (fc ≈ 15.9 kHz)
+Vin in 0 AC 1 SIN(0 1 10k)
+R1 in n1 10k
+R2 n1 n2 10k
+C1 n1 out 1n
+C2 n2 0 1n
+E1 out 0 n2 0 1
+Rload out 0 100k
+.ac dec 25 100 1meg
+.tran 2u 400u
+.end`,
+      schematic: {
+        nodes: { in:[80,140], n1:[215,140], n2:[350,140], out:[485,140], '0':[280,270] },
+        junctions: [[215,140],[350,140],[485,140],[350,270]],
+        wires: [
+          [80,140,120,140], [180,140,250,140], [310,140,410,140], [450,140,520,140],
+          [215,140,215,70], [215,70,320,70], [380,70,485,70], [485,70,485,140],
+          [80,140,80,175], [80,235,80,270],
+          [350,140,350,175], [350,235,350,270],
+          [520,140,520,175], [520,235,520,270],
+          [80,270,520,270]
+        ],
+        parts: [
+          { name:'Vin', kind:'V', x:80, y:205, rot:0, val:'1V AC' },
+          { name:'R1', kind:'R', x:150, y:140, rot:90, val:'10k' },
+          { name:'R2', kind:'R', x:280, y:140, rot:90, val:'10k' },
+          { name:'C1', kind:'C', x:350, y:70, rot:90, val:'1n' },
+          { name:'C2', kind:'C', x:350, y:205, rot:0, val:'1n' },
+          { name:'E1', kind:'E', x:430, y:140, rot:0, val:'×1' },
+          { name:'Rload', kind:'R', x:520, y:205, rot:0, val:'100k' }
+        ]
+      }
+    },
+    sc: {
+      title: 'Switched-Cap Integrator (Chopper)',
+      defaultMode: 'tran',
+      defaultProbes: ['out', 'cs'],
+      netlist: `* Two-Phase Non-Overlapping Switched-Capacitor Integrator
+Vin in 0 1.0
+Vphi1 p1 0 PULSE(0 5 0 20n 20n 4.8u 10u)
+Vphi2 p2 0 PULSE(0 5 5u 20n 20n 4.8u 10u)
+S1 in cs p1 0 SW_IDEAL
+S2 cs out p2 0 SW_IDEAL
+Cs cs 0 1n
+Cf out 0 10n
+Rf out 0 1meg
+.model SW_IDEAL VSWITCH(Ron=10 Roff=1e8 Von=2.5 Voff=0.5)
+.tran 500n 200u
+.ac dec 20 100 100k
+.end`,
+      schematic: {
+        nodes: { in:[85,120], cs:[255,120], out:[430,120], '0':[255,260] },
+        junctions: [[255,120],[430,120],[255,260],[430,260]],
+        wires: [
+          [85,120,140,120], [200,120,310,120], [370,120,515,120],
+          [85,120,85,160], [85,220,85,260],
+          [255,120,255,160], [255,220,255,260],
+          [430,120,430,160], [430,220,430,260],
+          [515,120,515,160], [515,220,515,260],
+          [85,260,515,260]
+        ],
+        parts: [
+          { name:'Vin', kind:'V', x:85, y:190, rot:0, val:'1.0V' },
+          { name:'S1', kind:'S', x:170, y:120, rot:90, val:'Φ1' },
+          { name:'Cs', kind:'C', x:255, y:190, rot:0, val:'1n' },
+          { name:'S2', kind:'S', x:340, y:120, rot:90, val:'Φ2' },
+          { name:'Cf', kind:'C', x:430, y:190, rot:0, val:'10n' },
+          { name:'Rf', kind:'R', x:515, y:190, rot:0, val:'1M' }
+        ]
+      }
+    },
+    tline: {
+      title: '50Ω Lossless Transmission Line (Branin)',
+      defaultMode: 'tran',
+      defaultProbes: ['n1', 'n2'],
+      netlist: `* 50-Ohm Matched Transmission Line (TD = 10 ns)
+Vin in 0 PULSE(0 2 2n 1n 1n 20n 60n)
+Rs in n1 50
+T1 n1 0 n2 0 Z0=50 TD=10n
+Rload n2 0 50
+.tran 0.25n 40n
+.ac dec 30 1meg 200meg
+.end`,
+      schematic: {
+        nodes: { in:[85,120], n1:[235,120], n2:[425,120], '0':[285,260] },
+        junctions: [],
+        wires: [
+          [85,120,140,120], [200,120,282,120], [378,120,485,120],
+          [85,120,85,160], [85,220,85,260],
+          [485,120,485,160], [485,220,485,260],
+          [85,260,485,260]
+        ],
+        parts: [
+          { name:'Vin', kind:'V', x:85, y:190, rot:0, val:'PULSE 2V' },
+          { name:'Rs', kind:'R', x:170, y:120, rot:90, val:'50Ω' },
+          { name:'T1', kind:'T', x:330, y:120, rot:90, val:'50Ω 10ns' },
+          { name:'Rload', kind:'R', x:485, y:190, rot:0, val:'50Ω' }
+        ]
+      }
+    },
+    bandpass: {
+      title: 'RLC Resonant Bandpass Filter',
+      defaultMode: 'ac',
+      defaultProbes: ['out', 'mid'],
+      netlist: `* Series-Parallel RLC Bandpass Filter (f0 ≈ 15.9 kHz)
+Vin in 0 AC 1 SIN(0 1 15.9k)
+R1 in mid 100
+L1 mid out 10m
+C1 out 0 10n
+Rload out 0 1k
+.ac dec 35 1k 200k
+.tran 2u 400u
+.end`,
+      schematic: {
+        nodes: { in:[85,120], mid:[245,120], out:[415,120], '0':[295,260] },
+        junctions: [[415,120],[415,260]],
+        wires: [
+          [85,120,140,120], [200,120,290,120], [350,120,505,120],
+          [85,120,85,160], [85,220,85,260],
+          [415,120,415,160], [415,220,415,260],
+          [505,120,505,160], [505,220,505,260],
+          [85,260,505,260]
+        ],
+        parts: [
+          { name:'Vin', kind:'V', x:85, y:190, rot:0, val:'1V AC' },
+          { name:'R1', kind:'R', x:170, y:120, rot:90, val:'100Ω' },
+          { name:'L1', kind:'L', x:320, y:120, rot:90, val:'10m' },
+          { name:'C1', kind:'C', x:415, y:190, rot:0, val:'10n' },
+          { name:'Rload', kind:'R', x:505, y:190, rot:0, val:'1k' }
+        ]
+      }
+    },
+    clamp: {
+      title: '1N4148 Diode Clipper & Clamp',
+      defaultMode: 'tran',
+      defaultProbes: ['out', 'in'],
+      netlist: `* Dual-Diode Symmetric Clipper (1N4148)
+Vin in 0 SIN(0 3 5k)
+R1 in out 1k
+D1 out 0 D1N4148
+D2 0 out D1N4148
+C1 out 0 2n
+.model D1N4148 D(Is=2.52n N=1.752 Rs=0.568)
+.tran 2u 400u
+.ac dec 20 100 1meg
+.end`,
+      schematic: {
+        nodes: { in:[90,120], out:[300,120], '0':[300,260] },
+        junctions: [[300,120],[390,120],[300,260],[390,260]],
+        wires: [
+          [90,120,165,120], [225,120,480,120],
+          [90,120,90,160], [90,220,90,260],
+          [300,120,300,160], [300,220,300,260],
+          [390,120,390,160], [390,220,390,260],
+          [480,120,480,160], [480,220,480,260],
+          [90,260,480,260]
+        ],
+        parts: [
+          { name:'Vin', kind:'V', x:90, y:190, rot:0, val:'3V 5kHz' },
+          { name:'R1', kind:'R', x:195, y:120, rot:90, val:'1k' },
+          { name:'D1', kind:'D', x:300, y:190, rot:0, val:'1N4148' },
+          { name:'D2', kind:'D', x:390, y:190, rot:180, val:'1N4148' },
+          { name:'C1', kind:'C', x:480, y:190, rot:0, val:'2n' }
+        ]
+      }
+    }
+  };
+
+  // =========================================================================
+  // 3. REAL EMBEDDED MNA SOLVER (DC OP, AC BODE, TRANSIENT, MONTE CARLO)
+  // =========================================================================
+  function parseNetlist(text) {
+    const models = {};
+    const els = [];
+    const nodeSet = new Set();
+    let tranSpec = { dt: 2e-6, tstop: 200e-6 };
+    let acSpec = { fmin: 100, fmax: 1e6, pts: 60 };
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    for (let raw of lines) {
+      const line = raw.replace(/[;$].*$/, '').trim();
+      if (!line || line.startsWith('*')) continue;
+      if (/^\.end\b/i.test(line)) break;
+      if (/^\.model\b/i.test(line)) {
+        const m = /^\.model\s+(\S+)\s+([^\s(]+)\s*(?:\(([^)]*)\)|(.*))$/i.exec(line);
+        if (m) {
+          const p = {};
+          const body = m[3] || m[4] || '';
+          body.replace(/([a-z0-9_]+)\s*=\s*([^\s,]+)/gi, (_, k, v) => { p[k.toLowerCase()] = parseNum(v); });
+          models[m[1].toLowerCase()] = { type: m[2].toLowerCase(), params: p };
+        }
+        continue;
+      }
+      if (/^\.tran\b/i.test(line)) {
+        const t = line.split(/\s+/);
+        if (t.length >= 3) tranSpec = { dt: parseNum(t[1]) || 1e-6, tstop: parseNum(t[2]) || 100e-6 };
+        continue;
+      }
+      if (/^\.ac\b/i.test(line)) {
+        const t = line.split(/\s+/);
+        if (t.length >= 5) acSpec = { pts: Math.min(120, Math.max(20, parseInt(t[2],10)*3 || 60)), fmin: parseNum(t[3])||100, fmax: parseNum(t[4])||1e6 };
+        continue;
+      }
+      if (line.startsWith('.')) continue;
+
+      const tok = line.split(/\s+/);
+      const name = tok[0];
+      const kind = name[0].toUpperCase();
+      const normNode = (s) => {
+        const l = (s || '0').toLowerCase();
+        if (l === '0' || l === 'gnd') return '';
+        nodeSet.add(l);
+        return l;
+      };
+
+      if (kind === 'R' || kind === 'C' || kind === 'L') {
+        els.push({ kind, name, n1: normNode(tok[1]), n2: normNode(tok[2]), val: parseNum(tok[3]) });
+      } else if (kind === 'V' || kind === 'I') {
+        const rest = tok.slice(3).join(' ');
+        let dc = 0, ac = 0, wave = null;
+        const pm = /pulse\s*\(([^)]+)\)/i.exec(rest);
+        const sm = /sin\s*\(([^)]+)\)/i.exec(rest);
+        if (pm) {
+          const a = pm[1].trim().split(/[\s,]+/).map(parseNum);
+          wave = { type:'pulse', v1:a[0]||0, v2:a[1]||0, td:a[2]||0, tr:a[3]||1e-9, tf:a[4]||1e-9, pw:a[5]||1e-6, per:a[6]||2e-6 };
+          dc = wave.v1;
+        } else if (sm) {
+          const a = sm[1].trim().split(/[\s,]+/).map(parseNum);
+          wave = { type:'sin', vo:a[0]||0, va:a[1]||0, freq:a[2]||1e3, td:a[3]||0 };
+          dc = wave.vo;
+        }
+        const acm = /\bac\s+([^\s]+)/i.exec(rest);
+        if (acm) ac = parseNum(acm[1]);
+        const stripped = rest.replace(/(?:pulse|sin)\s*\([^)]*\)/gi, '').replace(/\bac\s+\S+/gi, '').replace(/\bdc\b/gi, '').trim();
+        if (stripped) {
+          const d = parseNum(stripped.split(/\s+/)[0]);
+          if (Number.isFinite(d)) dc = d;
+        }
+        els.push({ kind, name, n1: normNode(tok[1]), n2: normNode(tok[2]), val: dc, ac, wave });
+      } else if (kind === 'E' || kind === 'G') {
+        els.push({ kind, name, n1: normNode(tok[1]), n2: normNode(tok[2]), c1: normNode(tok[3]), c2: normNode(tok[4]), val: parseNum(tok[5]) || 1 });
+      } else if (kind === 'D') {
+        els.push({ kind, name, n1: normNode(tok[1]), n2: normNode(tok[2]), model: (tok[3]||'').toLowerCase() });
+      } else if (kind === 'S') {
+        els.push({ kind, name, n1: normNode(tok[1]), n2: normNode(tok[2]), c1: normNode(tok[3]), c2: normNode(tok[4]), model: (tok[5]||'').toLowerCase() });
+      } else if (kind === 'T') {
+        const rest = tok.slice(5).join(' ');
+        const z0 = /z0\s*=\s*([^\s]+)/i.exec(rest);
+        const td = /td\s*=\s*([^\s]+)/i.exec(rest);
+        els.push({ kind, name, n1: normNode(tok[1]), n2: normNode(tok[2]), n3: normNode(tok[3]), n4: normNode(tok[4]), z0: z0 ? parseNum(z0[1]) : 50, td: td ? parseNum(td[1]) : 10e-9 });
+      }
+    }
+    const nodes = Array.from(nodeSet);
+    const nodeIdx = new Map(nodes.map((n, i) => [n, i]));
+    return { els, models, nodes, nodeIdx, tranSpec, acSpec };
+  }
+
+  function evalWave(el, t) {
+    if (!el.wave) return el.val;
+    const w = el.wave;
+    if (w.type === 'sin') {
+      if (t < w.td) return w.vo;
+      return w.vo + w.va * Math.sin(2 * Math.PI * w.freq * (t - w.td));
+    }
+    if (w.type === 'pulse') {
+      if (t < w.td) return w.v1;
+      const tau = ((t - w.td) % w.per + w.per) % w.per;
+      if (tau < w.tr) return w.v1 + (w.v2 - w.v1) * (tau / Math.max(w.tr, 1e-15));
+      if (tau < w.tr + w.pw) return w.v2;
+      if (tau < w.tr + w.pw + w.tf) return w.v2 + (w.v1 - w.v2) * ((tau - w.tr - w.pw) / Math.max(w.tf, 1e-15));
+      return w.v1;
+    }
+    return el.val;
+  }
+
+  function solveReal(A, b, n) {
+    const M = new Float64Array(A);
+    const x = new Float64Array(b);
+    for (let k = 0; k < n; k++) {
+      let piv = k, maxv = Math.abs(M[k*n + k]);
+      for (let i = k + 1; i < n; i++) {
+        const v = Math.abs(M[i*n + k]);
+        if (v > maxv) { maxv = v; piv = i; }
+      }
+      if (maxv < 1e-18) M[k*n + k] = 1e-12;
+      if (piv !== k) {
+        for (let j = k; j < n; j++) { const t = M[k*n+j]; M[k*n+j] = M[piv*n+j]; M[piv*n+j] = t; }
+        const tb = x[k]; x[k] = x[piv]; x[piv] = tb;
+      }
+      const diag = M[k*n + k];
+      for (let i = k + 1; i < n; i++) {
+        const f = M[i*n + k] / diag;
+        if (f === 0) continue;
+        for (let j = k + 1; j < n; j++) M[i*n + j] -= f * M[k*n + j];
+        x[i] -= f * x[k];
+      }
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      let s = x[i];
+      for (let j = i + 1; j < n; j++) s -= M[i*n + j] * x[j];
+      x[i] = s / M[i*n + i];
+    }
+    return x;
+  }
+
+  function solveComplex(Ar, Ai, br, bi, n) {
+    const mr = new Float64Array(Ar), mi = new Float64Array(Ai);
+    const xr = new Float64Array(br), xi = new Float64Array(bi);
+    for (let k = 0; k < n; k++) {
+      let piv = k, maxv = Math.hypot(mr[k*n+k], mi[k*n+k]);
+      for (let i = k + 1; i < n; i++) {
+        const v = Math.hypot(mr[i*n+k], mi[i*n+k]);
+        if (v > maxv) { maxv = v; piv = i; }
+      }
+      if (maxv < 1e-18) mr[k*n+k] = 1e-12;
+      if (piv !== k) {
+        for (let j = k; j < n; j++) {
+          let t = mr[k*n+j]; mr[k*n+j] = mr[piv*n+j]; mr[piv*n+j] = t;
+          t = mi[k*n+j]; mi[k*n+j] = mi[piv*n+j]; mi[piv*n+j] = t;
+        }
+        let t = xr[k]; xr[k] = xr[piv]; xr[piv] = t;
+        t = xi[k]; xi[k] = xi[piv]; xi[piv] = t;
+      }
+      const dr = mr[k*n+k], di = mi[k*n+k], denom = dr*dr + di*di + 1e-36;
+      for (let i = k + 1; i < n; i++) {
+        const nr = mr[i*n+k], ni = mi[i*n+k];
+        if (nr === 0 && ni === 0) continue;
+        const fr = (nr*dr + ni*di) / denom;
+        const fi = (ni*dr - nr*di) / denom;
+        for (let j = k + 1; j < n; j++) {
+          const ar = mr[k*n+j], ai = mi[k*n+j];
+          mr[i*n+j] -= fr*ar - fi*ai;
+          mi[i*n+j] -= fr*ai + fi*ar;
+        }
+        xr[i] -= fr*xr[k] - fi*xi[k];
+        xi[i] -= fr*xi[k] + fi*xr[k];
+      }
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      let sr = xr[i], si = xi[i];
+      for (let j = i + 1; j < n; j++) {
+        sr -= mr[i*n+j]*xr[j] - mi[i*n+j]*xi[j];
+        si -= mr[i*n+j]*xi[j] + mi[i*n+j]*xr[j];
+      }
+      const dr = mr[i*n+i], di = mi[i*n+i], denom = dr*dr + di*di + 1e-36;
+      xr[i] = (sr*dr + si*di) / denom;
+      xi[i] = (si*dr - sr*di) / denom;
+    }
+    return { re: xr, im: xi };
+  }
+
+  function simulateNetlist(parsed, mode) {
+    const t0 = performance.now();
+    const { els, models, nodes, nodeIdx, tranSpec, acSpec } = parsed;
+    const n = nodes.length;
+    const branches = els.filter(e => e.kind === 'V' || e.kind === 'E' || e.kind === 'L' || e.kind === 'T');
+    // T needs 2 branches in DC (short) or none in TRAN (conductance + history current); keep uniform branch list for V/E/L
+    const vEls = els.filter(e => e.kind === 'V' || e.kind === 'E' || e.kind === 'L');
+    const size = n + vEls.length;
+    const bIdx = new Map(vEls.map((e, i) => [e, n + i]));
+    const idx = (nm) => nm === '' ? -1 : nodeIdx.get(nm);
+
+    const stampG = (A, i, j, g) => {
+      if (i >= 0) A[i*size + i] += g;
+      if (j >= 0) A[j*size + j] += g;
+      if (i >= 0 && j >= 0) { A[i*size + j] -= g; A[j*size + i] -= g; }
+    };
+
+    const solveStep = (t, dt, prevV, prevI, tHist, isDc) => {
+      let x = prevV ? prevV.slice() : new Float64Array(size);
+      const hasNL = els.some(e => e.kind === 'D' || e.kind === 'S');
+      const maxIt = hasNL ? 30 : 1;
+      for (let it = 0; it < maxIt; it++) {
+        const A = new Float64Array(size * size);
+        const z = new Float64Array(size);
+        for (let i = 0; i < n; i++) A[i*size + i] += 1e-12;
+
+        for (const e of els) {
+          const i = idx(e.n1), j = idx(e.n2);
+          if (e.kind === 'R') {
+            stampG(A, i, j, 1 / Math.max(e.val, 1e-6));
+          } else if (e.kind === 'C') {
+            if (!isDc && dt > 0) {
+              const g = e.val / dt;
+              stampG(A, i, j, g);
+              const vp = (i >= 0 ? prevV[i] : 0) - (j >= 0 ? prevV[j] : 0);
+              if (i >= 0) z[i] += g * vp;
+              if (j >= 0) z[j] -= g * vp;
+            }
+          } else if (e.kind === 'L') {
+            const b = bIdx.get(e);
+            if (i >= 0) { A[i*size + b] += 1; A[b*size + i] += 1; }
+            if (j >= 0) { A[j*size + b] -= 1; A[b*size + j] -= 1; }
+            if (isDc) {
+              A[b*size + b] -= 1e-6;
+            } else {
+              const rL = e.val / dt;
+              A[b*size + b] -= rL;
+              z[b] -= rL * prevI[b];
+            }
+          } else if (e.kind === 'V') {
+            const b = bIdx.get(e);
+            if (i >= 0) { A[i*size + b] += 1; A[b*size + i] += 1; }
+            if (j >= 0) { A[j*size + b] -= 1; A[b*size + j] -= 1; }
+            z[b] = isDc ? e.val : evalWave(e, t);
+          } else if (e.kind === 'I') {
+            const iv = isDc ? e.val : evalWave(e, t);
+            if (i >= 0) z[i] -= iv;
+            if (j >= 0) z[j] += iv;
+          } else if (e.kind === 'E') {
+            const b = bIdx.get(e);
+            const ci = idx(e.c1), cj = idx(e.c2);
+            if (i >= 0) { A[i*size + b] += 1; A[b*size + i] += 1; }
+            if (j >= 0) { A[j*size + b] -= 1; A[b*size + j] -= 1; }
+            if (ci >= 0) A[b*size + ci] -= e.val;
+            if (cj >= 0) A[b*size + cj] += e.val;
+          } else if (e.kind === 'G') {
+            const ci = idx(e.c1), cj = idx(e.c2);
+            if (i >= 0 && ci >= 0) A[i*size + ci] += e.val;
+            if (i >= 0 && cj >= 0) A[i*size + cj] -= e.val;
+            if (j >= 0 && ci >= 0) A[j*size + ci] -= e.val;
+            if (j >= 0 && cj >= 0) A[j*size + cj] += e.val;
+          } else if (e.kind === 'D') {
+            const mp = (models[e.model] && models[e.model].params) || {};
+            const isat = mp.is || 1e-14, nv = (mp.n || 1) * 0.025852, rs = mp.rs || 0.05;
+            const vd = (i >= 0 ? x[i] : 0) - (j >= 0 ? x[j] : 0);
+            const vdC = Math.max(-5, Math.min(0.85, vd));
+            const ex = Math.exp(Math.min(35, vdC / nv));
+            const idRaw = isat * (ex - 1);
+            const gdRaw = (isat / nv) * ex + 1e-12;
+            const gd = gdRaw / (1 + gdRaw * rs);
+            const id = idRaw / (1 + gdRaw * rs);
+            const ieq = id - gd * vd;
+            stampG(A, i, j, gd);
+            if (i >= 0) z[i] -= ieq;
+            if (j >= 0) z[j] += ieq;
+          } else if (e.kind === 'S') {
+            const mp = (models[e.model] && models[e.model].params) || {};
+            const ron = mp.ron || 1, roff = mp.roff || 1e6;
+            const von = mp.von !== undefined ? mp.von : 2.5;
+            const voff = mp.voff !== undefined ? mp.voff : 0.5;
+            const ci = idx(e.c1), cj = idx(e.c2);
+            const vc = (ci >= 0 ? x[ci] : 0) - (cj >= 0 ? x[cj] : 0);
+            const mid = 0.5 * (von + voff), span = Math.max(Math.abs(von - voff), 0.05);
+            const s = 0.5 * (1 + Math.tanh(4 * (vc - mid) / span));
+            const g = (1 / roff) + s * (1 / ron - 1 / roff);
+            stampG(A, i, j, g);
+          } else if (e.kind === 'T') {
+            const i2 = idx(e.n3), j2 = idx(e.n4);
+            const y0 = 1 / e.z0;
+            if (isDc) {
+              // DC steady state: lossless line connects port 1 to port 2 with tiny resistance
+              stampG(A, i, i2, 1e3);
+            } else {
+              stampG(A, i, j, y0);
+              stampG(A, i2, j2, y0);
+              const h = tHist.get(e);
+              const tDel = t - e.td;
+              let v1d = 0, i1d = 0, v2d = 0, i2d = 0;
+              if (h && h.t.length > 0 && tDel >= h.t[0]) {
+                let lo = 0, hi = h.t.length - 1;
+                while (hi - lo > 1) { const m = (lo + hi) >> 1; if (h.t[m] <= tDel) lo = m; else hi = m; }
+                const a = h.t[hi] > h.t[lo] ? (tDel - h.t[lo]) / (h.t[hi] - h.t[lo]) : 0;
+                v1d = h.v1[lo] + a * (h.v1[hi] - h.v1[lo]);
+                i1d = h.i1[lo] + a * (h.i1[hi] - h.i1[lo]);
+                v2d = h.v2[lo] + a * (h.v2[hi] - h.v2[lo]);
+                i2d = h.i2[lo] + a * (h.i2[hi] - h.i2[lo]);
+              }
+              const ih1 = -y0 * v2d - i2d;
+              const ih2 = -y0 * v1d - i1d;
+              if (i >= 0) z[i] -= ih1; if (j >= 0) z[j] += ih1;
+              if (i2 >= 0) z[i2] -= ih2; if (j2 >= 0) z[j2] += ih2;
+            }
+          }
+        }
+        const nxt = solveReal(A, z, size);
+        let diff = 0;
+        for (let k = 0; k < n; k++) {
+          const d = nxt[k] - x[k];
+          const lim = Math.max(-0.35, Math.min(0.35, d));
+          if (Math.abs(d) > diff) diff = Math.abs(d);
+          x[k] = hasNL && Math.abs(d) > 0.35 ? x[k] + lim : nxt[k];
+        }
+        for (let k = n; k < size; k++) x[k] = nxt[k];
+        if (diff < 1e-6) break;
+      }
+      return x;
+    };
+
+    const opX = solveStep(0, 0, null, null, new Map(), true);
+
+    if (mode === 'op') {
+      const vals = {};
+      nodes.forEach((nm, i) => vals[nm] = [opX[i]]);
+      return { mode: 'op', x: [0], traces: vals, durationMs: performance.now() - t0 };
+    }
+
+    if (mode === 'ac') {
+      const { fmin, fmax, pts } = acSpec;
+      const freqs = [];
+      const tracesDb = {}, tracesPh = {};
+      nodes.forEach(nm => { tracesDb[nm] = []; tracesPh[nm] = []; });
+      for (let k = 0; k < pts; k++) {
+        const f = fmin * Math.pow(fmax / fmin, k / (pts - 1));
+        freqs.push(f);
+        const w = 2 * Math.PI * f;
+        const Ar = new Float64Array(size * size), Ai = new Float64Array(size * size);
+        const br = new Float64Array(size), bi = new Float64Array(size);
+        for (let i = 0; i < n; i++) Ar[i*size + i] += 1e-12;
+        const stampCplx = (i, j, gr, gi) => {
+          if (i >= 0) { Ar[i*size+i] += gr; Ai[i*size+i] += gi; }
+          if (j >= 0) { Ar[j*size+j] += gr; Ai[j*size+j] += gi; }
+          if (i >= 0 && j >= 0) { Ar[i*size+j] -= gr; Ai[i*size+j] -= gi; Ar[j*size+i] -= gr; Ai[j*size+i] -= gi; }
+        };
+        for (const e of els) {
+          const i = idx(e.n1), j = idx(e.n2);
+          if (e.kind === 'R') stampCplx(i, j, 1 / Math.max(e.val, 1e-6), 0);
+          else if (e.kind === 'C') stampCplx(i, j, 0, w * e.val);
+          else if (e.kind === 'L') {
+            const b = bIdx.get(e);
+            if (i >= 0) { Ar[i*size+b] += 1; Ar[b*size+i] += 1; }
+            if (j >= 0) { Ar[j*size+b] -= 1; Ar[b*size+j] -= 1; }
+            Ai[b*size+b] -= w * e.val;
+          } else if (e.kind === 'V') {
+            const b = bIdx.get(e);
+            if (i >= 0) { Ar[i*size+b] += 1; Ar[b*size+i] += 1; }
+            if (j >= 0) { Ar[j*size+b] -= 1; Ar[b*size+j] -= 1; }
+            br[b] = e.ac || (e.wave ? 1 : 0);
+          } else if (e.kind === 'E') {
+            const b = bIdx.get(e);
+            const ci = idx(e.c1), cj = idx(e.c2);
+            if (i >= 0) { Ar[i*size+b] += 1; Ar[b*size+i] += 1; }
+            if (j >= 0) { Ar[j*size+b] -= 1; Ar[b*size+j] -= 1; }
+            if (ci >= 0) Ar[b*size+ci] -= e.val;
+            if (cj >= 0) Ar[b*size+cj] += e.val;
+          } else if (e.kind === 'D') {
+            const mp = (models[e.model] && models[e.model].params) || {};
+            const isat = mp.is || 1e-14, nv = (mp.n || 1) * 0.025852;
+            const vd = Math.max(-5, Math.min(0.85, (i>=0?opX[i]:0)-(j>=0?opX[j]:0)));
+            const gd = (isat / nv) * Math.exp(Math.min(35, vd / nv)) + 1e-12;
+            stampCplx(i, j, gd, 0);
+          } else if (e.kind === 'S') {
+            const mp = (models[e.model] && models[e.model].params) || {};
+            stampCplx(i, j, 1 / ((mp.ron||1)*2), 0);
+          } else if (e.kind === 'T') {
+            const i2 = idx(e.n3), j2 = idx(e.n4);
+            const beta = w * e.td, y0 = 1 / e.z0;
+            const sb = Math.sin(beta), cb = Math.cos(beta);
+            if (Math.abs(sb) > 1e-6) {
+              const y11i = -y0 * cb / sb, y12i = y0 / sb;
+              stampCplx(i, j, 0, y11i); stampCplx(i2, j2, 0, y11i);
+              if (i >= 0 && i2 >= 0) { Ai[i*size+i2] += y12i; Ai[i2*size+i] += y12i; }
+            } else {
+              stampCplx(i, i2, 1e3, 0);
+            }
+          }
+        }
+        const sol = solveComplex(Ar, Ai, br, bi, size);
+        nodes.forEach((nm, ni) => {
+          const mag = Math.max(1e-12, Math.hypot(sol.re[ni], sol.im[ni]));
+          tracesDb[nm].push(20 * Math.log10(mag));
+          tracesPh[nm].push(Math.atan2(sol.im[ni], sol.re[ni]) * 180 / Math.PI);
+        });
+      }
+      return { mode: 'ac', x: freqs, traces: tracesDb, phase: tracesPh, durationMs: performance.now() - t0 };
+    }
+
+    // Transient
+    const rawSteps = Math.round(tranSpec.tstop / tranSpec.dt);
+    const steps = Math.min(600, Math.max(80, rawSteps));
+    const dt = tranSpec.tstop / steps;
+    const times = [];
+    const traces = {};
+    nodes.forEach(nm => traces[nm] = []);
+    const tHist = new Map();
+    els.filter(e => e.kind === 'T').forEach(e => tHist.set(e, { t: [], v1: [], i1: [], v2: [], i2: [] }));
+
+    let curX = opX.slice();
+    for (let s = 0; s <= steps; s++) {
+      const t = s * dt;
+      if (s > 0) curX = solveStep(t, dt, curX, curX, tHist, false);
+      times.push(t);
+      nodes.forEach((nm, i) => traces[nm].push(curX[i]));
+      // Record T-line history
+      for (const [e, h] of tHist.entries()) {
+        const i1 = idx(e.n1), j1 = idx(e.n2), i2 = idx(e.n3), j2 = idx(e.n4);
+        const v1 = (i1>=0?curX[i1]:0) - (j1>=0?curX[j1]:0);
+        const v2 = (i2>=0?curX[i2]:0) - (j2>=0?curX[j2]:0);
+        const y0 = 1 / e.z0;
+        const tDel = t - e.td;
+        let v1d=0,i1d=0,v2d=0,i2d=0;
+        if (h.t.length > 0 && tDel >= h.t[0]) {
+          let lo=0, hi=h.t.length-1;
+          while (hi - lo > 1) { const m = (lo+hi)>>1; if (h.t[m] <= tDel) lo=m; else hi=m; }
+          const a = h.t[hi] > h.t[lo] ? (tDel - h.t[lo]) / (h.t[hi] - h.t[lo]) : 0;
+          v1d = h.v1[lo] + a*(h.v1[hi]-h.v1[lo]); i1d = h.i1[lo] + a*(h.i1[hi]-h.i1[lo]);
+          v2d = h.v2[lo] + a*(h.v2[hi]-h.v2[lo]); i2d = h.i2[lo] + a*(h.i2[hi]-h.i2[lo]);
+        }
+        const cur1 = y0 * v1 - y0 * v2d - i2d;
+        const cur2 = y0 * v2 - y0 * v1d - i1d;
+        h.t.push(t); h.v1.push(v1); h.i1.push(cur1); h.v2.push(v2); h.i2.push(cur2);
+      }
+    }
+    return { mode: 'tran', x: times, traces, durationMs: performance.now() - t0 };
+  }
+
+  // =========================================================================
+  // 4. REAL .ASC & .ASY VECTOR PARSER
+  // =========================================================================
+  function parseAsySymbol(text, name) {
+    const geom = [];
+    const pins = [];
+    let prefix = 'X';
+    let lastPin = null;
+    for (const raw of text.split(/\r?\n/)) {
+      const t = raw.trim().split(/\s+/);
+      if (t[0] === 'LINE' && t.length >= 6) geom.push({ type:'line', x1:+t[2], y1:+t[3], x2:+t[4], y2:+t[5] });
+      else if (t[0] === 'RECTANGLE' && t.length >= 6) geom.push({ type:'rect', x1:+t[2], y1:+t[3], x2:+t[4], y2:+t[5] });
+      else if (t[0] === 'CIRCLE' && t.length >= 6) geom.push({ type:'circle', x1:+t[2], y1:+t[3], x2:+t[4], y2:+t[5] });
+      else if (t[0] === 'ARC' && t.length >= 6) geom.push({ type:'circle', x1:+t[2], y1:+t[3], x2:+t[4], y2:+t[5] });
+      else if (t[0] === 'PIN' && t.length >= 3) { lastPin = { x:+t[1], y:+t[2], name:'', order: pins.length+1 }; pins.push(lastPin); }
+      else if (t[0] === 'PINATTR' && lastPin) {
+        if (t[1] === 'PinName') lastPin.name = t.slice(2).join(' ');
+        if (t[1] === 'SpiceOrder') lastPin.order = parseInt(t[2], 10) || lastPin.order;
+      } else if (t[0] === 'SYMATTR' && t[1] === 'Prefix') prefix = t[2] || 'X';
+    }
+    return { name, prefix, geom, pins };
+  }
+
+  function parseAscFile(text) {
+    const wires = [], flags = [], syms = [];
+    let curSym = null;
+    for (const raw of text.split(/\r?\n/)) {
+      const t = raw.trim().split(/\s+/);
+      if (t[0] === 'WIRE' && t.length >= 5) wires.push([+t[1], +t[2], +t[3], +t[4]]);
+      else if (t[0] === 'FLAG' && t.length >= 4) flags.push({ x:+t[1], y:+t[2], name:t[3] });
+      else if (t[0] === 'SYMBOL' && t.length >= 5) {
+        curSym = { sym: t[1].toLowerCase(), x:+t[2], y:+t[3], rot: t[4], name: t[1], val: '' };
+        syms.push(curSym);
+      } else if (t[0] === 'SYMATTR' && curSym) {
+        if (t[1] === 'InstName') curSym.name = t[2];
+        if (t[1] === 'Value') curSym.val = t.slice(2).join(' ');
+      }
+    }
+    return { wires, flags, syms };
+  }
+
+  // =========================================================================
+  // 5. APPLICATION STATE & RENDERING
+  // =========================================================================
+  const state = {
+    presetKey: 'buck',
+    mode: 'tran',
+    theme: 'academic',
+    netlist: PRESETS.buck.netlist,
+    schematic: structuredClone(PRESETS.buck.schematic),
+    customAsy: new Map(),
+    probes: [...PRESETS.buck.defaultProbes],
+    selectedPart: null,
+    simResult: null,
+    parsed: null,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    c1Frac: 0.28,
+    c2Frac: 0.68,
+    placingCursor: 1,
+    agentLogs: ['Ready. Schematic synced with MCP sim_run contract.']
+  };
+
+  const TRACE_VARS = ['--trace-1', '--trace-2', '--trace-3', '--trace-4'];
+  const getCss = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  function renderSchematic() {
+    const svg = $('schematicSvg');
+    const sch = state.schematic;
+    const wireCol = getCss('--wire');
+    const symCol = getCss('--symbol');
+    const inkCol = getCss('--ink');
+    const mutedCol = getCss('--ink-muted');
+    const gridCol = getCss('--grid');
+    const bgCol = getCss('--surface');
+
+    let html = `<defs><pattern id="schGrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M 20 0 L 0 0 0 20" fill="none" stroke="${gridCol}" stroke-width="0.8"/></pattern></defs>`;
+    html += `<rect x="-2000" y="-2000" width="5000" height="5000" fill="url(#schGrid)"/>`;
+    html += `<g transform="translate(${state.panX},${state.panY}) scale(${state.zoom})">`;
+
+    // Compute tight bounding box for crisp auto-fit viewBox
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const addPt = (x, y) => { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; };
+    for (const [x1,y1,x2,y2] of sch.wires) { addPt(x1,y1); addPt(x2,y2); }
+    for (const pt of sch.parts) { addPt(pt.x-35, pt.y-35); addPt(pt.x+55, pt.y+35); }
+    for (const [nx,ny] of Object.values(sch.nodes)) { addPt(nx, ny-18); addPt(nx, ny+24); }
+    if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 600; maxY = 340; }
+    const vbX = Math.floor(minX - 24), vbY = Math.floor(minY - 22);
+    const vbW = Math.ceil((maxX - minX) + 56), vbH = Math.ceil((maxY - minY) + 46);
+    svg.setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
+
+    // Wires
+    for (const [x1,y1,x2,y2] of sch.wires) {
+      html += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${wireCol}" stroke-width="1.8" stroke-linecap="round"/>`;
+    }
+    // Dashed control wires (e.g. gate drive)
+    for (const [x1,y1,x2,y2] of (sch.dashed || [])) {
+      html += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${mutedCol}" stroke-width="1.3" stroke-dasharray="4 3" stroke-linecap="round"/>`;
+    }
+    // T-junction solder dots
+    for (const [jx,jy] of (sch.junctions || [])) {
+      html += `<circle cx="${jx}" cy="${jy}" r="2.8" fill="${wireCol}"/>`;
+    }
+
+    // Ground symbol at node '0'
+    if (sch.nodes['0']) {
+      const [gx, gy] = sch.nodes['0'];
+      html += `<g stroke="${wireCol}" stroke-width="1.5" fill="none">
+        <line x1="${gx}" y1="${gy}" x2="${gx}" y2="${gy+12}"/>
+        <line x1="${gx-12}" y1="${gy+12}" x2="${gx+12}" y2="${gy+12}"/>
+        <line x1="${gx-7}" y1="${gy+17}" x2="${gx+7}" y2="${gy+17}"/>
+        <line x1="${gx-3}" y1="${gy+22}" x2="${gx+3}" y2="${gy+22}"/>
+      </g>`;
+    }
+
+    // Components
+    for (const p of sch.parts) {
+      const isSel = state.selectedPart === p.name;
+      const stroke = isSel ? getCss('--cursor-1') : symCol;
+      html += `<g class="sch-part" data-part="${p.name}" transform="translate(${p.x},${p.y})" style="cursor:pointer;">`;
+      html += `<rect x="-32" y="-26" width="64" height="52" fill="transparent"/>`;
+      html += `<g transform="rotate(${p.rot || 0})" stroke="${stroke}" stroke-width="${isSel ? 2.4 : 1.7}" fill="${bgCol}">`;
+      if (p.customAsy && state.customAsy.has(p.customAsy)) {
+        const asy = state.customAsy.get(p.customAsy);
+        for (const g of asy.geom) {
+          if (g.type === 'line') html += `<line x1="${g.x1*0.6}" y1="${g.y1*0.6}" x2="${g.x2*0.6}" y2="${g.y2*0.6}"/>`;
+          else if (g.type === 'rect') html += `<rect x="${Math.min(g.x1,g.x2)*0.6}" y="${Math.min(g.y1,g.y2)*0.6}" width="${Math.abs(g.x2-g.x1)*0.6}" height="${Math.abs(g.y2-g.y1)*0.6}"/>`;
+          else if (g.type === 'circle') html += `<ellipse cx="${(g.x1+g.x2)*0.3}" cy="${(g.y1+g.y2)*0.3}" rx="${Math.abs(g.x2-g.x1)*0.3}" ry="${Math.abs(g.y2-g.y1)*0.3}"/>`;
+        }
+      } else if (p.kind === 'R') {
+        html += `<path d="M0,-30 L0,-18 L-7,-14 L7,-8 L-7,-2 L7,4 L-7,10 L7,16 L0,20 L0,30" fill="none"/>`;
+      } else if (p.kind === 'C') {
+        html += `<line x1="0" y1="-30" x2="0" y2="-5"/><line x1="-13" y1="-5" x2="13" y2="-5"/><line x1="-13" y1="5" x2="13" y2="5"/><line x1="0" y1="5" x2="0" y2="30"/>`;
+      } else if (p.kind === 'L') {
+        html += `<path d="M0,-30 L0,-20 C11,-20 11,-10 0,-10 C11,-10 11,0 0,0 C11,0 11,10 0,10 C11,10 11,20 0,20 L0,30" fill="none"/>`;
+      } else if (p.kind === 'V') {
+        html += `<line x1="0" y1="-30" x2="0" y2="-15"/><circle cx="0" cy="0" r="15"/><line x1="0" y1="15" x2="0" y2="30"/><line x1="-4" y1="-5.5" x2="4" y2="-5.5"/><line x1="0" y1="-9.5" x2="0" y2="-1.5"/><line x1="-4" y1="6.5" x2="4" y2="6.5"/>`;
+      } else if (p.kind === 'D') {
+        html += `<line x1="0" y1="-30" x2="0" y2="-9"/><polygon points="-10,-9 10,-9 0,9"/><line x1="-10" y1="9" x2="10" y2="9"/><line x1="0" y1="9" x2="0" y2="30"/>`;
+      } else if (p.kind === 'S') {
+        html += `<line x1="0" y1="-30" x2="0" y2="-12"/><circle cx="0" cy="-12" r="2.5"/><line x1="0" y1="-12" x2="12" y2="10"/><circle cx="0" cy="12" r="2.5"/><line x1="0" y1="12" x2="0" y2="30"/>`;
+      } else if (p.kind === 'E') {
+        html += `<line x1="-20" y1="0" x2="-15" y2="0"/><polygon points="-15,-16 -15,16 15,0"/><line x1="15" y1="0" x2="20" y2="0"/>`;
+      } else if (p.kind === 'T') {
+        html += `<rect x="-12" y="-36" width="24" height="72" rx="10"/><line x1="0" y1="-48" x2="0" y2="-36"/><line x1="0" y1="36" x2="0" y2="48"/>`;
+      } else {
+        html += `<rect x="-16" y="-14" width="32" height="28"/>`;
+      }
+      html += `</g>`;
+      const isHoriz = p.rot === 90 || p.kind === 'E';
+      const lx = isHoriz ? 0 : 20;
+      const ly = isHoriz ? -24 : -4;
+      const anchor = isHoriz ? 'middle' : 'start';
+      html += `<text x="${lx}" y="${ly}" text-anchor="${anchor}" fill="${inkCol}" font-family="var(--font-mono)" font-size="11" font-weight="700">${p.name}</text>`;
+      html += `<text x="${lx}" y="${ly+13}" text-anchor="${anchor}" fill="${mutedCol}" font-family="var(--font-mono)" font-size="10">${p.val || ''}</text>`;
+      html += `</g>`;
+    }
+
+    // Interactive Nodes (click to probe!)
+    for (const [nName, [nx, ny]] of Object.entries(sch.nodes)) {
+      if (nName === '0') continue;
+      const pIdx = state.probes.indexOf(nName);
+      const isProbed = pIdx >= 0;
+      const col = isProbed ? getCss(TRACE_VARS[pIdx % 4]) : getCss('--node-dot');
+      html += `<g class="sch-node" data-node="${nName}" style="cursor:pointer;">`;
+      html += `<circle cx="${nx}" cy="${ny}" r="14" fill="transparent"/>`;
+      if (isProbed) {
+        html += `<circle cx="${nx}" cy="${ny}" r="8" fill="${col}" opacity="0.22"/>`;
+      }
+      html += `<circle cx="${nx}" cy="${ny}" r="${isProbed ? 4.5 : 3.2}" fill="${col}"/>`;
+      html += `<text x="${nx}" y="${ny-11}" text-anchor="middle" fill="${isProbed ? col : mutedCol}" font-family="var(--font-mono)" font-size="10.5" font-weight="${isProbed ? 700 : 500}">v(${nName})</text>`;
+      html += `</g>`;
+    }
+
+    html += `</g>`;
+    svg.innerHTML = html;
+
+    // Attach click listeners on nodes & parts
+    svg.querySelectorAll('.sch-node').forEach(el => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleProbe(el.dataset.node);
+      });
+    });
+    svg.querySelectorAll('.sch-part').forEach(el => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectPart(el.dataset.part);
+      });
+    });
+  }
+
+  function renderProbePills() {
+    const wrap = $('probePills');
+    const nodes = state.parsed ? state.parsed.nodes : [];
+    let html = '<span class="panel-sub" style="margin-right:4px;">Probes:</span>';
+    nodes.forEach(nm => {
+      const idx = state.probes.indexOf(nm);
+      const col = idx >= 0 ? getCss(TRACE_VARS[idx % 4]) : 'transparent';
+      html += `<button type="button" class="probe-pill ${idx >= 0 ? 'active' : ''}" data-probe="${nm}">
+        <span class="dot" style="background:${idx >= 0 ? col : 'var(--border-strong)'}"></span>v(${nm})
+      </button>`;
+    });
+    wrap.innerHTML = html;
+    wrap.querySelectorAll('.probe-pill').forEach(b => {
+      b.addEventListener('click', () => toggleProbe(b.dataset.probe));
+    });
+  }
+
+  function toggleProbe(nodeName) {
+    const i = state.probes.indexOf(nodeName);
+    if (i >= 0) {
+      if (state.probes.length > 1) state.probes.splice(i, 1);
+    } else {
+      if (state.probes.length >= 4) state.probes.shift();
+      state.probes.push(nodeName);
+    }
+    renderSchematic();
+    renderProbePills();
+    renderPlot();
+    renderMetrics();
+    renderMcpJson();
+  }
+
+  function selectPart(partName) {
+    state.selectedPart = partName;
+    renderSchematic();
+    const el = state.parsed && state.parsed.els.find(e => e.name.toLowerCase() === partName.toLowerCase());
+    const bar = $('inspectorBar');
+    if (!el || !Number.isFinite(el.val) || !['R','C','L','V','E'].includes(el.kind)) {
+      bar.innerHTML = `<span class="comp-name">${partName}</span> <span class="panel-sub">Non-scalar device — edit parameters in Netlist tab.</span>`;
+      return;
+    }
+    const baseVal = el.val;
+    bar.innerHTML = `
+      <span class="comp-name">${el.name}</span>
+      <label>Value: <input type="text" id="inspVal" value="${fmtEng(baseVal)}" style="width:90px;font-family:var(--font-mono);"></label>
+      <label>Sweep (0.2×–5×): <input type="range" id="inspSlider" min="-0.7" max="0.7" step="0.02" value="0"></label>
+      <span class="panel-sub" id="inspMult">1.00×</span>
+    `;
+    const valInp = $('inspVal');
+    const slider = $('inspSlider');
+    const multLbl = $('inspMult');
+    const updateNetVal = (newVal) => {
+      const unitMap = { R:'', C:'', L:'', V:'', E:'' };
+      const formatted = fmtEng(newVal, unitMap[el.kind] || '').replace('µ', 'u').replace('M', 'meg');
+      const re = new RegExp(`^(${el.name}\\s+\\S+\\s+\\S+(?:\\s+\\S+\\s+\\S+)??\\s+)([^\\s]+)`, 'im');
+      // Simpler exact token replace on matching line
+      const lines = state.netlist.split('\n').map(line => {
+        const tok = line.trim().split(/\s+/);
+        if (tok[0] && tok[0].toLowerCase() === el.name.toLowerCase()) {
+          if (el.kind === 'E' && tok.length >= 6) { tok[5] = formatted; return tok.join(' '); }
+          if (tok.length >= 4 && !/pulse|sin/i.test(tok[3])) { tok[3] = formatted; return tok.join(' '); }
+        }
+        return line;
+      });
+      state.netlist = lines.join('\n');
+      $('netlistEditor').value = state.netlist;
+      const sp = state.schematic.parts.find(p => p.name.toLowerCase() === el.name.toLowerCase());
+      if (sp) sp.val = fmtEng(newVal);
+      runSimulation(false);
+    };
+    slider.addEventListener('input', () => {
+      const m = Math.pow(10, parseFloat(slider.value));
+      multLbl.textContent = m.toFixed(2) + '×';
+      const nv = baseVal * m;
+      valInp.value = fmtEng(nv);
+      updateNetVal(nv);
+    });
+    valInp.addEventListener('change', () => {
+      const nv = parseNum(valInp.value);
+      if (Number.isFinite(nv) && nv !== 0) updateNetVal(nv);
+    });
+  }
+
+  // =========================================================================
+  // 6. OSCILLOSCOPE / BODE PLOTTER WITH DUAL CURSORS
+  // =========================================================================
+  function renderPlot() {
+    const canvas = $('plotCanvas');
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(200, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    const W = rect.width, H = rect.height;
+    const pad = { l: 56, r: 20, t: 18, b: 30 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+    ctx.fillStyle = getCss('--surface');
+    ctx.fillRect(0, 0, W, H);
+
+    const res = state.simResult;
+    if (!res || !res.x || res.x.length === 0) return;
+
+    const activeProbes = state.probes.filter(p => res.traces[p]);
+    if (activeProbes.length === 0) return;
+
+    // Special OP bar chart mode
+    if (res.mode === 'op') {
+      const keys = Object.keys(res.traces);
+      const vals = keys.map(k => res.traces[k][0]);
+      const vmax = Math.max(1, ...vals.map(Math.abs)) * 1.15;
+      ctx.strokeStyle = getCss('--grid-major');
+      ctx.beginPath(); ctx.moveTo(pad.l, pad.t + ph/2); ctx.lineTo(pad.l+pw, pad.t + ph/2); ctx.stroke();
+      const bw = Math.min(48, pw / Math.max(1, keys.length) * 0.6);
+      keys.forEach((k, i) => {
+        const v = vals[i];
+        const cx = pad.l + (i + 0.5) * (pw / keys.length);
+        const h = (v / vmax) * (ph * 0.44);
+        const y0 = pad.t + ph / 2;
+        ctx.fillStyle = getCss(TRACE_VARS[i % 4]);
+        ctx.fillRect(cx - bw/2, v >= 0 ? y0 - h : y0, bw, Math.abs(h));
+        ctx.fillStyle = getCss('--ink');
+        ctx.font = '11px ' + getCss('--font-mono');
+        ctx.textAlign = 'center';
+        ctx.fillText(`v(${k})`, cx, H - 10);
+        ctx.fillText(fmtEng(v, 'V'), cx, v >= 0 ? y0 - h - 5 : y0 - h + 13);
+      });
+      $('cursorBar').innerHTML = `<span class="panel-sub">DC Operating Point (${keys.length} nodes converged)</span>`;
+      return;
+    }
+
+    const xs = res.x;
+    const isLogX = res.mode === 'ac';
+    const xMin = xs[0], xMax = xs[xs.length - 1];
+    let yMin = Infinity, yMax = -Infinity;
+    for (const p of activeProbes) {
+      for (const v of res.traces[p]) {
+        if (v < yMin) yMin = v;
+        if (v > yMax) yMax = v;
+      }
+    }
+    if (yMax - yMin < 1e-6) { yMin -= 1; yMax += 1; }
+    const yPad = (yMax - yMin) * 0.08;
+    yMin -= yPad; yMax += yPad;
+
+    const mapX = (xv) => {
+      const f = isLogX
+        ? (Math.log10(xv) - Math.log10(xMin)) / Math.max(1e-9, Math.log10(xMax) - Math.log10(xMin))
+        : (xv - xMin) / Math.max(1e-18, xMax - xMin);
+      return pad.l + f * pw;
+    };
+    const mapY = (yv) => pad.t + ph - ((yv - yMin) / (yMax - yMin)) * ph;
+
+    // Grid
+    ctx.strokeStyle = getCss('--grid');
+    ctx.lineWidth = 1;
+    const nxTicks = 6, nyTicks = 5;
+    ctx.font = '10px ' + getCss('--font-mono');
+    ctx.fillStyle = getCss('--ink-muted');
+    for (let i = 0; i <= nyTicks; i++) {
+      const yv = yMin + (yMax - yMin) * (i / nyTicks);
+      const py = mapY(yv);
+      ctx.beginPath(); ctx.moveTo(pad.l, py); ctx.lineTo(pad.l + pw, py); ctx.stroke();
+      ctx.textAlign = 'right';
+      ctx.fillText(res.mode === 'ac' ? yv.toFixed(1) + 'dB' : fmtEng(yv, 'V'), pad.l - 6, py + 3);
+    }
+    for (let i = 0; i <= nxTicks; i++) {
+      const f = i / nxTicks;
+      const xv = isLogX ? xMin * Math.pow(xMax / xMin, f) : xMin + (xMax - xMin) * f;
+      const px = pad.l + f * pw;
+      ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, pad.t + ph); ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillText(isLogX ? fmtEng(xv, 'Hz') : fmtEng(xv, 's'), px, H - 9);
+    }
+
+    // Frame border
+    ctx.strokeStyle = getCss('--border-strong');
+    ctx.strokeRect(pad.l, pad.t, pw, ph);
+
+    // Traces
+    activeProbes.forEach((p, pi) => {
+      const ys = res.traces[p];
+      ctx.strokeStyle = getCss(TRACE_VARS[pi % 4]);
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      for (let i = 0; i < xs.length; i++) {
+        const px = mapX(xs[i]), py = mapY(ys[i]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
+
+    // Dual Cursors (C1 & C2)
+    const sampleAt = (frac) => {
+      const idx = Math.max(0, Math.min(xs.length - 1, Math.round(frac * (xs.length - 1))));
+      return { idx, x: xs[idx], y: res.traces[activeProbes[0]][idx] };
+    };
+    const s1 = sampleAt(state.c1Frac), s2 = sampleAt(state.c2Frac);
+    const drawCursor = (s, col, label) => {
+      const px = mapX(s.x), py = mapY(s.y);
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, pad.t + ph); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(px, py, 3.8, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold 10px ' + getCss('--font-mono');
+      ctx.textAlign = 'left';
+      ctx.fillText(label, px + 4, pad.t + 12);
+      ctx.restore();
+    };
+    drawCursor(s1, getCss('--cursor-1'), 'C1');
+    drawCursor(s2, getCss('--cursor-2'), 'C2');
+
+    const dx = s2.x - s1.x, dy = s2.y - s1.y;
+    const xUnit = isLogX ? 'Hz' : 's', yUnit = isLogX ? ' dB' : 'V';
+    const invDx = !isLogX && Math.abs(dx) > 1e-15 ? ` · 1/Δt=${fmtEng(1/Math.abs(dx), 'Hz')}` : '';
+    const bar = $('cursorBar');
+    bar.innerHTML = `
+      <span class="cursor-tag c1">C1(${activeProbes[0]}): ${fmtEng(s1.x,xUnit)}, ${isLogX ? s1.y.toFixed(2)+yUnit : fmtEng(s1.y,'V')}</span>
+      <span class="cursor-tag c2">C2: ${fmtEng(s2.x,xUnit)}, ${isLogX ? s2.y.toFixed(2)+yUnit : fmtEng(s2.y,'V')}</span>
+      <span>ΔX=${fmtEng(dx,xUnit)} · ΔY=${isLogX ? dy.toFixed(2)+yUnit : fmtEng(dy,'V')}${invDx}</span>
+      <span class="spacer"></span>
+      <button type="button" id="cursorModeBtn" style="padding:2px 7px;font-size:11px;">Place: C${state.placingCursor}</button>
+      <button type="button" id="resetCursorBtn" style="padding:2px 7px;font-size:11px;">Reset</button>
+    `;
+    $('cursorModeBtn').addEventListener('click', () => {
+      state.placingCursor = state.placingCursor === 1 ? 2 : 1;
+      renderPlot();
+    });
+    $('resetCursorBtn').addEventListener('click', () => {
+      state.c1Frac = 0.25; state.c2Frac = 0.75; renderPlot();
+    });
+  }
+
+  function renderMetrics() {
+    const tbody = $('metricsTable').querySelector('tbody');
+    const res = state.simResult;
+    if (!res) { tbody.innerHTML = ''; return; }
+    let html = '';
+    const unit = res.mode === 'ac' ? ' dB' : 'V';
+    state.probes.forEach((p, idx) => {
+      const arr = res.traces[p];
+      if (!arr || arr.length === 0) return;
+      let mn = Infinity, mx = -Infinity, sum = 0, sq = 0;
+      for (const v of arr) {
+        if (v < mn) mn = v; if (v > mx) mx = v;
+        sum += v; sq += v * v;
+      }
+      const mean = sum / arr.length;
+      const rms = Math.sqrt(sq / arr.length);
+      const fin = arr[arr.length - 1];
+      const fmt = (v) => res.mode === 'ac' ? v.toFixed(2) + unit : fmtEng(v, 'V');
+      const col = getCss(TRACE_VARS[idx % 4]);
+      html += `<tr>
+        <td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:6px;"></span>v(${p})</td>
+        <td>${fmt(mn)}</td><td>${fmt(mx)}</td><td>${fmt(mean)}</td><td>${res.mode === 'ac' ? fmt(mx) : fmt(rms)}</td><td>${fmt(fin)}</td>
+      </tr>`;
+    });
+    tbody.innerHTML = html;
+  }
+
+  // =========================================================================
+  // 7. MONTE CARLO ENGINE & HISTOGRAM
+  // =========================================================================
+  function runMonteCarloUi() {
+    const runs = parseInt($('mcRuns').value, 10) || 200;
+    const tol = parseFloat($('mcTol').value) || 0.05;
+    const dist = $('mcDist').value;
+    const baseParsed = parseNetlist(state.netlist);
+    const probe = state.probes[0] || baseParsed.nodes[0];
+    if (!probe) return;
+    const passives = baseParsed.els.filter(e => e.kind === 'R' || e.kind === 'C' || e.kind === 'L');
+    const baseVals = passives.map(e => e.val);
+
+    let seed = 1337;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const gauss = () => Math.sqrt(-2 * Math.log(Math.max(1e-12, rand()))) * Math.cos(2 * Math.PI * rand());
+
+    const t0 = performance.now();
+    const samples = [];
+    for (let r = 0; r < runs; r++) {
+      passives.forEach((e, i) => {
+        const d = dist === 'gaussian' ? Math.max(-0.5, Math.min(0.5, (gauss() / 3) * tol)) : (rand() * 2 - 1) * tol;
+        e.val = baseVals[i] * (1 + d);
+      });
+      const res = simulateNetlist(baseParsed, state.mode === 'ac' ? 'ac' : 'tran');
+      const arr = res.traces[probe];
+      if (arr && arr.length) {
+        if (state.mode === 'ac') {
+          samples.push(Math.max(...arr));
+        } else {
+          let sq = 0; for (const v of arr) sq += v * v;
+          samples.push(Math.sqrt(sq / arr.length));
+        }
+      }
+    }
+    passives.forEach((e, i) => e.val = baseVals[i]);
+    const dur = performance.now() - t0;
+
+    const mean = samples.reduce((a,b)=>a+b, 0) / samples.length;
+    const std = Math.sqrt(samples.reduce((a,b)=>a+(b-mean)**2, 0) / samples.length);
+    const mn = Math.min(...samples), mx = Math.max(...samples);
+    const unit = state.mode === 'ac' ? ' dB' : 'V';
+    const fmt = (v) => state.mode === 'ac' ? v.toFixed(2) + unit : fmtEng(v, 'V');
+
+    $('mcStats').innerHTML = `
+      <div class="stat-card"><div class="k">Target Metric</div><div class="v">v(${probe})</div></div>
+      <div class="stat-card"><div class="k">Mean (μ)</div><div class="v">${fmt(mean)}</div></div>
+      <div class="stat-card"><div class="k">Std Dev (σ)</div><div class="v">${fmt(std)}</div></div>
+      <div class="stat-card"><div class="k">Min / Max</div><div class="v" style="font-size:12px;">${fmt(mn)} / ${fmt(mx)}</div></div>
+      <div class="stat-card"><div class="k">Throughput</div><div class="v">${Math.round(runs / (dur / 1000))} /s</div></div>
+    `;
+
+    // Render Histogram
+    const canvas = $('mcCanvas');
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(180, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    const W = rect.width, H = rect.height;
+    const pad = { l: 44, r: 18, t: 18, b: 28 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+    ctx.fillStyle = getCss('--surface');
+    ctx.fillRect(0, 0, W, H);
+
+    const bins = 22;
+    const span = Math.max(1e-9, mx - mn);
+    const counts = new Array(bins).fill(0);
+    for (const s of samples) {
+      const b = Math.min(bins - 1, Math.floor(((s - mn) / span) * bins));
+      counts[b]++;
+    }
+    const maxC = Math.max(1, ...counts);
+    const bw = pw / bins;
+    ctx.fillStyle = getCss('--accent');
+    counts.forEach((c, i) => {
+      const bh = (c / maxC) * (ph - 8);
+      ctx.globalAlpha = 0.78;
+      ctx.fillRect(pad.l + i * bw + 1, pad.t + ph - bh, Math.max(2, bw - 2), bh);
+    });
+    ctx.globalAlpha = 1;
+    // Mean line
+    const meanX = pad.l + ((mean - mn) / span) * pw;
+    ctx.strokeStyle = getCss('--cursor-1');
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(meanX, pad.t); ctx.lineTo(meanX, pad.t + ph); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = getCss('--border-strong');
+    ctx.strokeRect(pad.l, pad.t, pw, ph);
+    ctx.fillStyle = getCss('--ink-muted');
+    ctx.font = '10px ' + getCss('--font-mono');
+    ctx.textAlign = 'left'; ctx.fillText(fmt(mn), pad.l, H - 9);
+    ctx.textAlign = 'center'; ctx.fillText(`μ=${fmt(mean)} (${runs} runs, ${dur.toFixed(0)}ms)`, pad.l + pw/2, H - 9);
+    ctx.textAlign = 'right'; ctx.fillText(fmt(mx), pad.l + pw, H - 9);
+    showToast(`Monte Carlo: ${runs} runs in ${dur.toFixed(0)} ms`);
+  }
+
+  // =========================================================================
+  // 8. AGENT / MCP BRIDGE
+  // =========================================================================
+  function renderMcpJson() {
+    const analysisCard = state.mode === 'op' ? '.op' : state.mode === 'ac' ? '.ac dec 25 100 1meg' : '.tran 2u 200u';
+    const payload = {
+      tool: 'sim_run',
+      arguments: {
+        solvers: ['auto'],
+        circuit: {
+          kind: 'inline',
+          name: `${state.presetKey}.cir`,
+          text: state.netlist.split('\n').slice(0, 6).join('\n') + '\n...'
+        },
+        analyses: [analysisCard],
+        probes: state.probes.map(p => `v(${p})`),
+        themePreset: state.theme
+      }
+    };
+    $('mcpJsonBox').textContent = JSON.stringify(payload, null, 2);
+    $('agentLog').innerHTML = state.agentLogs.slice(-5).reverse().map(m => `<div>${m}</div>`).join('');
+  }
+
+  function runAgentAction(act) {
+    if (act === 'tune10k') {
+      const targetR = '15.9k';
+      state.netlist = state.netlist.replace(/^(R1\s+\S+\s+\S+\s+)\S+/im, `$1${targetR}`);
+      $('netlistEditor').value = state.netlist;
+      const sp = state.schematic.parts.find(p => p.name.toLowerCase() === 'r1');
+      if (sp) sp.val = targetR;
+      state.agentLogs.push(`[Agent] Tuned R1 → ${targetR} (10 kHz target) and re-simulated.`);
+      runSimulation(true);
+      showToast('Agent tuned R1 → 15.9k');
+    } else if (act === 'snubber') {
+      if (!/Rsnub/i.test(state.netlist)) {
+        const outNode = state.probes[0] || 'out';
+        state.netlist = state.netlist.replace(/\.end/i, `Rsnub ${outNode} snb_n 47\nCsnub snb_n 0 10n\n.end`);
+        $('netlistEditor').value = state.netlist;
+        state.agentLogs.push(`[Agent] Inserted RC snubber (47Ω + 10nF) on node '${outNode}'.`);
+        runSimulation(true);
+        showToast(`Inserted RC snubber on v(${outNode})`);
+      } else {
+        showToast('RC snubber already present');
+      }
+    } else if (act === 'mcAudit') {
+      switchTab('mc');
+      $('mcRuns').value = '200';
+      $('mcTol').value = '0.05';
+      runMonteCarloUi();
+      state.agentLogs.push(`[Agent] Ran 200-run ±5% Gaussian Monte Carlo tolerance audit.`);
+      renderMcpJson();
+    } else if (act === 'copyMcp') {
+      copyText($('mcpJsonBox').textContent);
+      showToast('Copied MCP sim_run JSON');
+    }
+  }
+
+  function copyText(txt) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).catch(() => fallbackCopy(txt));
+    } else fallbackCopy(txt);
+  }
+  function fallbackCopy(txt) {
+    const ta = document.createElement('textarea');
+    ta.value = txt; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch {}
+    document.body.removeChild(ta);
+  }
+
+  // =========================================================================
+  // 9. CORE ORCHESTRATION & EVENT WIRING
+  // =========================================================================
+  function runSimulation(toastOnDone = false) {
+    try {
+      state.parsed = parseNetlist(state.netlist);
+      state.probes = state.probes.filter(p => state.parsed.nodes.includes(p));
+      if (state.probes.length === 0 && state.parsed.nodes.length > 0) {
+        state.probes = [state.parsed.nodes[state.parsed.nodes.length - 1]];
+      }
+      state.simResult = simulateNetlist(state.parsed, state.mode);
+      $('schMeta').textContent = `· ${state.parsed.els.length} elements · ${state.parsed.nodes.length} nodes`;
+      $('solveBadge').textContent = `${state.mode.toUpperCase()} · ${state.simResult.durationMs.toFixed(1)} ms`;
+      renderSchematic();
+      renderProbePills();
+      renderPlot();
+      renderMetrics();
+      renderMcpJson();
+      if (toastOnDone) showToast(`Simulated ${state.mode.toUpperCase()} in ${state.simResult.durationMs.toFixed(1)} ms`);
+    } catch (err) {
+      $('solveBadge').textContent = 'Error';
+      showToast('Sim error: ' + err.message);
+    }
+  }
+
+  function loadPreset(key) {
+    const p = PRESETS[key];
+    if (!p) return;
+    state.presetKey = key;
+    state.mode = p.defaultMode;
+    state.netlist = p.netlist;
+    state.schematic = structuredClone(p.schematic);
+    state.probes = [...p.defaultProbes];
+    state.selectedPart = null;
+    state.zoom = 1; state.panX = 0; state.panY = 0;
+    $('schTitle').textContent = p.title;
+    $('netlistEditor').value = p.netlist;
+    $('modeSegment').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.mode));
+    $('inspectorBar').innerHTML = `<span class="panel-sub">Click any schematic component (R / C / L / V) to inspect &amp; sweep its value live.</span>`;
+    runSimulation(false);
+  }
+
+  function switchTab(tabId) {
+    $('rightTabs').querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabId));
+    if (tabId === 'scope') renderPlot();
+    if (tabId === 'mc' && !$('mcStats').innerHTML.trim()) runMonteCarloUi();
+  }
+
+  // Handle .asc / .asy / .cir file uploads
+  async function handleFiles(files) {
+    for (const f of files) {
+      const text = await f.text();
+      const lower = f.name.toLowerCase();
+      if (lower.endsWith('.asy')) {
+        const symName = f.name.replace(/\.asy$/i, '').toLowerCase();
+        const asy = parseAsySymbol(text, symName);
+        state.customAsy.set(symName, asy);
+        // Show the parsed .asy symbol right on canvas!
+        state.schematic = {
+          nodes: Object.fromEntries(asy.pins.map((pin, i) => [pin.name || `p${i+1}`, [320 + pin.x * 0.6, 180 + pin.y * 0.6]])),
+          wires: [],
+          parts: [{ name: f.name, kind: asy.prefix, x: 320, y: 180, rot: 0, val: `${asy.pins.length} pins`, customAsy: symName }]
+        };
+        $('schTitle').textContent = `Symbol Preview: ${f.name}`;
+        $('netlistEditor').value = text;
+        renderSchematic();
+        state.agentLogs.push(`[Import] Parsed .asy symbol '${f.name}' (${asy.geom.length} primitives, ${asy.pins.length} pins).`);
+        renderMcpJson();
+        showToast(`Rendered .asy: ${f.name} (${asy.pins.length} pins)`);
+      } else if (lower.endsWith('.asc')) {
+        const asc = parseAscFile(text);
+        // Normalize coordinates to fit 640x360 canvas
+        const xs = [...asc.wires.flatMap(w=>[w[0],w[2]]), ...asc.syms.map(s=>s.x)];
+        const ys = [...asc.wires.flatMap(w=>[w[1],w[3]]), ...asc.syms.map(s=>s.y)];
+        const minX = Math.min(0, ...xs), maxX = Math.max(100, ...xs);
+        const minY = Math.min(0, ...ys), maxY = Math.max(100, ...ys);
+        const sc = Math.min(540 / Math.max(1, maxX - minX), 280 / Math.max(1, maxY - minY));
+        const tx = (x) => 50 + (x - minX) * sc;
+        const ty = (y) => 40 + (y - minY) * sc;
+        const nodes = {};
+        asc.flags.forEach(fl => nodes[fl.name.toLowerCase()] = [tx(fl.x), ty(fl.y)]);
+        state.schematic = {
+          nodes,
+          wires: asc.wires.map(([x1,y1,x2,y2]) => [tx(x1),ty(y1),tx(x2),ty(y2)]),
+          parts: asc.syms.map(s => ({
+            name: s.name,
+            kind: s.sym.startsWith('res') ? 'R' : s.sym.startsWith('cap') ? 'C' : s.sym.startsWith('ind') ? 'L' : s.sym.startsWith('volt') ? 'V' : s.sym.startsWith('diode') ? 'D' : 'X',
+            x: tx(s.x), y: ty(s.y),
+            rot: s.rot === 'R90' ? 90 : s.rot === 'R180' ? 180 : s.rot === 'R270' ? 270 : 0,
+            val: s.val,
+            customAsy: state.customAsy.has(s.sym) ? s.sym : undefined
+          }))
+        };
+        $('schTitle').textContent = `Imported: ${f.name}`;
+        $('netlistEditor').value = text;
+        renderSchematic();
+        showToast(`Rendered .asc schematic: ${f.name} (${asc.syms.length} symbols)`);
+      } else {
+        state.netlist = text;
+        $('netlistEditor').value = text;
+        $('schTitle').textContent = f.name;
+        runSimulation(true);
+      }
+    }
+  }
+
+  // Wire UI Events
+  $('presetSelect').addEventListener('change', (e) => loadPreset(e.target.value));
+  $('modeSegment').querySelectorAll('button').forEach(b => {
+    b.addEventListener('click', () => {
+      state.mode = b.dataset.mode;
+      $('modeSegment').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+      runSimulation(false);
+    });
+  });
+  $('runBtn').addEventListener('click', () => runSimulation(true));
+  $('themeSegment').querySelectorAll('button').forEach(b => {
+    b.addEventListener('click', () => {
+      state.theme = b.dataset.themeVal;
+      document.documentElement.setAttribute('data-theme', state.theme);
+      $('themeSegment').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+      const labels = { academic: 'Academic Paper', lab: 'Lab CRT', swiss: 'Swiss Minimal' };
+      $('statusRight').textContent = `Theme: ${labels[state.theme]} · Shortcuts: Ctrl/⌘+Enter Run`;
+      renderSchematic(); renderProbePills(); renderPlot(); renderMetrics();
+      if ($('tab-mc').classList.contains('active')) runMonteCarloUi();
+    });
+  });
+
+  $('rightTabs').querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $('runMcBtn').addEventListener('click', runMonteCarloUi);
+  $('applyNetlistBtn').addEventListener('click', () => {
+    state.netlist = $('netlistEditor').value;
+    runSimulation(true);
+    switchTab('scope');
+  });
+  $('copyNetlistBtn').addEventListener('click', () => { copyText($('netlistEditor').value); showToast('Copied netlist'); });
+  $('loadSampleAsyBtn').addEventListener('click', () => {
+    const sampleAsy = `Version 4\nSymbolType CELL\nLINE Normal -32 -32 32 0\nLINE Normal -32 32 32 0\nLINE Normal -32 -32 -32 32\nLINE Normal -48 -16 -32 -16\nLINE Normal -48 16 -32 16\nLINE Normal 32 0 48 0\nLINE Normal 0 -32 0 -16\nLINE Normal 0 16 0 32\nSYMATTR Prefix X\nPIN -48 -16 NONE 0\nPINATTR PinName IN+\nPINATTR SpiceOrder 1\nPIN -48 16 NONE 0\nPINATTR PinName IN-\nPINATTR SpiceOrder 2\nPIN 0 -32 NONE 0\nPINATTR PinName V+\nPINATTR SpiceOrder 3\nPIN 0 32 NONE 0\nPINATTR PinName V-\nPINATTR SpiceOrder 4\nPIN 48 0 NONE 0\nPINATTR PinName OUT\nPINATTR SpiceOrder 5`;
+    const asy = parseAsySymbol(sampleAsy, 'opamp_demo');
+    state.customAsy.set('opamp_demo', asy);
+    state.schematic = {
+      nodes: Object.fromEntries(asy.pins.map(pin => [pin.name, [320 + pin.x * 1.4, 180 + pin.y * 1.4]])),
+      wires: [],
+      parts: [{ name: 'OPAMP.asy', kind: 'X', x: 320, y: 180, rot: 0, val: '5-pin .asy', customAsy: 'opamp_demo' }]
+    };
+    $('schTitle').textContent = 'LTspice .asy Vector Symbol (OPAMP.asy)';
+    $('netlistEditor').value = sampleAsy;
+    renderSchematic();
+    showToast('Loaded & rendered 5-pin LTspice .asy symbol');
+  });
+
+  document.querySelectorAll('[data-agent-act]').forEach(b => {
+    b.addEventListener('click', () => runAgentAction(b.dataset.agentAct));
+  });
+
+  // File Import + Drag & Drop
+  $('importBtn').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', (e) => { if (e.target.files.length) handleFiles(e.target.files); });
+  const dropZone = $('schematicDrop');
+  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault(); dropZone.classList.remove('drag-over');
+    if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+  });
+
+  // Schematic Zoom & Pan
+  $('zoomInBtn').addEventListener('click', () => { state.zoom = Math.min(2.2, state.zoom * 1.15); renderSchematic(); });
+  $('zoomOutBtn').addEventListener('click', () => { state.zoom = Math.max(0.55, state.zoom / 1.15); renderSchematic(); });
+  $('zoomFitBtn').addEventListener('click', () => { state.zoom = 1; state.panX = 0; state.panY = 0; renderSchematic(); });
+  let dragging = false, lastPt = null;
+  $('schematicSvg').addEventListener('mousedown', (e) => { dragging = true; lastPt = [e.clientX, e.clientY]; });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging || !lastPt) return;
+    state.panX += (e.clientX - lastPt[0]);
+    state.panY += (e.clientY - lastPt[1]);
+    lastPt = [e.clientX, e.clientY];
+    renderSchematic();
+  });
+  window.addEventListener('mouseup', () => { dragging = false; lastPt = null; });
+
+  // Plot Cursor Click
+  $('plotCanvas').addEventListener('click', (e) => {
+    const rect = $('plotCanvas').getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 56) / Math.max(1, rect.width - 76)));
+    if (state.placingCursor === 1) { state.c1Frac = frac; state.placingCursor = 2; }
+    else { state.c2Frac = frac; state.placingCursor = 1; }
+    renderPlot();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runSimulation(true); }
+  });
+  window.addEventListener('resize', () => { renderPlot(); if ($('tab-mc').classList.contains('active')) runMonteCarloUi(); });
+
+  // Boot
+  loadPreset('buck');
+})();
+</script>
+</body>
+</html>

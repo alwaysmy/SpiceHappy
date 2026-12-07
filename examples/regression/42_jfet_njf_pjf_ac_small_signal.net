@@ -1,0 +1,18 @@
+* Complementary NJF + PJF common-source amplifier — OP & AC small-signal regression
+.model JN NJF(VTO=-2.0 BETA=1m LAMBDA=0.01)
+.model JP PJF(VTO=-2.0 BETA=1m LAMBDA=0.01)
+Vdd vdd 0 12
+Vss vss 0 -12
+Vin in 0 AC 1
+Rinp in 0 100k
+Rd1 vdd d1 2.2k
+Rs1 s1 0 470
+Cs1 s1 0 100u
+J1 d1 in s1 JN
+Rd2 vss d2 2.2k
+Rs2 s2 0 470
+Cs2 s2 0 100u
+J2 d2 in s2 JP
+.op
+.ac dec 10 100 100k
+.end

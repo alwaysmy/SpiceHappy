@@ -14,14 +14,20 @@
 | C | `C1 a b 1u` | 瞬态用 BE/梯形积分 |
 | L | `L1 a b 1m` | 瞬态/直流有支路电流 |
 | V / I | `V1 a 0 5`、`V1 a 0 AC 1` | 直流值 + 交流幅值/相位 + 时域波形 |
-| E / G | `E1 out 0 in 0 100k` / `E1 out 0 VALUE={a*V(x)+b}` | VCVS / VCCS；支持仿射 `E VALUE={...}` 精确线性化 |
-| F / H | `F1 a 0 V1 2` | CCCS / CCVS，控制源必须是 V/E/H/L |
+| K | `K1 L1 L2 0.8` | 互感耦合电感（`M = k·sqrt(L1·L2)`，支持正/负耦合与多绕组，AC & 瞬态） |
+| T | `T1 p1 p2 p3 p4 Z0=50 TD=10n` | 无损传输线（Branin 时域延迟线 + 频域精确 ABCD 矩阵 AC） |
+| E / G | `E1 out 0 in 0 100k` / `VALUE={...}` / `TABLE` / `POLY(n)` | VCVS / VCCS；支持通用表达式 `VALUE={...}`、`TABLE`、`IF`、`LIMIT` 与 `POLY(n)` 降阶 |
+| F / H | `F1 a 0 V1 2` / `POLY(n)` | CCCS / CCVS，控制源必须是 V/E/H/L；支持 `POLY(n)` 降阶 |
+| B | `B1 out 0 V=0.5*V(in)^2` / `I=...` | 通用非线性行为电压/电流源（支持数值雅可比 AC 小信号线性化、DC 与瞬态） |
+| S / W | `S1 a b c d SWMOD` / `W1 a b Vctrl ISWMOD` | 平滑压控/流控开关（支持 `Vt`/`Vh`/`Ron`/`Roff` 及反转 `Ion < Ioff`） |
 | D | `D1 a 0 [model] [Is/N/BV/IBV/Rs/Cjo/Vj/M/Tt/Fc]` | 指数模型 + BV/IBV 击穿 + 串联电阻 `Rs` 展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
 | Q | `Q1 c b e [s] [model] [Is/Bf/Br/Vaf/Nf/Nr]` | Ebers-Moll + Forward Early（`Vaf`）+ `Nf`/`Nr`；完整支持 **NPN & PNP** 极性 |
-| M | `M1 d g s b [model] [Level=1 Vto/Kp/Lambda/W/L/Gamma/Phi]` | Shichman-Hodges Level 1 + `W`/`L` 缩放 + `Gamma`/`Phi` 体效应 + 源漏反转对称；完整支持 **NMOS & PMOS** 极性 |
+| M | `M1 d g s b [model] [Level=1 Vto/Kp/Lambda/W/L/Gamma/Phi]` | Shichman-Hodges Level 1 + `W`/`L` 缩放 + `Gamma`/`Phi` 体效应 + 源漏反转对称；支持 **NMOS & PMOS** 及 LTspice 3 端 `VDMOS` 降阶 |
+| J / Z | `J1 d g s NJFMOD` / `Z1 d g s NMFMOD` | JFET（**NJF & PJF**）与 GaAs MESFET（**NMF & PMF**），支持 OP / DC / AC 小信号 / 瞬态 |
+| A | `A1 in1 in2 0 0 0 qb q 0 AND Vhigh=5 Vlow=0` | LTspice 数字门原语（`BUF`/`INV`/`AND`/`OR`/`XOR`/`SCHMITT`，标准 8 引脚顺序 `in1..in5, qbar, q, com`），经方言层平滑降阶为行为源 |
 
 时域波形：`PULSE(v1 v2 td tr tf pw per)`、`SIN(vo va freq td theta phase)`、
-`PWL(t1 v1 t2 v2 ...)`。`EXP/SFFM/AM` 明确报错。
+`PWL(t1 v1 t2 v2 ...)`、`EXP(v1 v2 td1 tau1 td2 tau2)`、`SFFM(vo va fc mdi fs)`。`AM` 明确报错。
 
 `.model NAME TYPE (...)` 的白名单内参数可按实例参数覆盖；**白名单外参数默认
 fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型计算"）。
@@ -33,13 +39,13 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
 | `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
-| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件 + D/Q/M 在 DC 工作点线性化小信号 AC（含二极管 `Cjo/Vj/M/Fc/Tt` 结电容/扩散电容；BJT/MOS 结电容未建模） |
+| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含二极管 `Cjo/Vj/M/Fc/Tt`；BJT/MOS 结电容未建模） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
 | `.meas` | ✅ 常用子集 | tran/ac/dc 的 `MAX/MIN/AVG/RMS/FINAL/WHEN/FIND/TRIG-TARG`（含 `CROSS`/`LAST`），结果进 `SimResult.measurements`；不支持的类型 fail-closed，详见 §1.1 |
-| `.subckt / X / .param / {expr}` | ✅ | 递归子电路展平（局部节点/器件/F/H/局部 `.model`/`PARAMS:`）、安全递归下降 `{expr}` 求值；`.include`/`.lib` 仍 fail-closed |
+| `.subckt / X / .param / .func / .include` | ✅ | 递归子电路展平（局部节点/器件/F/H/局部 `.model`/`PARAMS:`）、`.func` 内联与 `{expr}` 求值；提供 `baseDir`（或通过网表路径运行）时支持 `.include`/`.lib` 外部库展开 |
 
 **瞬态初值遵循 SPICE 语义**：默认先算直流工作点（电容已充电、电感有电流）；
 `UIC` 才从初值起步：电容 0 V、电感 0 A（或由 `.ic` 指定，见 §1.2），独立源按 t=0 求值，
@@ -307,13 +313,12 @@ spicehappy mc rc.cir \
 
 ## 7. 明确不做（仍 fail-closed 的边界，与 `NATIVE_CAPABILITIES` 同步）
 
-> 注：早期 v0.1 规划中的内联 `.subckt`/`.param`、非线性 AC 小信号、LTE 自适应瞬态、以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
+> 注：`.subckt`/`.param`/`.func`/`.include`、非线性 AC 小信号、LTE 自适应瞬态、通用器件（`K`/`T`/`J`/`Z`/`S`/`W`/`B`/`A`/`VDMOS`/`POLY(n)`）、`EXP`/`SFFM` 波形以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
 
-- 外部 `.include` / `.lib` 文件加载（内联 `.subckt`/`.ends` 与 `.param`/`{expr}` 已支持）。
 - `.meas` 仅支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
 - `.noise` / `.tf` / `.pz` / `.control` / `.step`。
-- 压控/流控开关（`S`/`W`）、传输线（`T`）、JFET（`J`）、耦合电感（`K`）、通用非线性行为源（`B` / `TABLE` / `IF` / `LIMIT`；仿射 `E VALUE={a*V(x)+b}` 已支持）。
-- 高阶器件物理：`.temp ≠ 27°C`、MOS `Level ≠ 1`（BSIM/Level 2/3）、BJT/MOS 结电容与寄生电阻（`RB`/`RC`/`RE`/`RD`/`CJC`/`CJE` 等）。
+- `AM` 调幅时域波形（`PULSE`/`SIN`/`PWL`/`EXP`/`SFFM` 已支持）。
+- 高阶器件物理：`.temp ≠ 27°C`、默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、BJT/MOS 结电容与寄生电阻（`RB`/`RC`/`RE`/`RD`/`CJC`/`CJE` 等）。
 - `.ic` 只支持 `v(node)`/`i(Lname)` 且必须配 UIC；`.nodeset` 只支持 `v(node)`；差分 `v(a,b)` 与未列出的 `.ic` 形式 fail-closed。
 
 这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似；使用 `-s auto` 时会自动路由至 LTspice / ngspice。
@@ -323,7 +328,13 @@ spicehappy mc rc.cir \
 | 文件 | 作用 |
 |---|---|
 | `src/core/native/netlist.ts` | 网表/器件/模型/波形解析（保留 `.meas`；`.ic`/`.nodeset` 解析与 fail-closed 校验） |
-| `src/core/native/circuit.ts` | MNA 装配、Newton、DC/TRAN/AC（UIC 初值、nodeset 初值猜测） |
+| `src/core/native/circuit.ts` | 电路拓扑编译、MNA 骨架与求解器调度 |
+| `src/core/native/devices.ts` | D/Q/M/J/Z/S/W 器件物理评估与结压限幅 |
+| `src/core/native/dc-solver.ts` | 四级 DC 收敛（Newton → Gmin → Source stepping → PTC）与 DC 扫描 |
+| `src/core/native/tran-solver.ts` | 固定步长/LTE 自适应瞬态、断点锁定、Branin 传输线与互感推进 |
+| `src/core/native/ac-solver.ts` | 复数 MNA 装配、非线性工作点小信号线性化、互感与传输线频域求解 |
+| `src/core/native/behavioral.ts` | `B`/`E`/`G` 非线性表达式求值（`TABLE`/`IF`/`LIMIT`）与数值雅可比 |
+| `src/core/native/dialect.ts` | 通用 SPICE 方言降阶（`.func`、`POLY(n)`、`VDMOS`、`A`-device、可选 BSIM 降阶） |
 | `src/core/native/analyze.ts` | 分析卡 → 引擎 → RawFile/metrics + `.meas` 求值接线 |
 | `src/core/native/meas.ts` | `.meas` 解析/求值（tran/ac/dc 常用子集，fail-closed） |
 | `src/core/native/montecarlo.ts` | MC/LHS 采样、统计、良率 |

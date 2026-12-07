@@ -1,0 +1,11 @@
+* Coupled inductor transformer (K=0.5, 1:1) — AC & TRAN regression
+* Verifies exact mutual inductance M = k*sqrt(L1*L2) without double-stamping L
+V1 in 0 AC 1 SIN(0 1 1k)
+Rser in p1 1m
+L1 p1 0 100m
+L2 out 0 100m
+K1 L1 L2 0.5
+Rload out 0 100k
+.ac dec 10 10 10k
+.tran 20u 2m
+.end

@@ -1,0 +1,8 @@
+* Quarter-wave 50-Ohm lossless transmission line (T) in AC analysis
+* TD=25ns -> f=10MHz quarter wave transforms 100-Ohm load to Zin=25 Ohm
+V1 in 0 AC 1
+Rs in n1 50
+T1 n1 0 out 0 Z0=50 TD=25n
+Rload out 0 100
+.ac lin 21 1meg 21meg
+.end

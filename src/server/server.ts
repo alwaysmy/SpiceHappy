@@ -1,5 +1,7 @@
 import http from 'node:http';
-import { access } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isSolverEnabled, loadConfig } from '../config.js';
 import type { SpiceHappyConfig } from '../config.js';
 import { crossValidateByRun, compareRawPaths, runOne } from '../core/validate/run-compare.js';
@@ -521,11 +523,24 @@ async function handleCompareRaw(res: http.ServerResponse, body: Record<string, u
   sendJson(res, 200, report);
 }
 
+const WORKBENCH_HTML_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ui/workbench.html');
+
+async function handleUi(res: http.ServerResponse): Promise<void> {
+  try {
+    const html = await readFile(WORKBENCH_HTML_PATH, 'utf8');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(html);
+  } catch {
+    throw new HttpError(404, 'not_found', 'workbench UI asset not found');
+  }
+}
+
 function handleIndex(res: http.ServerResponse): void {
   sendJson(res, 200, {
     service: 'spicehappy',
     endpoints: {
       'GET /health': 'solver availability',
+      'GET /ui': 'SpiceHappy Studio interactive browser workbench (HTML)',
       'POST /sim': '{ circuit, solvers?, analyses?, measures?, timeoutMs?, maxConcurrency?, keepArtifacts? } → SimResult',
       'POST /sweep': '{ netlist, solver?, sweeps?, mc?, runs?, seed?, timeoutMs?, maxConcurrency?, keep? }',
       'POST /run': '{ netlist, solvers?, timeoutMs? }',
@@ -549,6 +564,7 @@ async function route(
   const url = req.url ?? '/';
   if (req.method === 'GET' && url === '/health') return handleHealth(res, opts);
   if (req.method === 'GET' && url === '/') return handleIndex(res);
+  if (req.method === 'GET' && (url === '/ui' || url === '/ui/')) return handleUi(res);
   if (
     req.method === 'POST' &&
     (url === '/sim' || url === '/sweep' || url === '/run' || url === '/compare' || url === '/compare-raw')
@@ -643,7 +659,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 export async function serveCommand(opts: ServerOptions): Promise<void> {
   const running = await startServer(opts);
   console.log(`spicehappy API listening on http://${running.host}:${running.port}`);
-  console.log('  GET  /health      POST /sim      POST /run      POST /compare      POST /compare-raw');
+  console.log('  GET  /ui          GET  /health   POST /sim   POST /run   POST /compare   POST /compare-raw');
   // keep process alive until Ctrl+C
   await new Promise<void>((resolve) => {
     const stop = (): void => {

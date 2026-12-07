@@ -9,7 +9,7 @@
 
 import { preprocessNativeNetlist } from './preprocess.js';
 
-export type NativeElementKind = 'R' | 'C' | 'L' | 'V' | 'I' | 'E' | 'G' | 'F' | 'H' | 'D' | 'Q' | 'M';
+export type NativeElementKind = 'R' | 'C' | 'L' | 'V' | 'I' | 'E' | 'G' | 'F' | 'H' | 'D' | 'Q' | 'M' | 'S' | 'W' | 'B' | 'K' | 'J' | 'Z' | 'T';
 
 export type NativeSourceSpec =
   | {
@@ -31,7 +31,9 @@ export type NativeSourceSpec =
       theta: number;
       phase: number;
     }
-  | { kind: 'pwl'; points: Array<[number, number]> };
+  | { kind: 'pwl'; points: Array<[number, number]> }
+  | { kind: 'exp'; v1: number; v2: number; td1: number; tau1: number; td2: number; tau2: number }
+  | { kind: 'sffm'; vo: number; va: number; fc: number; mdi: number; fs: number };
 
 export interface NativeElement {
   kind: NativeElementKind;
@@ -49,6 +51,13 @@ export interface NativeElement {
   acPhase: number;
   /** Time-domain waveform (transient only); DC/AC use value/acMag. */
   source?: NativeSourceSpec;
+  /** Behavioral source (B or E/G with VALUE={...} / TABLE {...}). */
+  behavioral?: {
+    kind: 'v' | 'i';
+    mode: 'expr' | 'table';
+    expr: string;
+    tablePairs?: Array<[number, number]>;
+  };
 }
 
 export interface NativeModel {
@@ -74,14 +83,19 @@ export interface NativeInitialConditions {
   inductorCurrents: Map<string, number>;
 }
 
-/** Model family the native engine implements (D, NPN/PNP, NMOS/PMOS). */
-export type NativeModelFamily = 'd' | 'q' | 'm';
+/** Model family the native engine implements (D, NPN/PNP, NMOS/PMOS, VSWITCH/ISWITCH, RES). */
+export type NativeModelFamily = 'd' | 'q' | 'm' | 's' | 'w' | 'r' | 'j' | 'z';
 
 /** Parameters the native device equations consume (whitelist, lower-case). */
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
   d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc'],
   q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr'],
   m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi'],
+  s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
+  w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
+  r: ['r', 'tc1', 'tc2', 't_abs', 'noiseless'],
+  j: ['vto', 'beta', 'lambda', 'is', 'pb', 'cgs', 'cgd', 'fc', 'rd', 'rs'],
+  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'pb', 'cgs', 'cgd', 'fc', 'rd', 'rs'],
 };
 
 /**
@@ -116,6 +130,10 @@ export interface NativeParseOptions {
    * non-deliverable; benchmarks/regression/release paths must not use this.
    */
   allowUnsupportedModelParams?: boolean;
+  /** Base directory for resolving `.include` / `.lib` directives. */
+  baseDir?: string;
+  /** Import BSIM / Level!=1 MOSFET models onto native Level-1 approximations. */
+  importCompactModels?: boolean;
 }
 
 export interface NativeNetlist {
@@ -210,24 +228,28 @@ function parseWaveform(kind: string, args: string, line: string): NativeSourceSp
     for (let i = 0; i < nums.length; i += 2) points.push([nums[i]!, nums[i + 1]!]);
     return { kind: 'pwl', points };
   }
+  if (kind === 'exp') {
+    if (nums.length < 2) throw new Error(`EXP needs at least v1 and v2: ${line}`);
+    const [v1, v2, td1 = 0, tau1 = 1e-9, td2 = Number.POSITIVE_INFINITY, tau2 = tau1] = nums;
+    return { kind: 'exp', v1: v1!, v2: v2!, td1, tau1: Math.max(tau1, 1e-18), td2, tau2: Math.max(tau2, 1e-18) };
+  }
+  if (kind === 'sffm') {
+    if (nums.length < 2) throw new Error(`SFFM needs at least vo and va: ${line}`);
+    const [vo, va, fc = 0, mdi = 0, fs = 0] = nums;
+    return { kind: 'sffm', vo: vo!, va: va!, fc, mdi, fs };
+  }
   throw new Error(`unsupported waveform ${kind}: ${line}`);
 }
 
 function defaultSourceValue(source: NativeSourceSpec | undefined): number {
   if (!source) return 0;
-  if (source.kind === 'pulse') return source.v1;
-  if (source.kind === 'sin') return source.vo;
+  if (source.kind === 'pulse' || source.kind === 'exp') return source.v1;
+  if (source.kind === 'sin' || source.kind === 'sffm') return source.vo;
   return source.points[0]?.[1] ?? 0;
 }
 
-const UNSUPPORTED: Record<string, string> = {  X: 'subcircuits (.subckt / X devices)',
-  B: 'behavioral sources (B devices)',
-  S: 'voltage-controlled switches (S devices)',
-  W: 'current-controlled switches (W devices)',
-  T: 'transmission lines (T devices)',
-  K: 'coupled inductors (K devices)',
-  J: 'JFETs (J devices)',
-  Z: 'MESFETs (Z devices)',
+const UNSUPPORTED: Record<string, string> = {
+  X: 'unresolved subcircuits (.subckt / X devices)',
 };
 
 interface ParsedIcEntry {
@@ -279,6 +301,11 @@ export function modelFamilyOfType(type: string): NativeModelFamily | null {
   if (t === 'd') return 'd';
   if (t === 'npn' || t === 'pnp' || t === 'q') return 'q';
   if (t === 'nmos' || t === 'pmos' || t === 'm') return 'm';
+  if (t === 'vswitch' || t === 'sw') return 's';
+  if (t === 'iswitch' || t === 'csw') return 'w';
+  if (t === 'res' || t === 'r') return 'r';
+  if (t === 'njf' || t === 'pjf' || t === 'jfet') return 'j';
+  if (t === 'nmf' || t === 'pmf' || t === 'mesfet') return 'z';
   return null;
 }
 
@@ -286,7 +313,24 @@ function elementFamily(kind: string): NativeModelFamily | null {
   if (kind === 'D') return 'd';
   if (kind === 'Q') return 'q';
   if (kind === 'M') return 'm';
+  if (kind === 'S') return 's';
+  if (kind === 'W') return 'w';
+  if (kind === 'J') return 'j';
+  if (kind === 'Z') return 'z';
   return null;
+}
+
+function parseTablePairs(raw: string, line: string): Array<[number, number]> {
+  const pairs: Array<[number, number]> = [];
+  const re = /\(\s*([^,\s()]+)\s*[,\s]\s*([^,\s()]+)\s*\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    pairs.push([parseSpiceNumber(m[1]!), parseSpiceNumber(m[2]!)]);
+  }
+  if (pairs.length < 2) {
+    throw new Error(`malformed TABLE source (expected at least 2 (x,y) pairs): ${line}`);
+  }
+  return pairs;
 }
 
 const DYNAMIC_PARAMS = new Set(['cjo', 'cj', 'cjp', 'cjsw', 'tt', 'tr', 'ct', 'fc', 'pe', 'xc', 'mj', 'mjsw', 'tf']);
@@ -370,7 +414,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   const ic: NativeInitialConditions = { nodeVoltages: new Map(), inductorCurrents: new Map() };
   const nodeset = new Map<string, number>();
 
-  const preprocessed = preprocessNativeNetlist(text);
+  const preprocessed = preprocessNativeNetlist(text, options.baseDir !== undefined ? { baseDir: options.baseDir } : {});
   // Join continuation lines before scanning.
   const joined: string[] = [];
   for (const raw of preprocessed.replace(/^\uFEFF/, '').split(/\r?\n/)) {
@@ -507,9 +551,6 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(`unsupported directive for native backend: ${line}`);
     }
 
-    if (line.includes('{') || line.includes('}')) {
-      throw new Error(`parameter expressions are not supported by native backend: ${line}`);
-    }
     if (/format\)/i.test(line) && !line.includes('=')) {
       warnings.push(`ignored export title line: ${line.slice(0, 80)}`);
       continue;
@@ -518,10 +559,16 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     const p = tokenize(line);
     const name = p[0]!;
     const kind = name[0]!.toUpperCase();
+    const isBehavioralLine =
+      kind === 'B' ||
+      ((kind === 'E' || kind === 'G') && /\b(?:value|table)\b/i.test(line));
+    if (!isBehavioralLine && (line.includes('{') || line.includes('}'))) {
+      throw new Error(`parameter expressions are not supported by native backend: ${line}`);
+    }
     if (UNSUPPORTED[kind]) {
       throw new Error(`native backend does not support ${UNSUPPORTED[kind]} (element ${name})`);
     }
-    if (!'RVICLDQME GFH'.replace(/ /g, '').includes(kind)) {
+    if (!'RVICLDQMEGFHSWBKJZT'.includes(kind)) {
       // A title line (e.g. `cload3 (PSpice format)`) is not an element.
       warnings.push(`ignored unrecognized line: ${line.slice(0, 80)}`);
       continue;
@@ -544,11 +591,20 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         if (p.length < 4) throw new Error(`malformed ${kind} element: ${line}`);
         const e = el();
         e.nodes = [node(p[1]!), node(p[2]!)];
-        const rawVal = p[3]!;
-        const assignMatch = new RegExp(`^${kind}=(.+)$`, 'i').exec(rawVal);
-        e.value = parseSpiceNumber(assignMatch ? assignMatch[1]! : rawVal);
-        if ((kind === 'C' || kind === 'L') && p.length > 4) {
-          const extra = parseParams(p.slice(4));
+        let valTok = p[3]!;
+        let restStart = 4;
+        if (kind === 'R' && p.length >= 5) {
+          const tok3Lower = p[3]!.toLowerCase();
+          if (models.has(tok3Lower) || (!/^[+-]?(?:\d|\.\d)|^r=/i.test(p[3]!))) {
+            e.model = tok3Lower;
+            valTok = p[4]!;
+            restStart = 5;
+          }
+        }
+        const assignMatch = new RegExp(`^${kind}=(.+)$`, 'i').exec(valTok);
+        e.value = parseSpiceNumber(assignMatch ? assignMatch[1]! : valTok);
+        if ((kind === 'C' || kind === 'L') && p.length > restStart) {
+          const extra = parseParams(p.slice(restStart));
           if (extra['ic'] !== undefined) e.params['ic'] = extra['ic'];
         }
         elements.push(e);
@@ -561,8 +617,8 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         e.nodes = [node(p[1]!), node(p[2]!)];
         const rest = p.slice(3).join(' ');
         const wave =
-          /\b(pulse|sin|pwl)\s*\(([^)]*)\)/i.exec(rest) ??
-          /\b(pulse|sin|pwl)\s+((?:(?!\b(?:dc|ac)\b).)+)/i.exec(rest);
+          /\b(pulse|sin|pwl|exp|sffm)\s*\(([^)]*)\)/i.exec(rest) ??
+          /\b(pulse|sin|pwl|exp|sffm)\s+((?:(?!\b(?:dc|ac)\b).)+)/i.exec(rest);
         let prefix = rest;
         if (wave) {
           e.source = parseWaveform(wave[1]!.toLowerCase(), wave[2]!, line);
@@ -596,7 +652,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
           } else if (tok.startsWith('ac=')) {
             e.acMag = parseSpiceNumber(rawTok.slice(3));
             i++;
-          } else if (/^(exp|sffm|am|trnoise|trrandom)\b/i.test(tok)) {
+          } else if (/^(am|trnoise|trrandom)\b/i.test(tok)) {
             throw new Error(`source waveform '${tok}' is not supported by native backend yet (${name}) — use PULSE/SIN/PWL or an external solver`);
           } else if (isParamToken(rawTok)) {
             i++;
@@ -609,13 +665,122 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         elements.push(e);
         break;
       }
+      case 'K': {
+        if (p.length < 4) throw new Error(`malformed K mutual-inductance element: ${line}`);
+        const e = el();
+        const kVal = parseSpiceNumber(p[p.length - 1]!);
+        if (Math.abs(kVal) > 1) throw new Error(`K coupling factor must satisfy |k| <= 1: ${line}`);
+        e.nodes = p.slice(1, p.length - 1).map((l) => l.toUpperCase());
+        e.value = kVal;
+        elements.push(e);
+        break;
+      }
+      case 'J':
+      case 'Z': {
+        if (p.length < 5) throw new Error(`malformed ${kind} element: ${line}`);
+        const e = el();
+        e.nodes = [node(p[1]!), node(p[2]!), node(p[3]!)];
+        e.model = p[4]!.toLowerCase();
+        if (p.length > 5) {
+          const rest = p.slice(5);
+          if (rest[0] && !isParamToken(rest[0])) {
+            e.value = parseSpiceNumber(rest[0]);
+            e.params = parseParams(rest.slice(1));
+          } else {
+            e.value = 1;
+            e.params = parseParams(rest);
+          }
+        } else {
+          e.value = 1;
+        }
+        elements.push(e);
+        break;
+      }
+      case 'T': {
+        if (p.length < 6) throw new Error(`malformed T transmission-line element: ${line}`);
+        const e = el();
+        e.nodes = [node(p[1]!), node(p[2]!), node(p[3]!), node(p[4]!)];
+        const params = parseParams(p.slice(5));
+        const z0 = params['z0'] ?? params['zo'] ?? 50;
+        let td = params['td'];
+        if (td === undefined && params['f'] !== undefined) {
+          td = (params['nl'] ?? 0.25) / params['f'];
+        }
+        if (!(z0 > 0) || !(td !== undefined && td > 0)) {
+          throw new Error(`T element requires positive Z0 and TD (or F/NL): ${line}`);
+        }
+        e.params = { z0, td };
+        e.value = z0;
+        elements.push(e);
+        break;
+      }
       case 'E':
       case 'G': {
+        const e = el();
+        if (p.length < 4) throw new Error(`malformed ${kind} source: ${line}`);
+        e.nodes = [node(p[1]!), node(p[2]!)];
+        const restLine = line.replace(/^\S+\s+\S+\s+\S+\s+/, '');
+        const valMatch = /^value\s*=?\s*\{([\s\S]+)\}\s*$/i.exec(restLine);
+        if (valMatch) {
+          e.behavioral = {
+            kind: kind === 'E' ? 'v' : 'i',
+            mode: 'expr',
+            expr: valMatch[1]!.trim(),
+          };
+          elements.push(e);
+          break;
+        }
+        const tblMatch = /^table\s*\{([\s\S]+?)\}\s*=?\s*([\s\S]+)$/i.exec(restLine);
+        if (tblMatch) {
+          e.behavioral = {
+            kind: kind === 'E' ? 'v' : 'i',
+            mode: 'table',
+            expr: tblMatch[1]!.trim(),
+            tablePairs: parseTablePairs(tblMatch[2]!, line),
+          };
+          elements.push(e);
+          break;
+        }
         if (p.length < 6) throw new Error(`malformed ${kind} source: ${line}`);
+        e.ctrlNodes = [node(p[3]!), node(p[4]!)];
+        e.value = parseSpiceNumber(p[5]!);
+        elements.push(e);
+        break;
+      }
+      case 'B': {
+        if (p.length < 4) throw new Error(`malformed B behavioral source: ${line}`);
+        const e = el();
+        e.nodes = [node(p[1]!), node(p[2]!)];
+        const restLine = line.replace(/^\S+\s+\S+\s+\S+\s+/, '').trim();
+        const bm = /^([vi])\s*=\s*([\s\S]+)$/i.exec(restLine);
+        if (!bm) throw new Error(`malformed B behavioral source (expected V=... or I=...): ${line}`);
+        let expr = bm[2]!.trim();
+        if (expr.startsWith('{') && expr.endsWith('}')) expr = expr.slice(1, -1).trim();
+        e.behavioral = {
+          kind: bm[1]!.toLowerCase() as 'v' | 'i',
+          mode: 'expr',
+          expr,
+        };
+        elements.push(e);
+        break;
+      }
+      case 'S': {
+        if (p.length < 6) throw new Error(`malformed S switch (expected Sname n+ n- nc+ nc- model): ${line}`);
         const e = el();
         e.nodes = [node(p[1]!), node(p[2]!)];
         e.ctrlNodes = [node(p[3]!), node(p[4]!)];
-        e.value = parseSpiceNumber(p[5]!);
+        e.model = p[5]!.toLowerCase();
+        e.params = parseParams(p.slice(6));
+        elements.push(e);
+        break;
+      }
+      case 'W': {
+        if (p.length < 5) throw new Error(`malformed W switch (expected Wname n+ n- Vctrl model): ${line}`);
+        const e = el();
+        e.nodes = [node(p[1]!), node(p[2]!)];
+        e.ctrlSrc = p[3]!.toUpperCase();
+        e.model = p[4]!.toLowerCase();
+        e.params = parseParams(p.slice(5));
         elements.push(e);
         break;
       }

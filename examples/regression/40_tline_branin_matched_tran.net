@@ -1,0 +1,7 @@
+* 50-Ohm matched lossless transmission line (T, Branin method) — TRAN regression
+Vin in 0 PULSE(0 2 2n 1n 1n 15n 40n)
+Rs in n1 50
+T1 n1 0 n2 0 Z0=50 TD=10n
+Rload n2 0 50
+.tran 0.25n 35n
+.end

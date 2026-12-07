@@ -37,7 +37,7 @@ describe('native engine: values and netlist parsing', () => {
   it('rejects unknown subcircuits, includes and unsupported source waveforms', () => {
     expect(() => parseNativeNetlist('V1 a 0 1\nX1 a 0 MISSING_SUB\n')).toThrow(/unknown subcircuit/i);
     expect(() => parseNativeNetlist('V1 a 0 1\n.include foo.lib\n')).toThrow(/does not load/);
-    expect(() => parseNativeNetlist('V1 a 0 EXP(0 1 0 1n 1n 1m 2m)\nR1 a 0 1k\n')).toThrow(/not supported/);
+    expect(() => parseNativeNetlist('V1 a 0 AM(1 0.5 1k 10k 0)\nR1 a 0 1k\n')).toThrow(/not supported/);
   });
 
   it('parses PULSE/SIN/PWL sources', () => {

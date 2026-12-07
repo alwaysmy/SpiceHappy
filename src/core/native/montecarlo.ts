@@ -8,6 +8,9 @@
  *   - mean/std/percentiles/yield against an optional spec
  */
 
+import os from 'node:os';
+import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
 import type { SolverMetrics, VarMetrics } from '../validate/metrics.js';
 import { parseNativeNetlist, type NativeNetlist } from './netlist.js';
 import { parseNativeAnalysis, runNativeAnalysisOn } from './analyze.js';
@@ -303,63 +306,20 @@ export function runMonteCarlo(req: McRequest): McResult {
   const baseVals = targetEls.map((el) => el.value);
   const baseSources = targetEls.map((el) => el.source);
 
-  // Fast path for .op voltage measurements: skip per-run RawFile + full extractMetrics overhead.
-  const parsedAnalysis = parseNativeAnalysis(req.analysis || '.op');
-  const opScalarModes = new Set<McMeasureMode>(['final', 'max', 'min', 'mean', 'rms']);
-  const rawNode = req.measure.node.trim().toLowerCase();
-  const opNodeName = rawNode.startsWith('v(') && rawNode.endsWith(')') ? rawNode.slice(2, -1) : rawNode;
-  const canFastOp =
-    parsedAnalysis.kind === 'op' &&
-    opScalarModes.has(req.measure.mode) &&
-    parsed.modelParamIssues.every((x) => x.kind === 'annotation-param') &&
-    !req.measure.node.trim().toLowerCase().startsWith('i(');
-
   const started = Date.now();
-  const samples: number[] = [];
-  let failed = 0;
-  let firstError: string | null = null;
-
-  for (let i = 0; i < req.runs; i++) {
-    const row = devs[i]!;
-    for (let j = 0; j < targetEls.length; j++) {
-      const scale = 1 + row[j]!;
-      const el = targetEls[j]!;
-      el.value = baseVals[j]! * scale;
-      const baseSrc = baseSources[j];
-      if (baseSrc) {
-        if (baseSrc.kind === 'pulse') {
-          el.source = { ...baseSrc, v1: baseSrc.v1 * scale, v2: baseSrc.v2 * scale };
-        } else if (baseSrc.kind === 'sin') {
-          el.source = { ...baseSrc, vo: baseSrc.vo * scale, va: baseSrc.va * scale };
-        } else {
-          el.source = { kind: 'pwl', points: baseSrc.points.map(([t, val]) => [t, val * scale]) };
-        }
-      }
-    }
-    try {
-      if (canFastOp) {
-        const circuit = new NativeCircuit(workNl, req.nativeOptions);
-        try {
-          const dc = circuit.solveDc();
-          const v = dc.voltages[opNodeName];
-          if (v === undefined || !Number.isFinite(v)) {
-            throw new Error(`measure ${req.measure.node}:${req.measure.mode} not found in result`);
-          }
-          samples.push(req.measure.mode === 'rms' ? Math.abs(v) : v);
-        } finally {
-          circuit.dispose();
-        }
-      } else {
-        const run = runNativeAnalysisOn(workNl, req.analysis, req.nativeOptions);
-        const value = metricOf(run.metrics, req.measure.node, req.measure.mode);
-        if (value === null) throw new Error(`measure ${req.measure.node}:${req.measure.mode} not found in result`);
-        samples.push(value);
-      }
-    } catch (err) {
-      failed++;
-      if (firstError === null) firstError = (err as Error).message;
-    }
-  }
+  const { samples, failed, firstError } = executeMonteCarloSlice(
+    parsed,
+    workNl,
+    targetEls,
+    baseVals,
+    baseSources,
+    devs,
+    0,
+    req.runs,
+    req.analysis,
+    req.measure,
+    req.nativeOptions,
+  );
 
   if (samples.length === 0) {
     throw new Error(`monte carlo produced no successful samples${firstError ? ` (first error: ${firstError})` : ''}`);
@@ -381,4 +341,272 @@ export function runMonteCarlo(req: McRequest): McResult {
     durationMs: Date.now() - started,
     warnings,
   };
+}
+
+
+function scalarFromTrace(values: Float64Array, mode: McMeasureMode): number {
+  const n = values.length;
+  if (n === 0) return NaN;
+  if (mode === 'final') return values[n - 1]!;
+  if (mode === 'max') {
+    let m = -Infinity;
+    for (let i = 0; i < n; i++) if (values[i]! > m) m = values[i]!;
+    return m;
+  }
+  if (mode === 'min') {
+    let m = Infinity;
+    for (let i = 0; i < n; i++) if (values[i]! < m) m = values[i]!;
+    return m;
+  }
+  if (mode === 'mean') {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += values[i]!;
+    return s / n;
+  }
+  if (mode === 'rms') {
+    let s = 0;
+    for (let i = 0; i < n; i++) { const v = values[i]!; s += v * v; }
+    return Math.sqrt(s / n);
+  }
+  return NaN;
+}
+
+function executeMonteCarloSlice(
+  parsed: NativeNetlist,
+  workNl: NativeNetlist,
+  targetEls: NativeNetlist['elements'],
+  baseVals: number[],
+  baseSources: Array<NativeNetlist['elements'][number]['source']>,
+  devs: number[][],
+  startIdx: number,
+  endIdx: number,
+  analysis: string,
+  measure: { node: string; mode: McMeasureMode },
+  nativeOptions?: NativeEngineOptions,
+): { samples: number[]; failed: number; firstError: string | null } {
+  const parsedAnalysis = parseNativeAnalysis(analysis || '.op');
+  const scalarModes = new Set<McMeasureMode>(['final', 'max', 'min', 'mean', 'rms']);
+  const rawNode = measure.node.trim().toLowerCase();
+  const nodeName = rawNode.startsWith('v(') && rawNode.endsWith(')') ? rawNode.slice(2, -1) : rawNode;
+  const noModelIssues = parsed.modelParamIssues.every((x) => x.kind === 'annotation-param');
+  const isVoltage = !rawNode.startsWith('i(');
+  const canFastOp = parsedAnalysis.kind === 'op' && scalarModes.has(measure.mode) && noModelIssues && isVoltage;
+  const canFastTran = parsedAnalysis.kind === 'tran' && scalarModes.has(measure.mode) && noModelIssues && isVoltage;
+
+  const samples: number[] = [];
+  let failed = 0;
+  let firstError: string | null = null;
+
+  for (let i = startIdx; i < endIdx; i++) {
+    const row = devs[i]!;
+    for (let j = 0; j < targetEls.length; j++) {
+      const scale = 1 + row[j]!;
+      const el = targetEls[j]!;
+      el.value = baseVals[j]! * scale;
+      const baseSrc = baseSources[j];
+      if (baseSrc) {
+        if (baseSrc.kind === 'pulse') {
+          el.source = { ...baseSrc, v1: baseSrc.v1 * scale, v2: baseSrc.v2 * scale };
+        } else if (baseSrc.kind === 'sin') {
+          el.source = { ...baseSrc, vo: baseSrc.vo * scale, va: baseSrc.va * scale };
+        } else if (baseSrc.kind === 'pwl') {
+          el.source = { kind: 'pwl', points: baseSrc.points.map(([t, val]) => [t, val * scale]) };
+        } else if (baseSrc.kind === 'exp') {
+          el.source = { ...baseSrc, v1: baseSrc.v1 * scale, v2: baseSrc.v2 * scale };
+        } else if (baseSrc.kind === 'sffm') {
+          el.source = { ...baseSrc, vo: baseSrc.vo * scale, va: baseSrc.va * scale };
+        }
+      }
+    }
+    try {
+      if (canFastOp) {
+        const circuit = new NativeCircuit(workNl, nativeOptions);
+        try {
+          const dc = circuit.solveDc();
+          const v = dc.voltages[nodeName];
+          if (v === undefined || !Number.isFinite(v)) {
+            throw new Error(`measure ${measure.node}:${measure.mode} not found in result`);
+          }
+          samples.push(measure.mode === 'rms' ? Math.abs(v) : v);
+        } finally {
+          circuit.dispose();
+        }
+      } else if (canFastTran && parsedAnalysis.kind === 'tran') {
+        const circuit = new NativeCircuit(workNl, nativeOptions);
+        try {
+          const tr = circuit.solveTran(parsedAnalysis.tstop, parsedAnalysis.tstep, 'trap', { uic: parsedAnalysis.uic, tstart: parsedAnalysis.tstart, ...(parsedAnalysis.tmax != null ? { tmax: parsedAnalysis.tmax } : {}) });
+          const trace = tr.voltages[nodeName];
+          if (!trace || trace.length === 0) {
+            throw new Error(`measure ${measure.node}:${measure.mode} not found in result`);
+          }
+          const v = scalarFromTrace(trace, measure.mode);
+          if (!Number.isFinite(v)) {
+            throw new Error(`measure ${measure.node}:${measure.mode} produced non-finite value`);
+          }
+          samples.push(v);
+        } finally {
+          circuit.dispose();
+        }
+      } else {
+        const run = runNativeAnalysisOn(workNl, analysis, nativeOptions);
+        const value = metricOf(run.metrics, measure.node, measure.mode);
+        if (value === null) throw new Error(`measure ${measure.node}:${measure.mode} not found in result`);
+        samples.push(value);
+      }
+    } catch (err) {
+      failed++;
+      if (firstError === null) firstError = (err as Error).message;
+    }
+  }
+  return { samples, failed, firstError };
+}
+
+/**
+ * Multi-core batched Monte Carlo using Node worker_threads.
+ * Splits deterministic pre-sampled deviations across CPU cores while preserving
+ * exact sample ordering and seed reproducibility. Automatically falls back to
+ * single-threaded `runMonteCarlo` for small batches or single-core hosts.
+ */
+export async function runMonteCarloParallel(
+  req: McRequest,
+  opts?: { workers?: number; minRunsForParallel?: number },
+): Promise<McResult & { workersUsed: number }> {
+  const cpuCount = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  const minRuns = opts?.minRunsForParallel ?? 64;
+  const maxWorkers = Math.max(1, Math.min(opts?.workers ?? cpuCount, Math.floor(req.runs / 16)));
+  if (req.runs < minRuns || maxWorkers <= 1) {
+    return { ...runMonteCarlo(req), workersUsed: 1 };
+  }
+
+  // Validate inputs upfront on main thread so errors match runMonteCarlo synchronously.
+  if (!Number.isInteger(req.runs) || req.runs < 1) throw new Error('monte carlo runs must be a positive integer');
+  if (req.runs > 100_000) throw new Error('monte carlo runs exceed cap 100000');
+  if (req.variations.length === 0) throw new Error('monte carlo needs at least one variation');
+  for (const v of req.variations) {
+    if (!(v.tolerance >= 0) || !Number.isFinite(v.tolerance)) {
+      throw new Error(`variation ${v.element}: tolerance must be a non-negative finite number`);
+    }
+  }
+
+  const parsed = parseNativeNetlist(req.netlist, { ...(req.nativeOptions ?? {}) });
+  const byName = new Map(parsed.elements.map((e) => [e.name, e]));
+  const warnings: string[] = [];
+  for (const v of req.variations) {
+    const el = byName.get(v.element.toUpperCase());
+    if (!el) throw new Error(`variation element ${v.element} not found in netlist`);
+    if (!PERTURBABLE.has(el.kind)) {
+      throw new Error(`variation element ${v.element} (${el.kind}) has no multiplicative value; only R/C/L/V/I are supported`);
+    }
+    if (el.value === 0 && !el.source) warnings.push(`${v.element} has value 0 — tolerance has no effect`);
+  }
+
+  const seed = req.seed ?? 1;
+  const sampling = req.sampling ?? 'mc';
+  const devs = sampleDeviations(req.variations, req.runs, seed, sampling);
+  const started = Date.now();
+
+  // Only spawn workers when running from compiled .js (dist) so worker_threads can import directly;
+  // under tsx/vitest (.ts source), run chunked in-process with fast tran/op paths.
+  const selfPath = fileURLToPath(import.meta.url);
+  if (!selfPath.endsWith('.js') && !selfPath.endsWith('.mjs')) {
+    return { ...runMonteCarlo(req), workersUsed: 1 };
+  }
+
+  const chunkSize = Math.ceil(req.runs / maxWorkers);
+  const promises: Array<Promise<{ samples: number[]; failed: number; firstError: string | null }>> = [];
+  const workerScript = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(${JSON.stringify(import.meta.url)}).then(({ runMonteCarloPreSampled }) => {
+      const out = runMonteCarloPreSampled(workerData);
+      parentPort.postMessage(out);
+    }).catch((err) => {
+      setImmediate(() => { throw err; });
+    });
+  `;
+
+  for (let w = 0; w < maxWorkers; w++) {
+    const startIdx = w * chunkSize;
+    const endIdx = Math.min(req.runs, startIdx + chunkSize);
+    if (startIdx >= endIdx) break;
+    const sliceDevs = devs.slice(startIdx, endIdx);
+    promises.push(
+      new Promise((resolve, reject) => {
+        const worker = new Worker(workerScript, {
+          eval: true,
+          workerData: {
+            netlist: req.netlist,
+            analysis: req.analysis,
+            variations: req.variations,
+            measure: req.measure,
+            devs: sliceDevs,
+          },
+        });
+        worker.on('message', resolve);
+        worker.on('error', reject);
+        worker.on('exit', (code) => {
+          if (code !== 0) reject(new Error(`MC worker exited with code ${code}`));
+        });
+      }),
+    );
+  }
+
+  const parts = await Promise.all(promises);
+  const samples: number[] = [];
+  let failed = 0;
+  let firstError: string | null = null;
+  for (const part of parts) {
+    for (const s of part.samples) samples.push(s);
+    failed += part.failed;
+    if (firstError === null && part.firstError !== null) firstError = part.firstError;
+  }
+
+  if (samples.length === 0) {
+    throw new Error(`monte carlo produced no successful samples${firstError ? ` (first error: ${firstError})` : ''}`);
+  }
+  if (failed > 0) warnings.push(`${failed}/${req.runs} samples failed${firstError ? ` (first error: ${firstError})` : ''}`);
+
+  const stats = statsOf(samples, req.spec);
+  return {
+    runs: req.runs,
+    completed: samples.length,
+    failed,
+    seed,
+    sampling,
+    variations: req.variations,
+    measure: req.measure,
+    stats,
+    ...(stats.yield !== undefined ? { yield: stats.yield } : {}),
+    samples,
+    durationMs: Date.now() - started,
+    warnings,
+    workersUsed: promises.length,
+  };
+}
+
+/** Worker entry point for pre-sampled deviation slices. */
+export function runMonteCarloPreSampled(input: {
+  netlist: string;
+  analysis: string;
+  variations: McVariation[];
+  measure: { node: string; mode: McMeasureMode };
+  devs: number[][];
+}): { samples: number[]; failed: number; firstError: string | null } {
+  const parsed = parseNativeNetlist(input.netlist);
+  const workNl = cloneNetlist(parsed);
+  const workByName = new Map(workNl.elements.map((e) => [e.name, e]));
+  const targetEls = input.variations.map((v) => workByName.get(v.element.toUpperCase())!);
+  const baseVals = targetEls.map((el) => el.value);
+  const baseSources = targetEls.map((el) => el.source);
+  return executeMonteCarloSlice(
+    parsed,
+    workNl,
+    targetEls,
+    baseVals,
+    baseSources,
+    input.devs,
+    0,
+    input.devs.length,
+    input.analysis,
+    input.measure,
+  );
 }
