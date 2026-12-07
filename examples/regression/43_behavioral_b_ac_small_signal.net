@@ -1,0 +1,8 @@
+* Nonlinear behavioral B source — OP & AC small-signal linearization regression
+* V(out) = 0.5*V(in)^2 -> at V(in)=2V: OP V(out)=2V, AC gain = dVout/dVin = 2 (+6.02 dB)
+V1 in 0 DC 2 AC 1
+B1 out 0 V=0.5*V(in)*V(in)
+Rload out 0 10k
+.op
+.ac dec 5 10 1k
+.end

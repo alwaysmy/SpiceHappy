@@ -104,11 +104,12 @@ function canNativeHandleCircuit(
   text: string,
   analyses: readonly PlannedAnalysis[],
   extraMeasures: readonly string[] = [],
+  baseDir?: string,
 ): boolean {
   if (!analyses.every((a) => NATIVE_ANALYSES.has(a.type))) return false;
   if (/^\s*\.control\b/im.test(text)) return false;
   try {
-    const net = parseNativeNetlist(text);
+    const net = parseNativeNetlist(text, baseDir ? { baseDir } : {});
     for (const card of net.meas) parseNativeMeasCard(card);
     for (const card of extraMeasures) parseNativeMeasCard(card);
     for (const a of analyses) {
@@ -384,7 +385,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     estimatedNativeElements <= 40;
   const nativeBackend: NativeBackend = needsNative
     ? skipWasmForSmallCircuit
-      ? { options: { ...(effectiveNativeOptions ?? {}), denseFastThreshold: 64 }, dispose: () => {} }
+      ? { options: { ...(effectiveNativeOptions ?? {}), denseFastThreshold: 128 }, dispose: () => {} }
       : await loadNativeBackend(effectiveNativeOptions)
     : { options: effectiveNativeOptions ?? {}, dispose: () => {} };
   // Measurements collected during task execution (native in-process or single-pass external log read).
@@ -581,7 +582,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     if (task.solver === NATIVE_ID) {
       const started = Date.now();
       try {
-        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, nativeBackend.options);
+        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, { ...nativeBackend.options, ...(circuit.baseDir ? { baseDir: circuit.baseDir } : circuit.sourcePath ? { baseDir: path.dirname(circuit.sourcePath) } : {}) });
         collectedMeasurements.set(runKey(task.solver, task.analysis.id), native.measurements);
         return {
           solver: task.solver,

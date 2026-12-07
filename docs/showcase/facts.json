@@ -2,10 +2,10 @@
   "version": "0.13.1",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
-    "files": 69,
-    "total": 683,
-    "passed": 682,
-    "skipped": 1
+    "files": 70,
+    "total": 732,
+    "passed": 652,
+    "skipped": 80
   },
   "performance": {
     "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10 符号复用）"

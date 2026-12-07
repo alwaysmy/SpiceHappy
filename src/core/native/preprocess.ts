@@ -11,6 +11,9 @@
  * flattening with near-zero overhead.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { importDialectNetlist } from './dialect.js';
 import { parseSpiceNumber } from './netlist.js';
 
 const GROUND_NODES = new Set(['0', 'gnd', 'ground']);
@@ -394,34 +397,46 @@ function flattenBlock(
       continue;
     }
 
+    // Behavioral E/G/B lines (VALUE / TABLE): keep {...} intact, rewrite V()/I() and params inside {...}
+    const isBehLine = /^[egb]/i.test(stripped) && (/\bvalue\s*=?\s*\{/i.test(stripped) || /\btable\s*\{/i.test(stripped) || (/^b/i.test(stripped) && /\b[vi]\s*=/i.test(stripped)));
+    if (isBehLine) {
+      let behLine = rewriteBehavioralScope(stripped, params, mapN, mapE, portMap !== null);
+      // Try exact affine lowering for simple `E n+ n- VALUE={a*V(x)+b}`
+      if (/^e/i.test(behLine) && /\bvalue\s*=?\s*\{/i.test(behLine)) {
+        const normalizedEq = behLine.replace(/\bvalue\s+\{/i, 'VALUE={');
+        let lowered: string[] | null = null;
+        try {
+          lowered = tryLowerAffineEValue(normalizedEq, params);
+        } catch {
+          lowered = null;
+        }
+        if (lowered) {
+          for (const ll of lowered) {
+            const toks = ll.split(/\s+/);
+            const kind = toks[0]![0]!.toUpperCase();
+            if (kind === 'E') {
+              out.push(`${mapE(toks[0]!)} ${mapN(toks[1]!)} ${mapN(toks[2]!)} ${toks[3]!} ${toks[4]!} ${toks[5]!}`);
+            } else {
+              const vName = prefix ? `V_${prefix}__${toks[0]!.slice(2)}` : toks[0]!;
+              out.push(`${vName} ${mapN(toks[1]!)} ${mapN(toks[2]!)} ${toks[3]!}`);
+            }
+          }
+          continue;
+        }
+      }
+      if (prefix) {
+        const mHead = /^(\S+)\s+(\S+)\s+(\S+)\s+([\s\S]+)$/.exec(behLine);
+        if (mHead) {
+          out.push(`${mapE(mHead[1]!)} ${mapN(mHead[2]!)} ${mapN(mHead[3]!)} ${mHead[4]!}`);
+          continue;
+        }
+      }
+      out.push(behLine);
+      continue;
+    }
+
     // Regular device line
     let workLine = substituteBraceExprs(stripped, params);
-
-    // Check affine E VALUE={...} before node mapping so V(node) inside VALUE is mapped cleanly
-    if (/^e/i.test(workLine) && /\bvalue\s*=\s*\{/i.test(workLine)) {
-      // Rewrite V(n1[,n2]) references inside VALUE={...} if inside a subcircuit
-      if (portMap) {
-        workLine = workLine.replace(/V\(([^,)]+)(?:,([^)]+))?\)/gi, (_m, a: string, b?: string) => {
-          const ma = mapN(a.trim());
-          return b !== undefined ? `V(${ma},${mapN(b.trim())})` : `V(${ma})`;
-        });
-      }
-      const lowered = tryLowerAffineEValue(workLine, params);
-      if (lowered) {
-        for (const ll of lowered) {
-          const toks = ll.split(/\s+/);
-          const kind = toks[0]![0]!.toUpperCase();
-          if (kind === 'E') {
-            out.push(`${mapE(toks[0]!)} ${mapN(toks[1]!)} ${mapN(toks[2]!)} ${toks[3]!} ${toks[4]!} ${toks[5]!}`);
-          } else {
-            // Offset V source (both nPos and midNode must be scoped with mapN)
-            const vName = prefix ? `V_${prefix}__${toks[0]!.slice(2)}` : toks[0]!;
-            out.push(`${vName} ${mapN(toks[1]!)} ${mapN(toks[2]!)} ${toks[3]!}`);
-          }
-        }
-        continue;
-      }
-    }
 
     if (!prefix) {
       out.push(workLine);
@@ -438,6 +453,9 @@ function flattenBlock(
       toks[0] = newName;
       toks[1] = mapN(toks[1]!);
       toks[2] = mapN(toks[2]!);
+      if (kind === 'R' && toks[3]) {
+        toks[3] = rewriteModelRef(toks[3]!, localModels, prefix);
+      }
       out.push(toks.join(' '));
     } else if (kind === 'E' || kind === 'G') {
       toks[0] = newName;
@@ -485,6 +503,37 @@ function flattenBlock(
         }
       }
       out.push(toks.join(' '));
+    } else if (kind === 'S') {
+      toks[0] = newName;
+      for (let i = 1; i <= 4 && i < toks.length; i++) toks[i] = mapN(toks[i]!);
+      if (toks[5]) toks[5] = rewriteModelRef(toks[5]!, localModels, prefix);
+      out.push(toks.join(' '));
+    } else if (kind === 'W') {
+      toks[0] = newName;
+      toks[1] = mapN(toks[1]!);
+      toks[2] = mapN(toks[2]!);
+      if (toks[3]) toks[3] = mapE(toks[3]!);
+      if (toks[4]) toks[4] = rewriteModelRef(toks[4]!, localModels, prefix);
+      out.push(toks.join(' '));
+    } else if (kind === 'J' || kind === 'Z') {
+      toks[0] = newName;
+      for (let i = 1; i <= 3 && i < toks.length; i++) toks[i] = mapN(toks[i]!);
+      if (toks[4]) toks[4] = rewriteModelRef(toks[4]!, localModels, prefix);
+      out.push(toks.join(' '));
+    } else if (kind === 'T') {
+      toks[0] = newName;
+      for (let i = 1; i <= 4 && i < toks.length; i++) toks[i] = mapN(toks[i]!);
+      out.push(toks.join(' '));
+    } else if (kind === 'K') {
+      toks[0] = newName;
+      for (let i = 1; i < toks.length - 1; i++) toks[i] = mapE(toks[i]!);
+      out.push(toks.join(' '));
+    } else if (kind === 'B') {
+      toks[0] = newName;
+      toks[1] = mapN(toks[1]!);
+      toks[2] = mapN(toks[2]!);
+      const rest = rewriteBehavioralScope(toks.slice(3).join(' '), params, mapN, mapE, true);
+      out.push(`${toks[0]} ${toks[1]} ${toks[2]} ${rest}`);
     } else {
       toks[0] = newName;
       out.push(toks.join(' '));
@@ -498,11 +547,86 @@ function flattenBlock(
  *  - Flattens `.subckt ... .ends` & `X` instances recursively
  *  - Lowers affine `E ... VALUE={...}` cards into exact linear `E` + `V`
  */
-export function preprocessNativeNetlist(text: string): string {
-  // Ultra-fast path: no hierarchy, params, expressions, or VALUE= sources
-  if (!/(?:^\s*\.(?:subckt|param)\b|^\s*x\S|\{|\bvalue\s*=)/im.test(text)) {
-    return text;
+function expandIncludes(text: string, baseDir: string | null | undefined, visited: Set<string>, depth: number): string {
+  if (!baseDir || depth > 16) return text;
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  for (const raw of lines) {
+    const m = /^\s*\.(include|inc|lib)\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
+    if (m) {
+      const rel = (m[3] ?? m[4] ?? m[5] ?? '').trim();
+      const extra = (m[6] ?? '').trim();
+      // For .lib with a section name, only inline whole file when no section or section is empty
+      if (rel && (m[1]!.toLowerCase() !== 'lib' || !extra || extra.startsWith('*') || extra.startsWith(';'))) {
+        const resolved = path.resolve(baseDir, rel);
+        if (existsSync(resolved)) {
+          if (visited.has(resolved)) continue;
+          visited.add(resolved);
+          const content = readFileSync(resolved, 'utf8');
+          out.push(`* --- inlined ${rel} ---`);
+          out.push(expandIncludes(content, path.dirname(resolved), visited, depth + 1));
+          continue;
+        }
+      }
+    }
+    out.push(raw);
   }
+  return out.join('\n');
+}
+
+function rewriteBehavioralScope(
+  line: string,
+  params: ReadonlyMap<string, number>,
+  mapN: (n: string) => string,
+  mapE: (n: string) => string,
+  inSubckt: boolean,
+): string {
+  // Rewrite V(a[,b]) and I(src) inside {...}, and substitute known .param identifiers inside {...}
+  return line.replace(/\{([^}]*)\}/g, (_all, body: string) => {
+    let inner = body;
+    if (inSubckt) {
+      inner = inner.replace(/(?<![A-Za-z0-9_])V\s*\(([^,)]+)(?:,([^)]+))?\)/gi, (_m, a: string, b?: string) => {
+        const ma = mapN(a.trim());
+        return b !== undefined ? `V(${ma},${mapN(b.trim())})` : `V(${ma})`;
+      });
+      inner = inner.replace(/(?<![A-Za-z0-9_])I\s*\(([^)]+)\)/gi, (_m, a: string) => {
+        return `I(${mapE(a.trim())})`;
+      });
+    }
+    // Substitute known parameter names (outside V(...)/I(...) by masking them first)
+    const masks: string[] = [];
+    const masked = inner.replace(/(?<![A-Za-z0-9_])[VI]\s*\([^)]*\)/gi, (m) => {
+      const idx = masks.length;
+      masks.push(m);
+      return `__BMASK_${idx}__`;
+    });
+    const subbed = masked.replace(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g, (id) => {
+      const v = params.get(id.toLowerCase());
+      if (v !== undefined) return String(v);
+      return id;
+    });
+    const restored = subbed.replace(/__BMASK_(\d+)__/g, (_m, i: string) => masks[Number(i)]!);
+    return `{${restored}}`;
+  });
+}
+
+export function preprocessNativeNetlist(
+  text: string,
+  opts?: { baseDir?: string | null; importCompactModels?: boolean },
+): string {
+  const expanded = opts?.baseDir ? expandIncludes(text, opts.baseDir, new Set(), 0) : text;
+  // Universal dialect lowering pass (VDMOS, POLY(n), .func, LTspice A-devices, HSPICE/PSpice directives)
+  const needsDialect = /(?:^\s*\.func\b|^\s*\.model\s+\S+\s+vdmos\b|\bpoly\s*\(|^\s*a\S+\s+|^\s*\.(?:probe|post|protect|unprotect|global|backanno|width|page)\b)/im.test(expanded)
+    || Boolean(opts?.importCompactModels);
+  const dialectText = needsDialect
+    ? importDialectNetlist(expanded, opts?.importCompactModels ? { importCompactModels: true } : undefined).netlist
+    : expanded;
+  // Ultra-fast path: no hierarchy, params, expressions, VALUE/TABLE sources
+  if (!/(?:^\s*\.(?:subckt|param|include|inc|lib)\b|^\s*x\S|\{|\bvalue\b|\btable\b)/im.test(dialectText)) {
+    return dialectText;
+  }
+  text = dialectText;
+
 
   const lines = joinLines(text);
   const subckts = new Map<string, SubcktDef>();

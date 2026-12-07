@@ -76,7 +76,7 @@ server/   HTTP 薄壳：同上
 ## 3. 测试要求
 
 ```bash
-npm test                 # 全量（合并后以 npm run check 为准；当前约 69 个测试文件 / 683 个用例）
+npm test                 # 全量（合并后以 npm run check 为准；当前约 70 个测试文件 / 683 个用例）
 npx vitest run tests/sweep.test.ts    # 单文件
 
 # spice-crypt（vendored Python，pytest）：走项目环境；裸 python -m pytest 会缺 package metadata
@@ -215,9 +215,17 @@ git status                        # 确认没有误提交大文件/密钥
 | 专有软件 | LTspice/QSPICE/TINA-TI **不内置**，只检测与引导用户安装 |
 | 解密产物 | **不提交进 git**（厂商版权文本），由 `.gitignore` 保证 |
 
+## Linux 环境下使用 LTspice-Wine 对比回归
 
+仓库内置了可移植的 headless 包装脚本 `scripts/ltspice-wine.sh`，自动处理 `Xvfb` 虚拟显示、POSIX → Wine `Z:` 路径转换与常见 `LTspice.exe` 路径探测：
 
+```bash
+# 1. 检查本机 wine / Xvfb / LTspice.exe 环境
+npm run ltspice:check
 
+# 2. 直接以 LTspice 作为参考求解器运行 37 路回归基准
+npm run bench:ltspice
 
-
-
+# 3. 自定义 LTspice 路径或 Wine 前缀
+LTSPICE_EXE=/path/to/LTspice.exe WINEPREFIX=$HOME/.wine ./scripts/ltspice-wine.sh -b circuit.cir
+```

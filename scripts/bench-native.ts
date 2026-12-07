@@ -1,13 +1,14 @@
 #!/usr/bin/env npx tsx
+import { fileURLToPath } from 'node:url';
 /**
  * bench-native.ts —— 原生引擎收敛性 / 精度 / 耗时回归基准脚本。
  *
- * 自动读取 `examples/regression/*.net`（35 个覆盖线性/非线性/多级/反馈/开关电源/斩波器/LED 驱动/稀疏矩阵的电路）
+ * 自动读取 `examples/regression/*.net`（44 个覆盖线性/非线性/多级/反馈/开关电源/斩波器/LED 驱动/稀疏矩阵的电路）
  * 与本机可用外部参考求解器（优先 ltspice，其次 ngspice）交叉比对，并校验 LHS 正态蒙特卡洛。
  * 任一必过用例失败或精度超差返回退出码 1（可直接接入 CI）。
  */
 
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { loadConfig, isSolverEnabled } from '../src/config.js';
@@ -16,7 +17,7 @@ import type { SolverId } from '../src/solvers/types.js';
 import { simulate } from '../src/core/sim/execute.js';
 import { runMonteCarlo } from '../src/core/native/montecarlo.js';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGRESSION_DIR = path.join(ROOT, 'examples', 'regression');
 
 /**
@@ -107,7 +108,22 @@ async function main(): Promise<void> {
   for (const file of files) {
     const fullPath = path.join(REGRESSION_DIR, file);
     const solvers = refSolver ? [refSolver, 'native' as const] : (['native' as const]);
-    const res = await simulate({ circuit: { kind: 'netlist-path', path: fullPath }, solvers }, { config });
+    let circuitInput: { kind: 'netlist-path'; path: string } | { kind: 'netlist-text'; text: string; name: string } = {
+      kind: 'netlist-path',
+      path: fullPath,
+    };
+    if (refSolver === 'ltspice') {
+      // Disable LTspice lossy .raw waveform compression (default plotwinsize=300)
+      // so transient statistics (mean/rms/min/max) compare against uncompressed samples.
+      const rawText = readFileSync(fullPath, 'utf8');
+      if (!/plotwinsize\s*=\s*0/i.test(rawText)) {
+        const injected = /^\s*\.end\b/im.test(rawText)
+          ? rawText.replace(/^(\s*\.end\b)/im, '.options plotwinsize=0\n$1')
+          : `${rawText.trimEnd()}\n.options plotwinsize=0\n.end\n`;
+        circuitInput = { kind: 'netlist-text', text: injected, name: file };
+      }
+    }
+    const res = await simulate({ circuit: circuitInput, solvers }, { config });
 
     const natRuns = res.runs.filter((r) => r.solver === 'native');
     const refRuns = refSolver ? res.runs.filter((r) => r.solver === refSolver) : [];

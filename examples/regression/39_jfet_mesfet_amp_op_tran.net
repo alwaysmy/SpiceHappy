@@ -1,0 +1,16 @@
+* JFET (J) + MESFET (Z) common-source amplifier — OP & TRAN regression
+.model J2N5457 NJF(VTO=-1.5 BETA=1.2m LAMBDA=0.01)
+.model ZGAS NMF(VTO=-1.2 BETA=2m LAMBDA=0.02 ALPHA=2.0)
+Vdd vdd 0 12
+Vin in 0 SIN(0 0.1 1k)
+Rinp in 0 100k
+Rg in g1 100k
+Rd1 vdd d1 2.2k
+Rs1 s1 0 470
+J1 d1 g1 s1 J2N5457
+Rd2 vdd d2 1.5k
+Rs2 s2 0 330
+Z1 d2 in s2 ZGAS
+.op
+.tran 20u 2m
+.end
