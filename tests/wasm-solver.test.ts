@@ -10,7 +10,7 @@
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createWasmSolver, DenseSolver } from '../src/core/sim/sparse-solver.js';
+import { createWasmSolver, detectWasmSimd128, DenseSolver } from '../src/core/sim/sparse-solver.js';
 import { loadNativeBackend } from '../src/core/native/backend.js';
 import { simulate } from '../src/core/sim/execute.js';
 
@@ -182,6 +182,45 @@ describe('WASM unavailable → dense fallback', () => {
     } finally {
       if (previous === undefined) delete process.env['SPICEHAPPY_DISABLE_WASM'];
       else process.env['SPICEHAPPY_DISABLE_WASM'] = previous;
+    }
+  });
+
+  it('uses SuiteSparse KLU backend and supports SIMD128 -> Scalar WASM fallback with bit-exact parity', async () => {
+    expect(typeof detectWasmSimd128()).toBe('boolean');
+    const simdSolver = await createWasmSolver();
+    expect(simdSolver.backendName).toBe('klu');
+
+    const prev = process.env['SPICEHAPPY_WASM_FORCE_SCALAR'];
+    process.env['SPICEHAPPY_WASM_FORCE_SCALAR'] = '1';
+    let scalarSolver;
+    try {
+      scalarSolver = await createWasmSolver();
+      expect(scalarSolver.backendName).toBe('klu');
+      expect(scalarSolver.hasSimd128).toBe(false);
+
+      const n = 4;
+      const indptr = Int32Array.from([0, 3, 5, 7, 8]);
+      const indices = Int32Array.from([0, 1, 3, 0, 1, 1, 2, 0]);
+      const data = Float64Array.from([2.0, -1.0, 1.0, -1.0, 3.0, -0.5, 4.0, 1.0]);
+      const b = Float64Array.from([1.0, 2.0, 3.0, 5.0]);
+
+      simdSolver.analyzePattern(n, indptr, indices, data);
+      scalarSolver.analyzePattern(n, indptr, indices, data);
+      const xSimd = simdSolver.solve(b);
+      const xScalar = scalarSolver.solve(b);
+      for (let i = 0; i < n; i++) expect(xScalar[i]).toBe(xSimd[i]);
+
+      const data2 = Float64Array.from([2.5, -1.0, 1.0, -1.0, 3.5, -0.5, 4.2, 1.0]);
+      expect(simdSolver.factorizeNumeric(data2)).toBe(true);
+      expect(scalarSolver.factorizeNumeric(data2)).toBe(true);
+      const xSimd2 = simdSolver.solve(b);
+      const xScalar2 = scalarSolver.solve(b);
+      for (let i = 0; i < n; i++) expect(xScalar2[i]).toBe(xSimd2[i]);
+    } finally {
+      if (prev === undefined) delete process.env['SPICEHAPPY_WASM_FORCE_SCALAR'];
+      else process.env['SPICEHAPPY_WASM_FORCE_SCALAR'] = prev;
+      scalarSolver?.dispose();
+      simdSolver.dispose();
     }
   });
 });
