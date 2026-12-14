@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — Native Hardening & Nonlinear Acceleration (v8)
+
+### Added
+
+- **SPICE3 Device Physics & Convergence** (`src/core/native/`):
+  - **Level-1 MOSFET intrinsic D-B & S-B body diodes** (`pnjlim`, AC `gbd`/`gbs`, `vm` stride 5).
+  - **SPICE3 `.temp` / `.options temp` thermal scaling** (`VT(T)`, diode/BJT/MOS body-diode `IS(T)` with `XTI`/`EG`, BJT `BF`/`BR(T)` with `XTB`, MOSFET `KP(T)`).
+  - **SPICE3 `.ic v(node)=x` without `UIC`** via `1e3 S` Norton clamp during transient DC OP initialization (still fails closed on `.ic i(L)` without `UIC`).
+  - **BJT Gummel-Poon capacitances & transit time** (`CJE`, `VJE`, `MJE`, `CJC`, `VJC`, `MJC`, `FC`, `TF`, `TR`) in both AC and transient (`bjtChargeAndCap`).
+  - **MOSFET Level-1 Meyer gate & bulk-junction capacitances** (`LD`, `TOX`, `CGSO`, `CGDO`, `CGBO`, `CBD`, `CBS`, `PB`/`VJ`, `MJ`, `FC`) in both AC and transient (`evalMosCaps`), capturing high-frequency rolloff and Miller RHP zero.
+- **Sparse Nonlinear Acceleration** (`RealFastPattern` + SPICE3 Device Bypass + 2nd-order LTE):
+  - Pre-compiled CSC sparsity pattern (`buildSparseTranPattern`, `stampNonlinearSparse`) with zero per-Newton-iteration Map/sort/allocation and O(1) KLU symbolic reuse (`klu_refactor`).
+  - SPICE3 device bypass caching for quiescent diodes, BJTs, and MOSFETs.
+  - Unified dense + sparse adaptive transient loop with 2nd-order divided-difference quadratic LTE, universal breakpoint-locking + anti-sliver lookahead, and post-breakpoint BE damping.
+- **Adversarial & Sparse Nonlinear Benchmarks**: `scripts/bench-torture.ts` (T01–T11, 11/11 PASS vs LTspice 24.1.3 & ngspice-46, 0 silent corruptions) and `scripts/bench-sparse-nonlinear.ts`.
+
+### Fixed
+
+- Fail closed on `NaN`/`Inf` in `RealCscBuilder`, `ComplexCscBuilder`, and `evalBehavioralMna`.
+- Removed `steps >= 400` adaptive gate and `dtEff * 0.5` LTE step floor; added `lteRejects >= 6` BE fallback, `hMin` `cmin`/`gmin` escalation with `TRAN_GMIN_RECOVERY`/`TRAN_CMIN_RECOVERY` warnings, and SPICE3 `reltol`/`vntol` convergence check.
+- Zener default `IBV = 1e-3` when `BV > 0` and `IBV` omitted; AC `R = 0` clamp; `.dc` sweep warm-start; brace-less B-source `.subckt` node scoping; `lowerVdmosModel` preserves unsupported power parameters for fail-closed checking.
+
 ## Unreleased — Round 4（A1/A2/A3：静默错误清零）
 
 ### Changed
