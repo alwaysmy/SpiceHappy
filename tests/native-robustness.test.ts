@@ -5,7 +5,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { runNativeAnalysis } from '../src/core/native/analyze.js';
-import { runMonteCarlo } from '../src/core/native/montecarlo.js';
 import { parseNativeNetlist } from '../src/core/native/netlist.js';
 
 function getVar(res: ReturnType<typeof runNativeAnalysis>, name: string): Float64Array {
@@ -573,17 +572,20 @@ R2 out 0 10k
 `;
     const req = {
       netlist,
-      runs: 60,
+      runs: 81,
+      sampling: 'lhs' as const,
       seed: 12345,
       analysis: '.op',
       measure: { node: 'out', mode: 'final' as const },
       variations: [
-        { element: 'R1', tolerance: 0.05, distribution: 'gaussian' as const },
-        { element: 'R2', tolerance: 0.05, distribution: 'gaussian' as const },
+        { element: 'R1', tolerance: 0.05, distribution: 'normal' as const },
+        { element: 'R2', tolerance: 0.05, distribution: 'normal' as const },
       ],
     };
     const seq = runMonteCarlo(req);
-    const par = await runMonteCarloParallel(req, 2);
+    const par = await runMonteCarloParallel(req, { workers: 2 });
+    expect(par.workersUsed).toBe(2);
+    expect(par.samples).toEqual(seq.samples);
     expect(par.completed).toBe(seq.completed);
     expect(par.stats.mean).toBeCloseTo(seq.stats.mean, 10);
     expect(par.stats.std).toBeCloseTo(seq.stats.std, 10);

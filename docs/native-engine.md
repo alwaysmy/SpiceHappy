@@ -304,8 +304,11 @@ spicehappy mc rc.cir \
 - 采样：`--sampling mc`（默认）或 `lhs`；同一 seed 完全可复现；
 - 测量：`final/max/min/mean/rms/riseTime1090`（瞬态/OP）或
   `bw3dB/peakGainDb/dcGainDb/unityGainFreq/phaseAtBw`（AC）；
+- 瞬态 `mean/rms` 与单次分析共用输出时间轴上的梯形积分，分别对电压/电压平方积分；`.ic` 必须配合 `.tran ... UIC`。网表文件中的相对 `.include/.lib` 从网表目录解析；
 - 统计：mean/std(ddof=1)/min/max/p1/p5/p50/p95/p99；给了 `--spec` 就输出 yield；
 - 失败的样本计入 `failed` 并给出首个错误，不会静默变成 0。
+
+CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { workers: 2 })` 先在主线程展开依赖并按 seed 采样，再把同一份已解析网表与有序样本分片交给 worker。以 `workersUsed` 核实实际并行度：默认少于 64 次或每个 worker 少于 16 次时减少并行度，无法跨线程复制的自定义求解器工厂回落串行并发出警告。主线程已选用 WASM 时，worker 必须成功加载同一后端，否则整批报错。
 
 实测（DC 分压器 4000 样本，R1/R2 ±1%，seed=7）：本引擎 mean=6.66674、std=0.018214、yield=80.65%（规范 6.64–6.69 V）；独立解析（二维偏差积分）σ=0.018145、yield=80.71%，抽样误差内一致。
 

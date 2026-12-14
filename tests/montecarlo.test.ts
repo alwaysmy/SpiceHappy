@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { runMonteCarlo, sampleDeviations, statsOf } from '../src/core/native/montecarlo.js';
+import { copyFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mcCommand } from '../src/cli/mc.js';
+import { timeWeightedMoments } from '../src/core/measure/measure.js';
+import { runNativeAnalysis } from '../src/core/native/analyze.js';
+import { loadNativeBackend } from '../src/core/native/backend.js';
+import {
+  runMonteCarlo, runMonteCarloParallel, runMonteCarloPreSampled, sampleDeviations, statsOf, type McRequest,
+} from '../src/core/native/montecarlo.js';
+import { DenseSolver } from '../src/core/sim/sparse-solver.js';
 
 const DIVIDER = 'V1 in 0 10\nR1 in out 1k\nR2 out 0 2k\n';
 const RC = 'V1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n';
@@ -164,4 +174,134 @@ describe('LHS normal distribution (Acklam inverse CDF)', () => {
     // Normal (tol = 3*sigma) has sigma = tol/3 vs uniform sigma = tol/sqrt(3) -> strictly smaller std
     expect(normRes.stats.std).toBeLessThan(unifRes.stats.std * 0.75);
   });
+});
+
+const dirs: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'spicehappy-mc-'));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const RAMP = '* ramp\nV1 out 0 PWL(0 0 3m 0 4m 1)\nR1 out 0 1k\n.end\n';
+const HALF_DIVIDER = '* divider\nV1 in 0 5\nR1 in out 1k\nR2 out 0 1k\n.end\n';
+const RC_WITH_IC = '* RC\nV1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n.ic V(out)=0\n.end\n';
+const dividerRequest: McRequest = {
+  netlist: HALF_DIVIDER, analysis: '.op', runs: 81, sampling: 'lhs', seed: 12345,
+  variations: [{ element: 'R1', tolerance: 0.05, distribution: 'normal' }],
+  measure: { node: 'out', mode: 'final' }, spec: { min: 2.48, max: 2.52 },
+};
+const zero = { ...dividerRequest, variations: [{ element: 'R1', tolerance: 0 }] };
+
+describe('native MC: same scalar contract as a single analysis', () => {
+  it('uses time intervals rather than sample count, including uneven steps and one-point traces', () => {
+    const m = timeWeightedMoments(Float64Array.of(0, 0.1, 2), Float64Array.of(0, 1, 1));
+    expect(m.mean).toBeCloseTo(0.975, 14);
+    expect(m.rms).toBeCloseTo(Math.sqrt(0.975), 14);
+    expect(timeWeightedMoments(Float64Array.of(1), Float64Array.of(-3))).toEqual({ mean: -3, rms: 3 });
+  });
+
+  it.each(['mean', 'rms'] as const)('preserves PWL %s and spec yield with zero variation', (mode) => {
+    const analysis = '.tran 1m 4m';
+    const measure = { node: 'v(out)', mode };
+    const expected = mode === 'mean' ? 0.125 : Math.sqrt(0.125);
+    const result = runMonteCarlo({ ...zero, netlist: RAMP, analysis, measure, spec: { max: mode === 'mean' ? 0.15 : 0.4 } });
+    expect(result.samples).toEqual(Array(zero.runs).fill(expected));
+    expect(result.yield).toBe(1);
+    const metrics = runNativeAnalysis(RAMP, analysis).metrics.plots[0]!.variables['v(out)']!;
+    expect(metrics).toMatchObject({ [mode]: expected });
+  });
+
+  it('uses the actual tstart/tmax output window on both threads', async () => {
+    const req = { ...zero, netlist: RAMP, analysis: '.tran 1m 4m 2m 0.5m', measure: { node: 'out', mode: 'mean' as const } };
+    const one = runMonteCarlo(req);
+    expect(one.samples[0]).toBeCloseTo(0.25, 14);
+    const two = await runMonteCarloParallel(req, { workers: 2 });
+    expect(two.workersUsed).toBe(2);
+    expect(two.samples).toEqual(one.samples);
+  });
+
+  it.each([RC_WITH_IC, '* RL\nV1 in 0 5\nR1 in out 1k\nL1 out 0 1m\n.ic I(L1)=0\n.end\n'])(
+    'rejects .ic without UIC before sampling or dispatch', async (netlist) => {
+      const req = { ...zero, netlist, analysis: '.tran 10u 1m' };
+      const error = /\.ic requires UIC/;
+      expect(() => runNativeAnalysis(netlist, req.analysis)).toThrow(error);
+      expect(() => runMonteCarlo(req)).toThrow(error);
+      expect(() => runMonteCarloPreSampled({ ...req, devs: [[0]] })).toThrow(error);
+      await expect(runMonteCarloParallel(req, { workers: 2 })).rejects.toThrow(error);
+    },
+  );
+
+  it('honors .ic with UIC, with one warning per ignored directive rather than one per sample', () => {
+    const netlist = RC_WITH_IC.replace('.end', '.nodeset V(out)=1\n.end');
+    const analysis = '.tran 10u 1m UIC';
+    const result = runMonteCarlo({ ...zero, netlist, analysis });
+    expect(result.samples[0]).toBeCloseTo(3.16052660653, 9);
+    expect(result.warnings).toEqual(runNativeAnalysis(netlist, analysis).warnings);
+    expect(runMonteCarlo({ ...zero, netlist: RC_WITH_IC }).warnings).toEqual(runNativeAnalysis(RC_WITH_IC, '.op').warnings);
+  });
+});
+
+describe('native MC: worker contract', () => {
+  it('expands relative .include once, with bit-identical samples, order and yield', async () => {
+    const baseDir = tempDir();
+    writeFileSync(join(baseDir, 'part.lib'), '* part\nR2 out 0 1k\n');
+    const netlist = HALF_DIVIDER.replace('R2 out 0 1k', '.include part.lib');
+    const req = { ...dividerRequest, netlist, nativeOptions: { baseDir } };
+    const expected = runMonteCarlo(dividerRequest);
+    const one = runMonteCarlo(req);
+    const pending = runMonteCarloParallel(req, { workers: 2 });
+    // Detached workers must not read an updated include after the batch was submitted.
+    writeFileSync(join(baseDir, 'part.lib'), '* part\nR2 out 0 2k\n');
+    const two = await pending;
+    expect(two.workersUsed).toBe(2);
+    expect(one.samples).toEqual(expected.samples);
+    expect(two.samples).toEqual(expected.samples);
+    expect(two.stats).toEqual(expected.stats);
+    expect(two.yield).toBe(expected.yield);
+    const file = join(baseDir, 'input.cir');
+    writeFileSync(file, netlist);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await mcCommand(file, { mc: 'R1:0', runs: '1', json: true });
+    expect(JSON.parse(log.mock.calls[0]![0]).samples[0]).toBeCloseTo(10 / 3, 14);
+  });
+
+  it('does not drop an explicit Newton limit', async () => {
+    const req = { ...dividerRequest, nativeOptions: { maxNewtonIterations: 0 } };
+    expect(() => runMonteCarlo(req)).toThrow(/DC Newton did not converge/);
+    await expect(runMonteCarloParallel(req, { workers: 2 })).rejects.toThrow(/DC Newton did not converge/);
+  });
+
+  it('retains non-cloneable custom factories on the calling thread', async () => {
+    const createRealSolver = vi.fn(() => new DenseSolver());
+    const r = await runMonteCarloParallel({ ...dividerRequest, nativeOptions: { createRealSolver } }, { workers: 2 });
+    expect(r.workersUsed).toBe(1);
+    expect(createRealSolver).toHaveBeenCalled();
+    expect(r.warnings.join(' ')).toMatch(/custom solver factories/);
+  });
+
+  it('restores the selected WASM backend or rejects the batch if a worker cannot load it', async () => {
+    const dist = tempDir();
+    for (const file of ['sparse_solver.mjs', 'sparse_solver.wasm']) {
+      copyFileSync(resolve(import.meta.dirname, '..', 'wasm', 'dist', file), join(dist, file));
+    }
+    vi.stubEnv('SPICEHAPPY_WASM_DIST', dist);
+    vi.stubEnv('SPICEHAPPY_DISABLE_WASM', '0');
+    const backend = await loadNativeBackend();
+    expect(backend.warning).toBeUndefined();
+    const req = { ...dividerRequest, nativeOptions: { ...backend.options, denseFastThreshold: 0 } };
+    vi.stubEnv('SPICEHAPPY_DISABLE_WASM', '1'); // ambient changes must not override the selected backend
+    const one = runMonteCarlo(req);
+    const two = await runMonteCarloParallel(req, { workers: 2 });
+    expect(two.workersUsed).toBe(2);
+    expect(two.samples).toEqual(one.samples);
+    renameSync(join(dist, 'sparse_solver.mjs'), join(dist, 'unavailable.mjs'));
+    await expect(runMonteCarloParallel(req, { workers: 2 })).rejects.toThrow(/MC worker failed to initialize.*WASM/);
+    backend.dispose();
+  }, 15_000);
 });

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { loadNativeBackend } from '../core/native/backend.js';
 import { runMonteCarlo, type McDistribution, type McMeasureMode, type McSampling, type McVariation } from '../core/native/montecarlo.js';
 
@@ -86,7 +87,7 @@ export async function mcCommand(netlist: string, opts: McCliOptions): Promise<vo
       sampling: sampling as McSampling,
       measure,
       ...(spec ? { spec } : {}),
-      nativeOptions: backend.options,
+      nativeOptions: { ...backend.options, baseDir: dirname(resolve(netlist)) },
     });
 
     if (opts.json) {

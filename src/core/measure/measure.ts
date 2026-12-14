@@ -181,6 +181,31 @@ export interface TranMeasures {
   rms: number;
 }
 
+/** Shared by full waveform measurement and the native MC scalar fast path. */
+export function timeWeightedMoments(
+  t: Float64Array, data: Float64Array, n = data.length,
+): Pick<TranMeasures, 'mean' | 'rms'> {
+  // 时间加权均值/RMS（梯形积分）——不同求解器存的点数不同，算术平均不可跨求解器
+  // 比对；积分形式与采样密度无关。时间轴非单调或零跨度时退化回算术平均。
+  let sum = 0;
+  let sumSq = 0;
+  let totalDt = 0;
+  let monotonic = true;
+  for (let i = 1; i < n; i++) {
+    const dt = t[i]! - t[i - 1]!;
+    if (dt < 0) {
+      monotonic = false;
+      break;
+    }
+    sum += 0.5 * (data[i - 1]! + data[i]!) * dt;
+    sumSq += 0.5 * (data[i - 1]! * data[i - 1]! + data[i]! * data[i]!) * dt;
+    totalDt += dt;
+  }
+  const mean = monotonic && totalDt > 0 ? sum / totalDt : data[0] !== undefined ? avg(data, n) : 0;
+  const rms = monotonic && totalDt > 0 ? Math.sqrt(sumSq / totalDt) : Math.sqrt(avgSq(data, n));
+  return { mean, rms };
+}
+
 export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
   const axis = plot.series[0];
   const s = plot.series[varIndex];
@@ -198,24 +223,7 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
   const final = data[plot.nPoints - 1]!;
   const span = max - min;
 
-  // 时间加权均值/RMS（梯形积分）——不同求解器存的点数不同，算术平均不可跨求解器
-  // 比对；积分形式与采样密度无关。时间轴非单调或零跨度时退化回算术平均。
-  let sum = 0;
-  let sumSq = 0;
-  let totalDt = 0;
-  let monotonic = true;
-  for (let i = 1; i < plot.nPoints; i++) {
-    const dt = t[i]! - t[i - 1]!;
-    if (dt < 0) {
-      monotonic = false;
-      break;
-    }
-    sum += 0.5 * (data[i - 1]! + data[i]!) * dt;
-    sumSq += 0.5 * (data[i - 1]! * data[i - 1]! + data[i]! * data[i]!) * dt;
-    totalDt += dt;
-  }
-  const mean = monotonic && totalDt > 0 ? sum / totalDt : data[0] !== undefined ? avg(data, plot.nPoints) : 0;
-  const rms = monotonic && totalDt > 0 ? Math.sqrt(sumSq / totalDt) : Math.sqrt(avgSq(data, plot.nPoints));
+  const { mean, rms } = timeWeightedMoments(t, data, plot.nPoints);
 
   // 10/90% rise time on the FINAL-STEP amplitude (first sample → last sample),
   // 与接口注释一致（审计 §6：旧实现用 min/max 振幅，[0,1,2,1] 波形给 1.6 而非 0.8）。
