@@ -7,6 +7,7 @@
  * across MCP/HTTP requests.
  */
 
+import { resolve } from 'node:path';
 import { createWasmSolver, type WasmSparseSolver } from '../sim/sparse-solver.js';
 import type { NativeEngineOptions } from './circuit.js';
 
@@ -28,7 +29,7 @@ function wasmDistOverride(): string | undefined {
   const value = process.env['SPICEHAPPY_WASM_DIST'];
   if (value === undefined) return undefined;
   const trimmed = value.trim();
-  return trimmed === '' ? undefined : trimmed;
+  return trimmed === '' ? undefined : resolve(trimmed);
 }
 
 /** Pooled WASM solver instance per distDir (reused across requests in long-lived servers). */
@@ -41,17 +42,48 @@ export function resetNativeBackendPool(): void {
   solverPool.clear();
 }
 
-async function getPooledWasmSolver(distDir?: string): Promise<WasmSparseSolver> {
-  const key = distDir ?? '__default__';
+async function getPooledWasmSolver(distDir?: string, forceScalar = false): Promise<WasmSparseSolver> {
+  const key = `${distDir ?? '__default__'}|${forceScalar ? 'scalar' : 'auto'}`;
   let pending = solverPool.get(key);
   if (!pending) {
-    pending = createWasmSolver(distDir).catch((err) => {
+    pending = createWasmSolver(distDir, forceScalar ? { forceScalar: true } : undefined).catch((err) => {
       solverPool.delete(key);
       throw err;
     });
     solverPool.set(key, pending);
   }
   return pending;
+}
+
+/** Track only factories we created. A user-supplied closure is not cloneable. */
+const wasmFactories = new WeakMap<object, { distDir: string | undefined; tier: string }>();
+
+export interface NativeWorkerConfig {
+  options: Omit<NativeEngineOptions, 'createRealSolver' | 'createComplexSolver'>;
+  wasm?: { distDir: string | undefined; tier?: string };
+}
+
+export function nativeWorkerConfig(opts: NativeEngineOptions = {}): NativeWorkerConfig | null {
+  const { createRealSolver, createComplexSolver, ...options } = opts;
+  if (!createRealSolver && !createComplexSolver) return { options };
+  const wasm = createRealSolver && wasmFactories.get(createRealSolver);
+  if (!wasm || !createComplexSolver || wasmFactories.get(createComplexSolver) !== wasm) return null;
+  return { options, wasm };
+}
+
+/** Reproduce the parent's backend and exact SIMD/scalar tier, never silently switching to dense JS. */
+export async function restoreNativeWorkerOptions(config: NativeWorkerConfig): Promise<NativeEngineOptions> {
+  if (!config.wasm) return config.options;
+  try {
+    const forceScalar = config.wasm.tier?.endsWith('-scalar') ?? false;
+    const shared = await getPooledWasmSolver(config.wasm.distDir, forceScalar);
+    if (config.wasm.tier && shared.tier !== config.wasm.tier) {
+      throw new Error(`tier mismatch: parent=${config.wasm.tier}, worker=${shared.tier}`);
+    }
+    return { ...config.options, createRealSolver: () => shared, createComplexSolver: () => shared };
+  } catch (err) {
+    throw new Error('MC worker failed to initialize the selected WASM solver: ' + (err as Error).message);
+  }
 }
 
 /**
@@ -72,10 +104,12 @@ export async function loadNativeBackend(override?: NativeEngineOptions): Promise
   try {
     const distDir = wasmDistOverride();
     const shared = await getPooledWasmSolver(distDir);
+    const factory = () => shared;
+    wasmFactories.set(factory, { distDir, tier: shared.tier });
     return {
       options: {
-        createRealSolver: () => shared,
-        createComplexSolver: () => shared,
+        createRealSolver: factory,
+        createComplexSolver: factory,
         ownsSolvers: false,
         denseFastThreshold: 128,
       },

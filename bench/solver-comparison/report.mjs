@@ -10,6 +10,7 @@
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { commonSpeedRows, summarizeSpeed, timingStats } from './timing.mjs';
 
 const HERE = import.meta.dirname;
 const args = process.argv.slice(2);
@@ -36,11 +37,7 @@ const fmt = (value, digits = 4) => {
 };
 const fmtMs = (value) => (value === null || value === undefined ? '—' : Number(value).toFixed(1));
 const pct = (value) => (value === null || value === undefined ? '—' : `${(value * 100).toFixed(2)}%`);
-const median = (values) => {
-  const sorted = [...values].filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
-  if (sorted.length === 0) return null;
-  return sorted[Math.floor(sorted.length / 2)];
-};
+const median = (values) => timingStats(values).medianMs;
 
 function statsFor(solver, rows) {
   const values = rows.map((row) => row.relError?.[solver]).filter((value) => Number.isFinite(value));
@@ -56,7 +53,8 @@ function statsFor(solver, rows) {
 }
 
 const accuracyRows = data.accuracy ?? [];
-const speedRows = data.speed ?? [];
+const speedRows = summarizeSpeed(data);
+const commonSpeeds = commonSpeedRows(speedRows, SOLVERS.filter((solver) => data.solvers?.[solver]?.available === true));
 const convergenceRows = data.convergence ?? [];
 const repeatabilityRows = data.repeatability ?? [];
 const sweeps = data.sweeps ?? [];
@@ -65,12 +63,13 @@ const circuits = data.circuits ?? [];
 const summary = {};
 for (const solver of SOLVERS) {
   const accuracy = statsFor(solver, accuracyRows);
-  const speed = speedRows.filter((row) => row.solver === solver && row.layer === 'end-to-end');
+  const speed = commonSpeeds.filter((row) => row.solver === solver);
   const convergence = convergenceRows.filter((row) => row.solver === solver);
   const repeatability = repeatabilityRows.filter((row) => row.solver === solver && Number.isFinite(row.maxRelDiff));
   summary[solver] = {
     accuracy,
     speedMedian: median(speed.map((row) => row.medianMs)),
+    speedCircuits: speed.length,
     convergenceOk: convergence.filter((row) => row.ok).length,
     convergenceTotal: convergence.length,
     warnings: convergence.reduce((sum, row) => sum + (row.warnings ?? 0), 0),
@@ -89,17 +88,20 @@ push(`数据源：\`bench/solver-comparison/results.json\`（原始样本，${da
 push('');
 push('## 0. 结论摘要');
 push('');
-push('| 求解器 | 可用 | 版本 | 准确度（中位相对误差） | 准确度（最大相对误差） | 端到端中位耗时 | 收敛成功 | 警告 | 可重复性（最大相对差） |');
+push('| 求解器 | 可用 | 版本 | 准确度（中位相对误差） | 准确度（最大相对误差） | 共同成功中位耗时（电路数） | 收敛成功 | 警告 | 可重复性（最大相对差） |');
 push('|---|---|---|---|---|---|---|---|---|');
 for (const solver of SOLVERS) {
   const info = data.solvers?.[solver] ?? {};
   const s = summary[solver];
   push(
-    `| ${SOLVER_LABEL[solver]} | ${info.available ? '✅' : '❌'} | ${info.version ?? '—'} | ${pct(s.accuracy.median)} | ${pct(s.accuracy.max)} | ${info.available && s.speedMedian !== null ? `${fmtMs(s.speedMedian)} ms` : '—'} | ${s.convergenceTotal ? `${s.convergenceOk}/${s.convergenceTotal}` : '—'} | ${s.warnings} | ${s.repeatabilityMax === null ? '—' : fmt(s.repeatabilityMax)} |`,
+    `| ${SOLVER_LABEL[solver]} | ${info.available ? '✅' : '❌'} | ${info.version ?? '—'} | ${pct(s.accuracy.median)} | ${pct(s.accuracy.max)} | ${info.available && s.speedMedian !== null ? `${fmtMs(s.speedMedian)} ms（${s.speedCircuits}）` : '—'} | ${s.convergenceTotal ? `${s.convergenceOk}/${s.convergenceTotal}` : '—'} | ${s.warnings} | ${s.repeatabilityMax === null ? '—' : fmt(s.repeatabilityMax)} |`,
   );
 }
 push('');
-push(`环境：${data.environment?.os} · Node ${data.environment?.node} · ${data.environment?.cpu}。所有测量在同一台机器、同一进程调用方式下完成；外部求解器耗时包含进程启动（进程启动地板见 §4）。`);
+push(`环境：${data.environment?.os} · Node ${data.environment?.node} · ${data.environment?.cpu}。同一台机器；外部求解器含启动与 raw 解析，native 在进程内。摘要只对所有参测引擎都完成全部尝试的共同电路计算。`);
+push(data.environment?.nativePrimaryTimingIncludesNetlistParse === true
+  ? '本次 native 进程内主计时包含网表解析；独立 engine 行不包含解析。'
+  : '入库数据为历史快照：旧 native 主计时通常复用预解析网表；不可当作当前版本 CLI 端到端计时。');
 push('');
 push(`> 本报告结论**只在本机、本版本（LTspice ${data.solvers?.ltspice?.version ?? '?'} / ngspice ${data.solvers?.ngspice?.version ?? '?'} / SpiceHappy ${data.solvers?.native?.version ?? '?'}）**成立，不可外推到其他硬件/版本。`);
 push('');
@@ -140,7 +142,7 @@ for (const circuit of circuits) {
   const rows = accuracyRows.filter((row) => row.circuit === circuit.id);
   const worstNative = Math.max(...rows.map((row) => row.relError?.native ?? -1));
   const worstNgspice = Math.max(...rows.map((row) => row.relError?.ngspice ?? -1));
-  if (worstNative > 0.005 && worstNative > worstNgspice * 5) {
+  if (worstNgspice >= 0 && worstNative > 0.005 && worstNative > worstNgspice * 5) {
     nativeVsNgspiceAccuracy.push(`\`${circuit.id}\`（native ${pct(worstNative)} vs ngspice ${pct(worstNgspice)}）`);
   }
   const speedFor = (solver) => speedRows.find((row) => row.circuit === circuit.id && row.solver === solver && row.layer === 'end-to-end')?.medianMs;
@@ -164,9 +166,9 @@ push('');
 // ---------------- per-circuit table ----------------
 push('## 2. 逐电路结果');
 push('');
-push('准确度 = 相对参考值的误差（解析解或 LTspice 交叉参考；见 §3）。耗时 = 5 次样本中位数（端到端，外部 solver 含进程启动）。');
+push('准确度 = 相对参考值的误差（解析解或 LTspice 交叉参考；见 §3）。耗时 = 成功样本的中位数；失败不计时，样本覆盖见末列。');
 push('');
-push('| 电路 | 类别 | 分析 | 参考 | LTspice 准确度(最大) | ngspice 准确度(最大) | native 准确度(最大) | LTspice ms | ngspice ms | native ms | 收敛 LT/NG/NA |');
+push('| 电路 | 类别 | 分析 | 参考 | LTspice 误差(最大) | ngspice 误差(最大) | native 误差(最大) | LTspice ms | ngspice ms | native ms | 收敛 LT/NG/NA |');
 push('|---|---|---|---|---|---|---|---|---|---|---|');
 for (const circuit of circuits) {
   const rows = accuracyRows.filter((row) => row.circuit === circuit.id);
@@ -187,7 +189,7 @@ for (const circuit of circuits) {
 push('');
 
 // ---------------- accuracy detail ----------------
-push('## 3. 准确度明细（每个指标）');
+push('## 3. 参考值与逐指标误差');
 push('');
 push('线性/运放电路用解析参考（method=analytic）；非线性/开关电路用 LTspice 作为交叉参考（method=cross，LTspice 自身误差记为 0）。`参考`列即 referenceValue。');
 push('');
@@ -203,7 +205,7 @@ push('');
 // ---------------- speed ----------------
 push('## 4. 速度（含进程启动地板）');
 push('');
-push('每项 ≥5 次样本取中位/最小；外部求解器包含进程启动，native 为进程内调用（另有 engine 分层：解析后仅引擎耗时）。');
+push('只对成功样本计算中位/最小；外部求解器含进程启动，native 是进程内调用。engine 分层不含网表解析；保留所有失败记录在 rawRuns。');
 push('');
 if ((data.processFloor ?? []).length > 0) {
   push('| 求解器 | 进程启动地板中位 ms | 最小 ms | 说明 |');
@@ -213,10 +215,10 @@ if ((data.processFloor ?? []).length > 0) {
   }
   push('');
 }
-push('| 电路 | 分析 | 求解器 | 层 | 中位 ms | 最小 ms | 样本数 |');
+push('| 电路 | 分析 | 求解器 | 层 | 中位 ms | 最小 ms | 计时样本/尝试 |');
 push('|---|---|---|---|---|---|---|');
 for (const row of speedRows) {
-  push(`| \`${row.circuit}\` | ${row.analysis} | ${SOLVER_LABEL[row.solver] ?? row.solver} | ${row.layer} | ${fmtMs(row.medianMs)} | ${fmtMs(row.minMs)} | ${row.samples?.length ?? 0} |`);
+  push(`| \`${row.circuit}\` | ${row.analysis} | ${SOLVER_LABEL[row.solver] ?? row.solver} | ${row.layer} | ${fmtMs(row.medianMs)} | ${fmtMs(row.minMs)} | ${row.sampleCount}/${row.attempts} |`);
 }
 push('');
 
@@ -302,6 +304,7 @@ push('');
 for (const limitation of data.limitations ?? []) push(`- ${limitation}`);
 push('- TINA 未参与：见 §7；TINA 数值全部为 null。');
 push('- 交叉参考不是"真值"：非线性电路用 LTspice 作参考时，LTspice 自身的模型/收敛误差也会计入对比；三方分散度同时给出。');
+push('- 历史数据里的瞬态 mean 是各保存样本的算术平均；不同时间网格会改变数值，不能当时间平均真值。');
 push('- 结果只在本机/本版本成立：CPU、求解器版本、编译选项、系统负载都会影响速度与收敛；跨机/跨版本不可直接外推。');
 push('');
 

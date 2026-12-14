@@ -2,10 +2,11 @@
   "version": "0.13.1",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
-    "files": 70,
-    "total": 732,
-    "passed": 652,
-    "skipped": 80
+    "files": 72,
+    "total": 760,
+    "passed": 759,
+    "skipped": 1,
+    "executionEnvironment": "Windows x64 (Ryzen 9 7945HX + RTX 5070 Ti) / Node 24；本机 LTspice 24.1.3 + ngspice-46 + TINA9 + iverilog 全量实跑，仅 QSPICE beta 过期跳过"
   },
   "performance": {
     "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10 符号复用）"

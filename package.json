@@ -35,7 +35,7 @@
     "test:watch": "vitest",
     "docs:check": "node scripts/docs-consistency.mjs",
     "check:showcase": "node docs/showcase/build-showcase.mjs --check",
-    "check": "tsc --noEmit && vitest run && node scripts/regression-guard.mjs && node scripts/docs-consistency.mjs && node docs/showcase/build-showcase.mjs --check",
+    "check": "node wasm/verify-pins.mjs && tsc --noEmit && vitest run && node scripts/regression-guard.mjs && node scripts/docs-consistency.mjs && node docs/showcase/build-showcase.mjs --check",
     "guard": "node scripts/regression-guard.mjs",
     "bench:native": "tsx scripts/bench-native.ts",
     "bench:vendor": "tsx scripts/bench-vendor-100.ts",

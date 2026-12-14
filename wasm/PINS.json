@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Reproducible build pins for wasm/dist/sparse_solver.* (Eigen SparseLU, emsdk). Consumed by wasm/build.ps1 and wasm/verify-pins.mjs; CI verifies the committed artifacts against this file.",
+  "description": "Reproducible build pins for wasm/dist/sparse_solver*.{mjs,wasm} (SuiteSparse KLU 2.3.6 default + Eigen 3.4.0 fallback, emsdk 3.1.6). Consumed by wasm/build.ps1 and wasm/verify-pins.mjs; CI and npm run check verify committed artifacts against this file.",
   "toolchain": {
     "emsdk": {
       "version": "3.1.6",
@@ -20,25 +20,49 @@
     "compiler": "em++",
     "flags": [
       "-O3",
+      "-msimd128",
       "-std=c++17",
       "-sMODULARIZE=1",
       "-sEXPORT_ES6=1",
       "-sALLOW_MEMORY_GROWTH=1",
       "-sENVIRONMENT=node",
-      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c",
-      "-sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32"
+      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c,_slu_has_simd128,_slu_solve_batch,_slu_solve_batch_c",
+      "-sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32",
+      "-DSPICEHAPPY_USE_KLU"
+    ],
+    "exports": [
+      "_slu_backend_id"
     ]
   },
   "artifacts": [
     {
       "path": "wasm/dist/sparse_solver.mjs",
-      "bytes": 26190,
-      "sha256": "7bcbc86203b3d931038b9a416dbb407b6a55ad38aa15a5d7a8b3334cae7ba182"
+      "bytes": 15072,
+      "sha256": "5c8cc4d4bfcf2dd2f12906ac53ce098f4efd3d9284c44d697afcd2f83ec31659"
     },
     {
       "path": "wasm/dist/sparse_solver.wasm",
-      "bytes": 269061,
-      "sha256": "73f602150a3693ed9fd1153312073f1939ebf8b917c651f21bc373f1e9a001ea"
+      "bytes": 115535,
+      "sha256": "ad93a610a2b1df3237c2463c585716b7252e3d5f6f775853790546e581a2d4c8"
+    },
+    {
+      "path": "wasm/dist/sparse_solver_scalar.mjs",
+      "bytes": 15086,
+      "sha256": "d9553fcf02a267564be19eebbc2d94b28d8485ef956ef7e770985283c0d1641e"
+    },
+    {
+      "path": "wasm/dist/sparse_solver_scalar.wasm",
+      "bytes": 107342,
+      "sha256": "1caeaac3d40246b70989eecd06640a46ee4aa7fdecc2fea14771249abff9713e"
     }
-  ]
+  ],
+  "suitesparse": {
+    "version": "7.14.1",
+    "klu": "2.3.6",
+    "amd": "3.3.4",
+    "btf": "2.3.3",
+    "colamd": "3.3.5",
+    "license": "LGPL-2.1-or-later",
+    "upstream": "https://github.com/DrTimothyAldenDavis/SuiteSparse/releases/tag/v7.14.1"
+  }
 }
