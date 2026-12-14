@@ -1593,20 +1593,22 @@ function renderSchematic() {
                  : p.flipX ? { rx: -rPos.x, ry: rPos.y, vx: -vPos.x, vy: vPos.y, anchor: 'end' }
                  : { rx: rPos.x, ry: rPos.y, vx: vPos.x, vy: vPos.y, anchor: rPos.x > 10 ? 'start' : 'middle' };
 
-    ph += `<g class="sch-part${sel}" data-part="${p.id}">
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    ph += `<g class="sch-part${sel}" data-part="${esc(p.id)}">
       <g transform="${tf}">
         <rect class="sch-part-halo" x="-30" y="-30" width="60" height="60" rx="4" fill="transparent"/>
         ${body}
       </g>
       ${p.kind !== 'GND' ? `
-        <text class="sch-ref" x="${p.x + lblRot.rx}" y="${p.y + lblRot.ry}" text-anchor="${lblRot.anchor}">${p.id}</text>
-        <text class="sch-val" x="${p.x + lblRot.vx}" y="${p.y + lblRot.vy}" text-anchor="${lblRot.anchor}">${p.val}</text>
+        <text class="sch-ref" x="${p.x + lblRot.rx}" y="${p.y + lblRot.ry}" text-anchor="${lblRot.anchor}">${esc(p.id)}</text>
+        <text class="sch-val" x="${p.x + lblRot.vx}" y="${p.y + lblRot.vy}" text-anchor="${lblRot.anchor}">${esc(p.val)}</text>
       ` : ''}
     </g>`;
   }
   lp.innerHTML = ph;
 
   // 3. Probed & Named Nodes
+  const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const ln = document.getElementById('layer-nodes');
   let nh = '';
   for (const nl of state.netLabels) {
@@ -1614,9 +1616,9 @@ function renderSchematic() {
     const pKey = `v(${net})`;
     const col = getTraceColor(pKey);
     const active = !!col;
-    nh += `<g class="sch-node-hit" data-net="${net}">
+    nh += `<g class="sch-node-hit" data-net="${escHtml(net)}">
       <circle class="sch-node-ring" cx="${nl.x}" cy="${nl.y}" r="${active ? 4.5 : 3}" fill="${active ? col : 'var(--surface)'}" stroke="${active ? col : 'var(--accent)'}" stroke-width="1.4"/>
-      <text class="sch-net" x="${nl.x}" y="${nl.y - 8}" text-anchor="middle" style="${active ? `fill:${col}` : ''}">${pKey}</text>
+      <text class="sch-net" x="${nl.x}" y="${nl.y - 8}" text-anchor="middle" style="${active ? `fill:${col}` : ''}">${escHtml(pKey)}</text>
     </g>`;
   }
   ln.innerHTML = nh;
@@ -1628,10 +1630,10 @@ function renderSchematic() {
     const cls = d.active ? 'sch-dir-active' : 'sch-dir-comment';
     const prefix = d.active ? '' : ';';
     const dotCol = d.isModel ? 'var(--text-muted)' : (d.active ? 'var(--directive)' : 'var(--border-strong)');
-    dh += `<g class="sch-dir-box" data-dir="${d.id}">
+    dh += `<g class="sch-dir-box" data-dir="${escHtml(d.id)}">
       <rect x="${d.x - 14}" y="${d.y - 11}" width="${Math.max(120, d.text.length * 6.4 + 24)}" height="16" rx="3" fill="transparent" stroke="transparent"/>
-      ${!d.isModel ? `<circle cx="${d.x - 6}" cy="${d.y - 3.5}" r="3.2" fill="${dotCol}" data-dir-toggle="${d.id}" style="cursor:pointer"/>` : ''}
-      <text class="${cls}" x="${d.x + 2}" y="${d.y}">${prefix}${d.text}</text>
+      ${!d.isModel ? `<circle cx="${d.x - 6}" cy="${d.y - 3.5}" r="3.2" fill="${dotCol}" data-dir-toggle="${escHtml(d.id)}" style="cursor:pointer"/>` : ''}
+      <text class="${cls}" x="${d.x + 2}" y="${d.y}">${escHtml(prefix + d.text)}</text>
     </g>`;
   }
   ld.innerHTML = dh;

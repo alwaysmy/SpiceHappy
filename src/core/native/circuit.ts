@@ -1792,6 +1792,7 @@ export class NativeCircuit {
     const { indptr, indices, data } = csc;
     const n = indptr.length - 1;
     let solver: SparseSolver;
+    let usedRefactor = false;
     if (assumeSameLu && this.realCache) {
       solver = this.realCache.solver;
     } else if (
@@ -1807,7 +1808,10 @@ export class NativeCircuit {
       const prev = this.realCache;
       const canReuseSolver = Boolean(prev && prev.solver.supportsRealSymbolicReuse);
       solver = canReuseSolver ? prev!.solver : this.realFactory();
-      if (!canReuseSolver && this.ownsSolvers && prev) prev.solver.dispose();
+      if (!canReuseSolver && this.ownsSolvers && prev) {
+        prev.solver.dispose();
+        this.realCache = undefined;
+      }
       try {
         if (solver.supportsRealSymbolicReuse && solver.analyzePattern && solver.factorizeNumeric) {
           let patternSame =
@@ -1828,7 +1832,9 @@ export class NativeCircuit {
               }
             }
           }
-          if (!patternSame || !solver.factorizeNumeric(data)) {
+          if (patternSame && solver.factorizeNumeric(data)) {
+            usedRefactor = true;
+          } else {
             solver.analyzePattern(n, indptr, indices, data);
             this.realSymbolicToken = solver.realPatternToken ?? 0;
           }
@@ -1838,31 +1844,48 @@ export class NativeCircuit {
         }
       } catch (err) {
         if (!canReuseSolver && this.ownsSolvers) solver.dispose();
+        this.realCache = undefined;
         this.realSymbolicToken = 0;
         throw new Error(`matrix factorization failed: ${(err as Error).message}`);
       }
       this.realCache = { indptr, indices, data, solver };
     }
 
-    const x = solver.solve(z);
-    if (this.residualScratch.length < n) this.residualScratch = new Float64Array(n);
-    const acc = this.residualScratch;
-    acc.fill(0, 0, n);
-    for (let j = 0; j < n; j++) {
-      const xj = x[j]!;
-      for (let k = indptr[j]!; k < indptr[j + 1]!; k++) {
-        acc[indices[k]!]! += data[k]! * xj;
+    const computeResidual = (sol: Float64Array): { residual: number; scale: number; finite: boolean } => {
+      if (this.residualScratch.length < n) this.residualScratch = new Float64Array(n);
+      const acc = this.residualScratch;
+      acc.fill(0, 0, n);
+      for (let j = 0; j < n; j++) {
+        const xj = sol[j]!;
+        if (!Number.isFinite(xj)) return { residual: Infinity, scale: 1, finite: false };
+        for (let k = indptr[j]!; k < indptr[j + 1]!; k++) {
+          acc[indices[k]!]! += data[k]! * xj;
+        }
       }
+      let residual = 0;
+      let scale = 1;
+      for (let i = 0; i < n; i++) {
+        const r = Math.abs(acc[i]! - z[i]!);
+        if (!Number.isFinite(r)) return { residual: Infinity, scale, finite: false };
+        if (r > residual) residual = r;
+        const sz = Math.abs(z[i]!);
+        if (sz > scale) scale = sz;
+      }
+      return { residual, scale, finite: true };
+    };
+
+    let x = solver.solve(z);
+    let check = computeResidual(x);
+    if ((!check.finite || check.residual > 1e-8 * check.scale) && usedRefactor) {
+      // Refactorization (no pivoting) lost accuracy; retry once with full pivoting factorization.
+      this.realSymbolicToken = 0;
+      solver.factorize(n, indptr, indices, data);
+      x = solver.solve(z);
+      check = computeResidual(x);
     }
-    let residual = 0;
-    let scale = 1;
-    for (let i = 0; i < n; i++) {
-      const r = Math.abs(acc[i]! - z[i]!);
-      if (r > residual) residual = r;
-      const sz = Math.abs(z[i]!);
-      if (sz > scale) scale = sz;
+    if (!check.finite || check.residual > 1e-8 * check.scale) {
+      throw new Error(`linear solve residual too large: ${check.finite ? check.residual.toExponential(3) : 'non-finite'}`);
     }
-    if (residual > 1e-8 * scale) throw new Error(`linear solve residual too large: ${residual.toExponential(3)}`);
     return x;
   }
 

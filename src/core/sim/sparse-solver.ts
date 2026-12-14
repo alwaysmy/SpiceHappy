@@ -123,26 +123,42 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   constructor(private readonly mod: EmscriptenModule) {}
 
+  private allocChecked(bytes: number): number {
+    const ptr = this.mod._malloc(bytes);
+    if (!ptr) throw new Error(`WASM out of memory allocating ${bytes} bytes`);
+    return ptr;
+  }
+
   private ensureN(n: number): void {
     const need = Math.max(1, n);
     if (need <= this.capN) return;
     this.freeN();
-    this.pIndptr = this.mod._malloc((need + 1) * 4);
-    this.pBRe = this.mod._malloc(need * 8);
-    this.pBIm = this.mod._malloc(need * 8);
-    this.pXRe = this.mod._malloc(need * 8);
-    this.pXIm = this.mod._malloc(need * 8);
-    this.capN = need;
+    try {
+      this.pIndptr = this.allocChecked((need + 1) * 4);
+      this.pBRe = this.allocChecked(need * 8);
+      this.pBIm = this.allocChecked(need * 8);
+      this.pXRe = this.allocChecked(need * 8);
+      this.pXIm = this.allocChecked(need * 8);
+      this.capN = need;
+    } catch (err) {
+      this.freeN();
+      throw err;
+    }
   }
 
   private ensureNnz(nnz: number): void {
     const need = Math.max(1, nnz);
     if (need <= this.capNnz) return;
     this.freeNnz();
-    this.pIndices = this.mod._malloc(need * 4);
-    this.pDataRe = this.mod._malloc(need * 8);
-    this.pDataIm = this.mod._malloc(need * 8);
-    this.capNnz = need;
+    try {
+      this.pIndices = this.allocChecked(need * 4);
+      this.pDataRe = this.allocChecked(need * 8);
+      this.pDataIm = this.allocChecked(need * 8);
+      this.capNnz = need;
+    } catch (err) {
+      this.freeNnz();
+      throw err;
+    }
   }
 
   private freeN(): void {
@@ -254,6 +270,10 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     return typeof this.mod._slu_backend_id === 'function' && this.mod._slu_backend_id() === 2 ? 'klu' : 'eigen';
   }
 
+  get tier(): 'klu-simd' | 'klu-scalar' | 'eigen-simd' | 'eigen-scalar' {
+    return `${this.backendName}-${this.hasSimd128 ? 'simd' : 'scalar'}`;
+  }
+
   solveBatch(nrhs: number, B: Float64Array): Float64Array {
     if (this.disposed) throw new Error('solver disposed');
     if (nrhs <= 0 || B.length !== this.n * nrhs) throw new Error(`batch rhs length ${B.length} != n*nrhs (${this.n * nrhs})`);
@@ -265,9 +285,11 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       return out;
     }
     const total = this.n * nrhs;
-    const pB = this.mod._malloc(total * 8);
-    const pX = this.mod._malloc(total * 8);
+    let pB = 0;
+    let pX = 0;
     try {
+      pB = this.allocChecked(total * 8);
+      pX = this.allocChecked(total * 8);
       this.mod.HEAPF64.set(B, pB >> 3);
       const rc = this.mod._slu_solve_batch(nrhs, pB, pX);
       if (rc !== 0) throw new Error(`batch solve failed: ${errName(rc)}`);
@@ -275,8 +297,8 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       X.set(this.mod.HEAPF64.subarray(pX >> 3, (pX >> 3) + total));
       return X;
     } finally {
-      this.mod._free(pB);
-      this.mod._free(pX);
+      if (pB) this.mod._free(pB);
+      if (pX) this.mod._free(pX);
     }
   }
 
@@ -391,11 +413,15 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       }
       return { re, im };
     }
-    const pBr = this.mod._malloc(total * 8);
-    const pBi = this.mod._malloc(total * 8);
-    const pXr = this.mod._malloc(total * 8);
-    const pXi = this.mod._malloc(total * 8);
+    let pBr = 0;
+    let pBi = 0;
+    let pXr = 0;
+    let pXi = 0;
     try {
+      pBr = this.allocChecked(total * 8);
+      pBi = this.allocChecked(total * 8);
+      pXr = this.allocChecked(total * 8);
+      pXi = this.allocChecked(total * 8);
       this.mod.HEAPF64.set(bRe, pBr >> 3);
       this.mod.HEAPF64.set(bIm, pBi >> 3);
       const rc = this.mod._slu_solve_batch_c(nrhs, pBr, pBi, pXr, pXi);
@@ -406,10 +432,10 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       im.set(this.mod.HEAPF64.subarray(pXi >> 3, (pXi >> 3) + total));
       return { re, im };
     } finally {
-      this.mod._free(pBr);
-      this.mod._free(pBi);
-      this.mod._free(pXr);
-      this.mod._free(pXi);
+      if (pBr) this.mod._free(pBr);
+      if (pBi) this.mod._free(pBi);
+      if (pXr) this.mod._free(pXr);
+      if (pXi) this.mod._free(pXi);
     }
   }
 
@@ -430,7 +456,7 @@ const WASM_SIMD128_PROBE = new Uint8Array([
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
   0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7b,
   0x03, 0x02, 0x01, 0x00,
-  0x0a, 0x0a, 0x01, 0x08, 0x00, 0x41, 0x00, 0xfd, 0x0f, 0x0b,
+  0x0a, 0x08, 0x01, 0x06, 0x00, 0x41, 0x00, 0xfd, 0x0f, 0x0b,
 ]);
 
 /** Returns true when the current JS/WASM engine supports WebAssembly SIMD128 (v128). */
@@ -454,7 +480,7 @@ function forceScalarWasmByEnv(): boolean {
  * Load the Emscripten ES6 WASM sparse solver with automatic SIMD128 -> Scalar fallback.
  * Fallback chain: WASM KLU SIMD128 -> WASM KLU Scalar -> (caller backend.ts) TS Dense.
  */
-export async function createWasmSolver(distDir?: string): Promise<WasmSparseSolver> {
+export async function createWasmSolver(distDir?: string, opts?: { forceScalar?: boolean }): Promise<WasmSparseSolver> {
   const path = await import('node:path');
   const { existsSync } = await import('node:fs');
   const { fileURLToPath, pathToFileURL } = await import('node:url');
@@ -463,23 +489,32 @@ export async function createWasmSolver(distDir?: string): Promise<WasmSparseSolv
   const simdPath = path.join(root, 'sparse_solver.mjs');
   const scalarPath = path.join(root, 'sparse_solver_scalar.mjs');
 
-  const preferSimd = !forceScalarWasmByEnv() && detectWasmSimd128();
-  const candidates = preferSimd
-    ? [simdPath, ...(existsSync(scalarPath) ? [scalarPath] : [])]
-    : [...(existsSync(scalarPath) ? [scalarPath] : []), simdPath];
+  const forceScalar = Boolean(opts?.forceScalar) || forceScalarWasmByEnv();
+  if (forceScalar && !existsSync(scalarPath)) {
+    throw new Error(
+      `Scalar WASM solver requested (SPICEHAPPY_WASM_FORCE_SCALAR) but ${scalarPath} does not exist`,
+    );
+  }
 
-  let lastErr: unknown;
+  const preferSimd = !forceScalar && detectWasmSimd128();
+  const candidates = forceScalar
+    ? [scalarPath]
+    : preferSimd
+      ? [simdPath, ...(existsSync(scalarPath) ? [scalarPath] : [])]
+      : [...(existsSync(scalarPath) ? [scalarPath] : []), simdPath];
+
+  const errors: string[] = [];
   for (const modulePath of candidates) {
     try {
       const mod = await import(pathToFileURL(modulePath).href);
       const instance = await mod.default();
       return new WasmSparseSolver(instance as EmscriptenModule);
     } catch (err) {
-      lastErr = err;
+      errors.push(`${path.basename(modulePath)}: ${(err as Error)?.message ?? String(err)}`);
     }
   }
   throw new Error(
-    `WASM solver not available (${candidates.join(', ')}): ${(lastErr as Error)?.message ?? String(lastErr)}. ` +
+    `WASM solver not available (${candidates.join(', ')}): ${errors.join('; ')}. ` +
       'Run `pwsh -File wasm/build.ps1` first.',
   );
 }

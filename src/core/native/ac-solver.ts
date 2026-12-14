@@ -352,6 +352,7 @@ export function factorizeAndSolveComplex(
   zIm: Float64Array,
 ): { re: Float64Array; im: Float64Array } {
   if (!this.complexCache) this.complexCache = this.complexFactory();
+  this.complexSymbolic = undefined;
   try {
     this.complexCache.factorizeComplex(n, indptr, indices, re, im);
     return this.complexCache.solveComplex(zRe, zIm);
@@ -360,17 +361,58 @@ export function factorizeAndSolveComplex(
   }
 }
 
+function checkComplexResidual(
+  n: number,
+  indptr: Int32Array,
+  indices: Int32Array,
+  re: Float64Array,
+  im: Float64Array,
+  zRe: Float64Array,
+  zIm: Float64Array,
+  x: { re: Float64Array; im: Float64Array },
+): void {
+  const accRe = new Float64Array(n);
+  const accIm = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    const xr = x.re[j]!;
+    const xi = x.im[j]!;
+    if (!Number.isFinite(xr) || !Number.isFinite(xi)) {
+      throw new Error('complex solve produced non-finite value');
+    }
+    for (let k = indptr[j]!; k < indptr[j + 1]!; k++) {
+      const row = indices[k]!;
+      const ar = re[k]!;
+      const ai = im[k]!;
+      accRe[row]! += ar * xr - ai * xi;
+      accIm[row]! += ar * xi + ai * xr;
+    }
+  }
+  let residual = 0;
+  let scale = 1;
+  for (let i = 0; i < n; i++) {
+    const dr = accRe[i]! - zRe[i]!;
+    const di = accIm[i]! - zIm[i]!;
+    const r = Math.hypot(dr, di);
+    if (!Number.isFinite(r)) throw new Error('complex residual non-finite');
+    if (r > residual) residual = r;
+    const sz = Math.hypot(zRe[i]!, zIm[i]!);
+    if (sz > scale) scale = sz;
+  }
+  if (residual > 1e-7 * scale) {
+    throw new Error(`complex solve residual too large: ${residual.toExponential(3)}`);
+  }
+}
+
 /**
  * Fast-path complex solve with symbolic reuse (AC sweep, fixed CSC pattern).
  *
- * The WASM solver re-runs Eigen `analyzePattern` inside every
- * `factorizeComplex()` call, which the 5k-node AC profile shows as a large part
- * of the LU time. When the loaded artifact exports the symbolic-reuse ABI, the
- * pattern is analyzed once and later frequencies only run the numeric
- * factorization (values are overwritten in place).
+ * The WASM solver re-runs symbolic analysis inside every `factorizeComplex()`
+ * call. When the loaded artifact exports the symbolic-reuse ABI, the pattern
+ * is analyzed once and later frequencies only run numeric factorization.
  *
- * Safety: any ABI error falls back to one full factorization, so a stale
- * symbolic state can never turn a valid run into a wrong answer.
+ * Safety: any ABI error or residual excursion falls back to one full
+ * factorization, so a stale symbolic state or refactor pivot drift can never
+ * turn a valid run into a wrong answer.
  */
 function factorizeFastAc(this: NativeCircuit, pattern: AcFastPattern): { re: Float64Array; im: Float64Array } {
   const solver = (this.complexCache ??= this.complexFactory());
@@ -387,15 +429,19 @@ function factorizeFastAc(this: NativeCircuit, pattern: AcFastPattern): { re: Flo
       // analyzePattern only builds the symbolic phase; the numeric factorization
       // still has to run for this frequency's values.
       numeric.call(solver, pattern.re, pattern.im);
-      return solver.solveComplex(pattern.zRe, pattern.zIm);
+      const sol = solver.solveComplex(pattern.zRe, pattern.zIm);
+      checkComplexResidual(pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im, pattern.zRe, pattern.zIm, sol);
+      return sol;
     } catch {
-      // The ABI failed; stay on the safe path for the rest of this circuit
-      // instead of throwing once per frequency.
+      // The ABI failed or refactor lost accuracy; stay on the safe path for the
+      // rest of this circuit instead of throwing once per frequency.
       this.complexSymbolicBroken = true;
       this.complexSymbolic = undefined;
       try {
         solver.factorizeComplex(pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im);
-        return solver.solveComplex(pattern.zRe, pattern.zIm);
+        const sol = solver.solveComplex(pattern.zRe, pattern.zIm);
+        checkComplexResidual(pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im, pattern.zRe, pattern.zIm, sol);
+        return sol;
       } catch (err) {
         throw new Error(`complex matrix factorization failed: ${(err as Error).message}`);
       }

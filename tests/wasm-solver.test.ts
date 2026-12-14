@@ -186,9 +186,11 @@ describe('WASM unavailable → dense fallback', () => {
   });
 
   it('uses SuiteSparse KLU backend and supports SIMD128 -> Scalar WASM fallback with bit-exact parity', async () => {
-    expect(typeof detectWasmSimd128()).toBe('boolean');
+    expect(detectWasmSimd128()).toBe(true);
     const simdSolver = await createWasmSolver();
     expect(simdSolver.backendName).toBe('klu');
+    expect(simdSolver.hasSimd128).toBe(true);
+    expect(simdSolver.tier).toBe('klu-simd');
 
     const prev = process.env['SPICEHAPPY_WASM_FORCE_SCALAR'];
     process.env['SPICEHAPPY_WASM_FORCE_SCALAR'] = '1';
@@ -197,6 +199,7 @@ describe('WASM unavailable → dense fallback', () => {
       scalarSolver = await createWasmSolver();
       expect(scalarSolver.backendName).toBe('klu');
       expect(scalarSolver.hasSimd128).toBe(false);
+      expect(scalarSolver.tier).toBe('klu-scalar');
 
       const n = 4;
       const indptr = Int32Array.from([0, 3, 5, 7, 8]);

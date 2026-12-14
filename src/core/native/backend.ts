@@ -42,11 +42,11 @@ export function resetNativeBackendPool(): void {
   solverPool.clear();
 }
 
-async function getPooledWasmSolver(distDir?: string): Promise<WasmSparseSolver> {
-  const key = distDir ?? '__default__';
+async function getPooledWasmSolver(distDir?: string, forceScalar = false): Promise<WasmSparseSolver> {
+  const key = `${distDir ?? '__default__'}|${forceScalar ? 'scalar' : 'auto'}`;
   let pending = solverPool.get(key);
   if (!pending) {
-    pending = createWasmSolver(distDir).catch((err) => {
+    pending = createWasmSolver(distDir, forceScalar ? { forceScalar: true } : undefined).catch((err) => {
       solverPool.delete(key);
       throw err;
     });
@@ -56,11 +56,11 @@ async function getPooledWasmSolver(distDir?: string): Promise<WasmSparseSolver> 
 }
 
 /** Track only factories we created. A user-supplied closure is not cloneable. */
-const wasmFactories = new WeakMap<object, { distDir: string | undefined }>();
+const wasmFactories = new WeakMap<object, { distDir: string | undefined; tier: string }>();
 
 export interface NativeWorkerConfig {
   options: Omit<NativeEngineOptions, 'createRealSolver' | 'createComplexSolver'>;
-  wasm?: { distDir: string | undefined };
+  wasm?: { distDir: string | undefined; tier?: string };
 }
 
 export function nativeWorkerConfig(opts: NativeEngineOptions = {}): NativeWorkerConfig | null {
@@ -71,11 +71,15 @@ export function nativeWorkerConfig(opts: NativeEngineOptions = {}): NativeWorker
   return { options, wasm };
 }
 
-/** Reproduce the parent's backend, never silently switch a WASM request to dense JS. */
+/** Reproduce the parent's backend and exact SIMD/scalar tier, never silently switching to dense JS. */
 export async function restoreNativeWorkerOptions(config: NativeWorkerConfig): Promise<NativeEngineOptions> {
   if (!config.wasm) return config.options;
   try {
-    const shared = await getPooledWasmSolver(config.wasm.distDir);
+    const forceScalar = config.wasm.tier?.endsWith('-scalar') ?? false;
+    const shared = await getPooledWasmSolver(config.wasm.distDir, forceScalar);
+    if (config.wasm.tier && shared.tier !== config.wasm.tier) {
+      throw new Error(`tier mismatch: parent=${config.wasm.tier}, worker=${shared.tier}`);
+    }
     return { ...config.options, createRealSolver: () => shared, createComplexSolver: () => shared };
   } catch (err) {
     throw new Error('MC worker failed to initialize the selected WASM solver: ' + (err as Error).message);
@@ -101,7 +105,7 @@ export async function loadNativeBackend(override?: NativeEngineOptions): Promise
     const distDir = wasmDistOverride();
     const shared = await getPooledWasmSolver(distDir);
     const factory = () => shared;
-    wasmFactories.set(factory, { distDir });
+    wasmFactories.set(factory, { distDir, tier: shared.tier });
     return {
       options: {
         createRealSolver: factory,
