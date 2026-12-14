@@ -11,10 +11,12 @@ import {
   AC_COEF_L,
   ComplexCscBuilder,
   acCoeff,
+  bjtChargeAndCap,
   diodeChargeAndCap,
   emitAcEntry,
   evalBehavioralMna,
   evalJfetOrMesfet,
+  evalMosCaps,
   evalMosLevel1,
   evalSmoothSwitch,
   type AcEmitter,
@@ -110,6 +112,21 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
     const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
     const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
     const iBaseCe = dev.isat * (exb - exc);
+    let cbe = 0;
+    let cbc = 0;
+    if (dev.hasCap) {
+      const qc = bjtChargeAndCap(
+        dev,
+        vbe,
+        vbc,
+        dev.isat * (exb - 1),
+        dev.isat * (exc - 1),
+        (dev.isat / dev.vtf) * exb,
+        (dev.isat / dev.vtr) * exc,
+      );
+      cbe = qc.cbe;
+      cbc = qc.cbc;
+    }
     bjts.push({
       c: idx(c),
       b: idx(b),
@@ -118,6 +135,8 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
       gbc: (dev.isat / dev.br / dev.vtr) * exc,
       gm: (dev.isat / dev.vtf) * exb * earlyFactor,
       gmr: (dev.isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc,
+      cbe,
+      cbc,
     });
   }
   const mosfets: AcSmallSignal['mosfets'] = [];
@@ -128,22 +147,40 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
     const vgs = dev.pol * (v(gate) - v(s));
     const vds = dev.pol * (v(d) - v(s));
     const vsb = dev.pol * (v(s) - v(bulk));
+    const vbd = dev.pol * (v(bulk) - v(d));
+    const vbs = dev.pol * (v(bulk) - v(s));
     const { gm, gds, gmb } = evalMosLevel1(dev, vgs, vds, vsb);
     let gbd = 0;
     let gbs = 0;
     if (dev.isat > 0) {
       if (dev.b !== dev.d) {
-        const vbd = dev.pol * (v(bulk) - v(d));
         const argBd = Math.max(Math.min(vbd / 0.025852, 80), -80);
         gbd = (dev.isat / 0.025852) * Math.exp(argBd) + 1e-12;
       }
       if (dev.b !== dev.s) {
-        const vbs = dev.pol * (v(bulk) - v(s));
         const argBs = Math.max(Math.min(vbs / 0.025852, 80), -80);
         gbs = (dev.isat / 0.025852) * Math.exp(argBs) + 1e-12;
       }
     }
-    mosfets.push({ d: idx(d), g: idx(gate), s: idx(s), b: idx(bulk), gm, gds, gmb, gbd, gbs });
+    const caps = dev.hasCap
+      ? evalMosCaps(dev, vgs, vds, vsb, vbd, vbs)
+      : { cgs: 0, cgd: 0, cgb: 0, cbd: 0, cbs: 0, qbd: 0, qbs: 0 };
+    mosfets.push({
+      d: idx(d),
+      g: idx(gate),
+      s: idx(s),
+      b: idx(bulk),
+      gm,
+      gds,
+      gmb,
+      gbd,
+      gbs,
+      cgs: caps.cgs,
+      cgd: caps.cgd,
+      cgb: caps.cgb,
+      cbd: caps.cbd,
+      cbs: caps.cbs,
+    });
   }
   const triplets: AcSmallSignal['triplets'] = [];
   if (this.hasBehavioralOrSwitch) {
@@ -278,24 +315,28 @@ function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: 
       if (r2 >= 0 && c1 >= 0) A.add(r2, c1, -g, 0);
       if (r2 >= 0 && c2 >= 0) A.add(r2, c2, g, 0);
     };
+    const addCap = (i: number, j: number, cap: number): void => {
+      if (cap <= 0) return;
+      const yRe = s.re * cap;
+      const yIm = s.im * cap;
+      if (i >= 0) A.add(i, i, yRe, yIm);
+      if (j >= 0) A.add(j, j, yRe, yIm);
+      if (i >= 0 && j >= 0) {
+        A.add(i, j, -yRe, -yIm);
+        A.add(j, i, -yRe, -yIm);
+      }
+    };
     for (const d of small.diodes) {
       addG(d.a, d.c, d.gd);
-      if (d.cd > 0) {
-        const yRe = s.re * d.cd;
-        const yIm = s.im * d.cd;
-        if (d.a >= 0) A.add(d.a, d.a, yRe, yIm);
-        if (d.c >= 0) A.add(d.c, d.c, yRe, yIm);
-        if (d.a >= 0 && d.c >= 0) {
-          A.add(d.a, d.c, -yRe, -yIm);
-          A.add(d.c, d.a, -yRe, -yIm);
-        }
-      }
+      addCap(d.a, d.c, d.cd);
     }
     for (const q of small.bjts) {
       addG(q.b, q.e, q.gbe);
       addG(q.b, q.c, q.gbc);
       addVccs(q.c, q.e, q.b, q.e, q.gm);
       addVccs(q.c, q.e, q.b, q.c, -q.gmr);
+      addCap(q.b, q.e, q.cbe);
+      addCap(q.b, q.c, q.cbc);
     }
     for (const m of small.mosfets) {
       addVccs(m.d, m.s, m.g, m.s, m.gm);
@@ -303,6 +344,11 @@ function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: 
       if (m.gmb !== 0) addVccs(m.d, m.s, m.b, m.s, m.gmb);
       if (m.gbd > 0) addG(m.b, m.d, m.gbd);
       if (m.gbs > 0) addG(m.b, m.s, m.gbs);
+      addCap(m.g, m.s, m.cgs);
+      addCap(m.g, m.d, m.cgd);
+      addCap(m.g, m.b, m.cgb);
+      addCap(m.b, m.d, m.cbd);
+      addCap(m.b, m.s, m.cbs);
     }
     for (const t of small.triplets) {
       A.add(t.r, t.c, t.g, 0);
@@ -654,6 +700,8 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
         addG(q.b, q.c, q.gbc);
         addVccs(q.c, q.e, q.b, q.e, q.gm);
         addVccs(q.c, q.e, q.b, q.c, -q.gmr);
+        if (q.cbe > 0) varyingC.push({ ii: q.b, jj: q.e, val: q.cbe });
+        if (q.cbc > 0) varyingC.push({ ii: q.b, jj: q.c, val: q.cbc });
       }
       for (const m of small.mosfets) {
         addVccs(m.d, m.s, m.g, m.s, m.gm);
@@ -661,6 +709,11 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
         if (m.gmb !== 0) addVccs(m.d, m.s, m.b, m.s, m.gmb);
         if (m.gbd > 0) addG(m.b, m.d, m.gbd);
         if (m.gbs > 0) addG(m.b, m.s, m.gbs);
+        if (m.cgs > 0) varyingC.push({ ii: m.g, jj: m.s, val: m.cgs });
+        if (m.cgd > 0) varyingC.push({ ii: m.g, jj: m.d, val: m.cgd });
+        if (m.cgb > 0) varyingC.push({ ii: m.g, jj: m.b, val: m.cgb });
+        if (m.cbd > 0) varyingC.push({ ii: m.b, jj: m.d, val: m.cbd });
+        if (m.cbs > 0) varyingC.push({ ii: m.b, jj: m.s, val: m.cbs });
       }
       for (const t of small.triplets) {
         baseRe[t.r * size + t.c]! += t.g;

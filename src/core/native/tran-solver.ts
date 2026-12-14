@@ -290,7 +290,7 @@ export function solveTranImpl(
             denseWorkZ![ni]! += gC * baseV[ni]!;
           }
         }
-        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx);
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm);
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
           return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
         }
@@ -306,7 +306,9 @@ export function solveTranImpl(
           vd: curVd,
           prevVd: initVd,
           vb: curVb,
+          prevVb: initVb,
           vm: curVm,
+          prevVm: initVm,
           curX: stepPrevX,
           time: subTime,
           ...(gmin > 0 ? { gmin } : {}),
@@ -527,7 +529,7 @@ export function solveTranImpl(
             denseWorkA!.set(stepBaseA!);
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx);
+              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm);
             }
             if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             solVec = adWorkZ;
@@ -536,7 +538,7 @@ export function solveTranImpl(
             sp.pattern.resetWorkFromStep();
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd);
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm);
             }
             try {
               solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);

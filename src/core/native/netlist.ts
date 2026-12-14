@@ -89,8 +89,8 @@ export type NativeModelFamily = 'd' | 'q' | 'm' | 's' | 'w' | 'r' | 'j' | 'z';
 /** Parameters the native device equations consume (whitelist, lower-case). */
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
   d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc'],
-  q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr'],
-  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is'],
+  q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr'],
+  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
   r: ['noiseless', 't_abs'],

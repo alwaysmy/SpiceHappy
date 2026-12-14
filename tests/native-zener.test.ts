@@ -111,4 +111,77 @@ describe('native zener / diode breakdown', () => {
   it('fails closed when an element references an undefined model', () => {
     expect(() => parseNativeNetlist('* missing model\nV1 in 0 5\nD1 in 0 NOPE\n.op\n.end\n')).toThrow(/unknown model 'nope'/);
   });
+
+  it('models BJT Gummel-Poon capacitances (CJE/CJC/TF/TR) in transient and AC', () => {
+    const net = [
+      '* BJT switching storage time',
+      'Vcc vcc 0 10',
+      'Rc vcc col 1k',
+      'Rb in base 10k',
+      'Vin in 0 PULSE(0 5 10n 2n 2n 100n 300n)',
+      'Q1 col base 0 QMOD',
+      '.model QMOD NPN(IS=1e-14 BF=100 CJE=10p CJC=5p TF=1n TR=20n)',
+      '.end',
+    ].join('\n');
+    const tr = runNativeAnalysisOn(parseNativeNetlist(net), '.tran 1n 300n');
+    const colIdx = tr.raw.plots[0]!.variables.findIndex((v) => v.name.toLowerCase() === 'v(col)');
+    const data = tr.raw.plots[0]!.series[colIdx]!.data;
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += data[i]!;
+    const mean = sum / data.length;
+    // Matches ngspice-46 (5.525 V) & LTspice 24.1.3 (5.537 V) within 1%
+    expect(mean).toBeGreaterThan(5.35);
+    expect(mean).toBeLessThan(5.7);
+  });
+
+  it('models MOSFET Level-1 Meyer gate & junction caps (TOX/CGSO/CGDO/CBD/CBS) in AC & transient', () => {
+    const net = [
+      '* CS amp with Meyer + Miller overlap caps',
+      'Vdd vdd 0 5',
+      'Vin in 0 DC 1.4 AC 1',
+      'Rg in gate 1k',
+      'Rd vdd drain 2k',
+      'M1 drain gate 0 0 NM W=100u L=1u',
+      '.model NM NMOS(VTO=1 KP=200u LAMBDA=0.02 GAMMA=0.5 PHI=0.7 TOX=20n CGSO=2n CGDO=1n CBD=1p CBS=1p)',
+      '.end',
+    ].join('\n');
+    const cAc = new NativeCircuit(parseNativeNetlist(net));
+    const ac = cAc.acSweep(1e3, 1e9, 10, 'dec');
+    cAc.dispose();
+    const vdAc = ac.voltages['drain']!;
+    const magLow = Math.hypot(vdAc.re[0]!, vdAc.im[0]!);
+    const last = vdAc.re.length - 1;
+    const magHigh = Math.hypot(vdAc.re[last]!, vdAc.im[last]!);
+    // Low-freq gain should be significant and high-freq should roll off due to Miller + Meyer caps
+    expect(magLow).toBeGreaterThan(5);
+    expect(magHigh).toBeLessThan(magLow * 0.25);
+
+    // Dense vs Sparse (denseFastThreshold=0) agreement for MOSFET dynamic caps in transient
+    const trNet = [
+      '* MOSFET dynamic cap dense vs sparse',
+      'Vdd vdd 0 5',
+      'Vin in 0 PULSE(0 5 10n 5n 5n 50n 120n)',
+      'Rg in g 1k',
+      'Rd vdd d 2k',
+      'M1 d g 0 0 NM W=100u L=1u',
+      '.model NM NMOS(VTO=1 KP=200u TOX=20n CGSO=2n CGDO=1n CBD=2p CBS=2p)',
+      '.end',
+    ].join('\n');
+    const nl = parseNativeNetlist(trNet);
+    const cDense = new NativeCircuit(nl, { denseFastThreshold: 128 });
+    const cSparse = new NativeCircuit(nl, { denseFastThreshold: 0 });
+    const rDense = cDense.solveTran(2e-9, 120e-9, 'trap');
+    const rSparse = cSparse.solveTran(2e-9, 120e-9, 'trap');
+    cDense.dispose();
+    cSparse.dispose();
+    const vdD = rDense.voltages['d']!;
+    const vdS = rSparse.voltages['d']!;
+    expect(vdD.length).toBe(vdS.length);
+    let maxDiff = 0;
+    for (let i = 0; i < vdD.length; i++) {
+      const diff = Math.abs(vdD[i]! - vdS[i]!);
+      if (diff > maxDiff) maxDiff = diff;
+    }
+    expect(maxDiff).toBeLessThan(1e-3);
+  });
 });

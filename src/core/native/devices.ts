@@ -269,8 +269,8 @@ export interface AcPlanEntry {
  */
 export interface AcSmallSignal {
   diodes: Array<{ a: number; c: number; gd: number; cd: number }>;
-  bjts: Array<{ c: number; b: number; e: number; gbe: number; gbc: number; gm: number; gmr: number }>;
-  mosfets: Array<{ d: number; g: number; s: number; b: number; gm: number; gds: number; gmb: number; gbd: number; gbs: number }>;
+  bjts: Array<{ c: number; b: number; e: number; gbe: number; gbc: number; gm: number; gmr: number; cbe: number; cbc: number }>;
+  mosfets: Array<{ d: number; g: number; s: number; b: number; gm: number; gds: number; gmb: number; gbd: number; gbs: number; cgs: number; cgd: number; cgb: number; cbd: number; cbs: number }>;
   triplets: Array<{ r: number; c: number; g: number }>;
 }
 
@@ -465,6 +465,8 @@ export interface CompiledDiode {
   hasCap: boolean;
 }
 
+export const EPS_OX = 3.453133e-11; // 3.9 * 8.854187817e-12 F/m (SPICE3f5)
+
 export interface CompiledBjt {
   c: number;
   b: number;
@@ -477,6 +479,16 @@ export interface CompiledBjt {
   vtf: number;
   vtr: number;
   vcrit: number;
+  cje: number;
+  vje: number;
+  mje: number;
+  cjc: number;
+  vjc: number;
+  mjc: number;
+  fc: number;
+  tf: number;
+  tr: number;
+  hasCap: boolean;
 }
 
 export interface CompiledMos {
@@ -492,6 +504,172 @@ export interface CompiledMos {
   phi: number;
   isat: number;
   vcrit: number;
+  oxideCap: number;
+  cgsOvl: number;
+  cgdOvl: number;
+  cgbOvl: number;
+  czbd: number;
+  czbs: number;
+  pb: number;
+  mj: number;
+  fc: number;
+  fcpb: number;
+  f1: number;
+  f2: number;
+  f3: number;
+  hasCap: boolean;
+}
+
+/** Exact SPICE3 PN-junction depletion charge and capacitance. */
+export function junctionDepletionChargeAndCap(
+  v: number,
+  cz: number,
+  vj: number,
+  mj: number,
+  fc: number,
+): { q: number; cap: number } {
+  if (cz <= 0) return { q: 0, cap: 0 };
+  const fcpb = fc * vj;
+  if (v < fcpb) {
+    const u = Math.max(1e-6, 1 - v / vj);
+    const cap = cz * Math.pow(u, -mj);
+    const q = Math.abs(1 - mj) < 1e-6
+      ? -cz * vj * Math.log(u)
+      : (cz * vj / (1 - mj)) * (1 - Math.pow(u, 1 - mj));
+    return { q, cap };
+  }
+  const f1 = Math.pow(1 - fc, -1 - mj);
+  const qFcpb = Math.abs(1 - mj) < 1e-6
+    ? -cz * vj * Math.log(1 - fc)
+    : (cz * vj / (1 - mj)) * (1 - Math.pow(1 - fc, 1 - mj));
+  const f2 = 1 - fc * (1 + mj);
+  const f3 = mj / vj;
+  const dv = v - fcpb;
+  const cap = cz * f1 * (f2 + f3 * v);
+  const q = qFcpb + cz * f1 * (f2 * dv + 0.5 * f3 * (v * v - fcpb * fcpb));
+  return { q, cap };
+}
+
+/** Exact SPICE3 Gummel-Poon BJT depletion + diffusion charge and capacitance. */
+export function bjtChargeAndCap(
+  dev: CompiledBjt,
+  vbe: number,
+  vbc: number,
+  ifwd: number,
+  irev: number,
+  gmf: number,
+  gmr: number,
+): { qbe: number; cbe: number; qbc: number; cbc: number } {
+  const depBe = dev.cje > 0
+    ? junctionDepletionChargeAndCap(vbe, dev.cje, dev.vje, dev.mje, dev.fc)
+    : { q: 0, cap: 0 };
+  const depBc = dev.cjc > 0
+    ? junctionDepletionChargeAndCap(vbc, dev.cjc, dev.vjc, dev.mjc, dev.fc)
+    : { q: 0, cap: 0 };
+  return {
+    qbe: dev.tf * ifwd + depBe.q,
+    cbe: dev.tf * gmf + depBe.cap,
+    qbc: dev.tr * irev + depBc.q,
+    cbc: dev.tr * gmr + depBc.cap,
+  };
+}
+
+/** Exact SPICE3f5 DEVqmeyer intrinsic gate capacitances (forward-mode vds >= 0). */
+function evalMeyerIntrinsic(
+  vgs: number,
+  vds: number,
+  von: number,
+  phi: number,
+  cox: number,
+): [number, number, number] {
+  if (cox <= 0) return [0, 0, 0];
+  const vgst = vgs - von;
+  if (vgst <= -phi) return [0, 0, cox];
+  if (vgst <= -0.5 * phi) return [0, 0, (-vgst / phi) * cox];
+  if (vgst <= 0) {
+    return [(2 / 3) * cox * (1 + (2 * vgst) / phi), 0, (-vgst / phi) * cox];
+  }
+  const vdsat = vgst;
+  if (vds >= vdsat) return [(2 / 3) * cox, 0, 0];
+  const vddif = 2 * vdsat - vds;
+  const vddif1 = vdsat - vds;
+  const vddif2 = vddif * vddif;
+  return [
+    (2 / 3) * cox * (1 - (vddif1 * vddif1) / vddif2),
+    (2 / 3) * cox * (1 - (vdsat * vdsat) / vddif2),
+    0,
+  ];
+}
+
+function evalMosVon(dev: CompiledMos, vsbEff: number): number {
+  if (dev.gamma <= 0 || dev.b === dev.s) return dev.vto0;
+  const arg = Math.max(0.01, dev.phi + vsbEff);
+  return dev.vto0 + dev.gamma * (Math.sqrt(arg) - Math.sqrt(dev.phi));
+}
+
+function evalMosJunction(
+  v: number,
+  cz: number,
+  pb: number,
+  mj: number,
+  fcpb: number,
+  f1: number,
+  f2: number,
+  f3: number,
+): [number, number] {
+  if (cz <= 0) return [0, 0];
+  if (v < fcpb) {
+    const arg = Math.max(1e-6, 1 - v / pb);
+    const sarg = Math.pow(arg, -mj);
+    const cap = cz * sarg;
+    const q = Math.abs(1 - mj) > 1e-6
+      ? (cz * pb * (1 - arg * sarg)) / (1 - mj)
+      : -cz * pb * Math.log(arg);
+    return [cap, q];
+  }
+  const cap = (cz / f2) * (f3 + (mj * v) / pb);
+  const q = cz * f1 + (cz / f2) * (f3 * (v - fcpb) + (0.5 * mj * (v * v - fcpb * fcpb)) / pb);
+  return [cap, q];
+}
+
+/** Exact SPICE3f5 Level-1 Meyer gate + bulk junction capacitances & junction charges. */
+export function evalMosCaps(
+  dev: CompiledMos,
+  vgs: number,
+  vds: number,
+  vsb: number,
+  vbd: number,
+  vbs: number,
+): { cgs: number; cgd: number; cgb: number; cbd: number; cbs: number; qbd: number; qbs: number } {
+  if (!dev.hasCap) return { cgs: 0, cgd: 0, cgb: 0, cbd: 0, cbs: 0, qbd: 0, qbs: 0 };
+  let cgsI = 0;
+  let cgdI = 0;
+  let cgbI = 0;
+  if (dev.oxideCap > 0) {
+    if (vds >= 0) {
+      const von = evalMosVon(dev, vsb);
+      [cgsI, cgdI, cgbI] = evalMeyerIntrinsic(vgs, vds, von, dev.phi, dev.oxideCap);
+    } else {
+      const vgd = vgs - vds;
+      const vsbRev = vsb + vds;
+      const von = evalMosVon(dev, vsbRev);
+      const [effGs, effGd, effGb] = evalMeyerIntrinsic(vgd, -vds, von, dev.phi, dev.oxideCap);
+      cgsI = effGd;
+      cgdI = effGs;
+      cgbI = effGb;
+    }
+  }
+  const [cbd, qbd] = evalMosJunction(vbd, dev.czbd, dev.pb, dev.mj, dev.fcpb, dev.f1, dev.f2, dev.f3);
+  const [cbs, qbs] = evalMosJunction(vbs, dev.czbs, dev.pb, dev.mj, dev.fcpb, dev.f1, dev.f2, dev.f3);
+  return {
+    cgs: cgsI + dev.cgsOvl,
+    cgd: cgdI + dev.cgdOvl,
+    cgb: cgbI + dev.cgbOvl,
+    cbd,
+    cbs,
+    qbd,
+    qbs,
+  };
 }
 
 /** Exact SPICE3 diode depletion + diffusion charge and small-signal capacitance. */

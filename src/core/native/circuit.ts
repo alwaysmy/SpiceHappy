@@ -55,7 +55,10 @@ import {
   CompiledDiode,
   CompiledBjt,
   CompiledMos,
+  EPS_OX,
+  bjtChargeAndCap,
   diodeChargeAndCap,
+  evalMosCaps,
   evalMosLevel1,
   CompiledSwitch,
   CompiledBehavioral,
@@ -268,6 +271,15 @@ export class NativeCircuit {
       const vtf = nf * vtTemp;
       const vtr = nr * vtTemp;
       const betaScale = !isNominalTemp && xtb !== 0 ? Math.pow(ratio, xtb) : 1;
+      const cje = Math.max(0, params['cje'] ?? 0);
+      const vje = Math.max(0.1, params['vje'] ?? 0.75);
+      const mje = Math.min(0.95, Math.max(0, params['mje'] ?? 0.33));
+      const cjc = Math.max(0, params['cjc'] ?? 0);
+      const vjc = Math.max(0.1, params['vjc'] ?? 0.75);
+      const mjc = Math.min(0.95, Math.max(0, params['mjc'] ?? 0.33));
+      const fc = Math.min(0.95, Math.max(0.05, params['fc'] ?? 0.5));
+      const tf = Math.max(0, params['tf'] ?? 0);
+      const tr = Math.max(0, params['tr'] ?? 0);
       return {
         c: resolveIdx(e.nodes[0]),
         b: resolveIdx(e.nodes[1]),
@@ -280,6 +292,16 @@ export class NativeCircuit {
         vtf,
         vtr,
         vcrit: diodeVcrit(vtf, isat),
+        cje,
+        vje,
+        mje,
+        cjc,
+        vjc,
+        mjc,
+        fc,
+        tf,
+        tr,
+        hasCap: cje > 0 || cjc > 0 || tf > 0 || tr > 0,
       };
     });
 
@@ -295,6 +317,25 @@ export class NativeCircuit {
       const kp = isNominalTemp ? kpNom : kpNom * Math.pow(ratio, -1.5);
       const w = params['w'] ?? 100e-6;
       const l = params['l'] ?? 100e-6;
+      const ld = Math.max(0, params['ld'] ?? 0);
+      const lEff = Math.max(1e-12, l - 2 * ld);
+      const tox = params['tox'] ?? 0;
+      const oxideCap = tox > 0 ? (EPS_OX / tox) * w * lEff : 0;
+      const cgsOvl = Math.max(0, params['cgso'] ?? 0) * w;
+      const cgdOvl = Math.max(0, params['cgdo'] ?? 0) * w;
+      const cgbOvl = Math.max(0, params['cgbo'] ?? 0) * lEff;
+      const czbd = Math.max(0, params['cbd'] ?? 0);
+      const czbs = Math.max(0, params['cbs'] ?? 0);
+      const pb = Math.max(0.1, params['pb'] ?? params['vj'] ?? 0.8);
+      const mj = Math.min(0.95, Math.max(0, params['mj'] ?? 0.5));
+      const fc = Math.min(0.95, Math.max(0.05, params['fc'] ?? 0.5));
+      const fcpb = fc * pb;
+      const f1 = Math.abs(1 - mj) > 1e-6
+        ? (pb * (1 - Math.pow(1 - fc, 1 - mj))) / (1 - mj)
+        : -pb * Math.log(1 - fc);
+      const f2 = Math.pow(1 - fc, 1 + mj);
+      const f3 = 1 - fc * (1 + mj);
+      const hasCap = oxideCap > 0 || cgsOvl > 0 || cgdOvl > 0 || cgbOvl > 0 || czbd > 0 || czbs > 0;
       const isatNom = Math.max(0, params['is'] ?? DEFAULT_IS);
       const isat = isatNom > 0 ? scaleIsat(isatNom, tnomC, 1.11, 0, 1.0) : 0;
       return {
@@ -304,12 +345,26 @@ export class NativeCircuit {
         b: resolveIdx(e.nodes[3]),
         pol,
         vto0: pol * rawVto,
-        beta: kp * (w / l),
+        beta: kp * (w / lEff),
         lam: params['lambda'] ?? 0,
         gamma: Math.max(0, params['gamma'] ?? 0),
         phi: Math.max(0.1, params['phi'] ?? 0.6),
         isat,
         vcrit: isat > 0 ? diodeVcrit(vtTemp, isat) : 0.7,
+        oxideCap,
+        cgsOvl,
+        cgdOvl,
+        cgbOvl,
+        czbd,
+        czbs,
+        pb,
+        mj,
+        fc,
+        fcpb,
+        f1,
+        f2,
+        f3,
+        hasCap,
       };
     });
 
@@ -811,10 +866,14 @@ export class NativeCircuit {
     dCacheIeq: Float64Array;
     bCacheValid: Uint8Array;
     bCacheV: Float64Array;
+    bCachePrevV: Float64Array;
+    bCacheDt: Float64Array;
     bCacheStamp: Float64Array; // stride 7: [gbe, gbc, gm, gmr, ieqBe, ieqBc, ieqCe]
     mCacheValid: Uint8Array;
     mCacheV: Float64Array; // stride 5
-    mCacheStamp: Float64Array; // stride 8: [gm, gds, gmb, ieq, gbd, ieqBd, gbs, ieqBs]
+    mCachePrevV: Float64Array; // stride 5
+    mCacheDt: Float64Array;
+    mCacheStamp: Float64Array; // stride 14: [gm, gds, gmb, ieq, gbd, ieqBd, gbs, ieqBs, gGs, ieqGs, gGd, ieqGd, gGb, ieqGb]
   } {
     const n = this.nodes.length;
     const bidx = this.branchIdxMap('tran');
@@ -929,6 +988,10 @@ export class NativeCircuit {
       builder.reserve(d, d); builder.reserve(d, g); builder.reserve(d, b); builder.reserve(d, s);
       builder.reserve(s, s); builder.reserve(s, g); builder.reserve(s, b); builder.reserve(s, d);
       builder.reserve(b, b); builder.reserve(b, d); builder.reserve(b, s);
+      if (dev.hasCap) {
+        builder.reserve(g, g); builder.reserve(g, d); builder.reserve(g, s); builder.reserve(g, b);
+        builder.reserve(b, g);
+      }
     }
 
     const pattern = new RealFastPattern(builder);
@@ -977,10 +1040,12 @@ export class NativeCircuit {
       bjtSlots[o + 8] = pattern.slot(e, c);
     }
 
-    const mosSlots = new Int32Array(this.compiledMos.length * 11);
+    const mosSlots = new Int32Array(this.compiledMos.length * 16);
+    mosSlots.fill(-1);
     for (let m = 0; m < this.compiledMos.length; m++) {
-      const { d, g, s, b } = this.compiledMos[m]!;
-      const o = 11 * m;
+      const dev = this.compiledMos[m]!;
+      const { d, g, s, b } = dev;
+      const o = 16 * m;
       mosSlots[o] = pattern.slot(d, d);
       mosSlots[o + 1] = pattern.slot(d, g);
       mosSlots[o + 2] = pattern.slot(d, b);
@@ -992,6 +1057,13 @@ export class NativeCircuit {
       mosSlots[o + 8] = pattern.slot(b, b);
       mosSlots[o + 9] = pattern.slot(b, d);
       mosSlots[o + 10] = pattern.slot(b, s);
+      if (dev.hasCap) {
+        mosSlots[o + 11] = pattern.slot(g, g);
+        mosSlots[o + 12] = pattern.slot(g, d);
+        mosSlots[o + 13] = pattern.slot(g, s);
+        mosSlots[o + 14] = pattern.slot(g, b);
+        mosSlots[o + 15] = pattern.slot(b, g);
+      }
     }
 
     return {
@@ -1013,10 +1085,14 @@ export class NativeCircuit {
       dCacheIeq: new Float64Array(this.compiledDiodes.length),
       bCacheValid: new Uint8Array(this.compiledBjts.length),
       bCacheV: new Float64Array(this.compiledBjts.length * 2),
+      bCachePrevV: new Float64Array(this.compiledBjts.length * 2),
+      bCacheDt: new Float64Array(this.compiledBjts.length),
       bCacheStamp: new Float64Array(this.compiledBjts.length * 7),
       mCacheValid: new Uint8Array(this.compiledMos.length),
       mCacheV: new Float64Array(this.compiledMos.length * 5),
-      mCacheStamp: new Float64Array(this.compiledMos.length * 8),
+      mCachePrevV: new Float64Array(this.compiledMos.length * 5),
+      mCacheDt: new Float64Array(this.compiledMos.length),
+      mCacheStamp: new Float64Array(this.compiledMos.length * 14),
     };
   }
 
@@ -1034,6 +1110,8 @@ export class NativeCircuit {
     gmin: number,
     dt = 0,
     prevVd?: Float64Array,
+    prevVb?: Float64Array,
+    prevVm?: Float64Array,
   ): void {
     const data = plan.pattern.data;
 
@@ -1106,13 +1184,15 @@ export class NativeCircuit {
       if (dev.c >= 0) z[dev.c]! += ieq;
     }
 
-    // 2. BJTs (with bypass)
+    // 2. BJTs (with bypass + Gummel-Poon dynamic caps)
     const bjts = this.compiledBjts;
     const bSlots = plan.bjtSlots;
     for (let q = 0; q < bjts.length; q++) {
       const dev = bjts[q]!;
       const vbe = vb[2 * q]!;
       const vbc = vb[2 * q + 1]!;
+      const pVbe = prevVb !== undefined ? prevVb[2 * q]! : 0;
+      const pVbc = prevVb !== undefined ? prevVb[2 * q + 1]! : 0;
       const bo = 7 * q;
       let gbe: number;
       let gbc: number;
@@ -1124,7 +1204,8 @@ export class NativeCircuit {
       if (
         plan.bCacheValid[q] === 1 &&
         Math.abs(vbe - plan.bCacheV[2 * q]!) <= 1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7 &&
-        Math.abs(vbc - plan.bCacheV[2 * q + 1]!) <= 1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7
+        Math.abs(vbc - plan.bCacheV[2 * q + 1]!) <= 1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7 &&
+        (!dev.hasCap || (dt === plan.bCacheDt[q]! && pVbe === plan.bCachePrevV[2 * q]! && pVbc === plan.bCachePrevV[2 * q + 1]!))
       ) {
         gbe = plan.bCacheStamp[bo]!;
         gbc = plan.bCacheStamp[bo + 1]!;
@@ -1156,9 +1237,34 @@ export class NativeCircuit {
         ieqBe = pol * ((isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
         ieqBc = pol * ((isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
         ieqCe = pol * (iCe - gm * vbe + gmr * vbc);
+        if (dt > 0 && prevVb !== undefined && dev.hasCap) {
+          let peb = pVbe / dev.vtf;
+          if (peb > 40) peb = 40;
+          else if (peb < -50) peb = -50;
+          let pec = pVbc / dev.vtr;
+          if (pec > 40) pec = 40;
+          else if (pec < -50) pec = -50;
+          const nowQC = bjtChargeAndCap(
+            dev, vbe, vbc, isat * (exb - 1), isat * (exc - 1), (isat / dev.vtf) * exb, (isat / dev.vtr) * exc,
+          );
+          const prevQC = bjtChargeAndCap(
+            dev, pVbe, pVbc, isat * (Math.exp(peb) - 1), isat * (Math.exp(pec) - 1), 0, 0,
+          );
+          const gCapBe = nowQC.cbe / dt;
+          const iCapBe = (nowQC.qbe - prevQC.qbe) / dt;
+          const gCapBc = nowQC.cbc / dt;
+          const iCapBc = (nowQC.qbc - prevQC.qbc) / dt;
+          gbe += gCapBe;
+          gbc += gCapBc;
+          ieqBe += pol * (iCapBe - gCapBe * vbe);
+          ieqBc += pol * (iCapBc - gCapBc * vbc);
+        }
         plan.bCacheValid[q] = 1;
         plan.bCacheV[2 * q] = vbe;
         plan.bCacheV[2 * q + 1] = vbc;
+        plan.bCachePrevV[2 * q] = pVbe;
+        plan.bCachePrevV[2 * q + 1] = pVbc;
+        plan.bCacheDt[q] = dt;
         plan.bCacheStamp[bo] = gbe;
         plan.bCacheStamp[bo + 1] = gbc;
         plan.bCacheStamp[bo + 2] = gm;
@@ -1183,7 +1289,7 @@ export class NativeCircuit {
       if (dev.c >= 0) z[dev.c]! += ieqBc - ieqCe;
     }
 
-    // 3. MOSFETs (with bypass + intrinsic body diodes)
+    // 3. MOSFETs (with bypass + intrinsic body diodes + Meyer/junction dynamic caps)
     const mos = this.compiledMos;
     const mSlots = plan.mosSlots;
     for (let m = 0; m < mos.length; m++) {
@@ -1194,7 +1300,13 @@ export class NativeCircuit {
       const vsb = vm[baseM + 2]!;
       const vbd = vm[baseM + 3]!;
       const vbs = vm[baseM + 4]!;
-      const mo = 8 * m;
+      const hasCap = dev.hasCap;
+      const pVgs = hasCap && prevVm !== undefined ? prevVm[baseM]! : 0;
+      const pVds = hasCap && prevVm !== undefined ? prevVm[baseM + 1]! : 0;
+      const pVsb = hasCap && prevVm !== undefined ? prevVm[baseM + 2]! : 0;
+      const pVbd = hasCap && prevVm !== undefined ? prevVm[baseM + 3]! : 0;
+      const pVbs = hasCap && prevVm !== undefined ? prevVm[baseM + 4]! : 0;
+      const mo = 14 * m;
       let gm: number;
       let gds: number;
       let gmb: number;
@@ -1203,13 +1315,27 @@ export class NativeCircuit {
       let ieqBd: number;
       let gbs: number;
       let ieqBs: number;
+      let gGs = 0;
+      let ieqGs = 0;
+      let gGd = 0;
+      let ieqGd = 0;
+      let gGb = 0;
+      let ieqGb = 0;
       if (
         plan.mCacheValid[m] === 1 &&
         Math.abs(vgs - plan.mCacheV[baseM]!) <= 1e-5 * Math.max(Math.abs(vgs), Math.abs(plan.mCacheV[baseM]!)) + 1e-7 &&
         Math.abs(vds - plan.mCacheV[baseM + 1]!) <= 1e-5 * Math.max(Math.abs(vds), Math.abs(plan.mCacheV[baseM + 1]!)) + 1e-7 &&
         Math.abs(vsb - plan.mCacheV[baseM + 2]!) <= 1e-5 * Math.max(Math.abs(vsb), Math.abs(plan.mCacheV[baseM + 2]!)) + 1e-7 &&
         Math.abs(vbd - plan.mCacheV[baseM + 3]!) <= 1e-5 * Math.max(Math.abs(vbd), Math.abs(plan.mCacheV[baseM + 3]!)) + 1e-7 &&
-        Math.abs(vbs - plan.mCacheV[baseM + 4]!) <= 1e-5 * Math.max(Math.abs(vbs), Math.abs(plan.mCacheV[baseM + 4]!)) + 1e-7
+        Math.abs(vbs - plan.mCacheV[baseM + 4]!) <= 1e-5 * Math.max(Math.abs(vbs), Math.abs(plan.mCacheV[baseM + 4]!)) + 1e-7 &&
+        (!hasCap || (
+          dt === plan.mCacheDt[m]! &&
+          pVgs === plan.mCachePrevV[baseM]! &&
+          pVds === plan.mCachePrevV[baseM + 1]! &&
+          pVsb === plan.mCachePrevV[baseM + 2]! &&
+          pVbd === plan.mCachePrevV[baseM + 3]! &&
+          pVbs === plan.mCachePrevV[baseM + 4]!
+        ))
       ) {
         gm = plan.mCacheStamp[mo]!;
         gds = plan.mCacheStamp[mo + 1]!;
@@ -1219,6 +1345,14 @@ export class NativeCircuit {
         ieqBd = plan.mCacheStamp[mo + 5]!;
         gbs = plan.mCacheStamp[mo + 6]!;
         ieqBs = plan.mCacheStamp[mo + 7]!;
+        if (hasCap) {
+          gGs = plan.mCacheStamp[mo + 8]!;
+          ieqGs = plan.mCacheStamp[mo + 9]!;
+          gGd = plan.mCacheStamp[mo + 10]!;
+          ieqGd = plan.mCacheStamp[mo + 11]!;
+          gGb = plan.mCacheStamp[mo + 12]!;
+          ieqGb = plan.mCacheStamp[mo + 13]!;
+        }
       } else {
         const res = evalMosLevel1(dev, vgs, vds, vsb);
         gm = res.gm;
@@ -1229,6 +1363,12 @@ export class NativeCircuit {
         ieqBd = 0;
         gbs = 0;
         ieqBs = 0;
+        gGs = 0;
+        ieqGs = 0;
+        gGd = 0;
+        ieqGd = 0;
+        gGb = 0;
+        ieqGb = 0;
         if (dev.isat > 0) {
           if (dev.b !== dev.d) {
             const argBd = vbd / VT;
@@ -1265,12 +1405,50 @@ export class NativeCircuit {
             ieqBs = dev.pol * (ibs - gbs * vbs);
           }
         }
+        if (dt > 0 && prevVm !== undefined && dev.hasCap) {
+          const nowC = evalMosCaps(dev, vgs, vds, vsb, vbd, vbs);
+          const prevC = evalMosCaps(dev, pVgs, pVds, pVsb, pVbd, pVbs);
+          const invDt = 1 / dt;
+          const cgsEff = 0.5 * (nowC.cgs + prevC.cgs);
+          const cgdEff = 0.5 * (nowC.cgd + prevC.cgd);
+          const cgbEff = 0.5 * (nowC.cgb + prevC.cgb);
+          if (cgsEff > 0) {
+            gGs = cgsEff * invDt;
+            ieqGs = -gGs * (dev.pol * pVgs);
+          }
+          if (cgdEff > 0) {
+            gGd = cgdEff * invDt;
+            ieqGd = -gGd * (dev.pol * (pVgs - pVds));
+          }
+          if (cgbEff > 0) {
+            gGb = cgbEff * invDt;
+            ieqGb = -gGb * (dev.pol * (pVgs - pVbs));
+          }
+          if (nowC.cbd > 0 || dev.czbd > 0) {
+            const gBdCap = nowC.cbd * invDt;
+            const iBdCap = (nowC.qbd - prevC.qbd) * invDt;
+            gbd += gBdCap;
+            ieqBd += dev.pol * (iBdCap - gBdCap * vbd);
+          }
+          if (nowC.cbs > 0 || dev.czbs > 0) {
+            const gBsCap = nowC.cbs * invDt;
+            const iBsCap = (nowC.qbs - prevC.qbs) * invDt;
+            gbs += gBsCap;
+            ieqBs += dev.pol * (iBsCap - gBsCap * vbs);
+          }
+        }
         plan.mCacheValid[m] = 1;
         plan.mCacheV[baseM] = vgs;
         plan.mCacheV[baseM + 1] = vds;
         plan.mCacheV[baseM + 2] = vsb;
         plan.mCacheV[baseM + 3] = vbd;
         plan.mCacheV[baseM + 4] = vbs;
+        plan.mCachePrevV[baseM] = pVgs;
+        plan.mCachePrevV[baseM + 1] = pVds;
+        plan.mCachePrevV[baseM + 2] = pVsb;
+        plan.mCachePrevV[baseM + 3] = pVbd;
+        plan.mCachePrevV[baseM + 4] = pVbs;
+        plan.mCacheDt[m] = dt;
         plan.mCacheStamp[mo] = gm;
         plan.mCacheStamp[mo + 1] = gds;
         plan.mCacheStamp[mo + 2] = gmb;
@@ -1279,23 +1457,37 @@ export class NativeCircuit {
         plan.mCacheStamp[mo + 5] = ieqBd;
         plan.mCacheStamp[mo + 6] = gbs;
         plan.mCacheStamp[mo + 7] = ieqBs;
+        plan.mCacheStamp[mo + 8] = gGs;
+        plan.mCacheStamp[mo + 9] = ieqGs;
+        plan.mCacheStamp[mo + 10] = gGd;
+        plan.mCacheStamp[mo + 11] = ieqGd;
+        plan.mCacheStamp[mo + 12] = gGb;
+        plan.mCacheStamp[mo + 13] = ieqGb;
       }
-      const o = 11 * m;
+      const o = 16 * m;
       const gSum = gm + gds + gmb;
-      if (mSlots[o]! >= 0) data[mSlots[o]!]! += gds + gbd;
-      if (mSlots[o + 1]! >= 0) data[mSlots[o + 1]!]! += gm;
+      if (mSlots[o]! >= 0) data[mSlots[o]!]! += gds + gbd + gGd;
+      if (mSlots[o + 1]! >= 0) data[mSlots[o + 1]!]! += gm - gGd;
       if (mSlots[o + 2]! >= 0) data[mSlots[o + 2]!]! += gmb - gbd;
       if (mSlots[o + 3]! >= 0) data[mSlots[o + 3]!]! -= gSum;
-      if (mSlots[o + 4]! >= 0) data[mSlots[o + 4]!]! += gSum + gbs;
-      if (mSlots[o + 5]! >= 0) data[mSlots[o + 5]!]! -= gm;
+      if (mSlots[o + 4]! >= 0) data[mSlots[o + 4]!]! += gSum + gbs + gGs;
+      if (mSlots[o + 5]! >= 0) data[mSlots[o + 5]!]! -= gm + gGs;
       if (mSlots[o + 6]! >= 0) data[mSlots[o + 6]!]! -= gmb + gbs;
       if (mSlots[o + 7]! >= 0) data[mSlots[o + 7]!]! -= gds;
-      if (mSlots[o + 8]! >= 0) data[mSlots[o + 8]!]! += gbd + gbs;
+      if (mSlots[o + 8]! >= 0) data[mSlots[o + 8]!]! += gbd + gbs + gGb;
       if (mSlots[o + 9]! >= 0) data[mSlots[o + 9]!]! -= gbd;
       if (mSlots[o + 10]! >= 0) data[mSlots[o + 10]!]! -= gbs;
-      if (dev.d >= 0) z[dev.d]! += ieqBd - ieq;
-      if (dev.s >= 0) z[dev.s]! += ieq + ieqBs;
-      if (dev.b >= 0) z[dev.b]! -= ieqBd + ieqBs;
+      if (dev.hasCap) {
+        if (mSlots[o + 11]! >= 0) data[mSlots[o + 11]!]! += gGs + gGd + gGb;
+        if (mSlots[o + 12]! >= 0) data[mSlots[o + 12]!]! -= gGd;
+        if (mSlots[o + 13]! >= 0) data[mSlots[o + 13]!]! -= gGs;
+        if (mSlots[o + 14]! >= 0) data[mSlots[o + 14]!]! -= gGb;
+        if (mSlots[o + 15]! >= 0) data[mSlots[o + 15]!]! -= gGb;
+        if (dev.g >= 0) z[dev.g]! -= ieqGs + ieqGd + ieqGb;
+      }
+      if (dev.d >= 0) z[dev.d]! += ieqBd - ieq + ieqGd;
+      if (dev.s >= 0) z[dev.s]! += ieq + ieqBs + ieqGs;
+      if (dev.b >= 0) z[dev.b]! += ieqGb - ieqBd - ieqBs;
     }
 
     if (gmin > 0) {
@@ -1464,6 +1656,8 @@ export class NativeCircuit {
     prevVd?: Float64Array,
     curX?: Float64Array,
     bidx?: Map<string, number>,
+    prevVb?: Float64Array,
+    prevVm?: Float64Array,
   ): void {
     const diodes = this.compiledDiodes;
     for (let d = 0; d < diodes.length; d++) {
@@ -1536,8 +1730,8 @@ export class NativeCircuit {
       const exb = Math.exp(eb);
       const exc = Math.exp(ec);
       const isat = dev.isat;
-      const gbe = (isat / dev.bf / dev.vtf) * exb + 1e-12;
-      const gbc = (isat / dev.br / dev.vtr) * exc + 1e-12;
+      let gbe = (isat / dev.bf / dev.vtf) * exb + 1e-12;
+      let gbc = (isat / dev.br / dev.vtr) * exc + 1e-12;
       const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
       const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
       const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
@@ -1546,9 +1740,33 @@ export class NativeCircuit {
       const gm = (isat / dev.vtf) * exb * earlyFactor;
       const gmr = (isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc;
       const pol = dev.pol;
-      const ieqBe = pol * ((isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
-      const ieqBc = pol * ((isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
+      let ieqBe = pol * ((isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
+      let ieqBc = pol * ((isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
       const ieqCe = pol * (iCe - gm * vbe + gmr * vbc);
+      if (dt > 0 && prevVb !== undefined && dev.hasCap) {
+        const pVbe = prevVb[2 * q]!;
+        const pVbc = prevVb[2 * q + 1]!;
+        let peb = pVbe / dev.vtf;
+        if (peb > 40) peb = 40;
+        else if (peb < -50) peb = -50;
+        let pec = pVbc / dev.vtr;
+        if (pec > 40) pec = 40;
+        else if (pec < -50) pec = -50;
+        const nowQC = bjtChargeAndCap(
+          dev, vbe, vbc, isat * (exb - 1), isat * (exc - 1), (isat / dev.vtf) * exb, (isat / dev.vtr) * exc,
+        );
+        const prevQC = bjtChargeAndCap(
+          dev, pVbe, pVbc, isat * (Math.exp(peb) - 1), isat * (Math.exp(pec) - 1), 0, 0,
+        );
+        const gCapBe = nowQC.cbe / dt;
+        const iCapBe = (nowQC.qbe - prevQC.qbe) / dt;
+        const gCapBc = nowQC.cbc / dt;
+        const iCapBc = (nowQC.qbc - prevQC.qbc) / dt;
+        gbe += gCapBe;
+        gbc += gCapBc;
+        ieqBe += pol * (iCapBe - gCapBe * vbe);
+        ieqBc += pol * (iCapBc - gCapBc * vbc);
+      }
 
       const c = dev.c;
       const b = dev.b;
@@ -1672,6 +1890,48 @@ export class NativeCircuit {
             if (b >= 0) A[s * size + b]! -= gbs;
             z[s]! += ieqBs;
           }
+        }
+      }
+      // SPICE3 Level-1 Meyer gate + bulk junction dynamic capacitances
+      if (dt > 0 && prevVm !== undefined && dev.hasCap) {
+        const pVgs = prevVm[baseM]!;
+        const pVds = prevVm[baseM + 1]!;
+        const pVsb = prevVm[baseM + 2]!;
+        const pVbd = prevVm[baseM + 3]!;
+        const pVbs = prevVm[baseM + 4]!;
+        const nowC = evalMosCaps(dev, vgs, vds, vsb, vbd, vbs);
+        const prevC = evalMosCaps(dev, pVgs, pVds, pVsb, pVbd, pVbs);
+        const invDt = 1 / dt;
+        const stampPair = (p: number, qn: number, gVal: number, ieqVal: number): void => {
+          if (gVal === 0 && ieqVal === 0) return;
+          if (p >= 0) { A[p * size + p]! += gVal; z[p]! -= ieqVal; }
+          if (qn >= 0) { A[qn * size + qn]! += gVal; z[qn]! += ieqVal; }
+          if (p >= 0 && qn >= 0) { A[p * size + qn]! -= gVal; A[qn * size + p]! -= gVal; }
+        };
+        const cgsEff = 0.5 * (nowC.cgs + prevC.cgs);
+        if (cgsEff > 0) {
+          const gGs = cgsEff * invDt;
+          stampPair(g, s, gGs, -gGs * (dev.pol * pVgs));
+        }
+        const cgdEff = 0.5 * (nowC.cgd + prevC.cgd);
+        if (cgdEff > 0) {
+          const gGd = cgdEff * invDt;
+          stampPair(g, d, gGd, -gGd * (dev.pol * (pVgs - pVds)));
+        }
+        const cgbEff = 0.5 * (nowC.cgb + prevC.cgb);
+        if (cgbEff > 0) {
+          const gGb = cgbEff * invDt;
+          stampPair(g, b, gGb, -gGb * (dev.pol * (pVgs - pVbs)));
+        }
+        if (nowC.cbd > 0 || dev.czbd > 0) {
+          const gBdCap = nowC.cbd * invDt;
+          const iBdCap = (nowC.qbd - prevC.qbd) * invDt;
+          stampPair(b, d, gBdCap, dev.pol * (iBdCap - gBdCap * vbd));
+        }
+        if (nowC.cbs > 0 || dev.czbs > 0) {
+          const gBsCap = nowC.cbs * invDt;
+          const iBsCap = (nowC.qbs - prevC.qbs) * invDt;
+          stampPair(b, s, gBsCap, dev.pol * (iBsCap - gBsCap * vbs));
         }
       }
     }
@@ -1906,7 +2166,9 @@ export class NativeCircuit {
       vd?: Float64Array;
       prevVd?: Float64Array;
       vb?: Float64Array;
+      prevVb?: Float64Array;
       vm?: Float64Array;
+      prevVm?: Float64Array;
       sourceOverride?: { name: string; value: number };
       time?: number;
       /** Optional diagonal conductance to ground (used by Gmin stepping). */
@@ -2169,8 +2431,8 @@ export class NativeCircuit {
         const vbc = o.vb?.[2 * q + 1] ?? 0;
         const exb = Math.exp(Math.max(Math.min(vbe / dev.vtf, 40), -50));
         const exc = Math.exp(Math.max(Math.min(vbc / dev.vtr, 40), -50));
-        const gbe = (dev.isat / dev.bf / dev.vtf) * exb + 1e-12;
-        const gbc = (dev.isat / dev.br / dev.vtr) * exc + 1e-12;
+        let gbe = (dev.isat / dev.bf / dev.vtf) * exb + 1e-12;
+        let gbc = (dev.isat / dev.br / dev.vtr) * exc + 1e-12;
         const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
         const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
         const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
@@ -2179,10 +2441,32 @@ export class NativeCircuit {
         const gm = (dev.isat / dev.vtf) * exb * earlyFactor;
         const gmr = (dev.isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc;
         const pol = dev.pol;
+        let ieqBe = pol * ((dev.isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
+        let ieqBc = pol * ((dev.isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
+        if (dtTran > 0 && o.prevVb !== undefined && dev.hasCap) {
+          const pVbe = o.prevVb[2 * q]!;
+          const pVbc = o.prevVb[2 * q + 1]!;
+          const pExb = Math.exp(Math.max(Math.min(pVbe / dev.vtf, 40), -50));
+          const pExc = Math.exp(Math.max(Math.min(pVbc / dev.vtr, 40), -50));
+          const nowQC = bjtChargeAndCap(
+            dev, vbe, vbc, dev.isat * (exb - 1), dev.isat * (exc - 1), (dev.isat / dev.vtf) * exb, (dev.isat / dev.vtr) * exc,
+          );
+          const prevQC = bjtChargeAndCap(
+            dev, pVbe, pVbc, dev.isat * (pExb - 1), dev.isat * (pExc - 1), 0, 0,
+          );
+          const gCapBe = nowQC.cbe / dtTran;
+          const iCapBe = (nowQC.qbe - prevQC.qbe) / dtTran;
+          const gCapBc = nowQC.cbc / dtTran;
+          const iCapBc = (nowQC.qbc - prevQC.qbc) / dtTran;
+          gbe += gCapBe;
+          gbc += gCapBc;
+          ieqBe += pol * (iCapBe - gCapBe * vbe);
+          ieqBc += pol * (iCapBc - gCapBc * vbc);
+        }
         g(b, em, gbe);
-        cur(b, em, pol * ((dev.isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe));
+        cur(b, em, ieqBe);
         g(b, c, gbc);
-        cur(b, c, pol * ((dev.isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc));
+        cur(b, c, ieqBc);
         cur(c, em, pol * (iCe - gm * vbe + gmr * vbc));
         vccs(c, em, b, em, gm);
         vccs(c, em, b, c, -gmr);
@@ -2219,6 +2503,46 @@ export class NativeCircuit {
             const ibs = dev.isat * (exBs - 1) + 1e-12 * vbs;
             g(bulk, s, gbs);
             cur(bulk, s, dev.pol * (ibs - gbs * vbs));
+          }
+        }
+        if (dtTran > 0 && o.prevVm !== undefined && dev.hasCap) {
+          const pVgs = o.prevVm[baseM]!;
+          const pVds = o.prevVm[baseM + 1]!;
+          const pVsb = o.prevVm[baseM + 2]!;
+          const pVbd = o.prevVm[baseM + 3]!;
+          const pVbs = o.prevVm[baseM + 4]!;
+          const nowC = evalMosCaps(dev, vgs, vds, vsb, vbd, vbs);
+          const prevC = evalMosCaps(dev, pVgs, pVds, pVsb, pVbd, pVbs);
+          const invDt = 1 / dtTran;
+          const cgsEff = 0.5 * (nowC.cgs + prevC.cgs);
+          if (cgsEff > 0) {
+            const gGs = cgsEff * invDt;
+            g(gate, s, gGs);
+            cur(gate, s, -gGs * (dev.pol * pVgs));
+          }
+          const cgdEff = 0.5 * (nowC.cgd + prevC.cgd);
+          if (cgdEff > 0) {
+            const gGd = cgdEff * invDt;
+            g(gate, d, gGd);
+            cur(gate, d, -gGd * (dev.pol * (pVgs - pVds)));
+          }
+          const cgbEff = 0.5 * (nowC.cgb + prevC.cgb);
+          if (cgbEff > 0) {
+            const gGb = cgbEff * invDt;
+            g(gate, bulk, gGb);
+            cur(gate, bulk, -gGb * (dev.pol * (pVgs - pVbs)));
+          }
+          if (nowC.cbd > 0 || dev.czbd > 0) {
+            const gBdCap = nowC.cbd * invDt;
+            const iBdCap = (nowC.qbd - prevC.qbd) * invDt;
+            g(bulk, d, gBdCap);
+            cur(bulk, d, dev.pol * (iBdCap - gBdCap * vbd));
+          }
+          if (nowC.cbs > 0 || dev.czbs > 0) {
+            const gBsCap = nowC.cbs * invDt;
+            const iBsCap = (nowC.qbs - prevC.qbs) * invDt;
+            g(bulk, s, gBsCap);
+            cur(bulk, s, dev.pol * (iBsCap - gBsCap * vbs));
           }
         }
       }
