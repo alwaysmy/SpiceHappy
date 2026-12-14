@@ -343,22 +343,37 @@ export function solveTranImpl(
     return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
   };
 
-  // Unified Adaptive LTE + Breakpoint-Locking transient path (N <= denseFastThreshold).
-  // Runs for ALL nonlinear circuits (regardless of step count) and any linear circuit
-  // with discontinuous sources (PULSE/PWL/EXP) so narrow pulses are never stepped over.
+  // Unified Adaptive LTE + Breakpoint-Locking transient path:
+  // - Dense (N <= denseFastThreshold): ALL nonlinear circuits and any linear circuit
+  //   with discontinuous sources (PULSE/PWL/EXP) so narrow pulses are never stepped over.
+  // - Sparse (N > denseFastThreshold): ALL nonlinear circuits without behavioral/switch/K/T
+  //   using pre-compiled `RealFastPattern` + KLU symbolic reuse + SPICE3 device bypass.
   const hasDiscontinuousSrc = this.elements.some(
     (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
   );
-  if (useDense && (nonlinear || hasDiscontinuousSrc)) {
-    const { staticBaseA, capStamps, indDiagStamps } = this.buildDenseStaticTranBase(size);
+  const useSparseFastAdaptive =
+    !useDense &&
+    nonlinear &&
+    !this.hasBehavioralOrSwitch &&
+    this.compiledCouplings.length === 0 &&
+    this.compiledTlines.length === 0;
+  if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
+    const denseStatic = useDense ? this.buildDenseStaticTranBase(size) : undefined;
+    const sparsePlan = useSparseFastAdaptive ? this.buildSparseTranPattern(size) : undefined;
     const { points: bps, minPulsePeriod, maxSinFreq } = this.collectBreakpoints(tstop);
-    const stepBaseA = new Float64Array(size * size);
+    const stepBaseA = useDense ? new Float64Array(size * size) : undefined;
+    const adStepZ = useDense ? denseStepZ! : new Float64Array(size);
+    const adWorkZ = useDense ? denseWorkZ! : new Float64Array(size);
+    let solVec: Float64Array = adWorkZ;
     const vPrev = new Float64Array(n);
     const iPrev = new Float64Array(nb);
     const vPred = new Float64Array(n);
+    const vLtePred = new Float64Array(n);
     const vBeforePrev = new Float64Array(n);
+    const vPrev2 = new Float64Array(n);
     const adPrevX = new Float64Array(size);
     vBeforePrev.set(stateV);
+    vPrev2.set(stateV);
 
     let hMax = opts.tmax !== undefined ? opts.tmax : Math.min(tstop / 50, dtEff * 8);
     if (Number.isFinite(minPulsePeriod) && minPulsePeriod > 0) {
@@ -374,6 +389,7 @@ export function solveTranImpl(
     let t = 0;
     let h = Math.min(dtEff, hMax);
     let hPrev = 0;
+    let hPrev2 = 0;
     let bpIdx = 0;
     let forceBe = true; // First step always BE
     let nextOutStep = Math.max(1, firstIndex);
@@ -421,30 +437,63 @@ export function solveTranImpl(
 
       for (let attempt = 0; attempt < 36; attempt++) {
         const tNext = t + hTry;
-        // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
-        stepBaseA.set(staticBaseA);
         const scale = (tryMethod === 'trap' ? 2 : 1) / hTry;
-        for (let c = 0; c < capStamps.length; c++) {
-          const cs = capStamps[c]!;
-          const y = scale * cs.val;
-          if (cs.i >= 0) stepBaseA[cs.i * size + cs.i]! += y;
-          if (cs.j >= 0) stepBaseA[cs.j * size + cs.j]! += y;
-          if (cs.i >= 0 && cs.j >= 0) {
-            stepBaseA[cs.i * size + cs.j]! -= y;
-            stepBaseA[cs.j * size + cs.i]! -= y;
+        if (useDense) {
+          // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
+          stepBaseA!.set(denseStatic!.staticBaseA);
+          const capStamps = denseStatic!.capStamps;
+          for (let c = 0; c < capStamps.length; c++) {
+            const cs = capStamps[c]!;
+            const y = scale * cs.val;
+            if (cs.i >= 0) stepBaseA![cs.i * size + cs.i]! += y;
+            if (cs.j >= 0) stepBaseA![cs.j * size + cs.j]! += y;
+            if (cs.i >= 0 && cs.j >= 0) {
+              stepBaseA![cs.i * size + cs.j]! -= y;
+              stepBaseA![cs.j * size + cs.i]! -= y;
+            }
+          }
+          const indDiagStamps = denseStatic!.indDiagStamps;
+          for (let l = 0; l < indDiagStamps.length; l++) {
+            const ls = indDiagStamps[l]!;
+            stepBaseA![ls.k * size + ls.k]! -= scale * ls.val;
+          }
+        } else {
+          // Stamp dynamic C/L directly into pre-compiled sparse pattern stepData
+          const sp = sparsePlan!;
+          sp.pattern.resetStepFromBase();
+          const sData = sp.pattern.stepData;
+          const capSlots = sp.capSlots;
+          const capVals = sp.capVals;
+          for (let c = 0; c < capVals.length; c++) {
+            const y = scale * capVals[c]!;
+            const o = 4 * c;
+            if (capSlots[o]! >= 0) sData[capSlots[o]!]! += y;
+            if (capSlots[o + 1]! >= 0) sData[capSlots[o + 1]!]! += y;
+            if (capSlots[o + 2]! >= 0) sData[capSlots[o + 2]!]! -= y;
+            if (capSlots[o + 3]! >= 0) sData[capSlots[o + 3]!]! -= y;
+          }
+          const indSlots = sp.indSlots;
+          const indVals = sp.indVals;
+          for (let l = 0; l < indVals.length; l++) {
+            sData[indSlots[l]!]! -= scale * indVals[l]!;
           }
         }
-        for (let l = 0; l < indDiagStamps.length; l++) {
-          const ls = indDiagStamps[l]!;
-          stepBaseA[ls.k * size + ls.k]! -= scale * ls.val;
-        }
 
-        this.fillDenseLinearRhs('tran', denseStepZ!, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl);
+        this.fillDenseLinearRhs('tran', adStepZ, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl);
         if (cmin > 0 && hTry > 0) {
           const gC = cmin / hTry;
-          for (let ni = 0; ni < n; ni++) {
-            stepBaseA[ni * size + ni]! += gC;
-            denseStepZ![ni]! += gC * stateV[ni]!;
+          if (useDense) {
+            for (let ni = 0; ni < n; ni++) {
+              stepBaseA![ni * size + ni]! += gC;
+              adStepZ[ni]! += gC * stateV[ni]!;
+            }
+          } else {
+            const sData = sparsePlan!.pattern.stepData;
+            const diag = sparsePlan!.diagSlots;
+            for (let ni = 0; ni < n; ni++) {
+              sData[diag[ni]!]! += gC;
+              adStepZ[ni]! += gC * stateV[ni]!;
+            }
           }
         }
 
@@ -474,24 +523,39 @@ export function solveTranImpl(
         const hasBehAd = this.hasBehavioralOrSwitch;
         for (let iter = 0; iter < maxIters; iter++) {
           itersUsed = iter + 1;
-          denseWorkA!.set(stepBaseA);
-          denseWorkZ!.set(denseStepZ!);
-          if (nonlinear) {
-            this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx);
+          if (useDense) {
+            denseWorkA!.set(stepBaseA!);
+            adWorkZ.set(adStepZ);
+            if (nonlinear) {
+              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx);
+            }
+            if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
+            solVec = adWorkZ;
+          } else {
+            const sp = sparsePlan!;
+            sp.pattern.resetWorkFromStep();
+            adWorkZ.set(adStepZ);
+            if (nonlinear) {
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd);
+            }
+            try {
+              solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);
+            } catch {
+              break;
+            }
           }
-          if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
           if (!nonlinear) {
             convergedStep = true;
             break;
           }
-          const v = denseWorkZ!.subarray(0, n);
+          const v = solVec.subarray(0, n);
           const jDelta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
           // SPICE3 reltol/vntol convergence check across all nodes (and branches for behavioral/switches)
           let nodeConverged = jDelta < 1e-6;
           let maxRelDiff = 0;
           const checkLen = hasBehAd ? size : n;
           for (let k = 0; k < checkLen; k++) {
-            const xNew = denseWorkZ![k]!;
+            const xNew = solVec[k]!;
             const xOld = adPrevX[k]!;
             const absDiff = Math.abs(xNew - xOld);
             if (nodeConverged) {
@@ -505,9 +569,9 @@ export function solveTranImpl(
           }
           if (hasBehAd && iter >= 8 && maxRelDiff > 1e-4) {
             const alpha = iter >= 24 ? 0.25 : 0.5;
-            for (let k = 0; k < size; k++) adPrevX[k] = adPrevX[k]! + alpha * (denseWorkZ![k]! - adPrevX[k]!);
+            for (let k = 0; k < size; k++) adPrevX[k] = adPrevX[k]! + alpha * (solVec[k]! - adPrevX[k]!);
           } else {
-            adPrevX.set(denseWorkZ!);
+            adPrevX.set(solVec);
           }
           const sVd = adCurVd; adCurVd = adNxtVd; adNxtVd = sVd;
           const sVb = adCurVb; adCurVb = adNxtVb; adNxtVb = sVb;
@@ -547,24 +611,48 @@ export function solveTranImpl(
           if (cmin > maxCminUsed) maxCminUsed = cmin;
         }
 
-        // LTE check (skip on BE damping steps or very small steps)
+        // SPICE3 divided-difference LTE check (skip on BE damping steps or very small steps)
         let maxErr = 0;
         if (tryMethod === 'trap' && hPrev > 0 && hTry > hMin * 2) {
-          for (let i = 0; i < n; i++) {
-            const vi = denseWorkZ![i]!;
-            const vp = vPred[i]!;
-            const scaleV = 2e-3 * Math.max(Math.abs(vi), Math.abs(vp)) + 2e-3;
-            const err = Math.abs(vi - vp) / scaleV;
-            if (err > maxErr) maxErr = err;
+          if (hPrev2 > 0 && !forceBe) {
+            // 2nd-order quadratic divided-difference predictor (matches O(h^3) Trap LTE)
+            const invH1 = 1 / hPrev;
+            const invH2 = 1 / hPrev2;
+            const quadCoeff = (hTry * (hTry + hPrev)) / (hPrev + hPrev2);
+            const lteFactor = hTry / (2 * (hTry + hPrev + hPrev2));
+            for (let i = 0; i < n; i++) {
+              const vn = stateV[i]!;
+              const vn1 = vBeforePrev[i]!;
+              const vn2 = vPrev2[i]!;
+              const d1 = (vn - vn1) * invH1;
+              const d0 = (vn1 - vn2) * invH2;
+              const vp = vn + hTry * d1 + quadCoeff * (d1 - d0);
+              vLtePred[i] = vp;
+              const vi = solVec[i]!;
+              const scaleV = 1e-3 * Math.max(Math.abs(vi), Math.abs(vp)) + 2e-4;
+              const err = (Math.abs(vi - vp) * lteFactor) / scaleV;
+              if (err > maxErr) maxErr = err;
+            }
+          } else {
+            for (let i = 0; i < n; i++) {
+              const vi = solVec[i]!;
+              const vp = vPred[i]!;
+              const scaleV = 2e-3 * Math.max(Math.abs(vi), Math.abs(vp)) + 5e-4;
+              const err = Math.abs(vi - vp) / scaleV;
+              if (err > maxErr) maxErr = err;
+            }
           }
-          if (maxErr > 4.0 && hTry > hMin * 2) {
+          const lteLimit = hPrev2 > 0 ? 2.5 : 4.0;
+          if (maxErr > lteLimit && hTry > hMin * 2) {
             lteRejects++;
             if (lteRejects >= 6) {
               // Persistent slope discontinuity / fast switching kink: damp with 1st-order BE
               tryMethod = 'be';
               hTry = Math.max(hMin, hTry * 0.5);
             } else {
-              const shrink = Math.max(0.25, Math.min(0.5, Math.sqrt(2.0 / maxErr)));
+              const shrink = hPrev2 > 0
+                ? Math.max(0.25, Math.min(0.5, Math.cbrt(1.5 / maxErr)))
+                : Math.max(0.25, Math.min(0.5, Math.sqrt(2.0 / maxErr)));
               hTry = Math.max(hMin, hTry * shrink);
             }
             hitBp = false;
@@ -573,11 +661,12 @@ export function solveTranImpl(
         }
 
         // Accept step!
+        vPrev2.set(vBeforePrev);
         vPrev.set(stateV);
         iPrev.set(stateI);
         vBeforePrev.set(stateV);
-        for (let i = 0; i < n; i++) stateV[i] = denseWorkZ![i]!;
-        for (let b = 0; b < nb; b++) stateI[b] = denseWorkZ![n + b]!;
+        for (let i = 0; i < n; i++) stateV[i] = solVec[i]!;
+        for (let b = 0; b < nb; b++) stateI[b] = solVec[n + b]!;
         stateVd.set(adCurVd);
         stateVb.set(adCurVb);
         stateVm.set(adCurVm);
@@ -615,6 +704,7 @@ export function solveTranImpl(
           nextOutStep++;
         }
 
+        hPrev2 = hitBp || tryMethod === 'be' ? 0 : hPrev;
         hPrev = hTry;
         totalAccepted++;
         // Update next step size
@@ -627,7 +717,7 @@ export function solveTranImpl(
           h = Math.max(hMin, Math.min(dtEff * 0.25, edgeStep));
         } else {
           forceBe = false;
-          const stepCap = method === 'be' ? Math.min(hMax, dtEff) : hMax;
+          const stepCap = method === 'be' || !nonlinear ? Math.min(hMax, dtEff) : hMax;
           if (itersUsed <= 6 && maxErr < 0.5) {
             h = Math.min(stepCap, Math.max(hTry * 1.6, hMin));
           } else if (itersUsed > 14 || maxErr > 2.0) {

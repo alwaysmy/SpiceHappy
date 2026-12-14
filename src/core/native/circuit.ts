@@ -37,6 +37,7 @@ import {
   DEFAULT_IS,
   DEFAULT_N,
   RealCscBuilder,
+  RealFastPattern,
   DcResult,
   TranResult,
   AcResult,
@@ -756,6 +757,528 @@ export class NativeCircuit {
       }
     }
     return { staticBaseA, bidx, capStamps, indDiagStamps };
+  }
+
+  /**
+   * Build a pre-compiled CSC sparsity pattern (`RealFastPattern`) for sparse
+   * transient simulation (N > 128). Reserves all static linear entries, dynamic
+   * C/L slots, node diagonals (for gmin/cmin), and semiconductor conductance
+   * slots so Newton iterations stamp directly into flat `Float64Array` buffers
+   * with zero Maps, zero sorting, and O(1) KLU symbolic reuse.
+   */
+  /** @internal */ buildSparseTranPattern(size: number): {
+    pattern: RealFastPattern;
+    bidx: Map<string, number>;
+    diagSlots: Int32Array;
+    capSlots: Int32Array;
+    capVals: Float64Array;
+    indSlots: Int32Array;
+    indVals: Float64Array;
+    diodeSlots: Int32Array;
+    bjtSlots: Int32Array;
+    mosSlots: Int32Array;
+    // Device bypass caches (flat typed arrays, zero per-iter allocations)
+    dCacheValid: Uint8Array;
+    dCacheV: Float64Array;
+    dCachePrevV: Float64Array;
+    dCacheDt: Float64Array;
+    dCacheG: Float64Array;
+    dCacheIeq: Float64Array;
+    bCacheValid: Uint8Array;
+    bCacheV: Float64Array;
+    bCacheStamp: Float64Array; // stride 7: [gbe, gbc, gm, gmr, ieqBe, ieqBc, ieqCe]
+    mCacheValid: Uint8Array;
+    mCacheV: Float64Array; // stride 5
+    mCacheStamp: Float64Array; // stride 8: [gm, gds, gmb, ieq, gbd, ieqBd, gbs, ieqBs]
+  } {
+    const n = this.nodes.length;
+    const bidx = this.branchIdxMap('tran');
+
+    const builder = new RealCscBuilder(size);
+    for (let i = 0; i < n; i++) builder.reserve(i, i);
+
+    const addG = (i: number, j: number, g: number) => {
+      if (i >= 0) builder.add(i, i, g);
+      if (j >= 0) builder.add(j, j, g);
+      if (i >= 0 && j >= 0) {
+        builder.add(i, j, -g);
+        builder.add(j, i, -g);
+      }
+    };
+    const addBranch = (i: number, j: number, k: number) => {
+      if (i >= 0) {
+        builder.add(i, k, 1);
+        builder.add(k, i, 1);
+      }
+      if (j >= 0) {
+        builder.add(j, k, -1);
+        builder.add(k, j, -1);
+      }
+    };
+
+    const capNodes: Array<{ i: number; j: number; val: number }> = [];
+    const indNodes: Array<{ k: number; val: number }> = [];
+    for (let idx = 0; idx < this.compiledLinear.length; idx++) {
+      const item = this.compiledLinear[idx]!;
+      const { kind, i, j, value, e } = item;
+      switch (kind) {
+        case 'R':
+          addG(i, j, 1 / (value === 0 ? 1e-6 : value));
+          break;
+        case 'C':
+          if (i >= 0) builder.reserve(i, i);
+          if (j >= 0) builder.reserve(j, j);
+          if (i >= 0 && j >= 0) {
+            builder.reserve(i, j);
+            builder.reserve(j, i);
+          }
+          capNodes.push({ i, j, val: value });
+          break;
+        case 'L': {
+          const k = bidx.get(e.name);
+          if (k === undefined) throw new Error(`inductor ${e.name} has no branch row`);
+          addBranch(i, j, k);
+          builder.reserve(k, k);
+          indNodes.push({ k, val: value });
+          break;
+        }
+        case 'V':
+          addBranch(i, j, bidx.get(e.name)!);
+          break;
+        case 'E': {
+          const k = bidx.get(e.name)!;
+          addBranch(i, j, k);
+          if (item.ci >= 0) builder.add(k, item.ci, -value);
+          if (item.cmi >= 0) builder.add(k, item.cmi, value);
+          break;
+        }
+        case 'G': {
+          const { ci, cmi } = item;
+          if (i >= 0) {
+            if (ci >= 0) builder.add(i, ci, value);
+            if (cmi >= 0) builder.add(i, cmi, -value);
+          }
+          if (j >= 0) {
+            if (ci >= 0) builder.add(j, ci, -value);
+            if (cmi >= 0) builder.add(j, cmi, value);
+          }
+          break;
+        }
+        case 'F': {
+          const kv = bidx.get(e.ctrlSrc!);
+          if (kv === undefined) throw new Error(`F source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+          if (i >= 0) builder.add(i, kv, value);
+          if (j >= 0) builder.add(j, kv, -value);
+          break;
+        }
+        case 'H': {
+          const k = bidx.get(e.name)!;
+          const kv = bidx.get(e.ctrlSrc!);
+          if (kv === undefined) throw new Error(`H source ${e.name} references ${e.ctrlSrc}, which has no branch row`);
+          addBranch(i, j, k);
+          builder.add(k, kv, -value);
+          break;
+        }
+      }
+    }
+
+    // Reserve nonlinear device structural slots
+    for (let d = 0; d < this.compiledDiodes.length; d++) {
+      const dev = this.compiledDiodes[d]!;
+      builder.reserve(dev.a, dev.a);
+      builder.reserve(dev.c, dev.c);
+      builder.reserve(dev.a, dev.c);
+      builder.reserve(dev.c, dev.a);
+    }
+    for (let q = 0; q < this.compiledBjts.length; q++) {
+      const dev = this.compiledBjts[q]!;
+      const { b, c, e } = dev;
+      builder.reserve(b, b); builder.reserve(e, e); builder.reserve(c, c);
+      builder.reserve(b, e); builder.reserve(e, b);
+      builder.reserve(b, c); builder.reserve(c, b);
+      builder.reserve(c, e); builder.reserve(e, c);
+    }
+    for (let m = 0; m < this.compiledMos.length; m++) {
+      const dev = this.compiledMos[m]!;
+      const { d, g, s, b } = dev;
+      builder.reserve(d, d); builder.reserve(d, g); builder.reserve(d, b); builder.reserve(d, s);
+      builder.reserve(s, s); builder.reserve(s, g); builder.reserve(s, b); builder.reserve(s, d);
+      builder.reserve(b, b); builder.reserve(b, d); builder.reserve(b, s);
+    }
+
+    const pattern = new RealFastPattern(builder);
+    const diagSlots = new Int32Array(n);
+    for (let i = 0; i < n; i++) diagSlots[i] = pattern.slot(i, i);
+
+    const capSlots = new Int32Array(capNodes.length * 4);
+    const capVals = new Float64Array(capNodes.length);
+    for (let c = 0; c < capNodes.length; c++) {
+      const cn = capNodes[c]!;
+      capSlots[4 * c] = pattern.slot(cn.i, cn.i);
+      capSlots[4 * c + 1] = pattern.slot(cn.j, cn.j);
+      capSlots[4 * c + 2] = pattern.slot(cn.i, cn.j);
+      capSlots[4 * c + 3] = pattern.slot(cn.j, cn.i);
+      capVals[c] = cn.val;
+    }
+
+    const indSlots = new Int32Array(indNodes.length);
+    const indVals = new Float64Array(indNodes.length);
+    for (let l = 0; l < indNodes.length; l++) {
+      indSlots[l] = pattern.slot(indNodes[l]!.k, indNodes[l]!.k);
+      indVals[l] = indNodes[l]!.val;
+    }
+
+    const diodeSlots = new Int32Array(this.compiledDiodes.length * 4);
+    for (let d = 0; d < this.compiledDiodes.length; d++) {
+      const dev = this.compiledDiodes[d]!;
+      diodeSlots[4 * d] = pattern.slot(dev.a, dev.a);
+      diodeSlots[4 * d + 1] = pattern.slot(dev.c, dev.c);
+      diodeSlots[4 * d + 2] = pattern.slot(dev.a, dev.c);
+      diodeSlots[4 * d + 3] = pattern.slot(dev.c, dev.a);
+    }
+
+    const bjtSlots = new Int32Array(this.compiledBjts.length * 9);
+    for (let q = 0; q < this.compiledBjts.length; q++) {
+      const { b, c, e } = this.compiledBjts[q]!;
+      const o = 9 * q;
+      bjtSlots[o] = pattern.slot(b, b);
+      bjtSlots[o + 1] = pattern.slot(e, e);
+      bjtSlots[o + 2] = pattern.slot(c, c);
+      bjtSlots[o + 3] = pattern.slot(b, e);
+      bjtSlots[o + 4] = pattern.slot(e, b);
+      bjtSlots[o + 5] = pattern.slot(b, c);
+      bjtSlots[o + 6] = pattern.slot(c, b);
+      bjtSlots[o + 7] = pattern.slot(c, e);
+      bjtSlots[o + 8] = pattern.slot(e, c);
+    }
+
+    const mosSlots = new Int32Array(this.compiledMos.length * 11);
+    for (let m = 0; m < this.compiledMos.length; m++) {
+      const { d, g, s, b } = this.compiledMos[m]!;
+      const o = 11 * m;
+      mosSlots[o] = pattern.slot(d, d);
+      mosSlots[o + 1] = pattern.slot(d, g);
+      mosSlots[o + 2] = pattern.slot(d, b);
+      mosSlots[o + 3] = pattern.slot(d, s);
+      mosSlots[o + 4] = pattern.slot(s, s);
+      mosSlots[o + 5] = pattern.slot(s, g);
+      mosSlots[o + 6] = pattern.slot(s, b);
+      mosSlots[o + 7] = pattern.slot(s, d);
+      mosSlots[o + 8] = pattern.slot(b, b);
+      mosSlots[o + 9] = pattern.slot(b, d);
+      mosSlots[o + 10] = pattern.slot(b, s);
+    }
+
+    return {
+      pattern,
+      bidx,
+      diagSlots,
+      capSlots,
+      capVals,
+      indSlots,
+      indVals,
+      diodeSlots,
+      bjtSlots,
+      mosSlots,
+      dCacheValid: new Uint8Array(this.compiledDiodes.length),
+      dCacheV: new Float64Array(this.compiledDiodes.length),
+      dCachePrevV: new Float64Array(this.compiledDiodes.length),
+      dCacheDt: new Float64Array(this.compiledDiodes.length),
+      dCacheG: new Float64Array(this.compiledDiodes.length),
+      dCacheIeq: new Float64Array(this.compiledDiodes.length),
+      bCacheValid: new Uint8Array(this.compiledBjts.length),
+      bCacheV: new Float64Array(this.compiledBjts.length * 2),
+      bCacheStamp: new Float64Array(this.compiledBjts.length * 7),
+      mCacheValid: new Uint8Array(this.compiledMos.length),
+      mCacheV: new Float64Array(this.compiledMos.length * 5),
+      mCacheStamp: new Float64Array(this.compiledMos.length * 8),
+    };
+  }
+
+  /**
+   * Stamp all nonlinear semiconductor devices directly into a pre-compiled
+   * `RealFastPattern` CSC buffer with SPICE3 device bypass caching.
+   */
+  /** @internal */ stampNonlinearSparse(
+    plan: ReturnType<Circuit['buildSparseTranPattern']>,
+    z: Float64Array,
+    n: number,
+    vd: Float64Array,
+    vb: Float64Array,
+    vm: Float64Array,
+    gmin: number,
+    dt = 0,
+    prevVd?: Float64Array,
+  ): void {
+    const data = plan.pattern.data;
+
+    // 1. Diodes (with bypass)
+    const diodes = this.compiledDiodes;
+    const dSlots = plan.diodeSlots;
+    for (let d = 0; d < diodes.length; d++) {
+      const dev = diodes[d]!;
+      const vdi = vd[d]!;
+      const pv = prevVd !== undefined ? prevVd[d]! : 0;
+      let gd: number;
+      let ieq: number;
+      if (
+        plan.dCacheValid[d] === 1 &&
+        Math.abs(vdi - plan.dCacheV[d]!) <= 1e-5 * Math.max(Math.abs(vdi), Math.abs(plan.dCacheV[d]!)) + 1e-7 &&
+        (!dev.hasCap || (dt === plan.dCacheDt[d]! && pv === plan.dCachePrevV[d]!))
+      ) {
+        gd = plan.dCacheG[d]!;
+        ieq = plan.dCacheIeq[d]!;
+      } else {
+        const nvt = dev.nvt;
+        const arg = vdi / nvt;
+        let ex: number;
+        let dex: number;
+        if (arg > 80) {
+          const e80 = Math.exp(80);
+          ex = e80 * (1 + arg - 80);
+          dex = e80;
+        } else if (arg < -80) {
+          ex = Math.exp(-80);
+          dex = ex;
+        } else {
+          ex = Math.exp(arg);
+          dex = ex;
+        }
+        const idFwd = dev.isat * (ex - 1);
+        const gdFwd = (dev.isat / nvt) * dex;
+        let idd = idFwd + 1e-12 * vdi;
+        gd = gdFwd + 1e-12;
+        if (dev.bv > 0) {
+          let bvArg = -(vdi + dev.bv) / nvt;
+          if (bvArg > 60) bvArg = 60;
+          else if (bvArg < -60) bvArg = -60;
+          const ib = dev.ibv * Math.exp(bvArg);
+          idd -= ib;
+          gd += ib / nvt;
+        }
+        if (dt > 0 && prevVd !== undefined && dev.hasCap) {
+          const pArg = pv / nvt;
+          const pEx = pArg > 80 ? Math.exp(80) * (1 + pArg - 80) : pArg < -80 ? Math.exp(-80) : Math.exp(pArg);
+          const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);
+          const prevQC = diodeChargeAndCap(dev, pv, dev.isat * (pEx - 1), 0);
+          idd += (nowQC.q - prevQC.q) / dt;
+          gd += nowQC.cap / dt;
+        }
+        ieq = idd - gd * vdi;
+        plan.dCacheValid[d] = 1;
+        plan.dCacheV[d] = vdi;
+        plan.dCachePrevV[d] = pv;
+        plan.dCacheDt[d] = dt;
+        plan.dCacheG[d] = gd;
+        plan.dCacheIeq[d] = ieq;
+      }
+      const o = 4 * d;
+      if (dSlots[o]! >= 0) data[dSlots[o]!]! += gd;
+      if (dSlots[o + 1]! >= 0) data[dSlots[o + 1]!]! += gd;
+      if (dSlots[o + 2]! >= 0) data[dSlots[o + 2]!]! -= gd;
+      if (dSlots[o + 3]! >= 0) data[dSlots[o + 3]!]! -= gd;
+      if (dev.a >= 0) z[dev.a]! -= ieq;
+      if (dev.c >= 0) z[dev.c]! += ieq;
+    }
+
+    // 2. BJTs (with bypass)
+    const bjts = this.compiledBjts;
+    const bSlots = plan.bjtSlots;
+    for (let q = 0; q < bjts.length; q++) {
+      const dev = bjts[q]!;
+      const vbe = vb[2 * q]!;
+      const vbc = vb[2 * q + 1]!;
+      const bo = 7 * q;
+      let gbe: number;
+      let gbc: number;
+      let gm: number;
+      let gmr: number;
+      let ieqBe: number;
+      let ieqBc: number;
+      let ieqCe: number;
+      if (
+        plan.bCacheValid[q] === 1 &&
+        Math.abs(vbe - plan.bCacheV[2 * q]!) <= 1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7 &&
+        Math.abs(vbc - plan.bCacheV[2 * q + 1]!) <= 1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7
+      ) {
+        gbe = plan.bCacheStamp[bo]!;
+        gbc = plan.bCacheStamp[bo + 1]!;
+        gm = plan.bCacheStamp[bo + 2]!;
+        gmr = plan.bCacheStamp[bo + 3]!;
+        ieqBe = plan.bCacheStamp[bo + 4]!;
+        ieqBc = plan.bCacheStamp[bo + 5]!;
+        ieqCe = plan.bCacheStamp[bo + 6]!;
+      } else {
+        let eb = vbe / dev.vtf;
+        if (eb > 40) eb = 40;
+        else if (eb < -50) eb = -50;
+        let ec = vbc / dev.vtr;
+        if (ec > 40) ec = 40;
+        else if (ec < -50) ec = -50;
+        const exb = Math.exp(eb);
+        const exc = Math.exp(ec);
+        const isat = dev.isat;
+        gbe = (isat / dev.bf / dev.vtf) * exb + 1e-12;
+        gbc = (isat / dev.br / dev.vtr) * exc + 1e-12;
+        const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
+        const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
+        const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
+        const iBaseCe = isat * (exb - exc);
+        const iCe = iBaseCe * earlyFactor;
+        gm = (isat / dev.vtf) * exb * earlyFactor;
+        gmr = (isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc;
+        const pol = dev.pol;
+        ieqBe = pol * ((isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
+        ieqBc = pol * ((isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
+        ieqCe = pol * (iCe - gm * vbe + gmr * vbc);
+        plan.bCacheValid[q] = 1;
+        plan.bCacheV[2 * q] = vbe;
+        plan.bCacheV[2 * q + 1] = vbc;
+        plan.bCacheStamp[bo] = gbe;
+        plan.bCacheStamp[bo + 1] = gbc;
+        plan.bCacheStamp[bo + 2] = gm;
+        plan.bCacheStamp[bo + 3] = gmr;
+        plan.bCacheStamp[bo + 4] = ieqBe;
+        plan.bCacheStamp[bo + 5] = ieqBc;
+        plan.bCacheStamp[bo + 6] = ieqCe;
+      }
+      const o = 9 * q;
+      const gmNet = gm - gmr;
+      if (bSlots[o]! >= 0) data[bSlots[o]!]! += gbe + gbc;
+      if (bSlots[o + 1]! >= 0) data[bSlots[o + 1]!]! += gbe + gm;
+      if (bSlots[o + 2]! >= 0) data[bSlots[o + 2]!]! += gbc + gmr;
+      if (bSlots[o + 3]! >= 0) data[bSlots[o + 3]!]! -= gbe;
+      if (bSlots[o + 4]! >= 0) data[bSlots[o + 4]!]! -= gbe + gmNet;
+      if (bSlots[o + 5]! >= 0) data[bSlots[o + 5]!]! -= gbc;
+      if (bSlots[o + 6]! >= 0) data[bSlots[o + 6]!]! += gmNet - gbc;
+      if (bSlots[o + 7]! >= 0) data[bSlots[o + 7]!]! -= gm;
+      if (bSlots[o + 8]! >= 0) data[bSlots[o + 8]!]! -= gmr;
+      if (dev.b >= 0) z[dev.b]! -= ieqBe + ieqBc;
+      if (dev.e >= 0) z[dev.e]! += ieqBe + ieqCe;
+      if (dev.c >= 0) z[dev.c]! += ieqBc - ieqCe;
+    }
+
+    // 3. MOSFETs (with bypass + intrinsic body diodes)
+    const mos = this.compiledMos;
+    const mSlots = plan.mosSlots;
+    for (let m = 0; m < mos.length; m++) {
+      const dev = mos[m]!;
+      const baseM = 5 * m;
+      const vgs = vm[baseM]!;
+      const vds = vm[baseM + 1]!;
+      const vsb = vm[baseM + 2]!;
+      const vbd = vm[baseM + 3]!;
+      const vbs = vm[baseM + 4]!;
+      const mo = 8 * m;
+      let gm: number;
+      let gds: number;
+      let gmb: number;
+      let ieq: number;
+      let gbd: number;
+      let ieqBd: number;
+      let gbs: number;
+      let ieqBs: number;
+      if (
+        plan.mCacheValid[m] === 1 &&
+        Math.abs(vgs - plan.mCacheV[baseM]!) <= 1e-5 * Math.max(Math.abs(vgs), Math.abs(plan.mCacheV[baseM]!)) + 1e-7 &&
+        Math.abs(vds - plan.mCacheV[baseM + 1]!) <= 1e-5 * Math.max(Math.abs(vds), Math.abs(plan.mCacheV[baseM + 1]!)) + 1e-7 &&
+        Math.abs(vsb - plan.mCacheV[baseM + 2]!) <= 1e-5 * Math.max(Math.abs(vsb), Math.abs(plan.mCacheV[baseM + 2]!)) + 1e-7 &&
+        Math.abs(vbd - plan.mCacheV[baseM + 3]!) <= 1e-5 * Math.max(Math.abs(vbd), Math.abs(plan.mCacheV[baseM + 3]!)) + 1e-7 &&
+        Math.abs(vbs - plan.mCacheV[baseM + 4]!) <= 1e-5 * Math.max(Math.abs(vbs), Math.abs(plan.mCacheV[baseM + 4]!)) + 1e-7
+      ) {
+        gm = plan.mCacheStamp[mo]!;
+        gds = plan.mCacheStamp[mo + 1]!;
+        gmb = plan.mCacheStamp[mo + 2]!;
+        ieq = plan.mCacheStamp[mo + 3]!;
+        gbd = plan.mCacheStamp[mo + 4]!;
+        ieqBd = plan.mCacheStamp[mo + 5]!;
+        gbs = plan.mCacheStamp[mo + 6]!;
+        ieqBs = plan.mCacheStamp[mo + 7]!;
+      } else {
+        const res = evalMosLevel1(dev, vgs, vds, vsb);
+        gm = res.gm;
+        gds = res.gds;
+        gmb = res.gmb;
+        ieq = dev.pol * (res.idd - gm * vgs - gds * vds + gmb * vsb);
+        gbd = 0;
+        ieqBd = 0;
+        gbs = 0;
+        ieqBs = 0;
+        if (dev.isat > 0) {
+          if (dev.b !== dev.d) {
+            const argBd = vbd / VT;
+            let exBd: number;
+            if (argBd > 80) {
+              const e80 = Math.exp(80);
+              exBd = e80 * (1 + argBd - 80);
+              gbd = (dev.isat / VT) * e80 + 1e-12;
+            } else if (argBd < -80) {
+              exBd = Math.exp(-80);
+              gbd = 1e-12;
+            } else {
+              exBd = Math.exp(argBd);
+              gbd = (dev.isat / VT) * exBd + 1e-12;
+            }
+            const ibd = dev.isat * (exBd - 1) + 1e-12 * vbd;
+            ieqBd = dev.pol * (ibd - gbd * vbd);
+          }
+          if (dev.b !== dev.s) {
+            const argBs = vbs / VT;
+            let exBs: number;
+            if (argBs > 80) {
+              const e80 = Math.exp(80);
+              exBs = e80 * (1 + argBs - 80);
+              gbs = (dev.isat / VT) * e80 + 1e-12;
+            } else if (argBs < -80) {
+              exBs = Math.exp(-80);
+              gbs = 1e-12;
+            } else {
+              exBs = Math.exp(argBs);
+              gbs = (dev.isat / VT) * exBs + 1e-12;
+            }
+            const ibs = dev.isat * (exBs - 1) + 1e-12 * vbs;
+            ieqBs = dev.pol * (ibs - gbs * vbs);
+          }
+        }
+        plan.mCacheValid[m] = 1;
+        plan.mCacheV[baseM] = vgs;
+        plan.mCacheV[baseM + 1] = vds;
+        plan.mCacheV[baseM + 2] = vsb;
+        plan.mCacheV[baseM + 3] = vbd;
+        plan.mCacheV[baseM + 4] = vbs;
+        plan.mCacheStamp[mo] = gm;
+        plan.mCacheStamp[mo + 1] = gds;
+        plan.mCacheStamp[mo + 2] = gmb;
+        plan.mCacheStamp[mo + 3] = ieq;
+        plan.mCacheStamp[mo + 4] = gbd;
+        plan.mCacheStamp[mo + 5] = ieqBd;
+        plan.mCacheStamp[mo + 6] = gbs;
+        plan.mCacheStamp[mo + 7] = ieqBs;
+      }
+      const o = 11 * m;
+      const gSum = gm + gds + gmb;
+      if (mSlots[o]! >= 0) data[mSlots[o]!]! += gds + gbd;
+      if (mSlots[o + 1]! >= 0) data[mSlots[o + 1]!]! += gm;
+      if (mSlots[o + 2]! >= 0) data[mSlots[o + 2]!]! += gmb - gbd;
+      if (mSlots[o + 3]! >= 0) data[mSlots[o + 3]!]! -= gSum;
+      if (mSlots[o + 4]! >= 0) data[mSlots[o + 4]!]! += gSum + gbs;
+      if (mSlots[o + 5]! >= 0) data[mSlots[o + 5]!]! -= gm;
+      if (mSlots[o + 6]! >= 0) data[mSlots[o + 6]!]! -= gmb + gbs;
+      if (mSlots[o + 7]! >= 0) data[mSlots[o + 7]!]! -= gds;
+      if (mSlots[o + 8]! >= 0) data[mSlots[o + 8]!]! += gbd + gbs;
+      if (mSlots[o + 9]! >= 0) data[mSlots[o + 9]!]! -= gbd;
+      if (mSlots[o + 10]! >= 0) data[mSlots[o + 10]!]! -= gbs;
+      if (dev.d >= 0) z[dev.d]! += ieqBd - ieq;
+      if (dev.s >= 0) z[dev.s]! += ieq + ieqBs;
+      if (dev.b >= 0) z[dev.b]! -= ieqBd + ieqBs;
+    }
+
+    if (gmin > 0) {
+      const diag = plan.diagSlots;
+      for (let i = 0; i < n; i++) {
+        data[diag[i]!]! += gmin;
+      }
+    }
   }
 
   /** Collect sorted unique breakpoint timestamps from PULSE/PWL sources in (0, tstop). */

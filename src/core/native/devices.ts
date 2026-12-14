@@ -44,6 +44,17 @@ export class RealCscBuilder {
     }
   }
 
+  /** Reserve a structural non-zero slot (i, j) even when its static value is 0. */
+  reserve(i: number, j: number): void {
+    if (i < 0 || j < 0) return;
+    const key = i * this.n + j;
+    if (!this.slotOf.has(key)) {
+      this.slotOf.set(key, this.keys.length);
+      this.keys.push(key);
+      this.values.push(0);
+    }
+  }
+
   build(): { indptr: Int32Array; indices: Int32Array; data: Float64Array } {
     const n = this.n;
     const count = this.keys.length;
@@ -79,6 +90,63 @@ export class RealCscBuilder {
       data[k] = this.values[slot]!;
     }
     return { indptr, indices, data };
+  }
+}
+
+/**
+ * Pre-compiled CSC sparsity pattern for real DC/transient MNA matrices.
+ *
+ * Eliminates per-Newton `RealCscBuilder` Map lookups, column sorting, and
+ * typed-array allocations. `indptr` and `indices` stay reference-identical
+ * across every Newton iteration so `solveRealCsc` hits the O(1) symbolic
+ * reuse fast path (`klu_refactor`).
+ */
+export class RealFastPattern {
+  readonly n: number;
+  readonly indptr: Int32Array;
+  readonly indices: Int32Array;
+  readonly baseData: Float64Array;
+  readonly stepData: Float64Array;
+  readonly data: Float64Array;
+  readonly csc: { indptr: Int32Array; indices: Int32Array; data: Float64Array };
+  private readonly slotMap: Map<number, number>[];
+
+  constructor(builder: RealCscBuilder) {
+    this.n = builder.n;
+    const built = builder.build();
+    this.indptr = built.indptr;
+    this.indices = built.indices;
+    this.baseData = built.data;
+    this.stepData = new Float64Array(built.data.length);
+    this.data = new Float64Array(built.data.length);
+    this.csc = { indptr: this.indptr, indices: this.indices, data: this.data };
+    this.slotMap = Array.from({ length: this.n }, () => new Map<number, number>());
+    for (let j = 0; j < this.n; j++) {
+      const start = this.indptr[j]!;
+      const end = this.indptr[j + 1]!;
+      const col = this.slotMap[j]!;
+      for (let p = start; p < end; p++) {
+        col.set(this.indices[p]!, p);
+      }
+    }
+  }
+
+  /** Resolve a structural CSC data index for (row, col), or -1 if grounded. */
+  slot(r: number, c: number): number {
+    if (r < 0 || c < 0) return -1;
+    const idx = this.slotMap[c]?.get(r);
+    if (idx === undefined) {
+      throw new Error(`RealFastPattern: entry (${r}, ${c}) missing from symbolic sparsity pattern`);
+    }
+    return idx;
+  }
+
+  resetStepFromBase(): void {
+    this.stepData.set(this.baseData);
+  }
+
+  resetWorkFromStep(): void {
+    this.data.set(this.stepData);
   }
 }
 
