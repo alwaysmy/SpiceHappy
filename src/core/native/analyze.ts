@@ -278,13 +278,12 @@ function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnin
   return out;
 }
 
-/** Run one analysis card against a parsed netlist using the native engine. */
-export function runNativeAnalysisOn(
+/** Preflight shared by normal runs and MC, including direct OP/TRAN solves. */
+export function validateNativeAnalysis(
   parsed: ReturnType<typeof parseNativeNetlist>,
-  card: string,
+  analysis: NativeAnalysis,
   opts: NativeEngineOptions = {},
-): NativeRunResult {
-  const analysis = parseNativeAnalysis(card);
+): string[] {
   const warnings = [...new Set(parsed.warnings)];
   // Defense in depth: parseNativeNetlist is already strict by default, but a
   // caller that parsed leniently (offline override) must still go through the
@@ -318,6 +317,17 @@ export function runNativeAnalysisOn(
   if (parsed.nodeset.size > 0 && analysis.kind === 'ac') {
     warnings.push('.nodeset has no effect on AC analysis (small-signal solve around zero bias)');
   }
+  return warnings;
+}
+
+/** Run one analysis card against a parsed netlist using the native engine. */
+export function runNativeAnalysisOn(
+  parsed: ReturnType<typeof parseNativeNetlist>,
+  card: string,
+  opts: NativeEngineOptions = {},
+): NativeRunResult {
+  const analysis = parseNativeAnalysis(card);
+  const warnings = validateNativeAnalysis(parsed, analysis, opts);
   const circuit = new NativeCircuit(parsed, opts);
   try {
     let raw: RawFile;

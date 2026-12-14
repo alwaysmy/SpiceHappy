@@ -31,7 +31,8 @@ node bench/solver-comparison/run.mjs --samples=7 --skip-sweep
 ```
 
 Solvers are only run headless: LTspice `-Run -b`, ngspice `ngspice_con -b`,
-native dist engine in-process. TINA is probed honestly (see §TINA below); when
+native dist engine in-process (main timing includes netlist parsing and metric extraction).
+TINA is probed honestly (see §TINA below); when
 unavailable its values stay `null`.
 
 ## Dataset schema (`results.json`, schemaVersion 1)
@@ -75,13 +76,19 @@ Notes for consumers:
   (plain relative error); metrics whose reference is legitimately ~0 carry an
   explicit scale (e.g. `diode_rectifier.v_min`, scale 5 V) to avoid meaningless
   percentages.
-- `speed[].layer` is `end-to-end` or `engine` (native only); external solver
-  timings include process start, subtract `processFloor` for a rough
-  simulation-only estimate.
+- `speed[].layer` is `end-to-end` or `engine` (native only, excludes parsing).
+  Primary timings contain only successful runs; failure durations stay in `rawRuns`.
+  The report and showcase recompute old timing rows from raw success flags. Overall
+  speed summarizes only the same cases completed by every measured solver.
+  External timings include process start and raw-file handling, unlike the
+  in-process native timings; `processFloor` is contextual and does not isolate pure
+  solve time. The checked-in October 2026 native primary timing generally reused
+  a parsed netlist. The archive is preserved, not evidence for later revisions.
 - `tina` values are always `null` while `solvers.tina.available` is `false`;
   no TINA number is fabricated.
-- `rawRuns` keeps every sample (including failed ones) so the report numbers can
-  be audited.
+- `rawRuns` keeps every sample (including failed ones). Missing or non-finite
+  requested metrics make an attempt fail. A solver returning normally with a
+  missing or ambiguous plot is not a successful sample.
 
 ## Adding a circuit
 

@@ -11,9 +11,11 @@
 import os from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
+import { timeWeightedMoments } from '../measure/measure.js';
 import type { SolverMetrics, VarMetrics } from '../validate/metrics.js';
 import { parseNativeNetlist, type NativeNetlist } from './netlist.js';
-import { parseNativeAnalysis, runNativeAnalysisOn } from './analyze.js';
+import { parseNativeAnalysis, runNativeAnalysisOn, validateNativeAnalysis } from './analyze.js';
+import { nativeWorkerConfig } from './backend.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
 
 export type McDistribution = 'uniform' | 'normal';
@@ -275,7 +277,14 @@ function cloneNetlist(nl: NativeNetlist): NativeNetlist {
 
 const PERTURBABLE = new Set(['R', 'C', 'L', 'V', 'I']);
 
-export function runMonteCarlo(req: McRequest): McResult {
+type SliceResult = { samples: number[]; failed: number; firstError: string | null };
+type McSlice = Pick<McRequest, 'analysis' | 'variations' | 'measure'> & {
+  netlist: NativeNetlist;
+  devs: number[][];
+};
+
+/** Validate and expand includes exactly once, before any worker or sample is started. */
+function prepareBatch(req: McRequest) {
   if (!Number.isInteger(req.runs) || req.runs < 1) throw new Error('monte carlo runs must be a positive integer');
   if (req.runs > 100_000) throw new Error('monte carlo runs exceed cap 100000');
   if (req.variations.length === 0) throw new Error('monte carlo needs at least one variation');
@@ -285,9 +294,9 @@ export function runMonteCarlo(req: McRequest): McResult {
     }
   }
 
-  const parsed = parseNativeNetlist(req.netlist, { ...(req.nativeOptions ?? {}) });
+  const parsed = parseNativeNetlist(req.netlist, req.nativeOptions);
   const byName = new Map(parsed.elements.map((e) => [e.name, e]));
-  const warnings: string[] = [];
+  const warnings = validateNativeAnalysis(parsed, parseNativeAnalysis(req.analysis), req.nativeOptions);
   for (const v of req.variations) {
     const el = byName.get(v.element.toUpperCase());
     if (!el) throw new Error(`variation element ${v.element} not found in netlist`);
@@ -300,27 +309,24 @@ export function runMonteCarlo(req: McRequest): McResult {
   const seed = req.seed ?? 1;
   const sampling = req.sampling ?? 'mc';
   const devs = sampleDeviations(req.variations, req.runs, seed, sampling);
-  const workNl = cloneNetlist(parsed);
-  const workByName = new Map(workNl.elements.map((e) => [e.name, e]));
-  const targetEls = req.variations.map((v) => workByName.get(v.element.toUpperCase())!);
-  const baseVals = targetEls.map((el) => el.value);
-  const baseSources = targetEls.map((el) => el.source);
+  const slice: McSlice = {
+    netlist: parsed, analysis: req.analysis, variations: req.variations, measure: req.measure, devs,
+  };
+  return { seed, sampling, warnings, slice };
+}
 
+export function runMonteCarlo(req: McRequest): McResult {
+  const batch = prepareBatch(req);
   const started = Date.now();
-  const { samples, failed, firstError } = executeMonteCarloSlice(
-    parsed,
-    workNl,
-    targetEls,
-    baseVals,
-    baseSources,
-    devs,
-    0,
-    req.runs,
-    req.analysis,
-    req.measure,
-    req.nativeOptions,
-  );
+  return finishBatch(req, batch, executeMonteCarloSlice(batch.slice, req.nativeOptions), started);
+}
 
+function finishBatch(
+  req: McRequest,
+  { seed, sampling, warnings }: ReturnType<typeof prepareBatch>,
+  { samples, failed, firstError }: SliceResult,
+  started: number,
+): McResult {
   if (samples.length === 0) {
     throw new Error(`monte carlo produced no successful samples${firstError ? ` (first error: ${firstError})` : ''}`);
   }
@@ -343,8 +349,7 @@ export function runMonteCarlo(req: McRequest): McResult {
   };
 }
 
-
-function scalarFromTrace(values: Float64Array, mode: McMeasureMode): number {
+function scalarFromTrace(times: Float64Array, values: Float64Array, mode: McMeasureMode): number {
   const n = values.length;
   if (n === 0) return NaN;
   if (mode === 'final') return values[n - 1]!;
@@ -358,32 +363,19 @@ function scalarFromTrace(values: Float64Array, mode: McMeasureMode): number {
     for (let i = 0; i < n; i++) if (values[i]! < m) m = values[i]!;
     return m;
   }
-  if (mode === 'mean') {
-    let s = 0;
-    for (let i = 0; i < n; i++) s += values[i]!;
-    return s / n;
-  }
-  if (mode === 'rms') {
-    let s = 0;
-    for (let i = 0; i < n; i++) { const v = values[i]!; s += v * v; }
-    return Math.sqrt(s / n);
-  }
+  if (mode === 'mean' || mode === 'rms') return timeWeightedMoments(times, values)[mode];
   return NaN;
 }
 
 function executeMonteCarloSlice(
-  parsed: NativeNetlist,
-  workNl: NativeNetlist,
-  targetEls: NativeNetlist['elements'],
-  baseVals: number[],
-  baseSources: Array<NativeNetlist['elements'][number]['source']>,
-  devs: number[][],
-  startIdx: number,
-  endIdx: number,
-  analysis: string,
-  measure: { node: string; mode: McMeasureMode },
+  { netlist: parsed, analysis, measure, variations, devs }: McSlice,
   nativeOptions?: NativeEngineOptions,
-): { samples: number[]; failed: number; firstError: string | null } {
+): SliceResult {
+  const workNl = cloneNetlist(parsed);
+  const workByName = new Map(workNl.elements.map((e) => [e.name, e]));
+  const targetEls = variations.map((v) => workByName.get(v.element.toUpperCase())!);
+  const baseVals = targetEls.map((el) => el.value);
+  const baseSources = targetEls.map((el) => el.source);
   const parsedAnalysis = parseNativeAnalysis(analysis || '.op');
   const scalarModes = new Set<McMeasureMode>(['final', 'max', 'min', 'mean', 'rms']);
   const rawNode = measure.node.trim().toLowerCase();
@@ -397,8 +389,7 @@ function executeMonteCarloSlice(
   let failed = 0;
   let firstError: string | null = null;
 
-  for (let i = startIdx; i < endIdx; i++) {
-    const row = devs[i]!;
+  for (const row of devs) {
     for (let j = 0; j < targetEls.length; j++) {
       const scale = 1 + row[j]!;
       const el = targetEls[j]!;
@@ -439,7 +430,7 @@ function executeMonteCarloSlice(
           if (!trace || trace.length === 0) {
             throw new Error(`measure ${measure.node}:${measure.mode} not found in result`);
           }
-          const v = scalarFromTrace(trace, measure.mode);
+          const v = scalarFromTrace(tr.times, trace, measure.mode);
           if (!Number.isFinite(v)) {
             throw new Error(`measure ${measure.node}:${measure.mode} produced non-finite value`);
           }
@@ -461,11 +452,21 @@ function executeMonteCarloSlice(
   return { samples, failed, firstError };
 }
 
+/** The installed build needs only Node. Source-mode runs (tsx/vitest) also use real workers. */
+function workerEntry(): URL {
+  if (!fileURLToPath(import.meta.url).endsWith('.ts')) return new URL('./montecarlo-worker.js', import.meta.url);
+  const entry = new URL('./montecarlo-worker.ts', import.meta.url).href;
+  const bootstrap = `
+    import { createRequire } from 'node:module';
+    const entry = ${JSON.stringify(entry)};
+    await createRequire(entry)('tsx/esm/api').tsImport(entry, entry);
+  `;
+  return new URL('data:text/javascript,' + encodeURIComponent(bootstrap));
+}
+
 /**
- * Multi-core batched Monte Carlo using Node worker_threads.
- * Splits deterministic pre-sampled deviations across CPU cores while preserving
- * exact sample ordering and seed reproducibility. Automatically falls back to
- * single-threaded `runMonteCarlo` for small batches or single-core hosts.
+ * Split one deterministic deviation matrix, then collect each chunk in input
+ * order. Small jobs and custom solver closures remain on the calling thread.
  */
 export async function runMonteCarloParallel(
   req: McRequest,
@@ -473,140 +474,61 @@ export async function runMonteCarloParallel(
 ): Promise<McResult & { workersUsed: number }> {
   const cpuCount = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
   const minRuns = opts?.minRunsForParallel ?? 64;
-  const maxWorkers = Math.max(1, Math.min(opts?.workers ?? cpuCount, Math.floor(req.runs / 16)));
-  if (req.runs < minRuns || maxWorkers <= 1) {
-    return { ...runMonteCarlo(req), workersUsed: 1 };
+  const requested = opts?.workers ?? cpuCount;
+  if (!Number.isInteger(requested) || requested < 1) throw new Error('MC workers must be a positive integer');
+  const maxWorkers = Math.min(requested, Math.floor(req.runs / 16));
+  if (req.runs < minRuns || maxWorkers <= 1) return { ...runMonteCarlo(req), workersUsed: 1 };
+
+  const config = nativeWorkerConfig(req.nativeOptions);
+  if (!config) {
+    const result = runMonteCarlo(req);
+    result.warnings.push('MC using one worker: custom solver factories cannot be cloned across threads');
+    return { ...result, workersUsed: 1 };
   }
 
-  // Validate inputs upfront on main thread so errors match runMonteCarlo synchronously.
-  if (!Number.isInteger(req.runs) || req.runs < 1) throw new Error('monte carlo runs must be a positive integer');
-  if (req.runs > 100_000) throw new Error('monte carlo runs exceed cap 100000');
-  if (req.variations.length === 0) throw new Error('monte carlo needs at least one variation');
-  for (const v of req.variations) {
-    if (!(v.tolerance >= 0) || !Number.isFinite(v.tolerance)) {
-      throw new Error(`variation ${v.element}: tolerance must be a non-negative finite number`);
-    }
-  }
-
-  const parsed = parseNativeNetlist(req.netlist, { ...(req.nativeOptions ?? {}) });
-  const byName = new Map(parsed.elements.map((e) => [e.name, e]));
-  const warnings: string[] = [];
-  for (const v of req.variations) {
-    const el = byName.get(v.element.toUpperCase());
-    if (!el) throw new Error(`variation element ${v.element} not found in netlist`);
-    if (!PERTURBABLE.has(el.kind)) {
-      throw new Error(`variation element ${v.element} (${el.kind}) has no multiplicative value; only R/C/L/V/I are supported`);
-    }
-    if (el.value === 0 && !el.source) warnings.push(`${v.element} has value 0 — tolerance has no effect`);
-  }
-
-  const seed = req.seed ?? 1;
-  const sampling = req.sampling ?? 'mc';
-  const devs = sampleDeviations(req.variations, req.runs, seed, sampling);
+  const batch = prepareBatch(req);
   const started = Date.now();
-
-  // Only spawn workers when running from compiled .js (dist) so worker_threads can import directly;
-  // under tsx/vitest (.ts source), run chunked in-process with fast tran/op paths.
-  const selfPath = fileURLToPath(import.meta.url);
-  if (!selfPath.endsWith('.js') && !selfPath.endsWith('.mjs')) {
-    return { ...runMonteCarlo(req), workersUsed: 1 };
-  }
-
+  const entry = workerEntry();
+  // A parent launched via --input-type=module (stdin/-e) cannot pass that flag to a file worker.
+  const args = process.execArgv.filter((arg, i, argv) =>
+    !/^--input-type(?:=|$)/.test(arg) && argv[i - 1] !== '--input-type');
+  const launch = args.length === process.execArgv.length ? {} : { execArgv: args };
+  const workers: Worker[] = [];
   const chunkSize = Math.ceil(req.runs / maxWorkers);
-  const promises: Array<Promise<{ samples: number[]; failed: number; firstError: string | null }>> = [];
-  const workerScript = `
-    const { parentPort, workerData } = require('node:worker_threads');
-    import(${JSON.stringify(import.meta.url)}).then(({ runMonteCarloPreSampled }) => {
-      const out = runMonteCarloPreSampled(workerData);
-      parentPort.postMessage(out);
-    }).catch((err) => {
-      setImmediate(() => { throw err; });
-    });
-  `;
-
-  for (let w = 0; w < maxWorkers; w++) {
-    const startIdx = w * chunkSize;
-    const endIdx = Math.min(req.runs, startIdx + chunkSize);
-    if (startIdx >= endIdx) break;
-    const sliceDevs = devs.slice(startIdx, endIdx);
-    promises.push(
-      new Promise((resolve, reject) => {
-        const worker = new Worker(workerScript, {
-          eval: true,
-          workerData: {
-            netlist: req.netlist,
-            analysis: req.analysis,
-            variations: req.variations,
-            measure: req.measure,
-            devs: sliceDevs,
-          },
-        });
-        worker.on('message', resolve);
-        worker.on('error', reject);
-        worker.on('exit', (code) => {
-          if (code !== 0) reject(new Error(`MC worker exited with code ${code}`));
-        });
-      }),
-    );
+  const promises: Promise<SliceResult>[] = [];
+  for (let i = 0; i < req.runs; i += chunkSize) {
+    const slice = { ...batch.slice, devs: batch.slice.devs.slice(i, i + chunkSize) };
+    promises.push(new Promise<SliceResult>((resolve, reject) => {
+      const worker = new Worker(entry, { ...launch, workerData: { slice, config } });
+      workers.push(worker);
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', (code) => reject(new Error(`MC worker exited without a result (code ${code})`)));
+    }));
   }
 
-  const parts = await Promise.all(promises);
-  const samples: number[] = [];
-  let failed = 0;
-  let firstError: string | null = null;
+  // Promise.all preserves the chunk order even when workers finish out of order.
+  const parts = await Promise.all(promises).catch(async (err) => {
+    await Promise.allSettled(workers.map((worker) => worker.terminate()));
+    throw err;
+  });
+  const combined: SliceResult = { samples: [], failed: 0, firstError: null };
   for (const part of parts) {
-    for (const s of part.samples) samples.push(s);
-    failed += part.failed;
-    if (firstError === null && part.firstError !== null) firstError = part.firstError;
+    for (const s of part.samples) combined.samples.push(s);
+    combined.failed += part.failed;
+    combined.firstError ??= part.firstError;
   }
-
-  if (samples.length === 0) {
-    throw new Error(`monte carlo produced no successful samples${firstError ? ` (first error: ${firstError})` : ''}`);
-  }
-  if (failed > 0) warnings.push(`${failed}/${req.runs} samples failed${firstError ? ` (first error: ${firstError})` : ''}`);
-
-  const stats = statsOf(samples, req.spec);
-  return {
-    runs: req.runs,
-    completed: samples.length,
-    failed,
-    seed,
-    sampling,
-    variations: req.variations,
-    measure: req.measure,
-    stats,
-    ...(stats.yield !== undefined ? { yield: stats.yield } : {}),
-    samples,
-    durationMs: Date.now() - started,
-    warnings,
-    workersUsed: promises.length,
-  };
+  return { ...finishBatch(req, batch, combined, started), workersUsed: workers.length };
 }
 
-/** Worker entry point for pre-sampled deviation slices. */
-export function runMonteCarloPreSampled(input: {
-  netlist: string;
-  analysis: string;
-  variations: McVariation[];
-  measure: { node: string; mode: McMeasureMode };
-  devs: number[][];
-}): { samples: number[]; failed: number; firstError: string | null } {
-  const parsed = parseNativeNetlist(input.netlist);
-  const workNl = cloneNetlist(parsed);
-  const workByName = new Map(workNl.elements.map((e) => [e.name, e]));
-  const targetEls = input.variations.map((v) => workByName.get(v.element.toUpperCase())!);
-  const baseVals = targetEls.map((el) => el.value);
-  const baseSources = targetEls.map((el) => el.source);
-  return executeMonteCarloSlice(
-    parsed,
-    workNl,
-    targetEls,
-    baseVals,
-    baseSources,
-    input.devs,
-    0,
-    input.devs.length,
-    input.analysis,
-    input.measure,
-  );
+/** Also accepts an expanded netlist snapshot so workers never re-read .include files. */
+export function runMonteCarloPreSampled(input: Omit<McSlice, 'netlist'> & {
+  netlist: string | NativeNetlist;
+  nativeOptions?: NativeEngineOptions;
+}): SliceResult {
+  const netlist = typeof input.netlist === 'string'
+    ? parseNativeNetlist(input.netlist, input.nativeOptions)
+    : input.netlist;
+  validateNativeAnalysis(netlist, parseNativeAnalysis(input.analysis), input.nativeOptions);
+  return executeMonteCarloSlice({ ...input, netlist }, input.nativeOptions);
 }

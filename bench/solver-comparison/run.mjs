@@ -35,6 +35,8 @@ import { cleanupWorkDir } from '../../dist/core/sim/workdir.js';
 import { parseRaw } from '../../dist/core/raw/parse.js';
 import { parseNativeNetlist } from '../../dist/core/native/netlist.js';
 import { runNativeAnalysisOn } from '../../dist/core/native/analyze.js';
+import { loadNativeBackend } from '../../dist/core/native/backend.js';
+import { timingStats } from './timing.mjs';
 
 const HERE = import.meta.dirname;
 const ROOT = path.resolve(HERE, '..', '..');
@@ -50,6 +52,7 @@ const flags = new Map(
 const QUICK = flags.has('quick');
 const SKIP_SWEEP = flags.has('skip-sweep') || QUICK;
 const SAMPLES = Number(flags.get('samples') ?? (QUICK ? 3 : 5));
+if (!Number.isSafeInteger(SAMPLES) || SAMPLES < 1) throw new Error('--samples must be a positive integer');
 const REPEAT_RUNS = 3;
 const OUT_PATH = path.resolve(HERE, flags.get('out') ?? 'results.json');
 const ONLY = flags.has('only') ? new Set(flags.get('only').split(',').map((s) => s.trim())) : null;
@@ -100,8 +103,8 @@ const plotMatchers = {
 function pickPlot(raw, analysis) {
   const matcher = plotMatchers[analysis];
   if (matcher) {
-    const found = raw.plots.find((plot) => matcher.test(plot.plotname) || matcher.test(plot.title));
-    if (found) return found;
+    const found = raw.plots.filter((plot) => matcher.test(plot.plotname));
+    return found.length === 1 ? found[0] : null;
   }
   return raw.plots[raw.plots.length - 1] ?? null;
 }
@@ -256,8 +259,11 @@ function computeMetric(raw, analysis, spec) {
 function extractMetrics(raw, circuit) {
   const values = {};
   for (const spec of circuit.metrics) {
-    values[spec.id] = computeMetric(raw, circuit.analysis[0], spec);
+    const value = computeMetric(raw, circuit.analysis[0], spec);
+    if (!Number.isFinite(value)) throw new Error(`missing or non-finite ${circuit.analysis[0]} metric ${spec.id}`);
+    values[spec.id] = value;
   }
+  if (circuit.metrics.length === 0) throw new Error('no metrics specified');
   return values;
 }
 
@@ -266,7 +272,7 @@ function retryWarnings(logText, stdout, stderr) {
 }
 
 
-async function detectEnvironment(cfg) {
+async function detectEnvironment(cfg, backend) {
   const versions = { ltspice: null, ngspice: null, tina: null, spicehappy: null };
   const solvers = {
     ltspice: { available: false, version: null, exe: null, problems: [] },
@@ -326,12 +332,12 @@ async function detectEnvironment(cfg) {
   // Native engine: warm up once on a tiny netlist to prove it is usable.
   try {
     const parsed = parseNativeNetlist('V1 in 0 1\nR1 in 0 1k\n.op\n.end\n');
-    runNativeAnalysisOn(parsed, '.op');
+    runNativeAnalysisOn(parsed, '.op', backend.options);
     solvers.native = {
       available: true,
       version: JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version,
-      backend: 'dist native engine (JS/WASM hybrid)',
-      problems: [],
+      backend: backend.warning ? 'dense fallback' : 'WASM loaded (small circuits can use dense path)',
+      problems: backend.warning ? [backend.warning] : [],
     };
     versions.spicehappy = solvers.native.version;
   } catch (error) {
@@ -344,7 +350,8 @@ async function detectEnvironment(cfg) {
       cpu: `${os.cpus()[0]?.model ?? 'unknown'} x${os.cpus().length}`,
       memoryGb: Number((os.totalmem() / 1024 ** 3).toFixed(1)),
       versions,
-      measurement: 'same machine, same process invocation style, files under the repository; external solver wall time includes process start',
+      measurement: 'same machine; external timing includes process start and raw parsing; native in-process includes netlist parsing and metric extraction, with a preloaded backend',
+      nativePrimaryTimingIncludesNetlistParse: true,
     },
     solvers,
   };
@@ -371,7 +378,7 @@ async function runExternal(circuit, netlistPath, solverId, solverInfo) {
     let parseError = null;
     if (rawText) {
       try {
-        const raw = parseRaw(rawText);
+        const raw = parseRaw(rawText, solverId);
         metrics = extractMetrics(raw, circuit);
       } catch (error) {
         parseError = `raw parse failed: ${error.message}`;
@@ -384,16 +391,18 @@ async function runExternal(circuit, netlistPath, solverId, solverInfo) {
       parseError,
       error: result.ok ? (metrics === null ? parseError ?? 'no raw/metrics' : null) : [result.stderr, result.stdout].filter(Boolean).join('\n').slice(-600) || 'solver exited non-zero',
     };
+  } catch (error) {
+    return { ok: false, metrics: null, warnings: [], parseError: null, error: error.message };
   } finally {
     await cleanupWorkDir({ workDir }).catch(() => {});
   }
 }
 
-function runNative(circuit, netlist, preparsed) {
+function runNative(circuit, netlist, backend) {
   try {
-    const parsed = preparsed ?? parseNativeNetlist(netlist);
+    const parsed = parseNativeNetlist(netlist);
     const card = analysisCardOf(netlist);
-    const result = runNativeAnalysisOn(parsed, card);
+    const result = runNativeAnalysisOn(parsed, card, backend.options);
     return {
       ok: true,
       metrics: extractMetrics(result.raw, circuit),
@@ -412,8 +421,8 @@ async function timedRun(runner) {
   return { ...outcome, ms: performance.now() - started };
 }
 
-async function executeSample({ circuit, netlistPath, netlistText, solverId, solverInfo, preparsed }) {
-  if (solverId === 'native') return timedRun(() => runNative(circuit, netlistText, preparsed));
+async function executeSample({ circuit, netlistPath, netlistText, solverId, solverInfo, backend }) {
+  if (solverId === 'native') return timedRun(() => runNative(circuit, netlistText, backend));
   return timedRun(() => runExternal(circuit, netlistPath, solverId, solverInfo));
 }
 
@@ -464,7 +473,7 @@ function scaleSourceAmplitude(netlist, kind, factor) {
   return scaled;
 }
 
-async function runSweep(circuit, netlist, solverId, solverInfo, writeRoot) {
+async function runSweep(circuit, netlist, solverId, solverInfo, writeRoot, backend) {
   const points = circuit.sweep?.values ?? [];
   const failures = [];
   let okCount = 0;
@@ -478,7 +487,7 @@ async function runSweep(circuit, netlist, solverId, solverInfo, writeRoot) {
     }
     const variantPath = path.join(writeRoot, `${circuit.id}-sweep-${String(factor).replace(/[^\w.-]/g, '_')}.cir`);
     await writeFile(variantPath, variant, 'utf8');
-    const sample = await executeSample({ circuit, netlistPath: variantPath, netlistText: variant, solverId, solverInfo });
+    const sample = await executeSample({ circuit, netlistPath: variantPath, netlistText: variant, solverId, solverInfo, backend });
     if (sample.ok) okCount += 1;
     else if (failures.length < 3) failures.push({ factor, error: (sample.error ?? 'unknown failure').slice(0, 240) });
   }
@@ -486,7 +495,7 @@ async function runSweep(circuit, netlist, solverId, solverInfo, writeRoot) {
 }
 
 /** Minimal-circuit process-start floor (same netlist, 5 samples) for honest speed attribution. */
-async function measureProcessFloor(activeSolvers, solvers, workRoot) {
+async function measureProcessFloor(activeSolvers, solvers, workRoot, backend) {
   const netlist = '* process floor\nV1 in 0 1\nR1 in 0 1k\n.op\n.end\n';
   const floorPath = path.join(workRoot, '_floor_op.cir');
   await writeFile(floorPath, netlist, 'utf8');
@@ -497,7 +506,7 @@ async function measureProcessFloor(activeSolvers, solvers, workRoot) {
       if (solverId === 'native') {
         const started = performance.now();
         try {
-          runNativeAnalysisOn(parseNativeNetlist(netlist), '.op');
+          runNativeAnalysisOn(parseNativeNetlist(netlist), '.op', backend.options);
           samples.push(performance.now() - started);
         } catch {
           samples.push(null);
@@ -506,30 +515,39 @@ async function measureProcessFloor(activeSolvers, solvers, workRoot) {
         const started = performance.now();
         try {
           const result = await runNetlist(solverId, solvers[solverId].exe, floorPath, { timeoutMs: TIMEOUT_MS });
-          await cleanupWorkDir(result).catch(() => {});
-          samples.push(result.ok ? performance.now() - started : null);
+          const invocationMs = performance.now() - started;
+          try {
+            if (!result.ok || !result.rawPath) throw new Error('floor invocation produced no valid result');
+            const raw = parseRaw(await readFile(result.rawPath), solverId);
+            const op = pickPlot(raw, 'op');
+            const vin = op ? realData(op, 'v(in)')?.[0] : undefined;
+            samples.push(Number.isFinite(vin) && Math.abs(vin - 1) <= 1e-6 ? invocationMs : null);
+          } finally {
+            await cleanupWorkDir(result).catch(() => {});
+          }
         } catch {
           samples.push(null);
         }
       }
     }
-    const okSamples = samples.filter((value) => value !== null).sort((a, b) => a - b);
+    const sampleMs = samples.map((value) => value === null ? null : Number(value.toFixed(3)));
+    const times = timingStats(sampleMs);
     rows.push({
       solver: solverId,
       netlist: '* process floor / V1 in 0 1 / R1 in 0 1k / .op',
       includesProcessStart: solverId !== 'native',
-      medianMs: okSamples.length ? Number(okSamples[Math.floor(okSamples.length / 2)].toFixed(3)) : null,
-      minMs: okSamples.length ? Number(okSamples[0].toFixed(3)) : null,
-      samples: samples.map((value) => (value === null ? null : Number(value.toFixed(3)))),
+      medianMs: times.medianMs,
+      minMs: times.minMs,
+      samples: sampleMs,
     });
   }
   return rows;
 }
 
-async function main() {
+async function main(backend) {
   const startedAt = new Date();
   const config = await loadConfig();
-  const { environment, solvers } = await detectEnvironment(config);
+  const { environment, solvers } = await detectEnvironment(config, backend);
   const circuitsDoc = JSON.parse(await readFile(path.join(HERE, 'circuits.json'), 'utf8'));
   const circuits = circuitsDoc.circuits.filter((circuit) => !ONLY || ONLY.has(circuit.id));
   const activeSolvers = ['ltspice', 'ngspice', 'native'].filter((id) => solvers[id].available);
@@ -576,7 +594,7 @@ async function main() {
     for (const solverId of activeSolvers) {
       const runs = [];
       for (let index = 0; index < SAMPLES; index++) {
-        const sample = await executeSample({ circuit, netlistPath, netlistText, solverId, solverInfo: solvers[solverId], preparsed: preparsedNative });
+        const sample = await executeSample({ circuit, netlistPath, netlistText, solverId, solverInfo: solvers[solverId], backend });
         runs.push(sample);
         results.rawRuns.push({
           circuit: circuit.id,
@@ -597,7 +615,7 @@ async function main() {
         for (let index = 0; index < SAMPLES; index++) {
           const started = performance.now();
           try {
-            runNativeAnalysisOn(preparsedNative, card);
+            runNativeAnalysisOn(preparsedNative, card, backend.options);
             engineRuns.push(performance.now() - started);
           } catch {
             engineRuns.push(null);
@@ -607,32 +625,34 @@ async function main() {
       const okRuns = runs.filter((run) => run.ok);
       const firstOk = okRuns[0] ?? null;
       record.solvers[solverId] = { runs, firstOk, engineRuns };
-      const speeds = runs.map((run) => run.ms).filter((ms) => Number.isFinite(ms));
-      speeds.sort((a, b) => a - b);
+      const speeds = okRuns.map((run) => Number(run.ms.toFixed(3)));
+      const times = timingStats(speeds);
       results.speed.push({
         circuit: circuit.id,
         analysis: circuit.analysis[0],
         solver: solverId,
         layer: 'end-to-end',
-        medianMs: speeds.length ? Number(speeds[Math.floor(speeds.length / 2)].toFixed(3)) : null,
-        minMs: speeds.length ? Number(Math.min(...speeds).toFixed(3)) : null,
-        samples: runs.map((run) => Number(run.ms.toFixed(3))),
+        medianMs: times.medianMs,
+        minMs: times.minMs,
+        samples: speeds,
+        successfulSamplesOnly: true,
         includesProcessStart: solverId !== 'native',
         okRuns: okRuns.length,
         attempts: runs.length,
       });
       if (engineRuns) {
-        const engineMs = engineRuns.filter((ms) => ms !== null).sort((a, b) => a - b);
+        const samples = engineRuns.map((ms) => ms === null ? null : Number(ms.toFixed(3)));
+        const times = timingStats(samples);
         results.speed.push({
           circuit: circuit.id,
           analysis: circuit.analysis[0],
           solver: solverId,
           layer: 'engine',
-          medianMs: engineMs.length ? Number(engineMs[Math.floor(engineMs.length / 2)].toFixed(3)) : null,
-          minMs: engineMs.length ? Number(Math.min(...engineMs).toFixed(3)) : null,
-          samples: engineMs.map((ms) => Number(ms.toFixed(3))),
+          medianMs: times.medianMs,
+          minMs: times.minMs,
+          samples,
           includesProcessStart: false,
-          okRuns: engineMs.length,
+          okRuns: times.sampleCount,
           attempts: engineRuns.length,
         });
       }
@@ -644,7 +664,7 @@ async function main() {
         okRuns: okRuns.length,
         runs: runs.length,
         warnings: runs.reduce((sum, run) => sum + run.warnings.length, 0),
-        error: firstOk ? null : (runs[0]?.error ?? 'no successful run'),
+        error: runs.find((run) => !run.ok)?.error ?? null,
         iterations: null,
       });
       const repeatability = maxRepeatability(runs, circuit);
@@ -713,7 +733,7 @@ async function main() {
       if (!circuit.sweep) continue;
       const netlistText = perCircuit.get(circuit.id).netlistText;
       for (const solverId of activeSolvers) {
-        const sweep = await runSweep(circuit, netlistText, solverId, solvers[solverId], workRoot);
+        const sweep = await runSweep(circuit, netlistText, solverId, solvers[solverId], workRoot, backend);
         results.sweeps.push(sweep);
         console.log(`  sweep ${circuit.id}/${solverId}: ${sweep.okCount}/${sweep.points} ok`);
       }
@@ -721,7 +741,7 @@ async function main() {
   }
 
   // ---- process-start floor ----
-  results.processFloor = await measureProcessFloor(activeSolvers, solvers, workRoot);
+  results.processFloor = await measureProcessFloor(activeSolvers, solvers, workRoot, backend);
 
   // ---- limitations (always present, generated honestly) ----
   results.limitations = buildLimitations(results);
@@ -743,10 +763,10 @@ function safeParseNative(netlistText) {
 function buildLimitations(results) {
   const limitations = [
     'Data is from one machine and one run session; do not extrapolate absolute timings to other hardware.',
-    'External solver wall time includes process start; the measured process-start floor per solver is in processFloor (subtract it to approximate simulation-only cost).',
+    'External timings include process start and raw parsing. processFloor measures the smallest circuit invocation, not an exact separable cost.',
     'Analytic references are closed-form values for the listed topologies; non-linear circuits instead use LTspice as the cross-solver reference (method="cross").',
     'Cross-solver comparisons mix different device models/implementations (e.g. native BJT lacks Early effect; native diode lacks breakdown), so differences include model differences, not only solver accuracy.',
-    'Native timing is in-process (no process start); its "engine" layer additionally excludes netlist parsing.',
+    'Native timing is in-process with a preloaded backend, including netlist parsing in the main samples and excluding it in the engine layer.',
     'TINA-TI is not usable for this comparison on this machine (see solvers.tina.reason); its values are null everywhere and were not fabricated.',
     'Warning counts are heuristic (log/stdout keyword scan), not a solver-internal convergence diagnostic.',
     'Repeatability uses 3 repeated runs of the same netlist; it does not cover thread scheduling/OS-load variance outside this session.',
@@ -758,7 +778,12 @@ function buildLimitations(results) {
   return limitations;
 }
 
-main().catch((error) => {
+const backend = await loadNativeBackend();
+try {
+  await main(backend);
+} catch (error) {
   console.error(error);
   process.exitCode = 1;
-});
+} finally {
+  backend.dispose();
+}

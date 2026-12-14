@@ -38,3 +38,20 @@ node bench/run-bench.mjs --update-baseline   # 刷新 bench/baseline.json（提�
 ## 当前基线（v0.5.0 / 本机）
 
 见 `bench/baseline.json`；报告 `audit/exec/perf-baseline.md` 给出表格与优化前后对比。
+
+## Native solver correctness gate
+
+`npm run bench:native` requires a usable independent reference (ngspice preferred
+over LTspice); `-- --ref=ngspice` or `-- --ref=ltspice` pins it without fallback.
+An unavailable required reference exits 2; failed native/reference runs, missing
+comparisons, or out-of-tolerance required metrics exit 1. Use
+`npm run bench:native -- --native-only` for a convergence smoke plus the two
+analytic OP fixtures, which makes no independent accuracy or speed claim.
+
+The switching-circuit checks require finite mean/RMS/final measurements for every
+declared output, using absolute error in volts and a threshold of the larger of
+100 µV or the declared percentage of the reference value. Additional analyses in
+the same netlist still need their own valid comparisons. Explicit convergence-only
+cases and analytic exceptions are labeled; timings only pair verified runs with
+the same analyses and positive measured durations. These integer-millisecond
+run durations do not measure sub-millisecond speedups or pure algorithm time.
