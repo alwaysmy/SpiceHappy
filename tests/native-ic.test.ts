@@ -145,15 +145,17 @@ describe('native .ic / .nodeset: 解析与 fail-closed', () => {
     expect(() => parseNativeNetlist(`${TITLE}\nL1 a 0 1m\n.nodeset i(L1)=1\n`)).toThrow(/only supports v\(node\)/);
   });
 
-  it('.ic 指向非电容节点 → 可见 warning（不会被静默吞掉）', () => {
-    const nl = parseNativeNetlist(`${TITLE}\nV1 in 0 1\nR1 in out 1k\nR2 out 0 1k\n.ic v(out)=1\n`);
-    expect(nl.warnings.some((w) => /no effect.*capacitor/.test(w))).toBe(true);
+  it('.ic v(node)=x 无 UIC → SPICE3 Norton 钳位 DC OP 后释放进入瞬态', () => {
+    const net = `${TITLE}\nR1 out 0 1k\nC1 out 0 1u\n.ic v(out)=3\n`;
+    const res = runNativeAnalysis(net, '.tran 10u 100u');
+    const plot = res.raw.plots[0]!;
+    const vIdx = plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)');
+    expect(plot.series[vIdx]!.data[0]!).toBeCloseTo(3.0, 2);
   });
 
-  it('.ic 没有 UIC → fail-closed（不静默忽略）', () => {
-    const net = `${TITLE}\nL1 out 0 1m\nC1 out 0 1u\n.ic v(out)=1\n`;
+  it('.ic i(L) 没有 UIC → fail-closed（电感初流仅支持 UIC）', () => {
+    const net = `${TITLE}\nL1 out 0 1m\nC1 out 0 1u\n.ic i(L1)=1\n`;
     expect(() => runNativeAnalysis(net, '.tran 10n 1u')).toThrow(/requires UIC/);
-    expect(() => runNativeAnalysis(net, '.tran 10n 1u')).toThrow(/\.tran <tstep> <tstop> UIC/);
   });
 
   it('.ic 用于非瞬态分析 → warning；.nodeset + UIC → warning', () => {

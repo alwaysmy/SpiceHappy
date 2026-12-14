@@ -155,12 +155,27 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
   }
   let vb = new Float64Array(this.bjts.length * 2);
   let vm = new Float64Array(this.mosfets.length * 5);
-  // `.nodeset v(node)=x`：DC 工作点 Newton 的初值猜测（只影响收敛路径/多解选择）。
-  // 把节点猜测换算成非线性器件的初始结电压/端电压；与节点相关的才覆盖默认猜测
-  // （例如齐纳二极管默认从击穿点起步，未指定节点的 nodeset 不破坏它）。
-  if (mode === 'dc' && this.nodeset.size > 0) {
-    const guess = (name: string): number => (name === '' ? 0 : (this.nodeset.get(name) ?? 0));
-    const touched = (names: string[]): boolean => names.some((n) => n !== '' && this.nodeset.has(n));
+  // SPICE3 `.ic v(node)=x` without UIC: during transient DC OP (`tranDcInit`),
+  // clamp each specified node via a 1 mΩ Norton source (G_ic = 1e3 S) and seed
+  // junction guesses, then release the clamp at t > 0.
+  const icClamps: Array<{ idx: number; val: number }> = [];
+  if (mode === 'dc' && this.tranDcInit && this.ic.nodeVoltages.size > 0) {
+    for (const [nodeName, val] of this.ic.nodeVoltages) {
+      const idx = this.index.get(nodeName);
+      if (idx !== undefined) icClamps.push({ idx, val });
+    }
+  }
+  const hasIcClamp = icClamps.length > 0;
+  const IC_CLAMP_G = 1e3;
+
+  // `.nodeset v(node)=x` (and `.ic v(node)=x` during tranDcInit)：DC 工作点 Newton 的初值猜测
+  if (mode === 'dc' && (this.nodeset.size > 0 || hasIcClamp)) {
+    const guessMap = new Map<string, number>(this.nodeset);
+    if (hasIcClamp) {
+      for (const [nodeName, val] of this.ic.nodeVoltages) guessMap.set(nodeName, val);
+    }
+    const guess = (name: string): number => (name === '' ? 0 : (guessMap.get(name) ?? 0));
+    const touched = (names: string[]): boolean => names.some((n) => n !== '' && guessMap.has(n));
     this.diodes.forEach((e, d) => {
       const [i, j] = e.nodes as [string, string];
       if (touched([i, j])) vd[d] = guess(i) - guess(j);
@@ -253,6 +268,14 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           denseWorkA!.set(denseBaseA!);
         }
         denseWorkZ!.set(denseBaseZ!);
+        if (hasIcClamp) {
+          const clampScale = sourceScale ?? 1;
+          for (let ci = 0; ci < icClamps.length; ci++) {
+            const cl = icClamps[ci]!;
+            denseWorkA![cl.idx * size + cl.idx]! += IC_CLAMP_G;
+            denseWorkZ![cl.idx]! += IC_CLAMP_G * cl.val * clampScale;
+          }
+        }
         if (hasNonlinear || gminVal > 0) {
           this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gminVal, 0, undefined, prevX, denseBidx);
         }
@@ -272,6 +295,14 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           ...(sourceScale !== undefined ? { sourceScale } : {}),
           ...(indRser > 0 ? { indRser } : {}),
         });
+        if (hasIcClamp) {
+          const clampScale = sourceScale ?? 1;
+          for (let ci = 0; ci < icClamps.length; ci++) {
+            const cl = icClamps[ci]!;
+            A.add(cl.idx, cl.idx, IC_CLAMP_G);
+            z[cl.idx]! += IC_CLAMP_G * cl.val * clampScale;
+          }
+        }
         curX = this.solveReal(A, z, hasNonlinear);
       }
       const v = curX.subarray(0, n);

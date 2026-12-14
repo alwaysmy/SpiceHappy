@@ -299,16 +299,14 @@ export function validateNativeAnalysis(
   }
   const icSpecified = parsed.ic.nodeVoltages.size > 0 || parsed.ic.inductorCurrents.size > 0;
   if (icSpecified) {
-    if (analysis.kind === 'tran' && !analysis.uic) {
-      // SPICE 语义：`.ic` 只用于 UIC 瞬态起点；无 UIC 时它会被忽略或产生无意义初态
-      // （ngspice 实测同网表无 UIC 时输出发散）。native 选择 fail-closed 而不是静默跑错。
+    if (analysis.kind === 'tran' && !analysis.uic && parsed.ic.inductorCurrents.size > 0) {
       throw new Error(
-        'native backend: .ic requires UIC on the .tran card (e.g. `.tran <tstep> <tstop> UIC`); ' +
-          'without UIC the transient starts from the DC operating point and .ic has no defined meaning',
+        'native backend: .ic i(L) requires UIC on the .tran card (e.g. `.tran <tstep> <tstop> UIC`); ' +
+          'inductor initial currents are only applied with UIC',
       );
     }
     if (analysis.kind !== 'tran') {
-      warnings.push('.ic ignored: only a transient analysis with UIC uses initial conditions');
+      warnings.push('.ic ignored: only a transient analysis uses initial conditions');
     }
   }
   if (parsed.nodeset.size > 0 && analysis.kind === 'tran' && analysis.uic) {

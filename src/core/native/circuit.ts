@@ -208,10 +208,25 @@ export class NativeCircuit {
       return idx === undefined ? -1 : idx;
     };
 
+    // SPICE3f5 / ngspice thermal scaling (T_nom = 27 °C = 300.15 K)
+    const tempK = this.temperatureC + 273.15;
+    const isNominalTemp = Math.abs(this.temperatureC - 27) < 1e-9;
+    const vtTemp = isNominalTemp ? VT : 8.617333262e-5 * tempK;
+    const scaleIsat = (isNom: number, tnomC: number, eg: number, xti: number, nFactor: number): number => {
+      if (isNominalTemp && Math.abs(tnomC - 27) < 1e-9) return isNom;
+      const tNomK = tnomC + 273.15;
+      const ratio = tempK / tNomK;
+      return isNom * Math.pow(ratio, xti / nFactor) * Math.exp((eg / (nFactor * vtTemp)) * (ratio - 1));
+    };
+
     this.compiledDiodes = this.diodes.map((e) => {
       const params = this.paramsOf(e);
-      const isat = params['is'] ?? DEFAULT_IS;
-      const nvt = (params['n'] ?? DEFAULT_N) * VT;
+      const nFactor = params['n'] ?? DEFAULT_N;
+      const tnomC = params['tnom'] ?? 27;
+      const eg = params['eg'] ?? 1.11;
+      const xti = params['xti'] ?? 3.0;
+      const isat = scaleIsat(params['is'] ?? DEFAULT_IS, tnomC, eg, xti, nFactor);
+      const nvt = nFactor * vtTemp;
       const bv = params['bv'] ?? 0;
       const rawIbv = params['ibv'];
       const ibv = rawIbv !== undefined && rawIbv > 0 ? rawIbv : 1e-3;
@@ -242,19 +257,25 @@ export class NativeCircuit {
       const params = this.paramsOf(e);
       const model = e.model !== undefined ? this.models.get(e.model) : undefined;
       const isPnp = model?.type === 'pnp' || e.model === 'pnp';
-      const isat = params['is'] ?? DEFAULT_IS;
+      const tnomC = params['tnom'] ?? 27;
+      const eg = params['eg'] ?? 1.11;
+      const xti = params['xti'] ?? 3.0;
+      const xtb = params['xtb'] ?? 0;
+      const ratio = tempK / (tnomC + 273.15);
+      const isat = scaleIsat(params['is'] ?? DEFAULT_IS, tnomC, eg, xti, 1.0);
       const nf = params['nf'] ?? 1;
       const nr = params['nr'] ?? 1;
-      const vtf = nf * VT;
-      const vtr = nr * VT;
+      const vtf = nf * vtTemp;
+      const vtr = nr * vtTemp;
+      const betaScale = !isNominalTemp && xtb !== 0 ? Math.pow(ratio, xtb) : 1;
       return {
         c: resolveIdx(e.nodes[0]),
         b: resolveIdx(e.nodes[1]),
         e: resolveIdx(e.nodes[2]),
         pol: isPnp ? -1 : 1,
         isat,
-        bf: params['bf'] ?? 100,
-        br: params['br'] ?? 1,
+        bf: (params['bf'] ?? 100) * betaScale,
+        br: (params['br'] ?? 1) * betaScale,
         vaf: params['vaf'] ?? 0,
         vtf,
         vtr,
@@ -268,10 +289,14 @@ export class NativeCircuit {
       const isPmos = model?.type === 'pmos' || e.model === 'pmos';
       const pol = isPmos ? -1 : 1;
       const rawVto = params['vto'] ?? (isPmos ? -1 : 1);
-      const kp = params['kp'] ?? 1e-3;
+      const tnomC = params['tnom'] ?? 27;
+      const ratio = tempK / (tnomC + 273.15);
+      const kpNom = params['kp'] ?? 1e-3;
+      const kp = isNominalTemp ? kpNom : kpNom * Math.pow(ratio, -1.5);
       const w = params['w'] ?? 100e-6;
       const l = params['l'] ?? 100e-6;
-      const isat = Math.max(0, params['is'] ?? DEFAULT_IS);
+      const isatNom = Math.max(0, params['is'] ?? DEFAULT_IS);
+      const isat = isatNom > 0 ? scaleIsat(isatNom, tnomC, 1.11, 0, 1.0) : 0;
       return {
         d: resolveIdx(e.nodes[0]),
         g: resolveIdx(e.nodes[1]),
@@ -284,7 +309,7 @@ export class NativeCircuit {
         gamma: Math.max(0, params['gamma'] ?? 0),
         phi: Math.max(0.1, params['phi'] ?? 0.6),
         isat,
-        vcrit: isat > 0 ? diodeVcrit(VT, isat) : 0.7,
+        vcrit: isat > 0 ? diodeVcrit(vtTemp, isat) : 0.7,
       };
     });
 
@@ -1000,7 +1025,7 @@ export class NativeCircuit {
    * `RealFastPattern` CSC buffer with SPICE3 device bypass caching.
    */
   /** @internal */ stampNonlinearSparse(
-    plan: ReturnType<Circuit['buildSparseTranPattern']>,
+    plan: ReturnType<NativeCircuit['buildSparseTranPattern']>,
     z: Float64Array,
     n: number,
     vd: Float64Array,

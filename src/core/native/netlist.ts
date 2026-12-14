@@ -908,9 +908,6 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   const inductors = new Set(elements.filter((e) => e.kind === 'L').map((e) => e.name));
   for (const n of ic.nodeVoltages.keys()) {
     if (!knownNodes.has(n)) throw new Error(`.ic references unknown node '${n}' (not used by any element)`);
-    if (!capNodes.has(n)) {
-      warnings.push(`.ic v(${n}) has no effect: node '${n}' is not connected to a capacitor (native .ic pins capacitor voltages)`);
-    }
   }
   for (const name of ic.inductorCurrents.keys()) {
     if (!inductors.has(name)) {
@@ -922,10 +919,8 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   }
 
   if (elements.length === 0) throw new Error('native backend found no supported elements in the netlist');
-  if (Math.abs(temperatureC - 27) > 1e-9) {
-    throw new Error(
-      `native backend does not model temperature dependence yet (.temp ${temperatureC} °C) — use an external solver rather than silently simulating at 27 °C`,
-    );
+  if (temperatureC <= -273.15) {
+    throw new Error(`invalid .temp ${temperatureC} °C (must be > -273.15 °C)`);
   }
   // Annotation-only parameters never change the native equations but must be
   // visible as "not modelled" (docs/native-engine.md §1.3).

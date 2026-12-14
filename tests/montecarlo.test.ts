@@ -226,10 +226,10 @@ describe('native MC: same scalar contract as a single analysis', () => {
     expect(two.samples).toEqual(one.samples);
   });
 
-  it.each([RC_WITH_IC, '* RL\nV1 in 0 5\nR1 in out 1k\nL1 out 0 1m\n.ic I(L1)=0\n.end\n'])(
-    'rejects .ic without UIC before sampling or dispatch', async (netlist) => {
+  it('rejects .ic i(L) without UIC before sampling or dispatch', async () => {
+      const netlist = '* RL\nV1 in 0 5\nR1 in out 1k\nL1 out 0 1m\n.ic I(L1)=0\n.end\n';
       const req = { ...zero, netlist, analysis: '.tran 10u 1m' };
-      const error = /\.ic requires UIC/;
+      const error = /\.ic i\(L\) requires UIC/;
       expect(() => runNativeAnalysis(netlist, req.analysis)).toThrow(error);
       expect(() => runMonteCarlo(req)).toThrow(error);
       expect(() => runMonteCarloPreSampled({ ...req, devs: [[0]] })).toThrow(error);

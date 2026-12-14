@@ -42,8 +42,18 @@ describe('native zener / diode breakdown', () => {
     c.dispose();
   });
 
-  it('fails closed for nonzero .temp instead of silently staying at 27 C', () => {
-    expect(() => parseNativeNetlist('* temp\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1)\n.temp 100\n.op\n.end\n')).toThrow(/temperature dependence/);
+  it('models SPICE3 .temp thermal scaling (diode CTAT ~ -2 mV/C)', () => {
+    const net27 = '* temp\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1)\n.temp 27\n.op\n.end\n';
+    const net100 = '* temp\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1)\n.temp 100\n.op\n.end\n';
+    const op27 = runNativeAnalysisOn(parseNativeNetlist(net27), '.op');
+    const op100 = runNativeAnalysisOn(parseNativeNetlist(net100), '.op');
+    const idx27 = op27.raw.plots[0]!.variables.findIndex((v) => v.name.toLowerCase() === 'v(d)');
+    const idx100 = op100.raw.plots[0]!.variables.findIndex((v) => v.name.toLowerCase() === 'v(d)');
+    const vd27 = op27.raw.plots[0]!.series[idx27]!.data[0]!;
+    const vd100 = op100.raw.plots[0]!.series[idx100]!.data[0]!;
+    // At +73 C above 27 C, silicon diode Vf drops ~140-160 mV
+    expect(vd27 - vd100).toBeGreaterThan(0.12);
+    expect(vd27 - vd100).toBeLessThan(0.18);
   });
 
   it('models diode RS/CJO/TT natively and fails closed for unsupported diode params (IKF/CJSW)', () => {
