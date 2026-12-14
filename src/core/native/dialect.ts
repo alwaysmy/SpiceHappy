@@ -227,6 +227,12 @@ function lowerVdmosModel(line: string): { line: string; note: string } | null {
     else if (k === 'LAMBDA') kept.push(`LAMBDA=${v}`);
     else if (k === 'PHI') kept.push(`PHI=${v}`);
     else if (k === 'GAMMA') kept.push(`GAMMA=${v}`);
+    else if (k === 'IS') kept.push(`IS=${v}`);
+    else if (k !== 'PCHAN' && k !== 'NCHAN') {
+      // Preserve unsupported VDMOS power parameters (RD/RS/RG/CGDMAX/CGS/CJO/TT/BV/MTRIODE)
+      // so strict fail-closed detects them instead of silently stripping power-MOSFET physics.
+      kept.push(`${k}=${v}`);
+    }
   }
   if (!hasVto) kept.push(isPchan ? 'VTO=-2' : 'VTO=2');
   if (!hasKp) kept.push('KP=1');

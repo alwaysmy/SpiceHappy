@@ -212,7 +212,8 @@ export class NativeCircuit {
       const isat = params['is'] ?? DEFAULT_IS;
       const nvt = (params['n'] ?? DEFAULT_N) * VT;
       const bv = params['bv'] ?? 0;
-      const ibv = params['ibv'] ?? 1e-3;
+      const rawIbv = params['ibv'];
+      const ibv = rawIbv !== undefined && rawIbv > 0 ? rawIbv : 1e-3;
       const cjo = Math.max(0, params['cjo'] ?? 0);
       const vj = Math.max(0.1, params['vj'] ?? 1.0);
       const mj = Math.min(0.95, Math.max(0, params['m'] ?? 0.5));
@@ -269,6 +270,7 @@ export class NativeCircuit {
       const kp = params['kp'] ?? 1e-3;
       const w = params['w'] ?? 100e-6;
       const l = params['l'] ?? 100e-6;
+      const isat = Math.max(0, params['is'] ?? DEFAULT_IS);
       return {
         d: resolveIdx(e.nodes[0]),
         g: resolveIdx(e.nodes[1]),
@@ -280,6 +282,8 @@ export class NativeCircuit {
         lam: params['lambda'] ?? 0,
         gamma: Math.max(0, params['gamma'] ?? 0),
         phi: Math.max(0.1, params['phi'] ?? 0.6),
+        isat,
+        vcrit: isat > 0 ? diodeVcrit(VT, isat) : 0.7,
       };
     });
 
@@ -1037,9 +1041,12 @@ export class NativeCircuit {
     const mos = this.compiledMos;
     for (let m = 0; m < mos.length; m++) {
       const dev = mos[m]!;
-      const vgs = vm[3 * m]!;
-      const vds = vm[3 * m + 1]!;
-      const vsb = vm[3 * m + 2]!;
+      const baseM = 5 * m;
+      const vgs = vm[baseM]!;
+      const vds = vm[baseM + 1]!;
+      const vsb = vm[baseM + 2]!;
+      const vbd = vm[baseM + 3]!;
+      const vbs = vm[baseM + 4]!;
       const { idd, gm, gds, gmb } = evalMosLevel1(dev, vgs, vds, vsb);
       const d = dev.d;
       const g = dev.g;
@@ -1059,6 +1066,65 @@ export class NativeCircuit {
         if (g >= 0) A[s * size + g]! -= gm;
         if (b >= 0) A[s * size + b]! -= gmb;
         if (d >= 0) A[s * size + d]! -= gds;
+      }
+      // Intrinsic Drain-Bulk and Source-Bulk body diodes (SPICE3 Level-1)
+      if (dev.isat > 0) {
+        if (b !== d) {
+          const argBd = vbd / VT;
+          let exBd: number;
+          let gbd: number;
+          if (argBd > 80) {
+            const e80 = Math.exp(80);
+            exBd = e80 * (1 + argBd - 80);
+            gbd = (dev.isat / VT) * e80 + 1e-12;
+          } else if (argBd < -80) {
+            exBd = Math.exp(-80);
+            gbd = 1e-12;
+          } else {
+            exBd = Math.exp(argBd);
+            gbd = (dev.isat / VT) * exBd + 1e-12;
+          }
+          const ibd = dev.isat * (exBd - 1) + 1e-12 * vbd;
+          const ieqBd = dev.pol * (ibd - gbd * vbd);
+          if (b >= 0) {
+            A[b * size + b]! += gbd;
+            if (d >= 0) A[b * size + d]! -= gbd;
+            z[b]! -= ieqBd;
+          }
+          if (d >= 0) {
+            A[d * size + d]! += gbd;
+            if (b >= 0) A[d * size + b]! -= gbd;
+            z[d]! += ieqBd;
+          }
+        }
+        if (b !== s) {
+          const argBs = vbs / VT;
+          let exBs: number;
+          let gbs: number;
+          if (argBs > 80) {
+            const e80 = Math.exp(80);
+            exBs = e80 * (1 + argBs - 80);
+            gbs = (dev.isat / VT) * e80 + 1e-12;
+          } else if (argBs < -80) {
+            exBs = Math.exp(-80);
+            gbs = 1e-12;
+          } else {
+            exBs = Math.exp(argBs);
+            gbs = (dev.isat / VT) * exBs + 1e-12;
+          }
+          const ibs = dev.isat * (exBs - 1) + 1e-12 * vbs;
+          const ieqBs = dev.pol * (ibs - gbs * vbs);
+          if (b >= 0) {
+            A[b * size + b]! += gbs;
+            if (s >= 0) A[b * size + s]! -= gbs;
+            z[b]! -= ieqBs;
+          }
+          if (s >= 0) {
+            A[s * size + s]! += gbs;
+            if (b >= 0) A[s * size + b]! -= gbs;
+            z[s]! += ieqBs;
+          }
+        }
       }
     }
 
@@ -1234,29 +1300,46 @@ export class NativeCircuit {
     const mos = this.compiledMos;
     for (let m = 0; m < mos.length; m++) {
       const dev = mos[m]!;
+      const baseM = 5 * m;
       const vsVal = dev.s >= 0 ? v[dev.s]! : 0;
+      const vdVal = dev.d >= 0 ? v[dev.d]! : 0;
+      const vbVal = dev.b >= 0 ? v[dev.b]! : 0;
       const rawGs = dev.pol * ((dev.g >= 0 ? v[dev.g]! : 0) - vsVal);
-      const rawDs = dev.pol * ((dev.d >= 0 ? v[dev.d]! : 0) - vsVal);
-      const rawSb = dev.pol * (vsVal - (dev.b >= 0 ? v[dev.b]! : 0));
-      const prevGs = curVm[3 * m]!;
-      const prevDs = curVm[3 * m + 1]!;
-      const prevSb = curVm[3 * m + 2]!;
+      const rawDs = dev.pol * (vdVal - vsVal);
+      const rawSb = dev.pol * (vsVal - vbVal);
+      const rawBd = dev.pol * (vbVal - vdVal);
+      const rawBs = dev.pol * (vbVal - vsVal);
+      const prevGs = curVm[baseM]!;
+      const prevDs = curVm[baseM + 1]!;
+      const prevSb = curVm[baseM + 2]!;
+      const prevBd = curVm[baseM + 3]!;
+      const prevBs = curVm[baseM + 4]!;
       let limGs = fetlim(rawGs, prevGs, dev.vto0);
       let limDs = limitVds(rawDs, prevDs);
       const limSb = NativeCircuit.limit(rawSb, prevSb, 1.0);
+      let limBd = dev.isat > 0 && dev.b !== dev.d ? pnjlim(rawBd, prevBd, VT, dev.vcrit) : rawBd;
+      let limBs = dev.isat > 0 && dev.b !== dev.s ? pnjlim(rawBs, prevBs, VT, dev.vcrit) : rawBs;
       if (conservativeBjt) {
         limGs = NativeCircuit.limit(limGs, prevGs, 0.25);
         limDs = NativeCircuit.limit(limDs, prevDs, 0.35);
+        limBd = NativeCircuit.limit(limBd, prevBd, 0.2);
+        limBs = NativeCircuit.limit(limBs, prevBs, 0.2);
       }
-      nextVm[3 * m] = limGs;
-      nextVm[3 * m + 1] = limDs;
-      nextVm[3 * m + 2] = limSb;
+      nextVm[baseM] = limGs;
+      nextVm[baseM + 1] = limDs;
+      nextVm[baseM + 2] = limSb;
+      nextVm[baseM + 3] = limBd;
+      nextVm[baseM + 4] = limBs;
       const d1 = Math.abs(limGs - prevGs);
       const d2 = Math.abs(limDs - prevDs);
       const d3 = dev.gamma > 0 ? Math.abs(limSb - prevSb) : 0;
+      const d4 = dev.isat > 0 && dev.b !== dev.d ? Math.abs(limBd - prevBd) : 0;
+      const d5 = dev.isat > 0 && dev.b !== dev.s ? Math.abs(limBs - prevBs) : 0;
       if (d1 > delta) delta = d1;
       if (d2 > delta) delta = d2;
       if (d3 > delta) delta = d3;
+      if (d4 > delta) delta = d4;
+      if (d5 > delta) delta = d5;
     }
     return delta;
   }
@@ -1561,14 +1644,35 @@ export class NativeCircuit {
         const e = this.mosfets[m]!;
         const dev = this.compiledMos[m]!;
         const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
-        const vgs = o.vm?.[3 * m] ?? 0;
-        const vds = o.vm?.[3 * m + 1] ?? 0;
-        const vsb = o.vm?.[3 * m + 2] ?? 0;
+        const baseM = 5 * m;
+        const vgs = o.vm?.[baseM] ?? 0;
+        const vds = o.vm?.[baseM + 1] ?? 0;
+        const vsb = o.vm?.[baseM + 2] ?? 0;
+        const vbd = o.vm?.[baseM + 3] ?? 0;
+        const vbs = o.vm?.[baseM + 4] ?? 0;
         const { idd, gm, gds, gmb } = evalMosLevel1(dev, vgs, vds, vsb);
         cur(d, s, dev.pol * (idd - gm * vgs - gds * vds + gmb * vsb));
         vccs(d, s, gate, s, gm);
         vccs(d, s, d, s, gds);
         if (gmb !== 0) vccs(d, s, bulk, s, gmb);
+        if (dev.isat > 0) {
+          if (dev.b !== dev.d) {
+            const argBd = vbd / VT;
+            const exBd = argBd > 80 ? Math.exp(80) * (1 + argBd - 80) : argBd < -80 ? Math.exp(-80) : Math.exp(argBd);
+            const gbd = (argBd > 80 ? (dev.isat / VT) * Math.exp(80) : argBd < -80 ? 0 : (dev.isat / VT) * exBd) + 1e-12;
+            const ibd = dev.isat * (exBd - 1) + 1e-12 * vbd;
+            g(bulk, d, gbd);
+            cur(bulk, d, dev.pol * (ibd - gbd * vbd));
+          }
+          if (dev.b !== dev.s) {
+            const argBs = vbs / VT;
+            const exBs = argBs > 80 ? Math.exp(80) * (1 + argBs - 80) : argBs < -80 ? Math.exp(-80) : Math.exp(argBs);
+            const gbs = (argBs > 80 ? (dev.isat / VT) * Math.exp(80) : argBs < -80 ? 0 : (dev.isat / VT) * exBs) + 1e-12;
+            const ibs = dev.isat * (exBs - 1) + 1e-12 * vbs;
+            g(bulk, s, gbs);
+            cur(bulk, s, dev.pol * (ibs - gbs * vbs));
+          }
+        }
       }
       const curX = o.curX ?? new Float64Array(size);
       for (let ji = 0; ji < this.compiledJfets.length; ji++) {

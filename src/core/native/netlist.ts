@@ -90,12 +90,12 @@ export type NativeModelFamily = 'd' | 'q' | 'm' | 's' | 'w' | 'r' | 'j' | 'z';
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
   d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc'],
   q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr'],
-  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi'],
+  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
-  r: ['r', 'tc1', 'tc2', 't_abs', 'noiseless'],
-  j: ['vto', 'beta', 'lambda', 'is', 'pb', 'cgs', 'cgd', 'fc', 'rd', 'rs'],
-  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'pb', 'cgs', 'cgd', 'fc', 'rd', 'rs'],
+  r: ['noiseless', 't_abs'],
+  j: ['vto', 'beta', 'lambda', 'is'],
+  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is'],
 };
 
 /**
@@ -497,16 +497,17 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       }
       if (/^\.(options|option)\b/i.test(line)) {
         const opts = tokenize(line.replace(/^\.(options|option)\b/i, ''));
+        let ignored = false;
         for (const opt of opts) {
           const kv = /^([^=]+)=(.+)$/.exec(opt);
           if (kv && kv[1]!.toLowerCase() === 'temp') {
             temperatureC = parseSpiceNumber(kv[2]!);
             if (!Number.isFinite(temperatureC)) throw new Error(`invalid .options temp value: ${line}`);
           } else {
-            warnings.push(`directive ignored by native backend: ${line}`);
-            break;
+            ignored = true;
           }
         }
+        if (ignored) warnings.push(`directive ignored by native backend: ${line}`);
         continue;
       }
       if (/^\.title\b/i.test(line)) continue;

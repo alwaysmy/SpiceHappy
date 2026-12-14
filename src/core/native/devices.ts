@@ -29,7 +29,10 @@ export class RealCscBuilder {
   constructor(readonly n: number) {}
 
   add(i: number, j: number, v: number): void {
-    if (v === 0 || !Number.isFinite(v)) return;
+    if (v === 0) return;
+    if (!Number.isFinite(v)) {
+      throw new Error(`non-finite MNA matrix entry (${v}) at (${i}, ${j})`);
+    }
     const key = i * this.n + j;
     const slot = this.slotOf.get(key);
     if (slot === undefined) {
@@ -89,7 +92,10 @@ export class ComplexCscBuilder {
   constructor(readonly n: number) {}
 
   add(i: number, j: number, re: number, im: number): void {
-    if ((re === 0 && im === 0) || !Number.isFinite(re) || !Number.isFinite(im)) return;
+    if (re === 0 && im === 0) return;
+    if (!Number.isFinite(re) || !Number.isFinite(im)) {
+      throw new Error(`non-finite complex MNA matrix entry (${re}, ${im}) at (${i}, ${j})`);
+    }
     const key = i * this.n + j;
     const slot = this.slotOf.get(key);
     if (slot === undefined) {
@@ -196,7 +202,7 @@ export interface AcPlanEntry {
 export interface AcSmallSignal {
   diodes: Array<{ a: number; c: number; gd: number; cd: number }>;
   bjts: Array<{ c: number; b: number; e: number; gbe: number; gbc: number; gm: number; gmr: number }>;
-  mosfets: Array<{ d: number; g: number; s: number; b: number; gm: number; gds: number; gmb: number }>;
+  mosfets: Array<{ d: number; g: number; s: number; b: number; gm: number; gds: number; gmb: number; gbd: number; gbs: number }>;
   triplets: Array<{ r: number; c: number; g: number }>;
 }
 
@@ -221,10 +227,12 @@ export function acCoeff(code: number, e: NativeElement, sRe: number, sIm: number
       AC_COEF[0] = 1;
       AC_COEF[1] = 0;
       return;
-    case AC_COEF_R:
-      AC_COEF[0] = 1 / e.value;
+    case AC_COEF_R: {
+      const r = e.value === 0 ? 1e-6 : e.value;
+      AC_COEF[0] = 1 / r;
       AC_COEF[1] = 0;
       return;
+    }
     case AC_COEF_C:
       AC_COEF[0] = sRe * e.value;
       AC_COEF[1] = sIm * e.value;
@@ -414,6 +422,8 @@ export interface CompiledMos {
   lam: number;
   gamma: number;
   phi: number;
+  isat: number;
+  vcrit: number;
 }
 
 /** Exact SPICE3 diode depletion + diffusion charge and small-signal capacitance. */
@@ -543,10 +553,16 @@ export function evalBehavioralMna(
   }
   const grad = beh.grad;
   const val = evalBehavioralDual(beh.expr, vv, grad);
+  if (!Number.isFinite(val)) {
+    throw new Error(`behavioral source ${beh.e.name} evaluated to non-finite value (${val})`);
+  }
   const partials = new Map<number, number>();
   for (let i = 0; i < vars.length; i++) {
     const g = grad[i]!;
-    if (g === 0 || !Number.isFinite(g)) continue;
+    if (g === 0) continue;
+    if (!Number.isFinite(g)) {
+      throw new Error(`behavioral source ${beh.e.name} produced non-finite derivative (${g})`);
+    }
     const vr = vars[i]!;
     if (vr.kind === 'v') {
       const ia = vr.pos ? (nodeIndex.get(vr.pos) ?? -1) : -1;
@@ -558,7 +574,7 @@ export function evalBehavioralMna(
       if (kb >= 0) partials.set(kb, (partials.get(kb) ?? 0) + g);
     }
   }
-  return { val: Number.isFinite(val) ? val : 0, partials };
+  return { val, partials };
 }
 
 export function evalSmoothSwitch(sw: CompiledSwitch, ctrl: number): { g: number; dg: number } {

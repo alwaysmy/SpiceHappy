@@ -35,7 +35,7 @@ function shortStepLimitUic(this: NativeCircuit, dt: number): DcResult {
     stateVl: new Float64Array(this.inds.length),
     vd: new Float64Array(this.diodes.length),
     vb: new Float64Array(this.bjts.length * 2),
-    vm: new Float64Array(this.mosfets.length * 3),
+    vm: new Float64Array(this.mosfets.length * 5),
     time: 0,
   });
   const x = this.solveReal(A, z);
@@ -109,7 +109,7 @@ export function solveTranImpl(
   let stateVl = new Float64Array(this.inds.length);
   let stateVd: Float64Array = new Float64Array(this.diodes.length);
   let stateVb: Float64Array = new Float64Array(this.bjts.length * 2);
-  let stateVm: Float64Array = new Float64Array(this.mosfets.length * 3);
+  let stateVm: Float64Array = new Float64Array(this.mosfets.length * 5);
   // Newton state must start from the DC operating point (or the UIC initial
   // state), not zero: a 5.1 V zener cannot travel 5 V within the per-step
   // junction limit, so a zero start made every realistic zener .tran fail.
@@ -125,9 +125,11 @@ export function solveTranImpl(
   this.mosfets.forEach((e, m) => {
     const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
     const pol = this.compiledMos[m]!.pol;
-    stateVm[3 * m] = pol * (this.nodeVoltage(stateV, gate) - this.nodeVoltage(stateV, s));
-    stateVm[3 * m + 1] = pol * (this.nodeVoltage(stateV, d) - this.nodeVoltage(stateV, s));
-    stateVm[3 * m + 2] = pol * (this.nodeVoltage(stateV, s) - this.nodeVoltage(stateV, bulk));
+    stateVm[5 * m] = pol * (this.nodeVoltage(stateV, gate) - this.nodeVoltage(stateV, s));
+    stateVm[5 * m + 1] = pol * (this.nodeVoltage(stateV, d) - this.nodeVoltage(stateV, s));
+    stateVm[5 * m + 2] = pol * (this.nodeVoltage(stateV, s) - this.nodeVoltage(stateV, bulk));
+    stateVm[5 * m + 3] = pol * (this.nodeVoltage(stateV, bulk) - this.nodeVoltage(stateV, d));
+    stateVm[5 * m + 4] = pol * (this.nodeVoltage(stateV, bulk) - this.nodeVoltage(stateV, s));
   });
 
   const outLen = steps + 1 - firstIndex;
@@ -302,6 +304,7 @@ export function solveTranImpl(
           stateIc: baseIc,
           stateVl: baseVl,
           vd: curVd,
+          prevVd: initVd,
           vb: curVb,
           vm: curVm,
           curX: stepPrevX,
@@ -340,11 +343,13 @@ export function solveTranImpl(
     return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
   };
 
-  // Adaptive LTE + Breakpoint-Locking transient fast path for long nonlinear runs (N <= denseFastThreshold).
-  // Locks onto every PULSE/PWL breakpoint, dampens hard-switching edges with 1 BE step,
-  // stretches steps up to hMax in flat regions, and linearly interpolates onto the exact
-  // requested .tran output grid (100% preserving output contract, .meas, and .four).
-  if (useDense && nonlinear && steps >= 400) {
+  // Unified Adaptive LTE + Breakpoint-Locking transient path (N <= denseFastThreshold).
+  // Runs for ALL nonlinear circuits (regardless of step count) and any linear circuit
+  // with discontinuous sources (PULSE/PWL/EXP) so narrow pulses are never stepped over.
+  const hasDiscontinuousSrc = this.elements.some(
+    (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
+  );
+  if (useDense && (nonlinear || hasDiscontinuousSrc)) {
     const { staticBaseA, capStamps, indDiagStamps } = this.buildDenseStaticTranBase(size);
     const { points: bps, minPulsePeriod, maxSinFreq } = this.collectBreakpoints(tstop);
     const stepBaseA = new Float64Array(size * size);
@@ -352,9 +357,10 @@ export function solveTranImpl(
     const iPrev = new Float64Array(nb);
     const vPred = new Float64Array(n);
     const vBeforePrev = new Float64Array(n);
+    const adPrevX = new Float64Array(size);
     vBeforePrev.set(stateV);
 
-    let hMax = opts.tmax !== undefined ? Math.min(opts.tmax, dtEff * 8) : Math.min(tstop / 50, dtEff * 8);
+    let hMax = opts.tmax !== undefined ? opts.tmax : Math.min(tstop / 50, dtEff * 8);
     if (Number.isFinite(minPulsePeriod) && minPulsePeriod > 0) {
       hMax = Math.min(hMax, minPulsePeriod * 0.2);
     }
@@ -362,7 +368,7 @@ export function solveTranImpl(
       hMax = Math.min(hMax, 1 / (40 * maxSinFreq));
     }
     if (hMax < dtEff) hMax = dtEff;
-    const hMin = Math.max(dtEff * 1e-5, 1e-14);
+    const hMin = Math.max(1e-15, tstop * 1e-12);
     const tTol = Math.max(tstop * 1e-13, 1e-16);
 
     let t = 0;
@@ -372,6 +378,10 @@ export function solveTranImpl(
     let forceBe = true; // First step always BE
     let nextOutStep = Math.max(1, firstIndex);
     let totalAccepted = 0;
+    let maxGminUsed = 0;
+    let gminFallbackSteps = 0;
+    let maxCminUsed = 0;
+    let cminFallbackSteps = 0;
     const maxAdaptiveSteps = Math.max(steps * 12, 200_000);
 
     // Scratch state arrays for Newton inside adaptive loop
@@ -393,6 +403,9 @@ export function solveTranImpl(
       if (t + hTry >= nextBp - tTol) {
         hTry = nextBp - t;
         hitBp = true;
+      } else if (nextBp - (t + hTry) < 0.1 * hTry) {
+        // Lookahead anti-sliver rule: split into two balanced steps instead of leaving a tiny sliver
+        hTry = 0.5 * (nextBp - t);
       }
       if (t + hTry > tstop) {
         hTry = tstop - t;
@@ -402,9 +415,11 @@ export function solveTranImpl(
 
       let accepted = false;
       let gmin = 0;
+      let cmin = 0;
+      let lteRejects = 0;
       let tryMethod: 'be' | 'trap' = method === 'be' || forceBe ? 'be' : 'trap';
 
-      for (let attempt = 0; attempt < 24; attempt++) {
+      for (let attempt = 0; attempt < 36; attempt++) {
         const tNext = t + hTry;
         // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
         stepBaseA.set(staticBaseA);
@@ -425,8 +440,15 @@ export function solveTranImpl(
         }
 
         this.fillDenseLinearRhs('tran', denseStepZ!, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl);
+        if (cmin > 0 && hTry > 0) {
+          const gC = cmin / hTry;
+          for (let ni = 0; ni < n; ni++) {
+            stepBaseA[ni * size + ni]! += gC;
+            denseStepZ![ni]! += gC * stateV[ni]!;
+          }
+        }
 
-        // Linear extrapolation predictor for LTE check & warm-start
+        // Linear extrapolation predictor for LTE check & Newton warm-start
         const extrapRatio = hPrev > 0 ? Math.min(2.0, hTry / hPrev) : 0;
         if (extrapRatio > 0) {
           for (let i = 0; i < n; i++) vPred[i] = stateV[i]! + (stateV[i]! - vBeforePrev[i]!) * extrapRatio;
@@ -434,15 +456,19 @@ export function solveTranImpl(
           vPred.set(stateV);
         }
 
-        adCurVd.set(stateVd);
-        adCurVb.set(stateVb);
-        adCurVm.set(stateVm);
+        if (nonlinear && extrapRatio > 0 && attempt === 0 && !forceBe) {
+          // Warm-start junction states from predicted voltage (safely limited via pnjlim/fetlim)
+          this.updateNonlinearState(vPred, stateVd, stateVb, stateVm, adCurVd, adCurVb, adCurVm, false);
+        } else {
+          adCurVd.set(stateVd);
+          adCurVb.set(stateVb);
+          adCurVm.set(stateVm);
+        }
 
         let convergedStep = false;
         let itersUsed = 0;
-        const maxIters = gmin > 0 ? 120 : 25;
+        const maxIters = !nonlinear ? 1 : (gmin > 0 ? 120 : 40);
         const conservativeBjt = attempt >= 2;
-        const adPrevX = new Float64Array(size);
         adPrevX.set(stateV, 0);
         adPrevX.set(stateI, n);
         const hasBehAd = this.hasBehavioralOrSwitch;
@@ -450,35 +476,75 @@ export function solveTranImpl(
           itersUsed = iter + 1;
           denseWorkA!.set(stepBaseA);
           denseWorkZ!.set(denseStepZ!);
-          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx);
-          if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
-          const v = denseWorkZ!.subarray(0, n);
-          let delta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
-          if (hasBehAd) {
-            let maxDiff = 0;
-            for (let k = 0; k < size; k++) {
-              const diff = Math.abs(denseWorkZ![k]! - adPrevX[k]!) / (1 + Math.abs(denseWorkZ![k]!));
-              if (diff > maxDiff) maxDiff = diff;
-            }
-            if (maxDiff > delta) delta = maxDiff;
+          if (nonlinear) {
+            this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx);
           }
-          adPrevX.set(denseWorkZ!);
+          if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
+          if (!nonlinear) {
+            convergedStep = true;
+            break;
+          }
+          const v = denseWorkZ!.subarray(0, n);
+          const jDelta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
+          // SPICE3 reltol/vntol convergence check across all nodes (and branches for behavioral/switches)
+          let nodeConverged = jDelta < 1e-6;
+          let maxRelDiff = 0;
+          const checkLen = hasBehAd ? size : n;
+          for (let k = 0; k < checkLen; k++) {
+            const xNew = denseWorkZ![k]!;
+            const xOld = adPrevX[k]!;
+            const absDiff = Math.abs(xNew - xOld);
+            if (nodeConverged) {
+              const tol = 1e-4 * Math.max(Math.abs(xNew), Math.abs(xOld)) + 1e-6;
+              if (absDiff > tol) nodeConverged = false;
+            }
+            if (hasBehAd) {
+              const rel = absDiff / (1 + Math.abs(xNew));
+              if (rel > maxRelDiff) maxRelDiff = rel;
+            }
+          }
+          if (hasBehAd && iter >= 8 && maxRelDiff > 1e-4) {
+            const alpha = iter >= 24 ? 0.25 : 0.5;
+            for (let k = 0; k < size; k++) adPrevX[k] = adPrevX[k]! + alpha * (denseWorkZ![k]! - adPrevX[k]!);
+          } else {
+            adPrevX.set(denseWorkZ!);
+          }
           const sVd = adCurVd; adCurVd = adNxtVd; adNxtVd = sVd;
           const sVb = adCurVb; adCurVb = adNxtVb; adNxtVb = sVb;
           const sVm = adCurVm; adCurVm = adNxtVm; adNxtVm = sVm;
-          if (delta < 1e-8) {
+          if (nodeConverged) {
             convergedStep = true;
             break;
           }
         }
 
         if (!convergedStep) {
-          hTry *= 0.5;
           hitBp = false;
           tryMethod = 'be';
           gmin = gmin === 0 ? 1e-12 : Math.min(1e-6, gmin * 10);
-          if (hTry < hMin) throw new Error(`transient Newton did not converge at t=${tNext}`);
+          if (hTry * 0.5 >= hMin) {
+            hTry *= 0.5;
+            if (attempt >= 10) {
+              cmin = cmin === 0 ? 1e-13 : Math.min(1e-10, cmin * 10);
+            }
+          } else {
+            // Already at hMin: escalate cmin/gmin before failing on stiff snap-through edges
+            hTry = hMin;
+            if (cmin >= 1e-10 && gmin >= 1e-6) {
+              throw new Error(`transient Newton did not converge at t=${tNext}`);
+            }
+            cmin = cmin === 0 ? 1e-13 : Math.min(1e-10, cmin * 10);
+          }
           continue;
+        }
+
+        if (gmin > 0) {
+          gminFallbackSteps++;
+          if (gmin > maxGminUsed) maxGminUsed = gmin;
+        }
+        if (cmin > 0) {
+          cminFallbackSteps++;
+          if (cmin > maxCminUsed) maxCminUsed = cmin;
         }
 
         // LTE check (skip on BE damping steps or very small steps)
@@ -491,8 +557,16 @@ export function solveTranImpl(
             const err = Math.abs(vi - vp) / scaleV;
             if (err > maxErr) maxErr = err;
           }
-          if (maxErr > 4.0 && hTry > dtEff * 0.5) {
-            hTry = Math.max(dtEff * 0.5, hTry * 0.5);
+          if (maxErr > 4.0 && hTry > hMin * 2) {
+            lteRejects++;
+            if (lteRejects >= 6) {
+              // Persistent slope discontinuity / fast switching kink: damp with 1st-order BE
+              tryMethod = 'be';
+              hTry = Math.max(hMin, hTry * 0.5);
+            } else {
+              const shrink = Math.max(0.25, Math.min(0.5, Math.sqrt(2.0 / maxErr)));
+              hTry = Math.max(hMin, hTry * shrink);
+            }
             hitBp = false;
             continue;
           }
@@ -545,24 +619,38 @@ export function solveTranImpl(
         totalAccepted++;
         // Update next step size
         if (hitBp && t < tstop - tTol) {
-          // Just landed on a breakpoint: damp next step with BE and cap step to resolve edge
+          // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
+          // and fast edges are resolved accurately before resuming 2nd-order Trap
           forceBe = true;
           const nextEdge = bpIdx + 1 < bps.length ? bps[bpIdx + 1]! - t : dtEff;
-          h = Math.max(hMin, Math.min(dtEff, nextEdge > 0 ? nextEdge : dtEff));
+          const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
+          h = Math.max(hMin, Math.min(dtEff * 0.25, edgeStep));
         } else {
           forceBe = false;
+          const stepCap = method === 'be' ? Math.min(hMax, dtEff) : hMax;
           if (itersUsed <= 6 && maxErr < 0.5) {
-            h = Math.min(hMax, Math.max(hTry * 1.6, dtEff * 0.5));
+            h = Math.min(stepCap, Math.max(hTry * 1.6, hMin));
           } else if (itersUsed > 14 || maxErr > 2.0) {
-            h = Math.max(dtEff * 0.25, hTry * 0.75);
+            h = Math.max(hMin, hTry * 0.75);
           } else {
-            h = Math.min(hMax, Math.max(hTry * 1.25, dtEff * 0.5));
+            h = Math.min(stepCap, Math.max(hTry * 1.25, hMin));
           }
         }
         accepted = true;
         break;
       }
       if (!accepted) throw new Error(`transient Newton did not converge at t=${t}`);
+    }
+
+    if (gminFallbackSteps > 0) {
+      warnings.push(
+        `TRAN_GMIN_RECOVERY: injected up to gmin=${maxGminUsed.toExponential(1)} S across ${gminFallbackSteps} step(s)`,
+      );
+    }
+    if (cminFallbackSteps > 0) {
+      warnings.push(
+        `TRAN_CMIN_RECOVERY: injected up to cmin=${maxCminUsed.toExponential(1)} F across ${cminFallbackSteps} step(s)`,
+      );
     }
 
     // Fill any final sample clipped by floating-point rounding

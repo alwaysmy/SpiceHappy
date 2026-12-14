@@ -581,8 +581,7 @@ function rewriteBehavioralScope(
   mapE: (n: string) => string,
   inSubckt: boolean,
 ): string {
-  // Rewrite V(a[,b]) and I(src) inside {...}, and substitute known .param identifiers inside {...}
-  return line.replace(/\{([^}]*)\}/g, (_all, body: string) => {
+  const rewriteExpr = (body: string): string => {
     let inner = body;
     if (inSubckt) {
       inner = inner.replace(/(?<![A-Za-z0-9_])V\s*\(([^,)]+)(?:,([^)]+))?\)/gi, (_m, a: string, b?: string) => {
@@ -605,9 +604,22 @@ function rewriteBehavioralScope(
       if (v !== undefined) return String(v);
       return id;
     });
-    const restored = subbed.replace(/__BMASK_(\d+)__/g, (_m, i: string) => masks[Number(i)]!);
-    return `{${restored}}`;
-  });
+    return subbed.replace(/__BMASK_(\d+)__/g, (_m, i: string) => masks[Number(i)]!);
+  };
+
+  if (line.includes('{')) {
+    // Rewrite V(a[,b]) and I(src) inside {...}, and substitute known .param identifiers inside {...}
+    return line.replace(/\{([^}]*)\}/g, (_all, body: string) => `{${rewriteExpr(body)}}`);
+  }
+  // Brace-less B-source: `Bname n+ n- V=<expr>` or `I=<expr>`
+  if (/^b/i.test(line)) {
+    const eqMatch = /\b([vi]\s*=)/i.exec(line);
+    if (eqMatch) {
+      const splitAt = eqMatch.index + eqMatch[0].length;
+      return line.slice(0, splitAt) + rewriteExpr(line.slice(splitAt));
+    }
+  }
+  return line;
 }
 
 export function preprocessNativeNetlist(

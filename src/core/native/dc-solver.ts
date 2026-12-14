@@ -38,10 +38,11 @@ export function solveDcSweep(
     let curVd: Float64Array = new Float64Array(this.diodes.length);
     this.compiledDiodes.forEach((d, idx) => { if (d.bv > 0) curVd[idx] = -d.bv; });
     let curVb: Float64Array = new Float64Array(this.bjts.length * 2);
-    let curVm: Float64Array = new Float64Array(this.mosfets.length * 3);
+    let curVm: Float64Array = new Float64Array(this.mosfets.length * 5);
     let nxtVd: Float64Array = new Float64Array(curVd.length);
     let nxtVb: Float64Array = new Float64Array(curVb.length);
     let nxtVm: Float64Array = new Float64Array(curVm.length);
+    const sweepPrevX = new Float64Array(size);
 
     for (let pt = 0; pt < points; pt++) {
       const val = values[pt]!;
@@ -56,7 +57,6 @@ export function solveDcSweep(
       }
       let ok = false;
       const maxWarmIters = pt === 0 ? this.maxNewton : 40;
-      const sweepPrevX = new Float64Array(size);
       for (let iter = 0; iter < maxWarmIters; iter++) {
         workA.set(baseA);
         workZ.set(baseZ);
@@ -91,7 +91,12 @@ export function solveDcSweep(
           nodeSamples[i]![pt] = vi;
           workZ[i] = vi;
         }
-        for (let b = 0; b < nb; b++) branchSamples[b]![pt] = dc.branchCurrents[branches[b]!.name] ?? 0;
+        for (let b = 0; b < nb; b++) {
+          const ib = dc.branchCurrents[branches[b]!.name] ?? 0;
+          branchSamples[b]![pt] = ib;
+          workZ[n + b] = ib;
+        }
+        sweepPrevX.set(workZ);
         // Refresh warm-start junction state from the converged solution
         const v = workZ.subarray(0, n);
         for (let d = 0; d < this.compiledDiodes.length; d++) {
@@ -107,9 +112,13 @@ export function solveDcSweep(
         for (let m = 0; m < this.compiledMos.length; m++) {
           const dev = this.compiledMos[m]!;
           const vsVal = dev.s >= 0 ? v[dev.s]! : 0;
-          curVm[3 * m] = dev.pol * ((dev.g >= 0 ? v[dev.g]! : 0) - vsVal);
-          curVm[3 * m + 1] = dev.pol * ((dev.d >= 0 ? v[dev.d]! : 0) - vsVal);
-          curVm[3 * m + 2] = dev.pol * (vsVal - (dev.b >= 0 ? v[dev.b]! : 0));
+          const vdVal = dev.d >= 0 ? v[dev.d]! : 0;
+          const vbVal = dev.b >= 0 ? v[dev.b]! : 0;
+          curVm[5 * m] = dev.pol * ((dev.g >= 0 ? v[dev.g]! : 0) - vsVal);
+          curVm[5 * m + 1] = dev.pol * (vdVal - vsVal);
+          curVm[5 * m + 2] = dev.pol * (vsVal - vbVal);
+          curVm[5 * m + 3] = dev.pol * (vbVal - vdVal);
+          curVm[5 * m + 4] = dev.pol * (vbVal - vsVal);
         }
       }
     }
@@ -145,7 +154,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     });
   }
   let vb = new Float64Array(this.bjts.length * 2);
-  let vm = new Float64Array(this.mosfets.length * 3);
+  let vm = new Float64Array(this.mosfets.length * 5);
   // `.nodeset v(node)=x`：DC 工作点 Newton 的初值猜测（只影响收敛路径/多解选择）。
   // 把节点猜测换算成非线性器件的初始结电压/端电压；与节点相关的才覆盖默认猜测
   // （例如齐纳二极管默认从击穿点起步，未指定节点的 nodeset 不破坏它）。
@@ -168,9 +177,11 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
       const pol = this.compiledMos[m]!.pol;
       if (touched([d, gate, s, bulk])) {
-        vm[3 * m] = pol * (guess(gate) - guess(s));
-        vm[3 * m + 1] = pol * (guess(d) - guess(s));
-        vm[3 * m + 2] = pol * (guess(s) - guess(bulk));
+        vm[5 * m] = pol * (guess(gate) - guess(s));
+        vm[5 * m + 1] = pol * (guess(d) - guess(s));
+        vm[5 * m + 2] = pol * (guess(s) - guess(bulk));
+        vm[5 * m + 3] = pol * (guess(bulk) - guess(d));
+        vm[5 * m + 4] = pol * (guess(bulk) - guess(s));
       }
     });
   }
@@ -363,7 +374,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
   if (!converged && hasNonlinear && mode === 'dc') {
     let sVd: Float64Array = new Float64Array(this.diodes.length);
     let sVb: Float64Array = new Float64Array(this.bjts.length * 2);
-    let sVm: Float64Array = new Float64Array(this.mosfets.length * 3);
+    let sVm: Float64Array = new Float64Array(this.mosfets.length * 5);
     let sX: Float64Array | undefined;
     let scale = 0;
     let step = 0.1;
