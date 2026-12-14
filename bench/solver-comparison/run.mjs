@@ -515,8 +515,16 @@ async function measureProcessFloor(activeSolvers, solvers, workRoot, backend) {
         const started = performance.now();
         try {
           const result = await runNetlist(solverId, solvers[solverId].exe, floorPath, { timeoutMs: TIMEOUT_MS });
-          await cleanupWorkDir(result).catch(() => {});
-          samples.push(result.ok ? performance.now() - started : null);
+          const invocationMs = performance.now() - started;
+          try {
+            if (!result.ok || !result.rawPath) throw new Error('floor invocation produced no valid result');
+            const raw = parseRaw(await readFile(result.rawPath), solverId);
+            const op = pickPlot(raw, 'op');
+            const vin = op ? realData(op, 'v(in)')?.[0] : undefined;
+            samples.push(Number.isFinite(vin) && Math.abs(vin - 1) <= 1e-6 ? invocationMs : null);
+          } finally {
+            await cleanupWorkDir(result).catch(() => {});
+          }
         } catch {
           samples.push(null);
         }

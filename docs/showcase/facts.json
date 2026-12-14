@@ -2,10 +2,11 @@
   "version": "0.13.1",
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
-    "files": 70,
-    "total": 732,
-    "passed": 652,
-    "skipped": 80
+    "files": 71,
+    "total": 741,
+    "passed": 660,
+    "skipped": 81,
+    "executionEnvironment": "Linux x64 / Node 24.24.0；外部参考求解器不可用，按套件条件跳过"
   },
   "performance": {
     "fiveKAcEngine": "82.2 ms（5k RC，61 频点，v0.10 符号复用）"

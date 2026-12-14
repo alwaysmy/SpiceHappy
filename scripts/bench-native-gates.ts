@@ -25,13 +25,16 @@ export function allRunsOk(runs: readonly SimRunResult[]): boolean {
 }
 
 function pairAnalyses(native: readonly SimRunResult[], reference: readonly SimRunResult[]): boolean {
+  const referenceSolver = reference[0]?.solver;
   const refById = new Map(reference.map((r) => [r.analysisId, r]));
-  return native.length === reference.length
+  return (referenceSolver === 'ngspice' || referenceSolver === 'ltspice')
+    && reference.every((r) => r.solver === referenceSolver)
+    && native.length === reference.length
     && refById.size === reference.length
     && new Set(native.map((r) => r.analysisId)).size === native.length
     && native.every((r) => {
       const ref = refById.get(r.analysisId);
-      return ref?.analysis === r.analysis && ref.analysisType === r.analysisType;
+      return r.solver === 'native' && ref?.analysis === r.analysis && ref.analysisType === r.analysisType;
     });
 }
 
@@ -56,7 +59,7 @@ export function evaluateNativeGate(
   check: AccuracyCheck,
   nativeOnly: boolean,
 ): Gate {
-  if (!allRunsOk(native)) return fail('native run failed or absent');
+  if (!allRunsOk(native) || native.some((r) => r.solver !== 'native')) return fail('native run failed, absent or wrong solver');
   if (check.kind === 'analytical-op') {
     const op = native[0];
     const plot = op?.metrics?.plots[0];
@@ -76,7 +79,16 @@ export function evaluateNativeGate(
   if (!allRunsOk(reference)) return fail('reference failed or absent; accuracy unverified');
   if (!pairAnalyses(native, reference)) return fail('native/reference analysis sets do not match');
 
-  const byId = new Map(comparisons.filter((c) => c.solver === 'native').map((c) => [c.analysisId, c]));
+  // SimComparison has no reference-solver field. simulate() uses the first backend
+  // as reference, and the benchmark always invokes it with [reference, 'native'].
+  const byId = new Map<string, SimComparison>();
+  for (const cmp of comparisons) {
+    if (cmp.solver !== 'native' || !native.some((r) => r.analysisId === cmp.analysisId)) {
+      return fail(`${cmp.analysisId}: comparison does not belong to this native/reference pair`);
+    }
+    if (byId.has(cmp.analysisId)) return fail(`${cmp.analysisId}: duplicate cross-solver comparison`);
+    byId.set(cmp.analysisId, cmp);
+  }
   let checked = 0;
   let worstAllowance = 0;
   for (const r of native) {
@@ -101,9 +113,12 @@ export function evaluateNativeGate(
         }
       }
     } else {
-      const valid = cmp.metrics.filter((m) => m.verdict === 'pass'
+      const compared = cmp.metrics.filter((m) => m.verdict !== 'skip');
+      const valid = compared.filter((m) => m.verdict === 'pass'
         && isFiniteNumber(m.ref) && isFiniteNumber(m.other) && isFiniteNumber(m.absDiff)).length;
-      if (cmp.verdict !== 'pass' || valid === 0) return fail(`${r.analysisId}: comparison ${cmp.verdict} (${valid} valid passing metrics)`);
+      if (cmp.verdict !== 'pass' || valid === 0 || valid !== compared.length) {
+        return fail(`${r.analysisId}: comparison ${cmp.verdict} (${valid}/${compared.length} valid passing metrics)`);
+      }
       checked += valid;
     }
   }
@@ -117,7 +132,9 @@ export function pairedTiming(
   reference: readonly SimRunResult[],
 ): { nativeMs: number; referenceMs: number; speedup: number } | null {
   if (!allRunsOk(native) || !allRunsOk(reference) || !pairAnalyses(native, reference)) return null;
-  if ([...native, ...reference].some((r) => !isFiniteNumber(r.durationMs) || r.durationMs < 0)) return null;
+  // Sub-millisecond analyses report 0; dropping such durations from a multi-analysis
+  // sum still biases the denominator. Reject the entire pair instead.
+  if ([...native, ...reference].some((r) => !isFiniteNumber(r.durationMs) || r.durationMs <= 0)) return null;
   const nativeMs = native.reduce((total, r) => total + r.durationMs, 0);
   const referenceMs = reference.reduce((total, r) => total + r.durationMs, 0);
   // Per-run durations are integer milliseconds; zero is below resolution, not evidence of infinite speed.

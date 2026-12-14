@@ -51,6 +51,9 @@ describe('native accuracy gate', () => {
     expect(evaluateNativeGate(native, [run('ngspice', { analysisId: 'tran:2' })], [comparison(outputMetrics())], all, false).kind).toBe('fail');
     expect(evaluateNativeGate(native, ref, [comparison([], { verdict: 'not_comparable' })], all, false).kind).toBe('fail');
     expect(evaluateNativeGate(native, ref, [comparison([])], all, false).kind).toBe('fail');
+    expect(evaluateNativeGate(native, ref, [comparison(outputMetrics()), comparison(outputMetrics())], all, false).detail).toContain('duplicate');
+    expect(evaluateNativeGate(native, ref, [comparison(outputMetrics(), { solver: 'ngspice' })], all, false).kind).toBe('fail');
+    expect(evaluateNativeGate(native, ref, [comparison([voltage('mean'), voltage('rms', { verdict: 'fail' })])], all, false).kind).toBe('fail');
     const op = { analysisId: 'op:1', analysisType: 'op' as const, analysis: '.op' };
     expect(evaluateNativeGate([...native, run('native', op)], [...ref, run('ngspice', op)], [comparison(outputMetrics())], voltages, false).kind).toBe('fail');
   });
@@ -92,6 +95,13 @@ describe('native accuracy gate', () => {
     }
     expect(pairedTiming(native, [])).toBeNull();
     expect(pairedTiming([...native, ...native], [...ref, ...ref])).toBeNull();
+  });
+
+  it('rejects a mixed zero-plus-positive measurement rather than computing a multi-analysis speedup', () => {
+    const op = { analysisId: 'op:1', analysisType: 'op' as const, analysis: '.op' };
+    expect(pairedTiming([...native, run('native', op)], [...ref, run('ngspice', op)])).not.toBeNull();
+    expect(pairedTiming([...native, run('native', { ...op, durationMs: 0 })], [...ref, run('ngspice', op)])).toBeNull();
+    expect(pairedTiming([...native, run('native', op)], [...ref, run('ngspice', { ...op, durationMs: 0 })])).toBeNull();
   });
 });
 
