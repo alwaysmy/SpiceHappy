@@ -4,16 +4,17 @@ import { fileURLToPath } from 'node:url';
  * bench-native.ts —— 原生引擎收敛性 / 精度 / 耗时回归基准脚本。
  *
  * 自动读取 `examples/regression/*.net`（44 个覆盖线性/非线性/多级/反馈/开关电源/斩波器/LED 驱动/稀疏矩阵的电路）
- * 与本机可用外部参考求解器（优先 ltspice，其次 ngspice）交叉比对，并校验 LHS 正态蒙特卡洛。
- * 任一必过用例失败或精度超差返回退出码 1（可直接接入 CI）。
+ * 与本机可用外部参考求解器（优先 ngspice，其次 LTspice）交叉比对，并校验 LHS 正态蒙特卡洛。
+ * 退出码：0 全部所需门禁通过；1 未通过；2 未配置/找不到必需的参考求解器。
+ * --native-only 单独执行收敛性/解析参考 smoke，不宣称交叉精度通过。
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { loadConfig, isSolverEnabled } from '../src/config.js';
+import { evaluateNativeGate, pairedTiming, parseBenchMode, type ReferenceSolver } from './bench-native-gates.js';
 import { SOLVERS } from '../src/solvers/registry.js';
-import type { SolverId } from '../src/solvers/types.js';
 import { simulate } from '../src/core/sim/execute.js';
 import { runMonteCarlo } from '../src/core/native/montecarlo.js';
 
@@ -27,13 +28,10 @@ const REGRESSION_DIR = path.join(ROOT, 'examples', 'regression');
 const CONVERGENCE_ONLY_FILES = new Set([
   '08_diode_bridge_rectifier_tran.net',
   '09_bjt_schmitt_trigger_tran.net',
-  // ngspice-39 drifts to 4.35V on parallel ideal inductor DC loops while LTspice & native
-  // both match the exact 2.500V analytical solution (verified via ANALYTICAL_OP_CHECKS below).
-  '22_neg_parallel_inductor_loop_op.net',
-  // ngspice on Windows drifts to 2.56V & LTspice exits 1 on R=0 jumper, while native matches exact 2.500V.
-  '23_neg_zero_ohm_jumper_op.net',
 ]);
 
+// The two ideal-circuit OP fixtures use exact analytic references: external engines
+// can drift on parallel ideal inductors or reject the 0 Ω jumper.
 const ANALYTICAL_OP_CHECKS: Record<string, { variable: string; expected: number; tolPct: number }> = {
   '22_neg_parallel_inductor_loop_op.net': { variable: 'v(out)', expected: 2.5, tolPct: 0.05 },
   '23_neg_zero_ohm_jumper_op.net': { variable: 'v(mid)', expected: 2.5, tolPct: 0.05 },
@@ -42,7 +40,7 @@ const ANALYTICAL_OP_CHECKS: Record<string, { variable: string; expected: number;
 /**
  * 硬开关电力电子电路（Buck / Boost / LED 驱动 / 互补 PWM 斩波器）：
  * 硬开关节点的单步尖峰（v(sw).max / v(snub_c).max）受固定步长与自适应步长相位差影响，
- * 因此对稳态输出节点（keyVars）执行严格的 < 2% 精度硬门禁，同时要求 100% 收敛。
+ * 因此按下列电路的容差门禁检查每个输出节点的 mean/rms/final（以 V 比较，绝对下限 100 µV）。
  */
 const SWITCHING_OUTPUT_CHECKS: Record<string, { vars: string[]; maxDiffPct: number }> = {
   '11_buck_chopper_tran.net': { vars: ['v(out)'], maxDiffPct: 2.0 },
@@ -69,26 +67,36 @@ const SWITCHING_OUTPUT_CHECKS: Record<string, { vars: string[]; maxDiffPct: numb
   '35_max44246_dual_opamp.net': { vars: ['v(outa)', 'v(outb)'], maxDiffPct: 0.5 },
 };
 
-async function detectReferenceSolver(): Promise<SolverId | null> {
-  const config = await loadConfig();
-  const argRef = process.argv.find((a) => a.startsWith('--ref='))?.slice('--ref='.length) ?? process.env['BENCH_REF'];
-  const order: ReadonlyArray<'ltspice' | 'ngspice'> =
-    argRef === 'ltspice'
-      ? ['ltspice']
-      : argRef === 'ngspice'
-        ? ['ngspice']
-        : ['ngspice', 'ltspice'];
+async function detectReferenceSolver(
+  config: Awaited<ReturnType<typeof loadConfig>>,
+  requested: ReferenceSolver | undefined,
+): Promise<ReferenceSolver | null> {
+  const order: readonly ReferenceSolver[] = requested ? [requested] : ['ngspice', 'ltspice'];
   for (const id of order) {
-    if (!isSolverEnabled(id, config)) continue;
-    const info = await SOLVERS[id].detect(config);
-    if (info.available && info.exePath) return id;
+    if (!isSolverEnabled(id, config)) {
+      console.error(`Reference ${id}: disabled`);
+      continue;
+    }
+    try {
+      const info = await SOLVERS[id].detect(config);
+      if (info.available && info.exePath) return id;
+      console.error(`Reference ${id}: unavailable${info.problems.length ? ': ' + info.problems.join('; ') : ''}`);
+    } catch (err) {
+      console.error(`Reference ${id}: detection failed: ${(err as Error).message}`);
+    }
   }
   return null;
 }
 
 async function main(): Promise<void> {
+  const mode = parseBenchMode(process.argv.slice(2), process.env['BENCH_REF']);
   const config = await loadConfig();
-  const refSolver = await detectReferenceSolver();
+  const refSolver = mode.nativeOnly ? null : await detectReferenceSolver(config, mode.reference);
+  if (!refSolver && !mode.nativeOnly) {
+    console.error('Required reference unavailable; comparison benchmark not run. Use --native-only for a native smoke test.');
+    process.exitCode = 2;
+    return;
+  }
   const files = readdirSync(REGRESSION_DIR)
     .filter((f) => f.endsWith('.net'))
     .sort();
@@ -104,6 +112,10 @@ async function main(): Promise<void> {
   let failures = 0;
   let totalNatMs = 0;
   let totalRefMs = 0;
+  let timedPairs = 0;
+  let verified = 0;
+  let convergenceOnly = 0;
+  let nativeOnly = 0;
 
   for (const file of files) {
     const fullPath = path.join(REGRESSION_DIR, file);
@@ -127,75 +139,33 @@ async function main(): Promise<void> {
 
     const natRuns = res.runs.filter((r) => r.solver === 'native');
     const refRuns = refSolver ? res.runs.filter((r) => r.solver === refSolver) : [];
-    const natOk = natRuns.length > 0 && natRuns.every((r) => r.ok);
-    const natMs = natRuns.reduce((s, r) => s + r.durationMs, 0);
-    const refMs = refRuns.reduce((s, r) => s + r.durationMs, 0);
-    totalNatMs += natMs;
-    totalRefMs += refMs;
-
-    const swCheck = SWITCHING_OUTPUT_CHECKS[file];
-    const convOnly = CONVERGENCE_ONLY_FILES.has(file);
-    let cmpOk = true;
-    let cmpTag: string = res.comparisonVerdict;
-    let maxSwDiff = 0;
-
-    const anaCheck = ANALYTICAL_OP_CHECKS[file];
-    if (anaCheck && natOk) {
-      const plot = natRuns[0]?.metrics?.plots?.[0];
-      const vEntry = plot?.variables?.[anaCheck.variable];
-      const actual = vEntry?.final ?? vEntry?.mean;
-      const errPct = actual !== undefined ? (Math.abs(actual - anaCheck.expected) / Math.abs(anaCheck.expected)) * 100 : 100;
-      if (errPct > anaCheck.tolPct) {
-        cmpOk = false;
-        cmpTag = `fail(ana=${actual?.toFixed(4)}!=2.5)`;
-      } else {
-        cmpTag = `pass(ana=${actual?.toFixed(4)}V,err=${errPct.toFixed(4)}%)`;
-      }
-    } else if (refSolver) {
-      const refOk = refRuns.length > 0 && refRuns.every((r) => r.ok);
-      if (!refOk) {
-        // External reference solver itself failed (e.g., LTspice exit=1 on synthetic edge case)
-        // while native succeeded — do not penalize native for a reference-solver failure.
-        cmpOk = true;
-        cmpTag = `ref-fail(native-pass)`;
-      } else if (convOnly) {
-        cmpTag = `${res.comparisonVerdict}(conv)`;
-      } else if (swCheck) {
-        const keyMetrics = (res.comparisons ?? []).flatMap((c) =>
-          c.metrics.filter(
-            (m) =>
-              swCheck.vars.includes(m.variable) &&
-              (m.metric === 'mean' || m.metric === 'rms' || m.metric === 'final'),
-          ),
-        );
-        maxSwDiff = keyMetrics.reduce((mx, m) => Math.max(mx, m.diff), 0);
-        cmpOk = keyMetrics.length > 0 && maxSwDiff <= swCheck.maxDiffPct;
-        cmpTag = cmpOk ? `pass(out<=${maxSwDiff.toFixed(2)}%)` : `fail(out=${maxSwDiff.toFixed(2)}%)`;
-      } else {
-        cmpOk = res.comparisonVerdict === 'pass';
-      }
+    const analytical = ANALYTICAL_OP_CHECKS[file];
+    const outputs = SWITCHING_OUTPUT_CHECKS[file];
+    const gate = evaluateNativeGate(natRuns, refRuns, res.comparisons ?? [], analytical
+      ? { kind: 'analytical-op', ...analytical }
+      : CONVERGENCE_ONLY_FILES.has(file)
+        ? { kind: 'convergence-only' }
+        : outputs ? { kind: 'voltage-outputs', ...outputs } : { kind: 'all-metrics' },
+    mode.nativeOnly);
+    const timing = gate.kind === 'verified' && !analytical ? pairedTiming(natRuns, refRuns) : null;
+    if (timing) {
+      timedPairs++;
+      totalNatMs += timing.nativeMs;
+      totalRefMs += timing.referenceMs;
     }
+    if (gate.kind === 'fail') failures++;
+    else if (gate.kind === 'verified') verified++;
+    else if (gate.kind === 'convergence-only') convergenceOnly++;
+    else nativeOnly++;
 
-    const passed = natOk && cmpOk;
-    if (!passed) failures++;
-
-    const speedup = refSolver && natMs > 0 ? `${(refMs / natMs).toFixed(2)}x` : refSolver ? '>10x' : '-';
-    console.log(
-      `${passed ? 'PASS' : 'FAIL'} | ${file.padEnd(36)} | native=${String(natMs).padStart(4)}ms` +
-        (refSolver ? ` | ${refSolver}=${String(refMs).padStart(4)}ms | ${speedup.padStart(6)} | cmp=${cmpTag}` : ''),
-    );
-    if (!natOk) {
-      for (const r of natRuns.filter((x) => !x.ok)) {
-        console.error(`       native ${r.analysisId} error: ${r.error}`);
-      }
-    }
-    if (!cmpOk) {
-      for (const cmp of res.comparisons ?? []) {
-        const bad = cmp.metrics.filter((m) => m.verdict === 'fail');
-        for (const m of bad.slice(0, 3)) {
-          console.error(`       ${cmp.analysisId} ${m.variable}.${m.metric}: diff=${m.diff.toFixed(2)}% (abs=${m.absDiff.toExponential(2)})`);
-        }
-      }
+    const label = { fail: 'FAIL', verified: 'PASS', 'convergence-only': 'CONV-ONLY', 'native-only': 'NATIVE-ONLY' }[gate.kind];
+    const runStatus = (runs: typeof natRuns) => `${runs.filter((r) => r.ok && !r.timedOut).length}/${runs.length}`;
+    const speed = timing ? `${timing.nativeMs}ms vs ${timing.referenceMs}ms (${timing.speedup.toFixed(2)}x)` : 'n/a';
+    console.log(`${label} | ${file.padEnd(36)} | native=${runStatus(natRuns)}`
+      + (refSolver ? ` | ${refSolver}=${runStatus(refRuns)} | paired speed=${speed}` : '')
+      + ` | ${gate.detail}`);
+    for (const r of [...natRuns, ...refRuns]) {
+      if (!r.ok || r.timedOut) console.error(`       ${r.solver} ${r.analysisId} error: ${r.error ?? 'unknown failure'}`);
     }
   }
 
@@ -223,14 +193,25 @@ async function main(): Promise<void> {
   );
 
   console.log('----------------------------------------------------------------------------------------');
-  if (refSolver && totalNatMs > 0) {
-    console.log(`Total: native=${totalNatMs}ms vs ${refSolver}=${totalRefMs}ms (overall ${(totalRefMs / totalNatMs).toFixed(2)}x)`);
+  console.log(`Circuits: ${verified} accuracy-verified, ${convergenceOnly} convergence-only, ${nativeOnly} native-only, ${failures - Number(!mcOk)} failed.`);
+  if (refSolver && timedPairs > 0) {
+    console.log(`Matched timings (${timedPairs}/${files.length} circuits, verified with nonzero measurements): native=${totalNatMs}ms vs ${refSolver}=${totalRefMs}ms (${(totalRefMs / totalNatMs).toFixed(2)}x)`);
+  } else {
+    console.log('Matched timings: n/a');
   }
   if (failures > 0) {
-    console.error(`❌ Native regression benchmark failed (${failures} failure(s))`);
-    process.exit(1);
+    console.error(`❌ Native regression failed (${failures} failure(s))`);
+    process.exitCode = 1;
+  } else if (mode.nativeOnly) {
+    console.log('✅ Native-only smoke passed; external accuracy and comparative speed were not verified');
+  } else {
+    console.log('✅ Native regression benchmark passed (only explicitly declared convergence-only cases exempt from accuracy)');
   }
-  console.log('✅ Native regression benchmark passed');
 }
 
-await main();
+try {
+  await main();
+} catch (error) {
+  console.error(`bench-native: ${(error as Error).message}`);
+  process.exitCode = 2;
+}

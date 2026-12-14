@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { commonSpeedRows, summarizeSpeed, timingStats } from '../../bench/solver-comparison/timing.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const results = JSON.parse(readFileSync(path.join(root, 'bench/solver-comparison/results.json'), 'utf8'));
@@ -30,11 +31,7 @@ const SOLVER_LABEL = { ltspice: 'LTspice', ngspice: 'ngspice', native: 'SpiceHap
 const pct = (x, digits = 2) => (x === null || x === undefined || Number.isNaN(x) ? '—' : `${(x * 100).toFixed(digits)}%`);
 const ms = (x) =>
   x === null || x === undefined || Number.isNaN(x) ? '—' : `${x < 1 ? x.toFixed(3) : x.toFixed(1)} ms`;
-const nearest = (values) => {
-  const list = values.filter((v) => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
-  if (!list.length) return null;
-  return list[Math.floor(list.length / 2)];
-};
+const median = (values) => timingStats(values).medianMs;
 const max = (values) => {
   const list = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
   return list.length ? Math.max(...list) : null;
@@ -42,6 +39,8 @@ const max = (values) => {
 
 /* ---------- aggregate measured data ---------- */
 const circuits = results.circuits;
+const validSpeedRows = summarizeSpeed(results);
+const commonSpeeds = commonSpeedRows(validSpeedRows, SOLVERS.filter((s) => results.solvers[s]?.available === true));
 const accuracyByCircuit = new Map(circuits.map((c) => [c.id, []]));
 for (const row of results.accuracy) {
   if (!accuracyByCircuit.has(row.circuit)) accuracyByCircuit.set(row.circuit, []);
@@ -49,13 +48,11 @@ for (const row of results.accuracy) {
 }
 
 const speedRow = (circuitId, solver) =>
-  results.speed.find((s) => s.circuit === circuitId && s.solver === solver && s.layer === 'end-to-end') ?? null;
+  validSpeedRows.find((s) => s.circuit === circuitId && s.solver === solver && s.layer === 'end-to-end') ?? null;
 const endToEnd = (circuitId, solver) => {
   const row = speedRow(circuitId, solver);
   return row && row.okRuns > 0 ? row.medianMs : null;
 };
-const engine = (circuitId, solver) =>
-  results.speed.find((s) => s.circuit === circuitId && s.solver === solver && s.layer === 'engine')?.medianMs ?? null;
 const convergenceOf = (circuitId, solver) =>
   results.convergence.find((c) => c.circuit === circuitId && c.solver === solver) ?? null;
 
@@ -64,20 +61,19 @@ const solverSummary = SOLVERS.map((solver) => {
     const value = row.relError?.[solver];
     return typeof value === 'number' ? [value] : [];
   });
-  const speeds = results.speed
-    .filter((s) => s.solver === solver && s.layer === 'end-to-end' && s.okRuns > 0)
-    .map((s) => s.medianMs);
+  const speeds = commonSpeeds.filter((s) => s.solver === solver).map((s) => s.medianMs);
   const conv = results.convergence.filter((c) => c.solver === solver);
   const ok = conv.filter((c) => c.ok).length;
   const warnings = conv.reduce((sum, c) => sum + (c.warnings ?? 0), 0);
   return {
     solver,
     label: SOLVER_LABEL[solver],
-    available: results.solvers[solver]?.available !== false,
+    available: results.solvers[solver]?.available === true,
     version: results.solvers[solver]?.version ?? '—',
-    medianError: nearest(errors),
+    medianError: median(errors),
     maxError: max(errors),
-    medianEndToEnd: nearest(speeds),
+    medianEndToEnd: median(speeds),
+    speedCircuits: speeds.length,
     minEndToEnd: speeds.length ? Math.min(...speeds) : null,
     maxEndToEnd: speeds.length ? Math.max(...speeds) : null,
     ok,
@@ -88,11 +84,6 @@ const solverSummary = SOLVERS.map((solver) => {
 
 const sweeps = results.sweeps ?? [];
 const floorOf = (solver) => results.processFloor?.find((p) => p.solver === solver)?.medianMs ?? null;
-const solverCompute = solverSummary.map((s) => {
-  const floor = floorOf(s.solver);
-  const compute = s.medianEndToEnd !== null && floor !== null ? s.medianEndToEnd - floor : null;
-  return { ...s, floor, compute };
-});
 const sweepSummary = SOLVERS.map((solver) => {
   const rows = sweeps.filter((s) => s.solver === solver);
   const ok = rows.reduce((sum, s) => sum + (s.okCount ?? 0), 0);
@@ -117,10 +108,10 @@ for (const solver of ['native', 'ngspice', 'ltspice']) {
 for (const row of results.convergence) {
   if (!row.ok) findings.push(`${SOLVER_LABEL[row.solver]} 收敛失败：\`${row.circuit}\` / ${row.analysis}`);
 }
-for (const row of results.speed) {
+for (const row of validSpeedRows) {
   if (row.solver === 'native' && row.layer === 'end-to-end') {
     const ng = endToEnd(row.circuit, 'ngspice');
-    if (ng !== null && row.medianMs > ng * 1.2) {
+    if (ng !== null && row.medianMs !== null && row.medianMs > ng * 1.2) {
       findings.push(`native 端到端慢于 ngspice：\`${row.circuit}\`（${ms(row.medianMs)} vs ${ms(ng)}）`);
     }
   }
@@ -290,7 +281,7 @@ const html = `<!DOCTYPE html>
   <h1>电路仿真，<br/>先把<em>可信度</em>摆到桌面上</h1>
   <p class="lead">SpiceHappy 是开源的多求解器 SPICE 工具链：native（TS MNA + WASM Eigen）、LTspice、ngspice 统一契约，支持 LTspice <code>.asc</code> 与 TINA <code>.tsc</code> 导入。这个页面不罗列功能清单——它给出同机、可复现的<strong>速度 / 准确度 / 收敛性</strong>数据，以及我们明确做不到的地方。</p>
   <div class="badges">
-    <span class="badge">实测 <b>${circuits.length} 电路 × ${SOLVERS.filter((s) => results.solvers[s]?.available !== false).length} 求解器 × ${results.rawRuns?.length ?? 0} 原始样本</b></span>
+    <span class="badge">实测 <b>${circuits.length} 电路 × ${SOLVERS.filter((s) => results.solvers[s]?.available === true).length} 求解器 × ${results.rawRuns?.length ?? 0} 原始样本</b></span>
     <span class="badge">测试 <b>${facts.tests.files} 文件 / ${facts.tests.total} 用例</b></span>
     <span class="badge">native 5k AC engine <b>${facts.performance.fiveKAcEngine}</b></span>
     <span class="badge">CI <b>${facts.ci}</b></span>
@@ -298,8 +289,8 @@ const html = `<!DOCTYPE html>
   <div class="stats">
     ${stat(pct(solverSummary.find((s) => s.solver === 'native').maxError), 'native 最大相对误差（本基准）', 'c')}
     ${stat(`${solverSummary.find((s) => s.solver === 'native').ok}/${solverSummary.find((s) => s.solver === 'native').runs}`, 'native 收敛成功（本基准）', 'a')}
-    ${stat(`${solverSummary.find((s) => s.solver === 'ngspice').medianEndToEnd?.toFixed(1)} ms`, 'ngspice 端到端中位（含启动）', 'd')}
-    ${stat(`${solverSummary.find((s) => s.solver === 'native').medianEndToEnd?.toFixed(1)} ms`, 'native 端到端中位（进程内）', 'b')}
+    ${stat(ms(solverSummary.find((s) => s.solver === 'ngspice').medianEndToEnd), 'ngspice 共同成功电路中位（含启动）', 'd')}
+    ${stat(ms(solverSummary.find((s) => s.solver === 'native').medianEndToEnd), 'native 共同成功电路中位（进程内）', 'b')}
   </div>
   <div class="callout"><b>先看限制：</b>这些数字只在本机、本版本成立（${esc(results.environment.os)} / Node ${esc(results.environment.node)} / LTspice ${esc(results.solvers.ltspice?.version || '—')} / ${esc(results.solvers.ngspice?.version || '—')}）。${esc(facts.disclaimer)}</div>
 </section>
@@ -336,33 +327,36 @@ ${complex
   <div class="method">
     <div class="m"><b>同一网表，多引擎</b>同一份 SPICE 网表分别交给 LTspice <code>-Run -b</code>、<code>ngspice_con -b</code>、native；TINA 单独探针并如实记录不可用原因。</div>
     <div class="m"><b>准确度怎么算</b>线性/运放电路对解析传递函数；非线性/开关以 LTspice 为交叉参考。相对误差逐指标计算，中位/最大都展示。</div>
-    <div class="m"><b>速度怎么算</b>端到端 5 次样本取中位数；外部求解器包含进程启动，并单列进程地板；native 另给 engine 层。</div>
+    <div class="m"><b>速度怎么算</b>只对成功样本取中位数；汇总只用各参测引擎均完成的电路。外部求解器含进程启动，native 另记进程内及已解析 engine 耗时。</div>
     <div class="m"><b>收敛怎么算</b>每个电路×分析×求解器记录成功/失败与警告数；另跑 20 点幅度扫描统计成功率。失败样本不剔除。</div>
     <div class="m"><b>可重复性</b>每个组合重复 3 次，比较指标最大相对差；native 期望位级一致。</div>
-    <div class="m"><b>如何审计</b><code>results.json</code> 含 225 条逐次原始样本与 probe 输出；<code>report.md</code> 由脚本自动生成，禁止手改数字。</div>
+    <div class="m"><b>如何审计</b><code>results.json</code> 含 ${results.rawRuns?.length ?? 0} 条逐次原始样本与 probe 输出；<code>report.md</code> 由脚本自动生成，禁止手改数字。</div>
   </div>
 </section>
 
 <section id="speed">
   <div class="sec-head"><h2>速度：同机实测</h2></div>
-  <p class="sec-sub">端到端耗时（5 次中位）。外部求解器的时间主要是**进程启动**，不能直接解读为求解快慢；native 是进程内调用。下表把启动地板单列。</p>
-  <div class="callout"><b>怎么读 LTspice 的 741ms：</b>它的进程启动地板本身就是 721ms，端到端中位减去地板约 <b>20ms</b> 才是小电路的计算量；ngspice 同理约 23ms。LTspice 慢不等于更准确，它的最大相对误差 0.02% 与 ngspice/native 同量级；这里是同一网表、同一机器、同一次运行。TINA-TI 已安装但<b>未接入本对比</b>：tina-run 需要缺失的 Frida 环境，且只接受 .TSC 图纸（本基准是 .cir）——所以 TINA 全部为 null，没有伪造。</div>
+  <p class="sec-sub">成功样本耗时中位数。外部求解器含进程启动、raw 文件和解析；native 在进程内。直接相除不能当求解算法速度比。</p>
+  <div class="callout"><b>数据时间：</b>${esc(results.generatedAt)}。${results.environment.nativePrimaryTimingIncludesNetlistParse === true
+    ? '这批 native 主计时包含网表解析。'
+    : '历史 native 主样本通常复用预解析网表，不能当当前版本 CLI 端到端结果。'}
+    失败耗时不计入速度；TINA 无可信计时。</div>
   <div class="grid2">
-    <div class="card"><h3>逐电路端到端耗时</h3><p class="note">条形长度按每行最大耗时归一化；数值为毫秒。LTspice = 紫，ngspice = 青，native = 绿。</p>
+    <div class="card"><h3>逐电路调用耗时</h3><p class="note">条形长度按每行最大耗时归一化；数值为毫秒。LTspice = 紫，ngspice = 青，native = 绿。</p>
       ${circuits.map((c) => speedBar(c.id)).join('')}
     </div>
-    <div class="card"><h3>汇总（中位 / 范围）</h3><p class="note">端到端中位；外部求解器的进程地板见下方。</p>
-      <table class="data"><thead><tr><th>求解器</th><th>中位</th><th>最小</th><th>最大</th></tr></thead><tbody>
-      ${solverSummary.filter((s) => s.available).map((s) => `<tr><td>${s.label}</td><td class="mono">${ms(s.medianEndToEnd)}</td><td class="mono">${ms(s.minEndToEnd)}</td><td class="mono">${ms(s.maxEndToEnd)}</td></tr>`).join('')}
+    <div class="card"><h3>共同成功电路汇总（中位 / 范围）</h3><p class="note">每个参测引擎都成功完成所有尝试的电路。</p>
+      <table class="data"><thead><tr><th>求解器</th><th>电路数</th><th>中位</th><th>最小</th><th>最大</th></tr></thead><tbody>
+      ${solverSummary.filter((s) => s.available).map((s) => `<tr><td>${s.label}</td><td class="mono">${s.speedCircuits}</td><td class="mono">${ms(s.medianEndToEnd)}</td><td class="mono">${ms(s.minEndToEnd)}</td><td class="mono">${ms(s.maxEndToEnd)}</td></tr>`).join('')}
       </tbody></table>
-      <h3 style="margin-top:16px">进程启动地板与净计算（粗估）</h3><p class="note">地板为该求解器最小电路的进程启动；净计算 = 跨电路中位端到端 − 地板，仅作量级参考。</p>
-      <table class="data"><thead><tr><th>引擎</th><th>启动地板</th><th>端到端中位</th><th>净计算（粗估）</th></tr></thead><tbody>
-      ${solverCompute.filter((s) => s.available).map((s) => `<tr><td>${s.label}</td><td class="mono">${ms(s.floor)}</td><td class="mono">${ms(s.medianEndToEnd)}</td><td class="mono">${ms(s.compute)}</td></tr>`).join('')}
+      <h3 style="margin-top:16px">最小电路调用地板</h3><p class="note">单独展示最小 .op 的实测中位数。不可用跨电路汇总减去此值，声称得到纯计算耗时。</p>
+      <table class="data"><thead><tr><th>引擎</th><th>最小调用耗时</th></tr></thead><tbody>
+      ${solverSummary.filter((s) => s.available).map((s) => `<tr><td>${s.label}</td><td class="mono">${ms(floorOf(s.solver))}</td></tr>`).join('')}
       </tbody></table>
       <p class="note-small">native 的 engine 5k AC：${esc(facts.performance.fiveKAcEngine)}（bench/baseline.json，v0.10.0 符号复用后）。</p>
     </div>
   </div>
-  <div class="card" style="margin-top:16px"><h3>逐电路表格</h3><p class="note">端到端中位（ms）。</p>
+  <div class="card" style="margin-top:16px"><h3>逐电路表格</h3><p class="note">成功样本中位（ms）。</p>
     <table class="data"><thead><tr><th>电路</th><th>类别</th><th>LTspice</th><th>ngspice</th><th>native</th></tr></thead><tbody>${speedRows}</tbody></table>
   </div>
 </section>
