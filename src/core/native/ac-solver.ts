@@ -15,6 +15,7 @@ import {
   diodeChargeAndCap,
   emitAcEntry,
   evalBehavioralMna,
+  evalBjtGummelPoon,
   evalJfetOrMesfet,
   evalMosCaps,
   evalMosLevel1,
@@ -106,12 +107,7 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
     const [c, b, em] = e.nodes as [string, string, string];
     const vbe = dev.pol * (v(b) - v(em));
     const vbc = dev.pol * (v(b) - v(c));
-    const exb = Math.exp(Math.max(Math.min(vbe / dev.vtf, 40), -50));
-    const exc = Math.exp(Math.max(Math.min(vbc / dev.vtr, 40), -50));
-    const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
-    const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
-    const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
-    const iBaseCe = dev.isat * (exb - exc);
+    const gp = evalBjtGummelPoon(dev, vbe, vbc);
     let cbe = 0;
     let cbc = 0;
     if (dev.hasCap) {
@@ -119,10 +115,10 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
         dev,
         vbe,
         vbc,
-        dev.isat * (exb - 1),
-        dev.isat * (exc - 1),
-        (dev.isat / dev.vtf) * exb,
-        (dev.isat / dev.vtr) * exc,
+        gp.ifwd,
+        gp.irev,
+        gp.gmfRaw,
+        gp.gmrRaw,
       );
       cbe = qc.cbe;
       cbc = qc.cbc;
@@ -131,10 +127,10 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
       c: idx(c),
       b: idx(b),
       e: idx(em),
-      gbe: (dev.isat / dev.bf / dev.vtf) * exb,
-      gbc: (dev.isat / dev.br / dev.vtr) * exc,
-      gm: (dev.isat / dev.vtf) * exb * earlyFactor,
-      gmr: (dev.isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc,
+      gbe: gp.gbe - 1e-12,
+      gbc: gp.gbc - 1e-12,
+      gm: gp.gm,
+      gmr: gp.gmr,
       cbe,
       cbc,
     });

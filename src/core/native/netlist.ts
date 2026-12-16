@@ -89,7 +89,7 @@ export type NativeModelFamily = 'd' | 'q' | 'm' | 'vdmos' | 's' | 'w' | 'r' | 'j
 /** Parameters the native device equations consume (whitelist, lower-case). */
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
   d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc', 'tnom', 'xti', 'eg'],
-  q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr', 'tnom', 'xti', 'eg', 'xtb'],
+  q: ['is', 'bf', 'br', 'vaf', 'var', 'ikf', 'ikr', 'ise', 'ne', 'isc', 'nc', 'nf', 'nr', 'rb', 'rc', 're', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr', 'itf', 'vtf', 'xtf', 'tnom', 'xti', 'eg', 'xtb'],
   m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc', 'tnom'],
   vdmos: ['nchan', 'pchan', 'vto', 'kp', 'lambda', 'mtriode', 'rd', 'rs', 'rg', 'rb', 'is', 'n', 'bv', 'ibv', 'cjo', 'vj', 'm', 'fc', 'tt', 'cgdmax', 'cgdmin', 'a', 'cgs', 'tnom', 'xti', 'eg'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
@@ -101,10 +101,12 @@ export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, r
 
 /**
  * Annotation-only model parameters: they do not change the DC/AC/transient
- * operating equations (flicker noise coefficients).
+ * operating equations (flicker noise coefficients and LTspice datasheet tags).
  * Listed in docs/native-engine.md §1.3 and downgrade to a visible warning.
  */
-export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['kf', 'af'];
+export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['kf', 'af', 'vceo', 'icrating', 'mfg', 'vpk', 'iave', 'type'];
+
+const STRING_ANNOTATION_PARAMS = new Set(['mfg', 'type']);
 
 export type NativeModelParamIssueKind =
   | 'unsupported-param'
@@ -135,6 +137,12 @@ export interface NativeParseOptions {
   baseDir?: string;
   /** Import BSIM / Level!=1 MOSFET models onto native Level-1 approximations. */
   importCompactModels?: boolean;
+  /** Parameter overrides injected by `.step param` runner. */
+  paramOverrides?: ReadonlyMap<string, number>;
+  /** Deterministic PRNG seed for `mc()`, `flat()`, `gauss()`. */
+  rngSeed?: number;
+  /** Ignore `.step` directives when driven by `runNativeAnalysis`. */
+  ignoreStep?: boolean;
 }
 
 export interface NativeNetlist {
@@ -198,6 +206,10 @@ function parseParams(tokens: string[]): Record<string, number> {
     const key = tok.slice(0, eq).trim().toLowerCase();
     const value = tok.slice(eq + 1).trim().replace(/[()]/g, '');
     if (!key || !value) continue;
+    if (STRING_ANNOTATION_PARAMS.has(key)) {
+      out[key] = 0;
+      continue;
+    }
     out[key] = parseSpiceNumber(value);
   }
   return out;
@@ -416,7 +428,12 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   const ic: NativeInitialConditions = { nodeVoltages: new Map(), inductorCurrents: new Map() };
   const nodeset = new Map<string, number>();
 
-  const preprocessed = preprocessNativeNetlist(text, options.baseDir !== undefined ? { baseDir: options.baseDir } : {});
+  const preprocessed = preprocessNativeNetlist(text, {
+    ...(options.baseDir !== undefined ? { baseDir: options.baseDir } : {}),
+    ...(options.importCompactModels !== undefined ? { importCompactModels: options.importCompactModels } : {}),
+    ...(options.paramOverrides !== undefined ? { paramOverrides: options.paramOverrides } : {}),
+    ...(options.rngSeed !== undefined ? { rngSeed: options.rngSeed } : {}),
+  });
   // Join continuation lines before scanning.
   const joined: string[] = [];
   for (const raw of preprocessed.replace(/^\uFEFF/, '').split(/\r?\n/)) {
@@ -559,6 +576,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       }
       // Analysis cards are handled by the caller; anything else is unsupported.
       if (/^\.(ac|tran|dc|op|noise|tf|pz)\b/i.test(line)) continue;
+      if (options.ignoreStep && /^\.step\b/i.test(line)) continue;
       throw new Error(`unsupported directive for native backend: ${line}`);
     }
 
@@ -984,6 +1002,34 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     }
   }
   if (rsResistors.length > 0) elements.push(...rsResistors);
+
+  // Expand BJT parasitic terminal resistances (Rb/Rc/Re > 0) into internal
+  // series resistors (standard SPICE3 Gummel-Poon topology).
+  const bjtResistors: NativeElement[] = [];
+  for (const e of elements) {
+    if (e.kind !== 'Q') continue;
+    const model = e.model !== undefined ? models.get(e.model) : undefined;
+    const rc = Math.max(0, e.params['rc'] ?? model?.params['rc'] ?? 0);
+    const rb = Math.max(0, e.params['rb'] ?? model?.params['rb'] ?? 0);
+    const re = Math.max(0, e.params['re'] ?? model?.params['re'] ?? 0);
+    const lower = e.name.toLowerCase();
+    if (rc > 0) {
+      const ci = `__q_${lower}_ci`;
+      bjtResistors.push({ kind: 'R', name: `R__Q_RC_${e.name}`, nodes: [e.nodes[0]!, ci], value: rc, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[0] = ci;
+    }
+    if (rb > 0) {
+      const bi = `__q_${lower}_bi`;
+      bjtResistors.push({ kind: 'R', name: `R__Q_RB_${e.name}`, nodes: [e.nodes[1]!, bi], value: rb, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[1] = bi;
+    }
+    if (re > 0) {
+      const ei = `__q_${lower}_ei`;
+      bjtResistors.push({ kind: 'R', name: `R__Q_RE_${e.name}`, nodes: [e.nodes[2]!, ei], value: re, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[2] = ei;
+    }
+  }
+  if (bjtResistors.length > 0) elements.push(...bjtResistors);
 
   // `.ic` / `.nodeset` 的目标必须在电路里真实存在（fail-closed，不静默忽略）。
   // 注意 `+` 续行已在扫描前拼接，多行 `.ic` 的每个条目都会在这里校验。

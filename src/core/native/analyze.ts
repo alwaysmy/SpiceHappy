@@ -12,6 +12,7 @@ import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
+import { preprocessNativeNetlist, substituteNativeCardExprs } from './preprocess.js';
 
 /** Single source of truth for native engine capabilities (consumed by MCP inspect). */
 export const NATIVE_CAPABILITIES = {
@@ -19,8 +20,8 @@ export const NATIVE_CAPABILITIES = {
   analyses: ['.op', '.tran', '.ac', '.dc'],
   sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL', 'EXP', 'SFFM'],
   features: [
-    'recursive .include/.lib/.subckt expansion, .param/{expr} evaluation, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
-    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP,Is,Bf,Br,Vaf,Nf,Nr,Cje,Vje,Mje,Tf,Cjc,Vjc,Mjc,Tr,Fc,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS,Level=1,Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom)',
+    'recursive .include/.lib/.subckt expansion (UTF-8 & UTF-16LE), .param/{expr} evaluation (incl. mc/flat/gauss), .step param sweeps, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
+    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS Level=1 + LTspice VDMOS)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
     'AC small-signal linearization around DC operating point (D/Q/M including junction & Meyer capacitances)',
     '.temp / .options temp=<T> temperature scaling for diodes, BJTs, MOSFETs and resistors (TC1/TC2)',
@@ -28,8 +29,8 @@ export const NATIVE_CAPABILITIES = {
     'LTE adaptive transient with breakpoint locking & step-halving retry',
   ],
   unsupported: [
-    '.noise/.tf/.pz/.control/.step',
-    'BJT Rb/Rc/Re/Ikf/Ise/Isc, MOSFET Level>=2 / BSIM3/4 without dialect import, JFET/MESFET temp & caps',
+    '.noise/.tf/.pz/.control',
+    'MOSFET Level>=2 / BSIM3/4 without dialect import, JFET/MESFET temp & caps',
   ],
 } as const;
 
@@ -420,14 +421,141 @@ export function runNativeAnalysisOn(
   }
 }
 
-/** Parse netlist text, then run one analysis card. */
+export interface NativeStepSpec {
+  param: string;
+  values: number[];
+}
+
+/** Parse `.step [lin|oct|dec] param <name> ...` cards from a netlist. */
+export function parseNativeStepCards(netlistText: string): NativeStepSpec[] {
+  const specs: NativeStepSpec[] = [];
+  for (const raw of netlistText.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = raw.replace(/(?:;|\s\$).*$/, '').trim();
+    if (!/^\.step\b/i.test(line)) continue;
+    const toks = tokens(line.replace(/^\.step\b/i, ''));
+    if (toks.length < 3) throw new Error(`malformed .step directive: ${line}`);
+    let idx = 0;
+    let mode: 'lin' | 'oct' | 'dec' = 'lin';
+    const first = toks[0]!.toLowerCase();
+    if (first === 'lin' || first === 'oct' || first === 'dec') {
+      mode = first;
+      idx++;
+    }
+    if (toks[idx]?.toLowerCase() !== 'param') {
+      throw new Error(`native backend only supports '.step param ...' (got '${line}')`);
+    }
+    idx++;
+    const param = toks[idx]?.toLowerCase();
+    if (!param) throw new Error(`malformed .step param name: ${line}`);
+    idx++;
+    if (toks[idx]?.toLowerCase() === 'list') {
+      const vals = toks.slice(idx + 1).map((t) => parseSpiceNumber(t));
+      if (vals.length === 0) throw new Error(`.step param ${param} list has no values: ${line}`);
+      specs.push({ param, values: vals });
+      continue;
+    }
+    if (toks.length - idx < 3) {
+      throw new Error(`.step param ${param} needs <start> <stop> <step>: ${line}`);
+    }
+    const start = parseSpiceNumber(toks[idx]!);
+    const stop = parseSpiceNumber(toks[idx + 1]!);
+    const stepArg = parseSpiceNumber(toks[idx + 2]!);
+    const values: number[] = [];
+    if (mode === 'lin') {
+      if (stepArg === 0) throw new Error(`.step increment must be non-zero: ${line}`);
+      const inc = (stop >= start ? Math.abs(stepArg) : -Math.abs(stepArg));
+      const count = Math.floor((stop - start) / inc + 1e-9) + 1;
+      if (count > 50_000) throw new Error(`.step produces ${count} points (limit 50,000): ${line}`);
+      for (let i = 0; i < count; i++) values.push(start + inc * i);
+    } else {
+      if (!(start > 0) || !(stop > 0) || !(stepArg > 0)) {
+        throw new Error(`.step ${mode} requires positive start, stop, and points: ${line}`);
+      }
+      const base = mode === 'oct' ? 2 : 10;
+      const span = Math.log(stop / start) / Math.log(base);
+      const count = Math.max(1, Math.round(Math.abs(span) * stepArg));
+      if (count > 50_000) throw new Error(`.step produces ${count + 1} points (limit 50,000): ${line}`);
+      for (let i = 0; i <= count; i++) {
+        values.push(start * Math.pow(stop / start, i / count));
+      }
+    }
+    specs.push({ param, values });
+  }
+  return specs;
+}
+
+/** Parse netlist text, then run one analysis card (supporting `.step param` sweeps). */
 export function runNativeAnalysis(
   netlistText: string,
   card: string,
   opts: NativeEngineOptions = {},
 ): NativeRunResult {
-  // Parse leniently so the analysis-aware check in runNativeAnalysisOn can name
-  // the analysis type in the fail-closed error (parseNativeNetlist itself is strict).
-  const parsed = parseNativeNetlist(netlistText, { allowUnsupportedModelParams: true, ...(opts.baseDir ? { baseDir: opts.baseDir } : {}) });
-  return runNativeAnalysisOn(parsed, card, opts);
+  const stepSpecs = parseNativeStepCards(netlistText);
+  if (stepSpecs.length === 0) {
+    let resolvedCard = card;
+    if (card.includes('{')) {
+      const resolvedParams = new Map<string, number>();
+      preprocessNativeNetlist(netlistText, {
+        ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
+        outParams: resolvedParams,
+      });
+      resolvedCard = substituteNativeCardExprs(card, resolvedParams, 1);
+    }
+    // Parse leniently so the analysis-aware check in runNativeAnalysisOn can name
+    // the analysis type in the fail-closed error (parseNativeNetlist itself is strict).
+    const parsed = parseNativeNetlist(netlistText, { allowUnsupportedModelParams: true, ...(opts.baseDir ? { baseDir: opts.baseDir } : {}) });
+    return runNativeAnalysisOn(parsed, resolvedCard, opts);
+  }
+
+  // Build Cartesian product of `.step param` values
+  let combos: Array<Array<[string, number]>> = [[]];
+  for (const spec of stepSpecs) {
+    const next: Array<Array<[string, number]>> = [];
+    for (const prev of combos) {
+      for (const v of spec.values) next.push([...prev, [spec.param, v]]);
+    }
+    combos = next;
+    if (combos.length > 50_000) {
+      throw new Error(`.step combinations (${combos.length}) exceed native limit of 50,000`);
+    }
+  }
+
+  const allPlots: RawPlot[] = [];
+  const allMeasurements: NativeMeasurement[] = [];
+  const warningSet = new Set<string>();
+  let firstAnalysis: NativeAnalysis | null = null;
+
+  for (let s = 0; s < combos.length; s++) {
+    const overrides = new Map<string, number>(combos[s]!);
+    const stepParams = new Map<string, number>();
+    const preprocessed = preprocessNativeNetlist(netlistText, {
+      ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
+      paramOverrides: overrides,
+      rngSeed: s + 1,
+      outParams: stepParams,
+    });
+    const resolvedCard = card.includes('{') ? substituteNativeCardExprs(card, stepParams, s + 1) : card;
+    const parsed = parseNativeNetlist(preprocessed, {
+      allowUnsupportedModelParams: true,
+      ignoreStep: true,
+    });
+    const res = runNativeAnalysisOn(parsed, resolvedCard, opts);
+    if (firstAnalysis === null) firstAnalysis = res.analysis;
+    for (const p of res.raw.plots) {
+      for (const [k, v] of overrides) p.rawParams[k] = String(v);
+      allPlots.push(p);
+    }
+    allMeasurements.push(...res.measurements);
+    for (const w of res.warnings) warningSet.add(w);
+  }
+
+  const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: allPlots };
+  const metrics = extractMetrics(raw);
+  return {
+    analysis: firstAnalysis!,
+    raw,
+    metrics,
+    measurements: allMeasurements,
+    warnings: [...warningSet],
+  };
 }

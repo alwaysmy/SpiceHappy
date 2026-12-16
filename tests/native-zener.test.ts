@@ -75,13 +75,13 @@ describe('native zener / diode breakdown', () => {
     expect(() => runNativeAnalysisOn(lenient, '.op')).toThrow(/cannot run \.op with unsupported model\/instance parameters/);
   });
 
-  it('models NPN VAF natively and fails closed for unsupported BJT params (IKF/RB)', () => {
-    const OK_NET = '* npn vaf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50)\n.op\n.end\n';
+  it('models NPN VAF/IKF/RB natively and fails closed for unsupported BJT params (IRB/RBM)', () => {
+    const OK_NET = '* npn gp\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 VAF=50 IKF=10m RB=50 RC=1 RE=0.5)\n.op\n.end\n';
     expect(() => parseNativeNetlist(OK_NET)).not.toThrow();
-    const BAD_NET = '* npn ikf\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 IKF=10m RB=50)\n.op\n.end\n';
-    expect(() => parseNativeNetlist(BAD_NET)).toThrow(/model qn \(npn\): ikf, rb/i);
+    const BAD_NET = '* npn irb\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 IRB=10m RBM=5)\n.op\n.end\n';
+    expect(() => parseNativeNetlist(BAD_NET)).toThrow(/model qn \(npn\): irb, rbm/i);
     const nl = parseNativeNetlist(BAD_NET, { allowUnsupportedModelParams: true });
-    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*ikf, rb/i);
+    expect(nl.warnings.join('\n')).toMatch(/NON-DELIVERABLE:.*irb, rbm/i);
   });
 
   it('models PNP and PMOS polarity natively with physical current direction', () => {

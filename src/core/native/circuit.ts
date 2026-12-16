@@ -59,6 +59,7 @@ import {
   EPS_OX,
   bjtChargeAndCap,
   diodeChargeAndCap,
+  evalBjtGummelPoon,
   evalMosCaps,
   evalMosLevel1,
   CompiledSwitch,
@@ -269,9 +270,17 @@ export class NativeCircuit {
       const isat = scaleIsat(params['is'] ?? DEFAULT_IS, tnomC, eg, xti, 1.0);
       const nf = params['nf'] ?? 1;
       const nr = params['nr'] ?? 1;
+      const ne = Math.max(0.1, params['ne'] ?? 1.5);
+      const nc = Math.max(0.1, params['nc'] ?? 2.0);
       const vtf = nf * vtTemp;
       const vtr = nr * vtTemp;
+      const vte = ne * vtTemp;
+      const vtc = nc * vtTemp;
       const betaScale = Math.abs(ratio - 1) > 1e-12 && xtb !== 0 ? Math.pow(ratio, xtb) : 1;
+      const iseNom = Math.max(0, params['ise'] ?? 0);
+      const iscNom = Math.max(0, params['isc'] ?? 0);
+      const ise = iseNom > 0 ? scaleIsat(iseNom, tnomC, eg, xti, ne) / betaScale : 0;
+      const isc = iscNom > 0 ? scaleIsat(iscNom, tnomC, eg, xti, nc) / betaScale : 0;
       const cje = Math.max(0, params['cje'] ?? 0);
       const vje = Math.max(0.1, params['vje'] ?? 0.75);
       const mje = Math.min(0.95, Math.max(0, params['mje'] ?? 0.33));
@@ -281,6 +290,9 @@ export class NativeCircuit {
       const fc = Math.min(0.95, Math.max(0.05, params['fc'] ?? 0.5));
       const tf = Math.max(0, params['tf'] ?? 0);
       const tr = Math.max(0, params['tr'] ?? 0);
+      const itf = Math.max(0, params['itf'] ?? 0);
+      const vtfCap = Math.max(0, params['vtf'] ?? 0);
+      const xtf = Math.max(0, params['xtf'] ?? 0);
       return {
         c: resolveIdx(e.nodes[0]),
         b: resolveIdx(e.nodes[1]),
@@ -289,7 +301,14 @@ export class NativeCircuit {
         isat,
         bf: (params['bf'] ?? 100) * betaScale,
         br: (params['br'] ?? 1) * betaScale,
-        vaf: params['vaf'] ?? 0,
+        vaf: Math.max(0, params['vaf'] ?? 0),
+        varEarly: Math.max(0, params['var'] ?? 0),
+        ikf: Math.max(0, params['ikf'] ?? 0),
+        ikr: Math.max(0, params['ikr'] ?? 0),
+        ise,
+        vte,
+        isc,
+        vtc,
         vtf,
         vtr,
         vcrit: diodeVcrit(vtf, isat),
@@ -302,6 +321,9 @@ export class NativeCircuit {
         fc,
         tf,
         tr,
+        itf,
+        vtfCap,
+        xtf,
         hasCap: cje > 0 || cjc > 0 || tf > 0 || tr > 0,
       };
     });
@@ -1381,31 +1403,18 @@ export class NativeCircuit {
         ieqBc = plan.bCacheStamp[bo + 5]!;
         ieqCe = plan.bCacheStamp[bo + 6]!;
       } else {
-        let eb = vbe / dev.vtf;
-        if (eb > 40) eb = 40;
-        else if (eb < -50) eb = -50;
-        let ec = vbc / dev.vtr;
-        if (ec > 40) ec = 40;
-        else if (ec < -50) ec = -50;
-        const exb = Math.exp(eb);
-        const exc = Math.exp(ec);
-        const isat = dev.isat;
-        gbe = (isat / dev.bf / dev.vtf) * exb + 1e-12;
-        gbc = (isat / dev.br / dev.vtr) * exc + 1e-12;
-        const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
-        const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
-        const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
-        const iBaseCe = isat * (exb - exc);
-        const iCe = iBaseCe * earlyFactor;
-        gm = (isat / dev.vtf) * exb * earlyFactor;
-        gmr = (isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc;
+        const gp = evalBjtGummelPoon(dev, vbe, vbc);
+        gbe = gp.gbe;
+        gbc = gp.gbc;
+        gm = gp.gm;
+        gmr = gp.gmr;
         const pol = dev.pol;
-        ieqBe = pol * ((isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
-        ieqBc = pol * ((isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
-        ieqCe = pol * (iCe - gm * vbe + gmr * vbc);
+        ieqBe = pol * (gp.ibe - gbe * vbe);
+        ieqBc = pol * (gp.ibc - gbc * vbc);
+        ieqCe = pol * (gp.iCe - gm * vbe + gmr * vbc);
         if (dt > 0 && dev.hasCap && (capState !== undefined || prevVb !== undefined)) {
           const nowQC = bjtChargeAndCap(
-            dev, vbe, vbc, isat * (exb - 1), isat * (exc - 1), (isat / dev.vtf) * exb, (isat / dev.vtr) * exc,
+            dev, vbe, vbc, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw,
           );
           let qbePrev: number;
           let qbcPrev: number;
@@ -1424,7 +1433,7 @@ export class NativeCircuit {
             if (pec > 40) pec = 40;
             else if (pec < -50) pec = -50;
             const prevQC = bjtChargeAndCap(
-              dev, pVbe, pVbc, isat * (Math.exp(peb) - 1), isat * (Math.exp(pec) - 1), 0, 0,
+              dev, pVbe, pVbc, dev.isat * (Math.exp(peb) - 1), dev.isat * (Math.exp(pec) - 1), 0, 0,
             );
             qbePrev = prevQC.qbe;
             qbcPrev = prevQC.qbc;
@@ -2047,31 +2056,18 @@ export class NativeCircuit {
       const dev = bjts[q]!;
       const vbe = vb[2 * q]!;
       const vbc = vb[2 * q + 1]!;
-      let eb = vbe / dev.vtf;
-      if (eb > 40) eb = 40;
-      else if (eb < -50) eb = -50;
-      let ec = vbc / dev.vtr;
-      if (ec > 40) ec = 40;
-      else if (ec < -50) ec = -50;
-      const exb = Math.exp(eb);
-      const exc = Math.exp(ec);
-      const isat = dev.isat;
-      let gbe = (isat / dev.bf / dev.vtf) * exb + 1e-12;
-      let gbc = (isat / dev.br / dev.vtr) * exc + 1e-12;
-      const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
-      const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
-      const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
-      const iBaseCe = isat * (exb - exc);
-      const iCe = iBaseCe * earlyFactor;
-      const gm = (isat / dev.vtf) * exb * earlyFactor;
-      const gmr = (isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc;
+      const gp = evalBjtGummelPoon(dev, vbe, vbc);
+      let gbe = gp.gbe;
+      let gbc = gp.gbc;
+      const gm = gp.gm;
+      const gmr = gp.gmr;
       const pol = dev.pol;
-      let ieqBe = pol * ((isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
-      let ieqBc = pol * ((isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
-      const ieqCe = pol * (iCe - gm * vbe + gmr * vbc);
+      let ieqBe = pol * (gp.ibe - gbe * vbe);
+      let ieqBc = pol * (gp.ibc - gbc * vbc);
+      const ieqCe = pol * (gp.iCe - gm * vbe + gmr * vbc);
       if (dt > 0 && dev.hasCap && (capState !== undefined || prevVb !== undefined)) {
         const nowQC = bjtChargeAndCap(
-          dev, vbe, vbc, isat * (exb - 1), isat * (exc - 1), (isat / dev.vtf) * exb, (isat / dev.vtr) * exc,
+          dev, vbe, vbc, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw,
         );
         let qbePrev: number;
         let qbcPrev: number;
@@ -2092,7 +2088,7 @@ export class NativeCircuit {
           if (pec > 40) pec = 40;
           else if (pec < -50) pec = -50;
           const prevQC = bjtChargeAndCap(
-            dev, pVbe, pVbc, isat * (Math.exp(peb) - 1), isat * (Math.exp(pec) - 1), 0, 0,
+            dev, pVbe, pVbc, dev.isat * (Math.exp(peb) - 1), dev.isat * (Math.exp(pec) - 1), 0, 0,
           );
           qbePrev = prevQC.qbe;
           qbcPrev = prevQC.qbc;
@@ -2797,23 +2793,17 @@ export class NativeCircuit {
         const [c, b, em] = e.nodes as [string, string, string];
         const vbe = o.vb?.[2 * q] ?? 0;
         const vbc = o.vb?.[2 * q + 1] ?? 0;
-        const exb = Math.exp(Math.max(Math.min(vbe / dev.vtf, 40), -50));
-        const exc = Math.exp(Math.max(Math.min(vbc / dev.vtr, 40), -50));
-        let gbe = (dev.isat / dev.bf / dev.vtf) * exb + 1e-12;
-        let gbc = (dev.isat / dev.br / dev.vtr) * exc + 1e-12;
-        const earlyRaw = dev.vaf > 0 ? 1 - vbc / dev.vaf : 1;
-        const earlyFactor = earlyRaw > 0.1 ? earlyRaw : 0.1;
-        const dEarlyDvbc = dev.vaf > 0 && earlyRaw > 0.1 ? -1 / dev.vaf : 0;
-        const iBaseCe = dev.isat * (exb - exc);
-        const iCe = iBaseCe * earlyFactor;
-        const gm = (dev.isat / dev.vtf) * exb * earlyFactor;
-        const gmr = (dev.isat / dev.vtr) * exc * earlyFactor - iBaseCe * dEarlyDvbc;
+        const gp = evalBjtGummelPoon(dev, vbe, vbc);
+        let gbe = gp.gbe;
+        let gbc = gp.gbc;
+        const gm = gp.gm;
+        const gmr = gp.gmr;
         const pol = dev.pol;
-        let ieqBe = pol * ((dev.isat / dev.bf) * (exb - 1) + 1e-12 * vbe - gbe * vbe);
-        let ieqBc = pol * ((dev.isat / dev.br) * (exc - 1) + 1e-12 * vbc - gbc * vbc);
+        let ieqBe = pol * (gp.ibe - gbe * vbe);
+        let ieqBc = pol * (gp.ibc - gbc * vbc);
         if (dtTran > 0 && dev.hasCap && (capState !== undefined || o.prevVb !== undefined)) {
           const nowQC = bjtChargeAndCap(
-            dev, vbe, vbc, dev.isat * (exb - 1), dev.isat * (exc - 1), (dev.isat / dev.vtf) * exb, (dev.isat / dev.vtr) * exc,
+            dev, vbe, vbc, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw,
           );
           let qbePrev: number;
           let qbcPrev: number;
@@ -2850,7 +2840,7 @@ export class NativeCircuit {
         cur(b, em, ieqBe);
         g(b, c, gbc);
         cur(b, c, ieqBc);
-        cur(c, em, pol * (iCe - gm * vbe + gmr * vbc));
+        cur(c, em, pol * (gp.iCe - gm * vbe + gmr * vbc));
         vccs(c, em, b, em, gm);
         vccs(c, em, b, c, -gmr);
       }

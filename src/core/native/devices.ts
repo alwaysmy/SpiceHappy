@@ -476,6 +476,13 @@ export interface CompiledBjt {
   bf: number;
   br: number;
   vaf: number;
+  varEarly: number;
+  ikf: number;
+  ikr: number;
+  ise: number;
+  vte: number;
+  isc: number;
+  vtc: number;
   vtf: number;
   vtr: number;
   vcrit: number;
@@ -488,6 +495,9 @@ export interface CompiledBjt {
   fc: number;
   tf: number;
   tr: number;
+  itf: number;
+  vtfCap: number;
+  xtf: number;
   hasCap: boolean;
 }
 
@@ -577,6 +587,109 @@ export function junctionDepletionChargeAndCap(
   return { q, cap };
 }
 
+/** Exact SPICE3f5 Gummel-Poon BJT DC currents and analytical partial derivatives. */
+export function evalBjtGummelPoon(
+  dev: CompiledBjt,
+  vbe: number,
+  vbc: number,
+): {
+  ibe: number;
+  ibc: number;
+  iCe: number;
+  gbe: number;
+  gbc: number;
+  gm: number;
+  gmr: number;
+  ifwd: number;
+  irev: number;
+  gmfRaw: number;
+  gmrRaw: number;
+} {
+  let eb = vbe / dev.vtf;
+  if (eb > 40) eb = 40;
+  else if (eb < -50) eb = -50;
+  let ec = vbc / dev.vtr;
+  if (ec > 40) ec = 40;
+  else if (ec < -50) ec = -50;
+  const exb = Math.exp(eb);
+  const exc = Math.exp(ec);
+  const isat = dev.isat;
+  const ifwd = isat * (exb - 1);
+  const irev = isat * (exc - 1);
+  const gmfRaw = (isat / dev.vtf) * exb;
+  const gmrRaw = (isat / dev.vtr) * exc;
+
+  // Non-ideal B-E / B-C base recombination currents (ISE/NE, ISC/NC)
+  let iben = 0;
+  let gben = 0;
+  if (dev.ise > 0) {
+    let ebn = vbe / dev.vte;
+    if (ebn > 40) ebn = 40;
+    else if (ebn < -50) ebn = -50;
+    const exbn = Math.exp(ebn);
+    iben = dev.ise * (exbn - 1);
+    gben = (dev.ise / dev.vte) * exbn;
+  }
+  let ibcn = 0;
+  let gbcn = 0;
+  if (dev.isc > 0) {
+    let ecn = vbc / dev.vtc;
+    if (ecn > 40) ecn = 40;
+    else if (ecn < -50) ecn = -50;
+    const excn = Math.exp(ecn);
+    ibcn = dev.isc * (excn - 1);
+    gbcn = (dev.isc / dev.vtc) * excn;
+  }
+
+  const ibe = ifwd / dev.bf + iben + 1e-12 * vbe;
+  const ibc = irev / dev.br + ibcn + 1e-12 * vbc;
+  const gbe = gmfRaw / dev.bf + gben + 1e-12;
+  const gbc = gmrRaw / dev.br + gbcn + 1e-12;
+
+  const iBaseCe = isat * (exb - exc);
+
+  if (dev.vaf <= 0 && dev.varEarly <= 0 && dev.ikf <= 0 && dev.ikr <= 0) {
+    return { ibe, ibc, iCe: iBaseCe, gbe, gbc, gm: gmfRaw, gmr: gmrRaw, ifwd, irev, gmfRaw, gmrRaw };
+  }
+
+  // SPICE3f5 Gummel-Poon base charge factor: qb = 0.5 * q1 * (1 + sqrt(1 + 4*q2))
+  const invVaf = dev.vaf > 0 ? 1 / dev.vaf : 0;
+  const invVar = dev.varEarly > 0 ? 1 / dev.varEarly : 0;
+  const q1DenomRaw = 1 - vbc * invVaf - vbe * invVar;
+  const q1Clamped = q1DenomRaw <= 0.1;
+  const q1Denom = q1Clamped ? 0.1 : q1DenomRaw;
+  const q1 = 1 / q1Denom;
+  const dq1Dvbe = !q1Clamped && invVar > 0 ? q1 * q1 * invVar : 0;
+  const dq1Dvbc = !q1Clamped && invVaf > 0 ? q1 * q1 * invVaf : 0;
+
+  let qb: number;
+  let dqbDvbe: number;
+  let dqbDvbc: number;
+  if (dev.ikf > 0 || dev.ikr > 0) {
+    const q2 = (dev.ikf > 0 ? ifwd / dev.ikf : 0) + (dev.ikr > 0 ? irev / dev.ikr : 0);
+    const dq2Dvbe = dev.ikf > 0 ? gmfRaw / dev.ikf : 0;
+    const dq2Dvbc = dev.ikr > 0 ? gmrRaw / dev.ikr : 0;
+    const arg = 1 + 4 * q2;
+    const sqarg = arg > 1e-12 ? Math.sqrt(arg) : 1e-6;
+    const dsqDq2 = arg > 1e-12 ? 2 / sqarg : 0;
+    qb = 0.5 * q1 * (1 + sqarg);
+    dqbDvbe = 0.5 * (dq1Dvbe * (1 + sqarg) + q1 * dsqDq2 * dq2Dvbe);
+    dqbDvbc = 0.5 * (dq1Dvbc * (1 + sqarg) + q1 * dsqDq2 * dq2Dvbc);
+  } else {
+    qb = q1;
+    dqbDvbe = dq1Dvbe;
+    dqbDvbc = dq1Dvbc;
+  }
+
+  const invQb = 1 / qb;
+  const invQb2 = invQb * invQb;
+  const iCe = iBaseCe * invQb;
+  const gm = (gmfRaw * qb - iBaseCe * dqbDvbe) * invQb2;
+  const gmr = (gmrRaw * qb + iBaseCe * dqbDvbc) * invQb2;
+
+  return { ibe, ibc, iCe, gbe, gbc, gm, gmr, ifwd, irev, gmfRaw, gmrRaw };
+}
+
 /** Exact SPICE3 Gummel-Poon BJT depletion + diffusion charge and capacitance. */
 export function bjtChargeAndCap(
   dev: CompiledBjt,
@@ -593,9 +706,20 @@ export function bjtChargeAndCap(
   const depBc = dev.cjc > 0
     ? junctionDepletionChargeAndCap(vbc, dev.cjc, dev.vjc, dev.mjc, dev.fc)
     : { q: 0, cap: 0 };
+  let tfEff = dev.tf;
+  let cbeDiff = dev.tf * gmf;
+  if (dev.tf > 0 && dev.xtf > 0 && ifwd > 0) {
+    const expArg = dev.vtfCap > 0 ? Math.max(-50, Math.min(40, vbc / (1.44 * dev.vtfCap))) : 0;
+    const argtf = dev.xtf * Math.exp(expArg);
+    const ratio = dev.itf > 0 ? ifwd / (ifwd + dev.itf) : 1;
+    const temp = argtf * ratio * ratio;
+    tfEff = dev.tf * (1 + temp);
+    const dTempDif = dev.itf > 0 ? (2 * argtf * ratio * dev.itf) / ((ifwd + dev.itf) * (ifwd + dev.itf)) : 0;
+    cbeDiff = (tfEff + dev.tf * ifwd * dTempDif) * gmf;
+  }
   return {
-    qbe: dev.tf * ifwd + depBe.q,
-    cbe: dev.tf * gmf + depBe.cap,
+    qbe: tfEff * ifwd + depBe.q,
+    cbe: cbeDiff + depBe.cap,
     qbc: dev.tr * irev + depBc.q,
     cbc: dev.tr * gmr + depBc.cap,
   };

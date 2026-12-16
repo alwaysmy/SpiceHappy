@@ -22,8 +22,22 @@ function isGround(n: string): boolean {
   return GROUND_NODES.has(n.toLowerCase());
 }
 
+function createMulberry32(seed: number): () => number {
+  let a = (seed >>> 0) || 0x9e3779b9;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /** Safe recursive-descent arithmetic evaluator for SPICE `{expr}` & `.param`. */
-export function evaluateSpiceExpr(expr: string, params: ReadonlyMap<string, number>): number {
+export function evaluateSpiceExpr(
+  expr: string,
+  params: ReadonlyMap<string, number>,
+  rng: () => number = createMulberry32(1),
+): number {
   const s = expr.trim();
   let pos = 0;
 
@@ -145,7 +159,7 @@ export function evaluateSpiceExpr(expr: string, params: ReadonlyMap<string, numb
         skipWs();
         if (s[pos] !== ')') throw new Error(`missing ')' after function '${name}' in '${expr}'`);
         pos++;
-        return evalBuiltin(name, args, expr);
+        return evalBuiltin(name, args, expr, rng);
       }
       if (name === 'pi') return Math.PI;
       if (name === 'temp') return 27;
@@ -167,7 +181,7 @@ export function evaluateSpiceExpr(expr: string, params: ReadonlyMap<string, numb
   return result;
 }
 
-function evalBuiltin(name: string, args: number[], expr: string): number {
+function evalBuiltin(name: string, args: number[], expr: string, rng: () => number): number {
   switch (name) {
     case 'abs': return Math.abs(args[0]!);
     case 'sqrt': return Math.sqrt(args[0]!);
@@ -185,6 +199,13 @@ function evalBuiltin(name: string, args: number[], expr: string): number {
     case 'pow': return Math.pow(args[0]!, args[1]!);
     case 'limit': return Math.min(Math.max(args[0]!, Math.min(args[1]!, args[2]!)), Math.max(args[1]!, args[2]!));
     case 'if': return args[0]! > 0.5 ? args[1]! : args[2]!;
+    case 'mc': return args[0]! * (1 + args[1]! * (2 * rng() - 1));
+    case 'flat': return args[0]! * (2 * rng() - 1);
+    case 'gauss': {
+      const u1 = Math.max(1e-15, rng());
+      const u2 = rng();
+      return args[0]! * Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    }
     default:
       throw new Error(`unsupported function '${name}' in expression '${expr}'`);
   }
@@ -195,24 +216,50 @@ function formatNum(v: number): string {
   return Number(v.toPrecision(12)).toString();
 }
 
-function substituteBraceExprs(line: string, params: ReadonlyMap<string, number>): string {
+function substituteBraceExprs(
+  line: string,
+  params: ReadonlyMap<string, number>,
+  rng: () => number,
+): string {
   if (!line.includes('{')) return line;
   // Do not evaluate runtime V(...)/I(...) expressions on E/G/B VALUE={...} lines here.
   if (/\b(?:value|table)\s*=/i.test(line) || /^\s*b\S+\s+/i.test(line)) {
     return line;
   }
-  return line.replace(/\{([^{}]+)\}/g, (_m, inner: string) => formatNum(evaluateSpiceExpr(inner, params)));
+  return line.replace(/\{([^{}]+)\}/g, (_m, inner: string) => formatNum(evaluateSpiceExpr(inner, params, rng)));
 }
 
-function parseParamAssignments(body: string, params: Map<string, number>): void {
-  // Match key = {expr} or key = value
+function extractParamEntries(body: string): Array<[string, string]> {
+  const trimmed = body.trim();
+  if (!trimmed) return [];
+  if (!trimmed.includes('=')) {
+    // LTspice space-separated `.param name expr`
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)\s+(?:\{([^}]+)\}|(.+))$/.exec(trimmed);
+    if (m) {
+      const raw = (m[2] ?? m[3] ?? '').trim();
+      if (raw) return [[m[1]!.toLowerCase(), raw]];
+    }
+    return [];
+  }
+  const entries: Array<[string, string]> = [];
   const re = /([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\{([^}]+)\}|([^\s,]+))/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(body)) !== null) {
+  while ((m = re.exec(trimmed)) !== null) {
     const k = m[1]!.toLowerCase();
     const raw = (m[2] ?? m[3] ?? '').trim();
     if (!raw) continue;
-    params.set(k, evaluateSpiceExpr(raw, params));
+    entries.push([k, raw]);
+  }
+  return entries;
+}
+
+function parseParamAssignments(
+  body: string,
+  params: Map<string, number>,
+  rng: () => number = createMulberry32(1),
+): void {
+  for (const [k, raw] of extractParamEntries(body)) {
+    params.set(k, evaluateSpiceExpr(raw, params, rng));
   }
 }
 
@@ -319,6 +366,7 @@ function flattenBlock(
   localModels: ReadonlySet<string>,
   depth: number,
   out: string[],
+  rng: () => number,
 ): void {
   if (depth > 32) throw new Error('subcircuit recursion depth exceeded (>32)');
 
@@ -333,11 +381,11 @@ function flattenBlock(
       break;
     }
     if (/^\.param\b/i.test(stripped)) {
-      parseParamAssignments(stripped.replace(/^\.param\b/i, ''), params);
+      parseParamAssignments(stripped.replace(/^\.param\b/i, ''), params, rng);
       continue;
     }
     if (/^\.model\b/i.test(stripped)) {
-      const subbed = substituteBraceExprs(stripped, params);
+      const subbed = substituteBraceExprs(stripped, params, rng);
       if (prefix) {
         const mm = /^\.model\s+(\S+)\s+(.*)$/i.exec(subbed);
         if (mm) {
@@ -349,13 +397,13 @@ function flattenBlock(
       continue;
     }
     if (stripped.startsWith('.')) {
-      out.push(substituteBraceExprs(stripped, params));
+      out.push(substituteBraceExprs(stripped, params, rng));
       continue;
     }
 
     // Subcircuit instantiation: X<name> n1 n2 ... <subcktName> [PARAMS: k=v ...]
     if (/^x/i.test(stripped)) {
-      const subbed = substituteBraceExprs(stripped, params);
+      const subbed = substituteBraceExprs(stripped, params, rng);
       const paramSplit = /\bparams:\s*(.*)$/i.exec(subbed);
       const head = (paramSplit ? subbed.slice(0, paramSplit.index) : subbed).trim();
       const headToks = head.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
@@ -384,8 +432,8 @@ function flattenBlock(
       }
       const childParams = new Map<string, number>(params);
       for (const [k, v] of def.defaultParams) childParams.set(k, v);
-      if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], childParams);
-      if (inlineAssign.length > 0) parseParamAssignments(inlineAssign.join(' '), childParams);
+      if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], childParams, rng);
+      if (inlineAssign.length > 0) parseParamAssignments(inlineAssign.join(' '), childParams, rng);
 
       const childPrefix = prefix ? `${prefix}_${instName.toLowerCase()}` : instName.toLowerCase();
       const childLocalModels = new Set<string>();
@@ -393,7 +441,7 @@ function flattenBlock(
         const mm = /^\s*\.model\s+(\S+)/i.exec(l);
         if (mm) childLocalModels.add(mm[1]!.toLowerCase());
       }
-      flattenBlock(def.lines, subckts, childParams, childPortMap, childPrefix, childLocalModels, depth + 1, out);
+      flattenBlock(def.lines, subckts, childParams, childPortMap, childPrefix, childLocalModels, depth + 1, out, rng);
       continue;
     }
 
@@ -436,7 +484,7 @@ function flattenBlock(
     }
 
     // Regular device line
-    let workLine = substituteBraceExprs(stripped, params);
+    let workLine = substituteBraceExprs(stripped, params, rng);
 
     if (!prefix) {
       out.push(workLine);
@@ -547,22 +595,94 @@ function flattenBlock(
  *  - Flattens `.subckt ... .ends` & `X` instances recursively
  *  - Lowers affine `E ... VALUE={...}` cards into exact linear `E` + `V`
  */
+function readTextFileAutoEncoding(filePath: string): string {
+  const buf = readFileSync(filePath);
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString('utf16le');
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const swapped = Buffer.allocUnsafe(buf.length - 2);
+    for (let i = 2; i + 1 < buf.length; i += 2) {
+      swapped[i - 2] = buf[i + 1]!;
+      swapped[i - 1] = buf[i]!;
+    }
+    return swapped.toString('utf16le');
+  }
+  // Detect BOM-less UTF-16LE (used by LTspice standard.bjt / standard.dio / standard.mos)
+  if (buf.length >= 4 && buf.length % 2 === 0) {
+    const sample = Math.min(buf.length, 64);
+    let oddZeros = 0;
+    let evenZeros = 0;
+    for (let i = 0; i < sample; i += 2) {
+      if (buf[i] === 0) evenZeros++;
+      if (buf[i + 1] === 0) oddZeros++;
+    }
+    if (oddZeros >= sample / 4 && evenZeros === 0) {
+      return buf.toString('utf16le');
+    }
+  }
+  return buf.toString('utf8').replace(/^\uFEFF/, '');
+}
+
+function collectReferencedTokens(text: string): Set<string> {
+  const refs = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/(?:;|\s\$).*$/, '').trim();
+    if (!line || line.startsWith('*') || line.startsWith('.')) continue;
+    for (const tok of line.replace(/[,()]/g, ' ').split(/\s+/)) {
+      if (tok && !tok.includes('=')) refs.add(tok.toLowerCase());
+    }
+  }
+  return refs;
+}
+
+function filterLibModels(content: string, referenced: ReadonlySet<string>): string {
+  // Only filter standalone `.model` cards outside `.subckt` blocks so huge
+  // library files (e.g. LTspice standard.bjt) only inline referenced models.
+  const lines = joinLines(content);
+  let hasSubckt = false;
+  let modelCount = 0;
+  for (const l of lines) {
+    const t = l.trim();
+    if (/^\.subckt\b/i.test(t)) hasSubckt = true;
+    else if (/^\.model\b/i.test(t)) modelCount++;
+  }
+  if (hasSubckt || modelCount <= 20) return content;
+  const kept: string[] = [];
+  for (const l of lines) {
+    const t = l.trim();
+    const mm = /^\.model\s+(\S+)/i.exec(t);
+    if (mm) {
+      if (referenced.has(mm[1]!.toLowerCase())) kept.push(l);
+      continue;
+    }
+    if (!t.startsWith('.')) continue;
+    kept.push(l);
+  }
+  return kept.join('\n');
+}
+
 function expandIncludes(text: string, baseDir: string | null | undefined, visited: Set<string>, depth: number): string {
-  if (!baseDir || depth > 16) return text;
+  if (depth > 16) return text;
   const lines = text.split(/\r?\n/);
+  const referenced = collectReferencedTokens(text);
   const out: string[] = [];
   for (const raw of lines) {
     const m = /^\s*\.(include|inc|lib)\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
     if (m) {
+      const directive = m[1]!.toLowerCase();
       const rel = (m[3] ?? m[4] ?? m[5] ?? '').trim();
       const extra = (m[6] ?? '').trim();
       // For .lib with a section name, only inline whole file when no section or section is empty
-      if (rel && (m[1]!.toLowerCase() !== 'lib' || !extra || extra.startsWith('*') || extra.startsWith(';'))) {
-        const resolved = path.resolve(baseDir, rel);
-        if (existsSync(resolved)) {
+      if (rel && (directive !== 'lib' || !extra || extra.startsWith('*') || extra.startsWith(';'))) {
+        const resolved = path.isAbsolute(rel)
+          ? rel
+          : (baseDir ? path.resolve(baseDir, rel) : null);
+        if (resolved && existsSync(resolved)) {
           if (visited.has(resolved)) continue;
           visited.add(resolved);
-          const content = readFileSync(resolved, 'utf8');
+          const rawContent = readTextFileAutoEncoding(resolved);
+          const content = directive === 'lib' ? filterLibModels(rawContent, referenced) : rawContent;
           out.push(`* --- inlined ${rel} ---`);
           out.push(expandIncludes(content, path.dirname(resolved), visited, depth + 1));
           continue;
@@ -622,11 +742,26 @@ function rewriteBehavioralScope(
   return line;
 }
 
+export function substituteNativeCardExprs(
+  card: string,
+  params: ReadonlyMap<string, number>,
+  rngSeed = 1,
+): string {
+  return substituteBraceExprs(card, params, createMulberry32(rngSeed));
+}
+
 export function preprocessNativeNetlist(
   text: string,
-  opts?: { baseDir?: string | null; importCompactModels?: boolean },
+  opts?: {
+    baseDir?: string | null;
+    importCompactModels?: boolean;
+    paramOverrides?: ReadonlyMap<string, number>;
+    rngSeed?: number;
+    outParams?: Map<string, number>;
+  },
 ): string {
-  const expanded = opts?.baseDir ? expandIncludes(text, opts.baseDir, new Set(), 0) : text;
+  const hasInclude = /^\s*\.(?:include|inc|lib)\b/im.test(text);
+  const expanded = (opts?.baseDir || hasInclude) ? expandIncludes(text, opts?.baseDir ?? null, new Set(), 0) : text;
   // Universal dialect lowering pass (VDMOS, POLY(n), .func, LTspice A-devices, HSPICE/PSpice directives)
   const needsDialect = /(?:^\s*\.func\b|^\s*\.model\s+\S+\s+vdmos\b|\bpoly\s*\(|^\s*a\S+\s+|^\s*\.(?:probe|post|protect|unprotect|global|backanno|width|page)\b)/im.test(expanded)
     || Boolean(opts?.importCompactModels);
@@ -634,18 +769,25 @@ export function preprocessNativeNetlist(
     ? importDialectNetlist(expanded, opts?.importCompactModels ? { importCompactModels: true } : undefined).netlist
     : expanded;
   // Ultra-fast path: no hierarchy, params, expressions, VALUE/TABLE sources
-  if (!/(?:^\s*\.(?:subckt|param|include|inc|lib)\b|^\s*x\S|\{|\bvalue\b|\btable\b)/im.test(dialectText)) {
+  if (
+    !opts?.paramOverrides &&
+    !/(?:^\s*\.(?:subckt|param|include|inc|lib)\b|^\s*x\S|\{|\bvalue\b|\btable\b)/im.test(dialectText)
+  ) {
     return dialectText;
   }
   text = dialectText;
 
-
+  const rng = createMulberry32(opts?.rngSeed ?? 1);
   const lines = joinLines(text);
   const subckts = new Map<string, SubcktDef>();
   const topLines: string[] = [];
   const globalParams = new Map<string, number>();
+  if (opts?.paramOverrides) {
+    for (const [k, v] of opts.paramOverrides) globalParams.set(k.toLowerCase(), v);
+  }
+  const pendingParams: Array<[string, string]> = [];
 
-  // Pass 1: collect .subckt blocks and top-level lines
+  // Pass 1: collect .subckt blocks, .param definitions, and top-level lines
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
     const stripped = raw.replace(/(?:;|\s\$).*$/, '').trim();
@@ -658,10 +800,10 @@ export function preprocessNativeNetlist(
       const ports: string[] = [];
       const defaultParams = new Map<string, number>();
       for (let k = 1; k < toks.length; k++) {
-        if (toks[k]!.includes('=')) parseParamAssignments(toks[k]!, defaultParams);
+        if (toks[k]!.includes('=')) parseParamAssignments(toks[k]!, defaultParams, rng);
         else ports.push(toks[k]!);
       }
-      if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], defaultParams);
+      if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], defaultParams, rng);
 
       const body: string[] = [];
       let foundEnds = false;
@@ -678,13 +820,39 @@ export function preprocessNativeNetlist(
       continue;
     }
     if (/^\.param\b/i.test(stripped)) {
-      parseParamAssignments(stripped.replace(/^\.param\b/i, ''), globalParams);
+      pendingParams.push(...extractParamEntries(stripped.replace(/^\.param\b/i, '')));
       continue;
     }
     topLines.push(raw);
   }
 
+  // Multi-pass `.param` resolution so forward references and `.step param`
+  // dependencies (e.g. `.param f f1*16`) resolve regardless of line order.
+  let remaining = pendingParams.filter(([k]) => !opts?.paramOverrides?.has(k));
+  for (let pass = 0; pass <= pendingParams.length && remaining.length > 0; pass++) {
+    const next: Array<[string, string]> = [];
+    let progressed = false;
+    let lastErr: Error | null = null;
+    for (const entry of remaining) {
+      try {
+        globalParams.set(entry[0], evaluateSpiceExpr(entry[1], globalParams, rng));
+        progressed = true;
+      } catch (err) {
+        lastErr = err as Error;
+        next.push(entry);
+      }
+    }
+    remaining = next;
+    if (!progressed && remaining.length > 0) {
+      throw lastErr ?? new Error(`cannot resolve .param '${remaining[0]![0]}'`);
+    }
+  }
+
+  if (opts?.outParams) {
+    for (const [k, v] of globalParams) opts.outParams.set(k, v);
+  }
+
   const out: string[] = [];
-  flattenBlock(topLines, subckts, globalParams, null, '', new Set(), 0, out);
+  flattenBlock(topLines, subckts, globalParams, null, '', new Set(), 0, out, rng);
   return out.join('\n') + '\n';
 }
