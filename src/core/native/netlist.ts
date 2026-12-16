@@ -84,13 +84,14 @@ export interface NativeInitialConditions {
 }
 
 /** Model family the native engine implements (D, NPN/PNP, NMOS/PMOS, VSWITCH/ISWITCH, RES). */
-export type NativeModelFamily = 'd' | 'q' | 'm' | 's' | 'w' | 'r' | 'j' | 'z';
+export type NativeModelFamily = 'd' | 'q' | 'm' | 'vdmos' | 's' | 'w' | 'r' | 'j' | 'z';
 
 /** Parameters the native device equations consume (whitelist, lower-case). */
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
-  d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc'],
-  q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr'],
-  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc'],
+  d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc', 'tnom', 'xti', 'eg'],
+  q: ['is', 'bf', 'br', 'vaf', 'nf', 'nr', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr', 'tnom', 'xti', 'eg', 'xtb'],
+  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc', 'tnom'],
+  vdmos: ['nchan', 'pchan', 'vto', 'kp', 'lambda', 'mtriode', 'rd', 'rs', 'rg', 'rb', 'is', 'n', 'bv', 'ibv', 'cjo', 'vj', 'm', 'fc', 'tt', 'cgdmax', 'cgdmin', 'a', 'cgs', 'tnom', 'xti', 'eg'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
   r: ['noiseless', 't_abs'],
@@ -100,10 +101,10 @@ export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, r
 
 /**
  * Annotation-only model parameters: they do not change the DC/AC/transient
- * operating equations (temperature scaling & flicker noise coefficients).
+ * operating equations (flicker noise coefficients).
  * Listed in docs/native-engine.md §1.3 and downgrade to a visible warning.
  */
-export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['tnom', 'xti', 'eg', 'xtb', 'kf', 'af'];
+export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['kf', 'af'];
 
 export type NativeModelParamIssueKind =
   | 'unsupported-param'
@@ -301,6 +302,7 @@ export function modelFamilyOfType(type: string): NativeModelFamily | null {
   if (t === 'd') return 'd';
   if (t === 'npn' || t === 'pnp' || t === 'q') return 'q';
   if (t === 'nmos' || t === 'pmos' || t === 'm') return 'm';
+  if (t === 'vdmos') return 'vdmos';
   if (t === 'vswitch' || t === 'sw') return 's';
   if (t === 'iswitch' || t === 'csw') return 'w';
   if (t === 'res' || t === 'r') return 'r';
@@ -387,7 +389,7 @@ export function formatUnsupportedModelParamsError(issues: readonly NativeModelPa
   const lines = [
     `native backend cannot run${analysisKind ? ` .${analysisKind}` : ''} with unsupported model/instance parameters (fail-closed by default):`,
     ...issues.map((issue) => `  - ${describeIssue(issue)}`),
-    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc), Q[NPN/PNP](Is,Bf,Br,Vaf,Nf,Nr), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Gamma,Phi); everything else is unmodelled.',
+    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Nf,Nr,Cje,Vje,Mje,Tf,Cjc,Vjc,Mjc,Tr,Fc,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom); everything else is unmodelled.',
     'Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.',
   ];
   return lines.join('\n');
@@ -441,7 +443,15 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       if (!m) throw new Error(`malformed .model line: ${line}`);
       const name = m[1]!.toLowerCase();
       const type = m[2]!.toLowerCase();
-      const params = parseParams(tokenize(m[3] ?? m[4] ?? ''));
+      const modelTokens = tokenize(m[3] ?? m[4] ?? '');
+      const params = parseParams(modelTokens);
+      if (type === 'vdmos') {
+        for (const tok of modelTokens) {
+          const lt = tok.toLowerCase();
+          if (lt === 'pchan') params['pchan'] = 1;
+          else if (lt === 'nchan') params['nchan'] = 1;
+        }
+      }
       models.set(name, { name, type, params });
       const allowed = modelFamilyOfType(type);
       if (allowed === null) {
@@ -813,6 +823,10 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         const nonParams = p.slice(1).filter((t) => !isParamToken(t));
         const nodeCount = nonParams.length >= 5 ? 4 : 3;
         e.nodes = p.slice(1, 1 + nodeCount).map(node);
+        if (nodeCount === 4 && e.nodes[3] !== '') {
+          throw new Error(`unsupported 4-terminal BJT substrate node '${e.nodes[3]}' (only grounded substrate '0'/'gnd' is supported): ${line}`);
+        }
+        if (nodeCount === 4) e.nodes = e.nodes.slice(0, 3);
         const rest = p.slice(1 + nodeCount);
         const modelTok = rest.find((t) => !isParamToken(t));
         if (modelTok) e.model = modelTok.toLowerCase();
@@ -821,13 +835,23 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         break;
       }
       case 'M': {
-        if (p.length < 6) throw new Error(`malformed MOSFET (expected D G S B model): ${line}`);
+        if (p.length < 5) throw new Error(`malformed MOSFET (expected D G S [B] model): ${line}`);
         const e = el();
-        e.nodes = p.slice(1, 5).map(node);
-        const rest = p.slice(5);
-        const modelTok = rest.find((t) => !isParamToken(t));
-        if (modelTok) e.model = modelTok.toLowerCase();
-        e.params = parseParams(rest);
+        const isThreeTermVdmos = models.get(p[4]!.toLowerCase())?.type === 'vdmos';
+        if (isThreeTermVdmos) {
+          e.nodes = [node(p[1]!), node(p[2]!), node(p[3]!), node(p[3]!)];
+          const rest = p.slice(4);
+          const modelTok = rest.find((t) => !isParamToken(t));
+          if (modelTok) e.model = modelTok.toLowerCase();
+          e.params = parseParams(rest);
+        } else {
+          if (p.length < 6) throw new Error(`malformed MOSFET (expected D G S B model): ${line}`);
+          e.nodes = p.slice(1, 5).map(node);
+          const rest = p.slice(5);
+          const modelTok = rest.find((t) => !isParamToken(t));
+          if (modelTok) e.model = modelTok.toLowerCase();
+          e.params = parseParams(rest);
+        }
         elements.push(e);
         break;
       }
@@ -869,6 +893,74 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       );
     }
   }
+
+  // Expand VDMOS parasitic terminal resistances (Rd/Rg/Rs) and body diode
+  // (across external S-D with series Rb) before diode Rs expansion.
+  const vdmosExtras: NativeElement[] = [];
+  for (const e of elements) {
+    if (e.kind !== 'M' || e.model === undefined) continue;
+    const model = models.get(e.model);
+    if (!model || model.type !== 'vdmos') continue;
+    const dExt = e.nodes[0]!;
+    const gExt = e.nodes[1]!;
+    const sExt = e.nodes[2]!;
+    const isPchan = (model.params['pchan'] ?? 0) > 0;
+    const rd = Math.max(0, e.params['rd'] ?? model.params['rd'] ?? 0);
+    const rg = Math.max(0, e.params['rg'] ?? model.params['rg'] ?? 0);
+    const rs = Math.max(0, e.params['rs'] ?? model.params['rs'] ?? 0);
+    if (rd > 0) {
+      const dInt = `__vdmos_d_${e.name.toLowerCase()}`;
+      vdmosExtras.push({ kind: 'R', name: `R__VDMOS_RD_${e.name}`, nodes: [dExt, dInt], value: rd, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[0] = dInt;
+    }
+    if (rg > 0) {
+      const gInt = `__vdmos_g_${e.name.toLowerCase()}`;
+      vdmosExtras.push({ kind: 'R', name: `R__VDMOS_RG_${e.name}`, nodes: [gExt, gInt], value: rg, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[1] = gInt;
+    }
+    if (rs > 0) {
+      const sInt = `__vdmos_s_${e.name.toLowerCase()}`;
+      vdmosExtras.push({ kind: 'R', name: `R__VDMOS_RS_${e.name}`, nodes: [sExt, sInt], value: rs, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[2] = sInt;
+    }
+    e.nodes[3] = e.nodes[2]!;
+    const bdIs = Math.max(0, model.params['is'] ?? 1e-14);
+    const bdCjo = Math.max(0, model.params['cjo'] ?? 0);
+    const bdBv = Math.max(0, model.params['bv'] ?? 0);
+    if (bdIs > 0 || bdCjo > 0 || bdBv > 0) {
+      const bdModelName = `__vdmos_bd_${e.name.toLowerCase()}`;
+      models.set(bdModelName, {
+        name: bdModelName,
+        type: 'd',
+        params: {
+          is: bdIs > 0 ? bdIs : 1e-30,
+          n: model.params['n'] ?? 1,
+          bv: bdBv,
+          ibv: model.params['ibv'] ?? 1e-10,
+          rs: Math.max(0, model.params['rb'] ?? 0),
+          cjo: bdCjo,
+          vj: model.params['vj'] ?? 0.75,
+          m: model.params['m'] ?? 0.5,
+          fc: model.params['fc'] ?? 0.5,
+          tt: Math.max(0, model.params['tt'] ?? 0),
+          tnom: model.params['tnom'] ?? 27,
+          xti: model.params['xti'] ?? 3.0,
+          eg: model.params['eg'] ?? 1.11,
+        },
+      });
+      vdmosExtras.push({
+        kind: 'D',
+        name: `D__VDMOS_BD_${e.name}`,
+        nodes: isPchan ? [dExt, sExt] : [sExt, dExt],
+        value: 0,
+        model: bdModelName,
+        params: {},
+        acMag: 0,
+        acPhase: 0,
+      });
+    }
+  }
+  if (vdmosExtras.length > 0) elements.push(...vdmosExtras);
 
   // Expand diode series resistance (Rs > 0) into an exact internal resistor
   // R__RS_<name> in series with the ideal junction (standard SPICE3 topology).

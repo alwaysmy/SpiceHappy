@@ -372,15 +372,6 @@ export function importDialectNetlist(text: string, opts?: DialectImportOptions):
       }
     }
 
-    if (/^\.model\s+\S+\s+vdmos\b/i.test(t)) {
-      const lowered = lowerVdmosModel(t);
-      if (lowered) {
-        conversions.push(lowered.note);
-        outLines.push(lowered.line);
-        continue;
-      }
-    }
-
     if (opts?.importCompactModels && /^\.model\s+\S+\s+(nmos|pmos)\b/i.test(t)) {
       const lowered = lowerCompactMosModel(t);
       if (lowered) {

@@ -15,20 +15,21 @@ import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError
 
 /** Single source of truth for native engine capabilities (consumed by MCP inspect). */
 export const NATIVE_CAPABILITIES = {
-  devices: ['R', 'C', 'L', 'K', 'T', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M', 'J', 'Z', 'S', 'W', 'B', 'A (LTspice digital)', 'X (.subckt / .include / .lib)'],
+  devices: ['R', 'C', 'L', 'K', 'T', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M (NMOS/PMOS/VDMOS)', 'J', 'Z', 'S', 'W', 'B', 'A (LTspice digital)', 'X (.subckt / .include / .lib)'],
   analyses: ['.op', '.tran', '.ac', '.dc'],
   sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL', 'EXP', 'SFFM'],
   features: [
     'recursive .include/.lib/.subckt expansion, .param/{expr} evaluation, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
-    'real discrete device parameters: D(Rs,Cjo,Vj,M,Tt,Fc,BV,IBV), Q(NPN/PNP,Vaf,Nf,Nr), M(NMOS/PMOS,Level=1,W,L,Gamma,Phi)',
+    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP,Is,Bf,Br,Vaf,Nf,Nr,Cje,Vje,Mje,Tf,Cjc,Vjc,Mjc,Tr,Fc,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS,Level=1,Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
-    'AC small-signal linearization around DC operating point (D/Q/M including diode Cjo/Tt)',
+    'AC small-signal linearization around DC operating point (D/Q/M including junction & Meyer capacitances)',
+    '.temp / .options temp=<T> temperature scaling for diodes, BJTs, MOSFETs and resistors (TC1/TC2)',
     '4-stage DC convergence chain (Newton + pnjlim/fetlim -> Gmin stepping -> Source stepping -> PTC)',
     'LTE adaptive transient with breakpoint locking & step-halving retry',
   ],
   unsupported: [
     '.noise/.tf/.pz/.control/.step',
-    'temperature != 27C, BJT/MOS junction capacitances, native BSIM3/4 without dialect import',
+    'BJT Rb/Rc/Re/Ikf/Ise/Isc, MOSFET Level>=2 / BSIM3/4 without dialect import, JFET/MESFET temp & caps',
   ],
 } as const;
 

@@ -154,12 +154,12 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
     let gbs = 0;
     if (dev.isat > 0) {
       if (dev.b !== dev.d) {
-        const argBd = Math.max(Math.min(vbd / 0.025852, 80), -80);
-        gbd = (dev.isat / 0.025852) * Math.exp(argBd) + 1e-12;
+        const argBd = Math.max(Math.min(vbd / dev.vt, 80), -80);
+        gbd = (dev.isat / dev.vt) * Math.exp(argBd) + 1e-12;
       }
       if (dev.b !== dev.s) {
-        const argBs = Math.max(Math.min(vbs / 0.025852, 80), -80);
-        gbs = (dev.isat / 0.025852) * Math.exp(argBs) + 1e-12;
+        const argBs = Math.max(Math.min(vbs / dev.vt, 80), -80);
+        gbs = (dev.isat / dev.vt) * Math.exp(argBs) + 1e-12;
       }
     }
     const caps = dev.hasCap
@@ -484,13 +484,20 @@ function factorizeFastAc(this: NativeCircuit, pattern: AcFastPattern): { re: Flo
     const nnz = pattern.indptr[pattern.size] ?? 0;
     const symbolic = this.complexSymbolic;
     try {
-      if (symbolic === undefined || symbolic.n !== pattern.size || symbolic.nnz !== nnz) {
+      const needAnalyze =
+        symbolic === undefined ||
+        symbolic.n !== pattern.size ||
+        symbolic.nnz !== nnz ||
+        (solver.complexPatternToken !== undefined && symbolic.token !== solver.complexPatternToken);
+      if (needAnalyze) {
         analyze.call(solver, pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im);
-        this.complexSymbolic = { n: pattern.size, nnz };
+        this.complexSymbolic = { n: pattern.size, nnz, token: solver.complexPatternToken ?? 0 };
+        if (solver.analyzeFactorizes !== true) {
+          numeric.call(solver, pattern.re, pattern.im);
+        }
+      } else {
+        numeric.call(solver, pattern.re, pattern.im);
       }
-      // analyzePattern only builds the symbolic phase; the numeric factorization
-      // still has to run for this frequency's values.
-      numeric.call(solver, pattern.re, pattern.im);
       const sol = solver.solveComplex(pattern.zRe, pattern.zIm);
       checkComplexResidual(pattern.size, pattern.indptr, pattern.indices, pattern.re, pattern.im, pattern.zRe, pattern.zIm, sol);
       return sol;

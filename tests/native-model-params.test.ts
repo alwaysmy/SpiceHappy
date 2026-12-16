@@ -99,12 +99,19 @@ describe('native model-parameter support matrix (fail-closed default)', () => {
     expect(run.raw.plots.length).toBeGreaterThan(0);
   });
 
-  it('annotation-only parameters (TNOM/XTI) warn but do not fail', () => {
+  it('annotation-only parameters (KF/AF) warn but do not fail', () => {
     const parsed = parseNativeNetlist(
-      '* annotation\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 TNOM=27 XTI=3)\n.op\n.end\n',
+      '* annotation\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 KF=1e-12 AF=1)\n.op\n.end\n',
     );
-    expect(parsed.warnings.join('\n')).toMatch(/annotation-only model parameter.*tnom, xti/i);
-    expect(() => runNativeAnalysis('* annotation\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 TNOM=27 XTI=3)\n.op\n.end\n', '.op')).not.toThrow();
+    expect(parsed.warnings.join('\n')).toMatch(/annotation-only model parameter.*af, kf/i);
+    expect(() => runNativeAnalysis('* annotation\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 KF=1e-12 AF=1)\n.op\n.end\n', '.op')).not.toThrow();
+  });
+
+  it('temperature parameters (TNOM/XTI/EG/XTB) are supported without annotation warnings', () => {
+    const parsed = parseNativeNetlist(
+      '* temp params\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 TNOM=27 XTI=3 EG=1.11)\n.op\n.end\n',
+    );
+    expect(parsed.warnings).toHaveLength(0);
   });
 });
 

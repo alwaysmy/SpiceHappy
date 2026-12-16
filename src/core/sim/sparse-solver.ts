@@ -50,6 +50,8 @@ export interface ComplexSparseSolver {
   ): void;
   factorizeNumericComplex?(re: Float64Array, im: Float64Array): void;
   readonly supportsSymbolicReuse?: boolean;
+  readonly complexPatternToken?: number;
+  readonly analyzeFactorizes?: boolean;
   /** Solve complex A*X = B for nrhs column-major RHS vectors (length n*nrhs). */
   solveBatchComplex?(nrhs: number, bRe: Float64Array, bIm: Float64Array): { re: Float64Array; im: Float64Array };
 }
@@ -103,7 +105,8 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private nc = 0;
   private disposed = false;
   /** Pattern currently cached by the complex symbolic-reuse ABI (undefined = none). */
-  private symbolic: { n: number; nnz: number } | undefined;
+  private symbolic: { n: number; nnz: number; token: number } | undefined;
+  private nextComplexToken = 1;
   /** Pattern currently cached by the real symbolic-reuse ABI (undefined = none). */
   private symbolicReal: { n: number; nnz: number; token: number } | undefined;
   private nextRealToken = 1;
@@ -191,6 +194,14 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   get realPatternToken(): number {
     return this.symbolicReal?.token ?? 0;
+  }
+
+  get complexPatternToken(): number {
+    return this.symbolic?.token ?? 0;
+  }
+
+  get analyzeFactorizes(): boolean {
+    return true;
   }
 
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
@@ -359,9 +370,12 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.mod.HEAPF64.set(reIn, this.pDataRe >> 3);
     this.mod.HEAPF64.set(imIn, this.pDataIm >> 3);
     const rc = this.mod._slu_analyze_c!(n, nnz, this.pIndptr, this.pIndices, this.pDataRe, this.pDataIm);
-    if (rc !== 0) throw new Error(`complex symbolic analysis failed: ${errNameComplex(rc)}`);
+    if (rc !== 0) {
+      this.symbolic = undefined;
+      throw new Error(`complex symbolic analysis failed: ${errNameComplex(rc)}`);
+    }
     this.nc = n;
-    this.symbolic = { n, nnz };
+    this.symbolic = { n, nnz, token: this.nextComplexToken++ };
   }
 
   /** Symbolic-reuse ABI, step 2..N: numeric factorization for the cached pattern. */

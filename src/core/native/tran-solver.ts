@@ -7,7 +7,7 @@
 
 import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
 import type { NativeElement } from './netlist.js';
-import type { DcResult, TranResult } from './devices.js';
+import type { DcResult, NonlinearCapState, TranResult } from './devices.js';
 import type { NativeCircuit } from './circuit.js';
 
 function solveInitialStateUic(this: NativeCircuit, dt: number, warnings: string[]): DcResult {
@@ -255,6 +255,7 @@ export function solveTranImpl(
     maxIters = 35,
     preBuiltBaseA?: Float64Array,
     cmin = 0,
+    stepCapState?: NonlinearCapState,
   ): { ok: boolean; x: Float64Array; vd: Float64Array; vb: Float64Array; vm: Float64Array } => {
     let curVd: Float64Array = tmpVdA;
     let curVb: Float64Array = tmpVbA;
@@ -290,7 +291,7 @@ export function solveTranImpl(
             denseWorkZ![ni]! += gC * baseV[ni]!;
           }
         }
-        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm);
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState);
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
           return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
         }
@@ -311,6 +312,7 @@ export function solveTranImpl(
           prevVm: initVm,
           curX: stepPrevX,
           time: subTime,
+          ...(stepCapState !== undefined ? { capState: stepCapState } : {}),
           ...(gmin > 0 ? { gmin } : {}),
         });
         try {
@@ -345,17 +347,20 @@ export function solveTranImpl(
     return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
   };
 
+  const capState = this.initNonlinearCapState(stateVd, stateVb, stateVm);
+
   // Unified Adaptive LTE + Breakpoint-Locking transient path:
   // - Dense (N <= denseFastThreshold): ALL nonlinear circuits and any linear circuit
   //   with discontinuous sources (PULSE/PWL/EXP) so narrow pulses are never stepped over.
-  // - Sparse (N > denseFastThreshold): ALL nonlinear circuits without behavioral/switch/K/T
-  //   using pre-compiled `RealFastPattern` + KLU symbolic reuse + SPICE3 device bypass.
+  // - Sparse (N > denseFastThreshold): ALL nonlinear circuits (and linear circuits with
+  //   discontinuous sources) without behavioral/switch/K/T using pre-compiled `RealFastPattern`
+  //   + KLU symbolic reuse + SPICE3 device bypass.
   const hasDiscontinuousSrc = this.elements.some(
     (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
   );
   const useSparseFastAdaptive =
     !useDense &&
-    nonlinear &&
+    (nonlinear || hasDiscontinuousSrc) &&
     !this.hasBehavioralOrSwitch &&
     this.compiledCouplings.length === 0 &&
     this.compiledTlines.length === 0;
@@ -409,6 +414,7 @@ export function solveTranImpl(
     let adNxtVd: Float64Array = tmpVdB;
     let adNxtVb: Float64Array = tmpVbB;
     let adNxtVm: Float64Array = tmpVmB;
+    const adPrevVm = capState !== undefined ? new Float64Array(stateVm.length) : undefined;
 
     while (t < tstop - tTol) {
       if (totalAccepted > maxAdaptiveSteps) {
@@ -529,7 +535,7 @@ export function solveTranImpl(
             denseWorkA!.set(stepBaseA!);
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm);
+              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState);
             }
             if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             solVec = adWorkZ;
@@ -538,7 +544,7 @@ export function solveTranImpl(
             sp.pattern.resetWorkFromStep();
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm);
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState);
             }
             try {
               solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);
@@ -669,9 +675,13 @@ export function solveTranImpl(
         vBeforePrev.set(stateV);
         for (let i = 0; i < n; i++) stateV[i] = solVec[i]!;
         for (let b = 0; b < nb; b++) stateI[b] = solVec[n + b]!;
+        if (adPrevVm !== undefined) adPrevVm.set(stateVm);
         stateVd.set(adCurVd);
         stateVb.set(adCurVb);
         stateVm.set(adCurVm);
+        if (capState !== undefined) {
+          this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!);
+        }
 
         if (method === 'trap') {
           for (let c = 0; c < this.caps.length; c++) {
@@ -773,16 +783,18 @@ export function solveTranImpl(
   const subCurVm = new Float64Array(stateVm.length);
   const subLastX = new Float64Array(size);
 
-  // Collect discontinuous sources (PULSE/PWL) for SPICE-style breakpoint damping:
+  // Collect discontinuous sources (PULSE/PWL/EXP) for SPICE-style breakpoint damping:
   // stepping across a hard switching edge with pure trapezoidal causes +/-2Δt
   // ringing on inductors/capacitors; taking 1 Backward-Euler step at transitions
   // eliminates ringing while preserving 2nd-order accuracy everywhere else.
-  const pulseSources = nonlinear
-    ? this.elements.filter((e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl'))
-    : [];
+  const pulseSources = this.elements.filter(
+    (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
+  );
   const prevSrcVals = new Float64Array(pulseSources.length);
   for (let p = 0; p < pulseSources.length; p++) prevSrcVals[p] = this.sourceAt(pulseSources[p]!, 0);
   let dampNextStep = false;
+  let lastMatrixMethod: 'be' | 'trap' | undefined;
+  const fixedPrevVm = capState !== undefined ? new Float64Array(stateVm.length) : undefined;
 
   for (let step = 0; step < steps; step++) {
     const tTarget = (step + 1) * dtEff;
@@ -811,7 +823,7 @@ export function solveTranImpl(
         }
         x = denseWorkZ!;
       } else {
-        const needMatrix = step === 0 || (method === 'trap' && step === 1);
+        const needMatrix = step === 0 || lastMatrixMethod !== stepMethod;
         if (needMatrix) {
           const { A, z } = this.assembleReal('tran', {
             dt: dtEff,
@@ -825,6 +837,7 @@ export function solveTranImpl(
           linearCsc = A.build();
           x = this.solveRealCsc(linearCsc, z);
           luReady = true;
+          lastMatrixMethod = stepMethod;
         } else {
           const z = this.assembleRhsReal({
             dt: dtEff,
@@ -855,12 +868,19 @@ export function solveTranImpl(
         stateVm,
         0,
         35,
+        undefined,
+        0,
+        capState,
       );
       if (primary.ok) {
         x = primary.x;
+        if (fixedPrevVm !== undefined) fixedPrevVm.set(stateVm);
         stateVd.set(primary.vd);
         stateVb.set(primary.vb);
         stateVm.set(primary.vm);
+        if (capState !== undefined) {
+          this.commitNonlinearCapState(capState, stepMethod, dtEff, stateVd, stateVb, stateVm, fixedPrevVm!);
+        }
       } else {
         // Adaptive step-halving retry (up to 64 substeps with Backward Euler damping)
         // to cross stiff switching edges without failing the entire transient.
@@ -993,6 +1013,19 @@ export function solveTranImpl(
       if (usedStepHalving) {
         stateIc.set(subCurIc);
         dampNextStep = true;
+        if (capState !== undefined) {
+          const fresh = this.initNonlinearCapState(stateVd, stateVb, stateVm);
+          if (fresh) {
+            capState.dQPrev.set(fresh.dQPrev); capState.dIPrev.set(fresh.dIPrev);
+            capState.bQbePrev.set(fresh.bQbePrev); capState.bIbePrev.set(fresh.bIbePrev);
+            capState.bQbcPrev.set(fresh.bQbcPrev); capState.bIbcPrev.set(fresh.bIbcPrev);
+            capState.mQbdPrev.set(fresh.mQbdPrev); capState.mIbdPrev.set(fresh.mIbdPrev);
+            capState.mQbsPrev.set(fresh.mQbsPrev); capState.mIbsPrev.set(fresh.mIbsPrev);
+            capState.mCgsPrev.set(fresh.mCgsPrev); capState.mIgsPrev.set(fresh.mIgsPrev);
+            capState.mCgdPrev.set(fresh.mCgdPrev); capState.mIgdPrev.set(fresh.mIgdPrev);
+            capState.mCgbPrev.set(fresh.mCgbPrev); capState.mIgbPrev.set(fresh.mIgbPrev);
+          }
+        }
       } else {
         for (let c = 0; c < this.caps.length; c++) {
           const ci = capI[c]!;

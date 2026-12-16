@@ -497,17 +497,24 @@ export interface CompiledMos {
   s: number;
   b: number;
   pol: number;
+  isVdmos: boolean;
+  mtriode: number;
   vto0: number;
   beta: number;
   lam: number;
   gamma: number;
   phi: number;
   isat: number;
+  vt: number;
   vcrit: number;
   oxideCap: number;
   cgsOvl: number;
   cgdOvl: number;
   cgbOvl: number;
+  cgdmax: number;
+  cgdmin: number;
+  vdmosA: number;
+  cgsVdmos: number;
   czbd: number;
   czbs: number;
   pb: number;
@@ -518,6 +525,26 @@ export interface CompiledMos {
   f2: number;
   f3: number;
   hasCap: boolean;
+}
+
+export interface NonlinearCapState {
+  dQPrev: Float64Array;
+  dIPrev: Float64Array;
+  bQbePrev: Float64Array;
+  bIbePrev: Float64Array;
+  bQbcPrev: Float64Array;
+  bIbcPrev: Float64Array;
+  mQbdPrev: Float64Array;
+  mIbdPrev: Float64Array;
+  mQbsPrev: Float64Array;
+  mIbsPrev: Float64Array;
+  mQgdPrev: Float64Array;
+  mCgsPrev: Float64Array;
+  mIgsPrev: Float64Array;
+  mCgdPrev: Float64Array;
+  mIgdPrev: Float64Array;
+  mCgbPrev: Float64Array;
+  mIgbPrev: Float64Array;
 }
 
 /** Exact SPICE3 PN-junction depletion charge and capacitance. */
@@ -602,7 +629,7 @@ function evalMeyerIntrinsic(
 }
 
 function evalMosVon(dev: CompiledMos, vsbEff: number): number {
-  if (dev.gamma <= 0 || dev.b === dev.s) return dev.vto0;
+  if (dev.gamma <= 0 || vsbEff === 0) return dev.vto0;
   const arg = Math.max(0.01, dev.phi + vsbEff);
   return dev.vto0 + dev.gamma * (Math.sqrt(arg) - Math.sqrt(dev.phi));
 }
@@ -632,7 +659,39 @@ function evalMosJunction(
   return [cap, q];
 }
 
-/** Exact SPICE3f5 Level-1 Meyer gate + bulk junction capacitances & junction charges. */
+const VDMOS_C0 = Math.PI / (Math.PI + 2);
+
+/** Exact LTspice VDMOS nonlinear gate-drain charge and capacitance. */
+export function evalVdmosQgdCgd(
+  vgd: number,
+  cgdmax: number,
+  cgdmin: number,
+  a: number,
+): { q: number; cap: number } {
+  if (cgdmax <= 0 && cgdmin <= 0) return { q: 0, cap: 0 };
+  const span = cgdmax - cgdmin;
+  if (Math.abs(span) <= 1e-18 || a <= 0) {
+    return { q: cgdmin * vgd, cap: cgdmin };
+  }
+  const u = a * vgd;
+  let f: number;
+  let intF: number;
+  if (u >= 0) {
+    f = VDMOS_C0 + (1 - VDMOS_C0) * Math.tanh(u);
+    const logCosh = u > 20 ? u - Math.LN2 : Math.log(Math.cosh(u));
+    intF = VDMOS_C0 * u + (1 - VDMOS_C0) * logCosh;
+  } else {
+    const atanU = Math.atan(u);
+    f = VDMOS_C0 * (1 + (2 / Math.PI) * atanU);
+    intF = VDMOS_C0 * (u + (2 / Math.PI) * (u * atanU - 0.5 * Math.log1p(u * u)));
+  }
+  return {
+    cap: cgdmin + span * f,
+    q: cgdmin * vgd + (span / a) * intF,
+  };
+}
+
+/** Exact SPICE3f5 Level-1 Meyer gate + bulk junction capacitances & junction charges (and VDMOS Cgs/Cgd). */
 export function evalMosCaps(
   dev: CompiledMos,
   vgs: number,
@@ -640,8 +699,13 @@ export function evalMosCaps(
   vsb: number,
   vbd: number,
   vbs: number,
-): { cgs: number; cgd: number; cgb: number; cbd: number; cbs: number; qbd: number; qbs: number } {
-  if (!dev.hasCap) return { cgs: 0, cgd: 0, cgb: 0, cbd: 0, cbs: 0, qbd: 0, qbs: 0 };
+): { cgs: number; cgd: number; cgb: number; cbd: number; cbs: number; qbd: number; qbs: number; qgd: number } {
+  if (!dev.hasCap) return { cgs: 0, cgd: 0, cgb: 0, cbd: 0, cbs: 0, qbd: 0, qbs: 0, qgd: 0 };
+  if (dev.isVdmos) {
+    const vgd = vgs - vds;
+    const { q: qgd, cap: cgd } = evalVdmosQgdCgd(vgd, dev.cgdmax, dev.cgdmin, dev.vdmosA);
+    return { cgs: dev.cgsVdmos, cgd, cgb: 0, cbd: 0, cbs: 0, qbd: 0, qbs: 0, qgd };
+  }
   let cgsI = 0;
   let cgdI = 0;
   let cgbI = 0;
@@ -669,6 +733,7 @@ export function evalMosCaps(
     cbs,
     qbd,
     qbs,
+    qgd: 0,
   };
 }
 
@@ -721,7 +786,7 @@ export function evalMosLevel1(
 
   let vth = dev.vto0;
   let dvthDvsb = 0;
-  if (dev.gamma > 0 && dev.b !== dev.s) {
+  if (dev.gamma > 0 && vsb !== 0) {
     const arg = Math.max(0.01, dev.phi + vsb);
     const sArg = Math.sqrt(arg);
     vth = dev.vto0 + dev.gamma * (sArg - Math.sqrt(dev.phi));
@@ -736,16 +801,32 @@ export function evalMosLevel1(
     const beta = dev.beta;
     const lam = dev.lam;
     const onePlusLam = 1 + lam * vds;
-    if (vds < vov) {
-      const quad = vov * vds - 0.5 * vds * vds;
-      idd = beta * quad * onePlusLam;
-      gm = beta * vds * onePlusLam;
-      gds = beta * (vov - vds) * onePlusLam + beta * quad * lam;
+    const mt = dev.mtriode;
+    if (mt === 1) {
+      if (vds < vov) {
+        const quad = vov * vds - 0.5 * vds * vds;
+        idd = beta * quad * onePlusLam;
+        gm = beta * vds * onePlusLam;
+        gds = beta * (vov - vds) * onePlusLam + beta * quad * lam;
+      } else {
+        const halfVov2 = 0.5 * vov * vov;
+        idd = beta * halfVov2 * onePlusLam;
+        gm = beta * vov * onePlusLam;
+        gds = beta * halfVov2 * lam;
+      }
     } else {
-      const halfVov2 = 0.5 * vov * vov;
-      idd = beta * halfVov2 * onePlusLam;
-      gm = beta * vov * onePlusLam;
-      gds = beta * halfVov2 * lam;
+      const mVds = mt * vds;
+      if (mVds < vov) {
+        const quad = vov * mVds - 0.5 * mVds * mVds;
+        idd = beta * quad * onePlusLam;
+        gm = beta * mVds * onePlusLam;
+        gds = beta * mt * (vov - mVds) * onePlusLam + beta * quad * lam;
+      } else {
+        const halfVov2 = 0.5 * vov * vov;
+        idd = beta * halfVov2 * onePlusLam;
+        gm = beta * vov * onePlusLam;
+        gds = beta * halfVov2 * lam;
+      }
     }
   }
   const gmb = gm * dvthDvsb;

@@ -364,6 +364,15 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         if (reg.ok) {
           x = reg.x;
           converged = true;
+          if (hasNonlinear) {
+            try {
+              const polish = runNewton(reg.vd, reg.vb, reg.vm, this.maxNewton, 0, undefined, 0, reg.x);
+              iterations += polish.iterations;
+              if (polish.ok) x = polish.x;
+            } catch {
+              // Keep regularized solution if exact zero-gmin/zero-rser matrix is topologically singular
+            }
+          }
         }
       } catch {
         if (!hasNonlinear) throw err;
@@ -480,6 +489,13 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         for (let ni = 0; ni < n; ni++) {
           denseWorkA![ni * size + ni]! += gp + 1e-12;
           denseWorkZ![ni]! += gp * pX[ni]!;
+        }
+        if (hasIcClamp) {
+          for (let ci = 0; ci < icClamps.length; ci++) {
+            const cl = icClamps[ci]!;
+            denseWorkA![cl.idx * size + cl.idx]! += IC_CLAMP_G;
+            denseWorkZ![cl.idx]! += IC_CLAMP_G * cl.val;
+          }
         }
         this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, 0, 0, undefined, iterX, denseBidx);
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
