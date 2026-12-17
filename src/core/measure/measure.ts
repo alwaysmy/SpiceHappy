@@ -99,19 +99,23 @@ export function measureAc(plot: RawPlot, varIndex = 1): AcMeasures | null {
   if (!axis || !values) return null;
   let peakIdx = 0;
   let peakDb = -Infinity;
+  let minDb = Infinity;
   for (let i = 0; i < plot.nPoints; i++) {
     const g = db20(magAt(values, i));
     if (g > peakDb) {
       peakDb = g;
       peakIdx = i;
     }
+    if (g < minDb) minDb = g;
   }
   const target = peakDb - 3;
   // Bandwidth: -3dB point after the peak (high-side); if peak is at DC edge,
   // this is the classic LPF cutoff.
   const bw = findCrossingAfter(plot, varIndex, target, peakIdx);
-  // 审计 §6: 初始增益高于 0dB 的低通响应是【下降】穿越——方向按初值自动判定
-  const unity = findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) < 0);
+  // 审计 §6: 初始增益高于 0dB 的低通响应是【下降】穿越——方向按初值自动判定；
+  // 整段平坦（例如 0 dB 输入源在浮点尾差 ±1e-14 dB 内抖动）不存在真实 0 dB 穿越。
+  const isFlat = !Number.isFinite(peakDb) || !Number.isFinite(minDb) || peakDb - minDb < 1e-6;
+  const unity = isFlat ? null : findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) < 0);
   return {
     analysis: 'ac',
     peakGainDb: peakDb,
@@ -250,11 +254,12 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
     }
   }
   const monotonicSignal = reversals <= 1;
+  const hasRisingStep = step > 0 && span > 0 && step > eps;
 
   let t10: number | null = null;
   let t90: number | null = null;
   let t50: number | null = null;
-  if (monotonicSignal) {
+  if (monotonicSignal && hasRisingStep) {
     for (let i = 1; i < plot.nPoints; i++) {
       const prev = data[i - 1]!;
       const curr = data[i]!;
@@ -264,6 +269,7 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
       if (t50 === null && cross(level50)) t50 = interpTime(t, data, i, level50);
     }
   }
+  const riseTime1090 = t10 !== null && t90 !== null && t90 > t10 ? t90 - t10 : null;
 
   return {
     analysis: 'tran',
@@ -271,7 +277,7 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
     max,
     final,
     overshootPct: span > 0 && final > min ? ((max - final) / (final - min)) * 100 : null,
-    riseTime1090: t10 !== null && t90 !== null ? t90 - t10 : null,
+    riseTime1090,
     t50,
     mean,
     rms,

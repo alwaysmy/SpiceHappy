@@ -79,6 +79,19 @@ describe('测量语义（审计 §6.1-6.3）', () => {
     expect(m.riseTime1090).toBeNull();
     expect(m.t50).toBeNull();
   });
+
+  it('unity-gain crossing：平坦 0 dB 输入源在浮点尾差 ±1e-15 内抖动 → null', () => {
+    const p = acPlot([1, 10, 100, 1000], [1 - 2e-15, 1 + 1e-15, 1 - 1e-15, 1 + 2e-15], [0, 0, 0, 0]);
+    const m = measureAc(p)!;
+    expect(m.unityGainFreq).toBeNull();
+  });
+
+  it('rise time：平坦/极小噪声或下降台阶不返回负值或伪零上升时间 → null', () => {
+    const flatNoise = measureTran(tranPlot([0, 1e-6, 2e-6, 3e-6], [0, 1e-16, -2e-16, 1e-16]))!;
+    expect(flatNoise.riseTime1090).toBeNull();
+    const falling = measureTran(tranPlot([0, 1e-6, 2e-6, 3e-6], [1, 0.5, 0.2, 0]))!;
+    expect(falling.riseTime1090).toBeNull();
+  });
 });
 
 describe('解析与提取（审计 §6.4-6.6）', () => {
