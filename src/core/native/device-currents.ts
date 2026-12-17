@@ -90,6 +90,7 @@ export function extractRealDeviceCurrents(
   voltages: Record<string, Float64Array>,
   existingBranchNames: ReadonlySet<string>,
   times?: Float64Array,
+  capCurrents?: Record<string, Float64Array>,
 ): Array<{ name: string; data: Series }> {
   const firstNode = circuit.nodes[0];
   const nPts = firstNode ? (voltages[firstNode]?.length ?? 1) : 1;
@@ -132,9 +133,14 @@ export function extractRealDeviceCurrents(
     pushReal(`i(${e.name})`, resCurrent(e));
   }
 
-  // 2. Capacitors: 0 in DC/OP; C * dV/dt in TRAN
+  // 2. Capacitors: 0 in DC/OP; exact solver companion current in TRAN (fallback to C * dV/dt if absent)
   for (const e of circuit.elements) {
     if (e.kind !== 'C') continue;
+    const solverCap = capCurrents?.[e.name];
+    if (solverCap && solverCap.length === nPts) {
+      pushReal(`i(${e.name})`, solverCap);
+      continue;
+    }
     const arr = new Float64Array(nPts);
     if (times && nPts > 1 && e.value !== 0) {
       const vp = getRealNodeSeries(voltages, e.nodes[0]!, nPts, zeroBuf);

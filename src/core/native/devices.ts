@@ -235,6 +235,8 @@ export interface TranResult {
   /** node name → samples (length = times.length) */
   voltages: Record<string, Float64Array>;
   branchCurrents: Record<string, Float64Array>;
+  /** Exact integration companion-model currents for capacitors (name → samples). */
+  capCurrents?: Record<string, Float64Array>;
   /** Non-fatal notes (e.g. UIC initial state had to fall back to a short-step limit). */
   warnings: string[];
 }

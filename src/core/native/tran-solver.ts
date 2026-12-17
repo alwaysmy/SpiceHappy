@@ -136,6 +136,8 @@ export function solveTranImpl(
   const times = new Float64Array(outLen);
   const nodeSamples = this.nodes.map(() => new Float64Array(outLen));
   const branchSamples = branches.map(() => new Float64Array(outLen));
+  const nc = this.caps.length;
+  const capSamples = this.caps.map(() => new Float64Array(outLen));
   if (firstIndex === 0) {
     // t=0 采样：逐节点填充（不能 arr.set(stateV)：那是把 stateV 当作
     // "按时间排列的样本"，只有全节点等电位时才会凑巧正确）。
@@ -374,6 +376,7 @@ export function solveTranImpl(
     let solVec: Float64Array = adWorkZ;
     const vPrev = new Float64Array(n);
     const iPrev = new Float64Array(nb);
+    const icPrev = new Float64Array(nc);
     const vPred = new Float64Array(n);
     const vLtePred = new Float64Array(n);
     const vBeforePrev = new Float64Array(n);
@@ -672,6 +675,7 @@ export function solveTranImpl(
         vPrev2.set(vBeforePrev);
         vPrev.set(stateV);
         iPrev.set(stateI);
+        icPrev.set(stateIc);
         vBeforePrev.set(stateV);
         for (let i = 0; i < n; i++) stateV[i] = solVec[i]!;
         for (let b = 0; b < nb; b++) stateI[b] = solVec[n + b]!;
@@ -683,14 +687,19 @@ export function solveTranImpl(
           this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!);
         }
 
+        for (let c = 0; c < nc; c++) {
+          const ci = capI[c]!;
+          const cj = capJ[c]!;
+          const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
+            - ((ci >= 0 ? vPrev[ci]! : 0) - (cj >= 0 ? vPrev[cj]! : 0));
+          stateIc[c] =
+            capVal[c] === 0
+              ? 0
+              : tryMethod === 'be'
+                ? (capVal[c]! / hTry) * dv
+                : (2 * capVal[c]! / hTry) * dv - stateIc[c]!;
+        }
         if (method === 'trap') {
-          for (let c = 0; c < this.caps.length; c++) {
-            const ci = capI[c]!;
-            const cj = capJ[c]!;
-            const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
-              - ((ci >= 0 ? vPrev[ci]! : 0) - (cj >= 0 ? vPrev[cj]! : 0));
-            stateIc[c] = tryMethod === 'be' ? (capVal[c]! / hTry) * dv : (2 * capVal[c]! / hTry) * dv - stateIc[c]!;
-          }
           for (let l = 0; l < this.inds.length; l++) {
             const li = indI[l]!;
             const lj = indJ[l]!;
@@ -712,6 +721,7 @@ export function solveTranImpl(
             const oneMinus = 1 - alpha;
             for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = vPrev[i]! * oneMinus + stateV[i]! * alpha;
             for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = iPrev[b]! * oneMinus + stateI[b]! * alpha;
+            for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = icPrev[c]! * oneMinus + stateIc[c]! * alpha;
           }
           nextOutStep++;
         }
@@ -762,6 +772,7 @@ export function solveTranImpl(
         times[outIdx] = nextOutStep * dtEff;
         for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
         for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
+        for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = stateIc[c]!;
       }
       nextOutStep++;
     }
@@ -770,7 +781,9 @@ export function solveTranImpl(
     this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
     const branchCurrents: Record<string, Float64Array> = {};
     branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
-    return { times, voltages, branchCurrents, warnings };
+    const capCurrents: Record<string, Float64Array> = {};
+    this.caps.forEach((e, c) => (capCurrents[e.name] = capSamples[c]!));
+    return { times, voltages, branchCurrents, capCurrents, warnings };
   }
 
   // Reusable substep recovery buffers
@@ -1023,19 +1036,24 @@ export function solveTranImpl(
         capState.mCgbPrev.set(fresh.mCgbPrev); capState.mIgbPrev.set(fresh.mIgbPrev);
       }
     }
-    if (method === 'trap') {
-      if (usedStepHalving) {
-        stateIc.set(subCurIc);
-        dampNextStep = true;
-      } else {
-        for (let c = 0; c < this.caps.length; c++) {
-          const ci = capI[c]!;
-          const cj = capJ[c]!;
-          const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
-            - ((ci >= 0 ? prevV[ci]! : 0) - (cj >= 0 ? prevV[cj]! : 0));
-          stateIc[c] = stepMethod === 'be' ? (capVal[c]! / dtEff) * dv : (2 * capVal[c]! / dtEff) * dv - stateIc[c]!;
-        }
+    if (usedStepHalving) {
+      stateIc.set(subCurIc);
+      if (method === 'trap') dampNextStep = true;
+    } else {
+      for (let c = 0; c < nc; c++) {
+        const ci = capI[c]!;
+        const cj = capJ[c]!;
+        const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
+          - ((ci >= 0 ? prevV[ci]! : 0) - (cj >= 0 ? prevV[cj]! : 0));
+        stateIc[c] =
+          capVal[c] === 0
+            ? 0
+            : stepMethod === 'be'
+              ? (capVal[c]! / dtEff) * dv
+              : (2 * capVal[c]! / dtEff) * dv - stateIc[c]!;
       }
+    }
+    if (method === 'trap') {
       for (let l = 0; l < this.inds.length; l++) {
         const li = indI[l]!;
         const lj = indJ[l]!;
@@ -1062,6 +1080,7 @@ export function solveTranImpl(
       times[outIdx] = tTarget;
       for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
       for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
+      for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = stateIc[c]!;
     }
   }
 
@@ -1069,5 +1088,7 @@ export function solveTranImpl(
   this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
   const branchCurrents: Record<string, Float64Array> = {};
   branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
-  return { times, voltages, branchCurrents, warnings };
+  const capCurrents: Record<string, Float64Array> = {};
+  this.caps.forEach((e, c) => (capCurrents[e.name] = capSamples[c]!));
+  return { times, voltages, branchCurrents, capCurrents, warnings };
 }

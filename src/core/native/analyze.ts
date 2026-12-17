@@ -395,7 +395,13 @@ export function runNativeAnalysisOn(
       });
       warnings.push(...result.warnings);
       const existingBranches = new Set(Object.keys(result.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
-      const deviceCurrents = extractRealDeviceCurrents(circuit, result.voltages, existingBranches, result.times);
+      const deviceCurrents = extractRealDeviceCurrents(
+        circuit,
+        result.voltages,
+        existingBranches,
+        result.times,
+        result.capCurrents,
+      );
       const plot = rawPlot(
         'Transient Analysis',
         'Transient Analysis',

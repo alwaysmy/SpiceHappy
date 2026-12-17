@@ -512,5 +512,58 @@ describe('native-hardening-v8 regressions', () => {
       expect(iV1).toBeGreaterThan(0.1);
       expect(Math.abs(iD1 - iV1) / iV1).toBeLessThan(1e-6);
     });
+
+    it('preserves machine-precision KCL for TRAN capacitor currents in adaptive PULSE RC and UIC LC tank', () => {
+      // 1. Adaptive PULSE RC (triggers adaptive LTE + breakpoint locking + linear output interpolation)
+      const rcNet = [
+        '* Series RC PULSE KCL check',
+        'V1 in 0 PULSE(0 5 0 1u 1u 2.5m 5m)',
+        'R1 in out 1k',
+        'C1 out 0 1u',
+        '.end',
+      ].join('\n');
+      const rcRes = runNativeAnalysis(rcNet, '.tran 10u 10m');
+      const rcPlot = rcRes.raw.plots[0]!;
+      const irIdx = rcPlot.variables.findIndex((v) => v.name.toLowerCase() === 'i(r1)');
+      const icIdx = rcPlot.variables.findIndex((v) => v.name.toLowerCase() === 'i(c1)');
+      expect(irIdx).toBeGreaterThanOrEqual(0);
+      expect(icIdx).toBeGreaterThanOrEqual(0);
+      const irSeries = rcPlot.series[irIdx]!;
+      const icSeries = rcPlot.series[icIdx]!;
+      expect(irSeries.kind).toBe('real');
+      expect(icSeries.kind).toBe('real');
+      if (irSeries.kind === 'real' && icSeries.kind === 'real') {
+        let maxKclErr = 0;
+        for (let k = 0; k < irSeries.data.length; k++) {
+          const err = Math.abs(icSeries.data[k]! - irSeries.data[k]!);
+          if (err > maxKclErr) maxKclErr = err;
+        }
+        expect(maxKclErr).toBeLessThan(1e-12);
+      }
+
+      // 2. Fixed-step/UIC LC Tank: i(C1) + i(L1) == 0 at every sample
+      const lcNet = [
+        '* Ideal LC tank UIC KCL check',
+        'L1 n1 0 1m IC=0',
+        'C1 n1 0 1u IC=5',
+        '.end',
+      ].join('\n');
+      const lcRes = runNativeAnalysis(lcNet, '.tran 5u 1m uic');
+      const lcPlot = lcRes.raw.plots[0]!;
+      const ilIdx = lcPlot.variables.findIndex((v) => v.name.toLowerCase() === 'i(l1)');
+      const icLcIdx = lcPlot.variables.findIndex((v) => v.name.toLowerCase() === 'i(c1)');
+      expect(ilIdx).toBeGreaterThanOrEqual(0);
+      expect(icLcIdx).toBeGreaterThanOrEqual(0);
+      const ilSeries = lcPlot.series[ilIdx]!;
+      const icLcSeries = lcPlot.series[icLcIdx]!;
+      if (ilSeries.kind === 'real' && icLcSeries.kind === 'real') {
+        let maxKclErr = 0;
+        for (let k = 0; k < ilSeries.data.length; k++) {
+          const err = Math.abs(icLcSeries.data[k]! + ilSeries.data[k]!);
+          if (err > maxKclErr) maxKclErr = err;
+        }
+        expect(maxKclErr).toBeLessThan(1e-12);
+      }
+    });
   });
 });
