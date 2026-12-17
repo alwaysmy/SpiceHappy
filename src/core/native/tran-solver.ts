@@ -898,6 +898,10 @@ export function solveTranImpl(
   let dampNextStep = false;
   let lastMatrixMethod: 'be' | 'trap' | undefined;
   const fixedPrevVm = capState !== undefined ? new Float64Array(stateVm.length) : undefined;
+  let fixedGminFallbackSteps = 0;
+  let fixedCminFallbackSteps = 0;
+  let fixedMaxGminUsed = 0;
+  let fixedMaxCminUsed = 0;
 
   for (let step = 0; step < steps; step++) {
     const tTarget = (step + 1) * dtEff;
@@ -1112,6 +1116,10 @@ export function solveTranImpl(
             if (allOk) {
               x = subLastX;
               stateVd.set(subCurVd); stateVb.set(subCurVb); stateVm.set(subCurVm);
+              fixedGminFallbackSteps++;
+              if (cfg.gmin > fixedMaxGminUsed) fixedMaxGminUsed = cfg.gmin;
+              fixedCminFallbackSteps++;
+              if (cfg.cmin > fixedMaxCminUsed) fixedMaxCminUsed = cfg.cmin;
               recovered = true;
               usedStepHalving = true;
               break;
@@ -1187,6 +1195,17 @@ export function solveTranImpl(
         }
       }
     }
+  }
+
+  if (fixedGminFallbackSteps > 0) {
+    warnings.push(
+      `TRAN_GMIN_RECOVERY: injected up to gmin=${fixedMaxGminUsed.toExponential(1)} S across ${fixedGminFallbackSteps} step(s)`,
+    );
+  }
+  if (fixedCminFallbackSteps > 0) {
+    warnings.push(
+      `TRAN_CMIN_RECOVERY: injected up to cmin=${fixedMaxCminUsed.toExponential(1)} F across ${fixedCminFallbackSteps} step(s)`,
+    );
   }
 
   const voltages: Record<string, Float64Array> = {};

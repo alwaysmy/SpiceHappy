@@ -113,9 +113,15 @@ export function measureAc(plot: RawPlot, varIndex = 1): AcMeasures | null {
   // this is the classic LPF cutoff.
   const bw = findCrossingAfter(plot, varIndex, target, peakIdx);
   // 审计 §6: 初始增益高于 0dB 的低通响应是【下降】穿越——方向按初值自动判定；
-  // 整段平坦（例如 0 dB 输入源在浮点尾差 ±1e-14 dB 内抖动）不存在真实 0 dB 穿越。
-  const isFlat = !Number.isFinite(peakDb) || !Number.isFinite(minDb) || peakDb - minDb < 1e-6;
-  const unity = isFlat ? null : findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) < 0);
+  // 整段平坦（例如 0 dB 输入源）或始终在 0 dB 单侧（例如 0 dB 起点滚降的无源 LPF，
+  // 浮点尾差 ±1e-15 dB 不应误触发紧贴起点的伪穿越）均不存在真实 0 dB 穿越。
+  const crossesUnity =
+    Number.isFinite(peakDb) &&
+    Number.isFinite(minDb) &&
+    peakDb - minDb >= 1e-6 &&
+    peakDb > 1e-6 &&
+    minDb < -1e-6;
+  const unity = crossesUnity ? findCrossing(plot, varIndex, 0, db20(magAt(values, 0)) < 0) : null;
   return {
     analysis: 'ac',
     peakGainDb: peakDb,
@@ -242,7 +248,8 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
   // reporting the first crossing would invent a number, so return null.
   let reversals = 0;
   let direction = 0;
-  const eps = 1e-12 * Math.max(1, Math.abs(step));
+  const scale = Math.max(span, Math.abs(start), Math.abs(final));
+  const eps = scale > 0 ? 1e-12 * scale : 0;
   for (let i = 1; i < plot.nPoints; i++) {
     const d = data[i]! - data[i - 1]!;
     if (Math.abs(d) <= eps) continue;
@@ -254,7 +261,7 @@ export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
     }
   }
   const monotonicSignal = reversals <= 1;
-  const hasRisingStep = step > 0 && span > 0 && step > eps;
+  const hasRisingStep = step > 0 && span > 0 && step > 1e-9 * scale;
 
   let t10: number | null = null;
   let t90: number | null = null;

@@ -1498,10 +1498,10 @@ export class NativeCircuit {
             ibcPrev = isTrap ? capState.bIbcPrev[q]! : 0;
           } else {
             let peb = pVbe / dev.vtf;
-            if (peb > 40) peb = 40;
+            if (peb > 50) peb = 50;
             else if (peb < -50) peb = -50;
             let pec = pVbc / dev.vtr;
-            if (pec > 40) pec = 40;
+            if (pec > 50) pec = 50;
             else if (pec < -50) pec = -50;
             const prevQC = bjtChargeAndCap(
               dev, pVbe, pVbc, dev.isat * (Math.exp(peb) - 1), dev.isat * (Math.exp(pec) - 1), 0, 0,
@@ -2164,10 +2164,10 @@ export class NativeCircuit {
           const pVbe = prevVb![2 * q]!;
           const pVbc = prevVb![2 * q + 1]!;
           let peb = pVbe / dev.vtf;
-          if (peb > 40) peb = 40;
+          if (peb > 50) peb = 50;
           else if (peb < -50) peb = -50;
           let pec = pVbc / dev.vtr;
-          if (pec > 40) pec = 40;
+          if (pec > 50) pec = 50;
           else if (pec < -50) pec = -50;
           const prevQC = bjtChargeAndCap(
             dev, pVbe, pVbc, dev.isat * (Math.exp(peb) - 1), dev.isat * (Math.exp(pec) - 1), 0, 0,

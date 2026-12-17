@@ -86,11 +86,28 @@ describe('测量语义（审计 §6.1-6.3）', () => {
     expect(m.unityGainFreq).toBeNull();
   });
 
+  it('unity-gain crossing：0 dB 起点单调滚降 LPF 带 +1e-15 浮点尾差不误报起点伪穿越 → null', () => {
+    const p = acPlot([1, 10, 100, 1000], [1 + 1e-15, 0.99, 0.707, 0.1], [0, -5, -45, -84]);
+    const m = measureAc(p)!;
+    expect(m.unityGainFreq).toBeNull();
+  });
+
   it('rise time：平坦/极小噪声或下降台阶不返回负值或伪零上升时间 → null', () => {
     const flatNoise = measureTran(tranPlot([0, 1e-6, 2e-6, 3e-6], [0, 1e-16, -2e-16, 1e-16]))!;
     expect(flatNoise.riseTime1090).toBeNull();
     const falling = measureTran(tranPlot([0, 1e-6, 2e-6, 3e-6], [1, 0.5, 0.2, 0]))!;
     expect(falling.riseTime1090).toBeNull();
+  });
+
+  it('rise time：500 fA 真实单调上升沿正常测量，500 fA 周期振铃正确判 null', () => {
+    const smallRise = measureTran(tranPlot([0, 1, 2, 3, 4], [0, 1e-13, 2.5e-13, 4e-13, 5e-13]))!;
+    expect(smallRise.riseTime1090).not.toBeNull();
+    expect(smallRise.riseTime1090!).toBeCloseTo(3.0, 9);
+    expect(smallRise.t50).toBeCloseTo(2.0, 9);
+
+    const smallRing = measureTran(tranPlot([0, 1, 2, 3, 4, 5], [0, 5e-13, -5e-13, 5e-13, -5e-13, 5e-13]))!;
+    expect(smallRing.riseTime1090).toBeNull();
+    expect(smallRing.t50).toBeNull();
   });
 });
 
