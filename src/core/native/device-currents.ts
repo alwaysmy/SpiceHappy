@@ -12,7 +12,14 @@
 import type { Series } from '../raw/types.js';
 import type { NativeCircuit } from './circuit.js';
 import type { CompiledBjt, CompiledDiode, CompiledJfet, CompiledMos } from './devices.js';
-import { diodeChargeAndCap, evalBjtGummelPoon, evalJfetOrMesfet, evalMosLevel1 } from './devices.js';
+import {
+  bjtChargeAndCap,
+  diodeChargeAndCap,
+  evalBjtGummelPoon,
+  evalJfetOrMesfet,
+  evalMosCaps,
+  evalMosLevel1,
+} from './devices.js';
 import type { NativeElement } from './netlist.js';
 
 const SYNTHETIC_PREFIX_RE = /^(?:R__(?:RS|Q_R[CBE]|VDMOS_R[DGS])_|D__VDMOS_BD_)/;
@@ -202,12 +209,29 @@ export function extractRealDeviceCurrents(
     const ibArr = rbEl ? resCurrent(rbEl) : new Float64Array(nPts);
     const ieArr = reEl ? resCurrent(reEl) : new Float64Array(nPts);
     if (!rcEl || !rbEl || !reEl) {
+      const includeCap = Boolean(times && nPts > 1 && q.hasCap);
+      let prevQbe = 0;
+      let prevQbc = 0;
       for (let k = 0; k < nPts; k++) {
         const vbe = q.pol * (vb[k]! - ve[k]!);
         const vbc = q.pol * (vb[k]! - vc[k]!);
         const gp = evalBjtGummelPoon(q, vbe, vbc);
-        const ic = q.pol * (gp.iCe - gp.ibc);
-        const ib = q.pol * (gp.ibe + gp.ibc);
+        let iqbe = 0;
+        let iqbc = 0;
+        if (includeCap) {
+          const qc = bjtChargeAndCap(q, vbe, vbc, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw);
+          if (k > 0) {
+            const dt = times![k]! - times![k - 1]!;
+            if (dt > 0) {
+              iqbe = (qc.qbe - prevQbe) / dt;
+              iqbc = (qc.qbc - prevQbc) / dt;
+            }
+          }
+          prevQbe = qc.qbe;
+          prevQbc = qc.qbc;
+        }
+        const ic = q.pol * (gp.iCe - gp.ibc - iqbc);
+        const ib = q.pol * (gp.ibe + gp.ibc + iqbe + iqbc);
         if (!rcEl) icArr[k] = ic;
         if (!rbEl) ibArr[k] = ib;
         if (!reEl) ieArr[k] = -(icArr[k]! + ibArr[k]!);
@@ -233,23 +257,67 @@ export function extractRealDeviceCurrents(
     const idArr = rdEl ? resCurrent(rdEl) : new Float64Array(nPts);
     const igArr = rgEl ? resCurrent(rgEl) : new Float64Array(nPts);
     const isArr = rsEl ? resCurrent(rsEl) : new Float64Array(nPts);
-    if (!rdEl || !rsEl) {
+    if (!rdEl || !rgEl || !rsEl) {
+      const includeCap = Boolean(times && nPts > 1 && m.hasCap);
+      let prevVgs = 0;
+      let prevVgd = 0;
+      let prevVgb = 0;
+      let prevCgs = 0;
+      let prevCgd = 0;
+      let prevCgb = 0;
+      let prevQbd = 0;
+      let prevQbs = 0;
+      let prevQgd = 0;
       for (let k = 0; k < nPts; k++) {
         const vgs = m.pol * (vg[k]! - vs[k]!);
         const vds = m.pol * (vd[k]! - vs[k]!);
         const vsb = m.pol * (vs[k]! - vb[k]!);
+        const vbd = m.pol * (vb[k]! - vd[k]!);
+        const vbs = m.pol * (vb[k]! - vs[k]!);
+        const vgd = vgs - vds;
+        const vgb = vgs + vsb;
         const ev = evalMosLevel1(m, vgs, vds, vsb);
-        const idCh = m.pol * ev.idd;
         let ibd = 0;
         let ibs = 0;
         if (!m.isVdmos && m.isat > 0) {
-          const vbd = m.pol * (vb[k]! - vd[k]!);
-          const vbs = m.pol * (vb[k]! - vs[k]!);
-          ibd = m.pol * evalSimpleDiodeCurrent(m.isat, m.vt, vbd);
-          ibs = m.pol * evalSimpleDiodeCurrent(m.isat, m.vt, vbs);
+          ibd = evalSimpleDiodeCurrent(m.isat, m.vt, vbd);
+          ibs = evalSimpleDiodeCurrent(m.isat, m.vt, vbs);
         }
-        if (!rdEl) idArr[k] = idCh - ibd;
-        if (!rsEl) isArr[k] = -idCh - ibs;
+        let igs = 0;
+        let igd = 0;
+        let igb = 0;
+        let iqbd = 0;
+        let iqbs = 0;
+        if (includeCap) {
+          const caps = evalMosCaps(m, vgs, vds, vsb, vbd, vbs);
+          if (k > 0) {
+            const dt = times![k]! - times![k - 1]!;
+            if (dt > 0) {
+              if (m.isVdmos) {
+                igs = (m.cgsVdmos * (vgs - prevVgs)) / dt;
+                igd = (caps.qgd - prevQgd) / dt;
+              } else {
+                igs = (0.5 * (prevCgs + caps.cgs) * (vgs - prevVgs)) / dt;
+                igd = (0.5 * (prevCgd + caps.cgd) * (vgd - prevVgd)) / dt;
+                igb = (0.5 * (prevCgb + caps.cgb) * (vgb - prevVgb)) / dt;
+                iqbd = (caps.qbd - prevQbd) / dt;
+                iqbs = (caps.qbs - prevQbs) / dt;
+              }
+            }
+          }
+          prevVgs = vgs;
+          prevVgd = vgd;
+          prevVgb = vgb;
+          prevCgs = caps.cgs;
+          prevCgd = caps.cgd;
+          prevCgb = caps.cgb;
+          prevQbd = caps.qbd;
+          prevQbs = caps.qbs;
+          prevQgd = caps.qgd;
+        }
+        if (!rgEl) igArr[k] = m.pol * (igs + igd + igb);
+        if (!rdEl) idArr[k] = m.pol * (ev.idd - igd - ibd - iqbd);
+        if (!rsEl) isArr[k] = m.pol * (-ev.idd - igs - ibs - iqbs);
       }
     }
     if (bdEntry) {
@@ -260,7 +328,22 @@ export function extractRealDeviceCurrents(
             const va = getRealNodeSeries(voltages, bdEntry.el.nodes[0]!, nPts, zeroBuf);
             const vc = getRealNodeSeries(voltages, bdEntry.el.nodes[1]!, nPts, zeroBuf);
             const a = new Float64Array(nPts);
-            for (let k = 0; k < nPts; k++) a[k] = evalDiodeDcCurrent(bdEntry.dev, va[k]! - vc[k]!).id;
+            const includeBdCap = Boolean(times && nPts > 1 && bdEntry.dev.hasCap);
+            let prevBdQ = 0;
+            for (let k = 0; k < nPts; k++) {
+              const vbdDiode = va[k]! - vc[k]!;
+              const ev = evalDiodeDcCurrent(bdEntry.dev, vbdDiode);
+              let cur = ev.id;
+              if (includeBdCap) {
+                const qNow = diodeChargeAndCap(bdEntry.dev, vbdDiode, ev.idFwd, 0).q;
+                if (k > 0) {
+                  const dt = times![k]! - times![k - 1]!;
+                  if (dt > 0) cur += (qNow - prevBdQ) / dt;
+                }
+                prevBdQ = qNow;
+              }
+              a[k] = cur;
+            }
             return a;
           })();
       for (let k = 0; k < nPts; k++) {
@@ -315,9 +398,23 @@ export function extractComplexDeviceCurrents(
   const out: Array<{ name: string; data: Series }> = [];
 
   const synthRes = new Map<string, NativeElement>();
+  const synthVdmosBd = new Map<string, { el: NativeElement; dev: CompiledDiode }>();
   for (const e of circuit.elements) {
     if (e.kind === 'R' && isSyntheticElementName(e.name)) synthRes.set(e.name, e);
   }
+  for (let i = 0; i < circuit.compiledDiodes.length; i++) {
+    const el = circuit.diodes[i]!;
+    if (el.name.startsWith('D__VDMOS_BD_')) {
+      synthVdmosBd.set(el.name, { el, dev: circuit.compiledDiodes[i]! });
+    }
+  }
+
+  let cachedOp: Record<string, number> | null = null;
+  const getOpV = (nodeName: string): number => {
+    if (nodeName === '' || nodeName === '0') return 0;
+    if (!cachedOp) cachedOp = circuit.solveOperatingPoint('dc').voltages;
+    return cachedOp[nodeName] ?? 0;
+  };
 
   const pushComplex = (name: string, re: Float64Array, im: Float64Array): void => {
     const key = name.toLowerCase();
@@ -334,6 +431,33 @@ export function extractComplexDeviceCurrents(
     for (let f = 0; f < nF; f++) {
       re[f] = (vp.re[f]! - vm.re[f]!) * invR;
       im[f] = (vp.im[f]! - vm.im[f]!) * invR;
+    }
+    return { re, im };
+  };
+
+  const diodeAcCurrent = (el: NativeElement, dev: CompiledDiode): { re: Float64Array; im: Float64Array } => {
+    const rsEl = synthRes.get(`R__RS_${el.name}`);
+    if (rsEl) return resCurrentAc(rsEl);
+    const va = getComplexNodeSeries(voltages, el.nodes[0]!, zeroBuf);
+    const vc = getComplexNodeSeries(voltages, el.nodes[1]!, zeroBuf);
+    const vd0 = getOpV(el.nodes[0]!) - getOpV(el.nodes[1]!);
+    const arg = Math.max(Math.min(vd0 / dev.nvt, 80), -80);
+    const ex = Math.exp(arg);
+    const gdFwd = (dev.isat / dev.nvt) * ex;
+    let gd = gdFwd + 1e-12;
+    if (dev.bv > 0) {
+      const ib = dev.ibv * Math.exp(Math.max(Math.min(-(vd0 + dev.bv) / dev.nvt, 60), -60));
+      gd += ib / dev.nvt;
+    }
+    const cd = dev.hasCap ? diodeChargeAndCap(dev, vd0, dev.isat * (ex - 1), gdFwd).cap : 0;
+    const re = new Float64Array(nF);
+    const im = new Float64Array(nF);
+    for (let f = 0; f < nF; f++) {
+      const wcd = 2 * Math.PI * freqs[f]! * cd;
+      const dRe = va.re[f]! - vc.re[f]!;
+      const dIm = va.im[f]! - vc.im[f]!;
+      re[f] = gd * dRe - wcd * dIm;
+      im[f] = gd * dIm + wcd * dRe;
     }
     return { re, im };
   };
@@ -383,33 +507,203 @@ export function extractComplexDeviceCurrents(
     pushComplex(`i(${e.name})`, re, im);
   }
 
-  // 4. Synthetic-resistor-backed diodes & BJTs in AC (exact via external series R)
+  // 4. Diodes in AC (exact via external Rs when present, else linearized gd + j*w*cd)
   for (let i = 0; i < circuit.compiledDiodes.length; i++) {
     const el = circuit.diodes[i]!;
     if (isSyntheticElementName(el.name)) continue;
-    const rsEl = synthRes.get(`R__RS_${el.name}`);
-    if (rsEl) {
-      const c = resCurrentAc(rsEl);
-      pushComplex(`i(${el.name})`, c.re, c.im);
-    }
+    const c = diodeAcCurrent(el, circuit.compiledDiodes[i]!);
+    pushComplex(`i(${el.name})`, c.re, c.im);
   }
+
+  // 5. BJTs in AC (exact via external Rc/Rb/Re when present, else linearized GP + j*w*cbe/cbc)
   for (let i = 0; i < circuit.compiledBjts.length; i++) {
     const el = circuit.bjts[i]!;
+    const q = circuit.compiledBjts[i]!;
     const rcEl = synthRes.get(`R__Q_RC_${el.name}`);
     const rbEl = synthRes.get(`R__Q_RB_${el.name}`);
     const reEl = synthRes.get(`R__Q_RE_${el.name}`);
-    if (rcEl) {
-      const c = resCurrentAc(rcEl);
-      pushComplex(`ic(${el.name})`, c.re, c.im);
+    const ic = rcEl ? resCurrentAc(rcEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
+    const ib = rbEl ? resCurrentAc(rbEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
+    const ie = reEl ? resCurrentAc(reEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
+    if (!rcEl || !rbEl || !reEl) {
+      const vc = getComplexNodeSeries(voltages, el.nodes[0]!, zeroBuf);
+      const vb = getComplexNodeSeries(voltages, el.nodes[1]!, zeroBuf);
+      const ve = getComplexNodeSeries(voltages, el.nodes[2]!, zeroBuf);
+      const vbe0 = q.pol * (getOpV(el.nodes[1]!) - getOpV(el.nodes[2]!));
+      const vbc0 = q.pol * (getOpV(el.nodes[1]!) - getOpV(el.nodes[0]!));
+      const gp = evalBjtGummelPoon(q, vbe0, vbc0);
+      let cbe = 0;
+      let cbc = 0;
+      if (q.hasCap) {
+        const qc = bjtChargeAndCap(q, vbe0, vbc0, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw);
+        cbe = qc.cbe;
+        cbc = qc.cbc;
+      }
+      for (let f = 0; f < nF; f++) {
+        const w = 2 * Math.PI * freqs[f]!;
+        const vbeRe = q.pol * (vb.re[f]! - ve.re[f]!);
+        const vbeIm = q.pol * (vb.im[f]! - ve.im[f]!);
+        const vbcRe = q.pol * (vb.re[f]! - vc.re[f]!);
+        const vbcIm = q.pol * (vb.im[f]! - vc.im[f]!);
+        const wcbe = w * cbe;
+        const wcbc = w * cbc;
+        const ibeRe = gp.gbe * vbeRe - wcbe * vbeIm;
+        const ibeIm = gp.gbe * vbeIm + wcbe * vbeRe;
+        const ibcRe = gp.gbc * vbcRe - wcbc * vbcIm;
+        const ibcIm = gp.gbc * vbcIm + wcbc * vbcRe;
+        const iceRe = gp.gm * vbeRe - gp.gmr * vbcRe;
+        const iceIm = gp.gm * vbeIm - gp.gmr * vbcIm;
+        if (!rcEl) {
+          ic.re[f] = q.pol * (iceRe - ibcRe);
+          ic.im[f] = q.pol * (iceIm - ibcIm);
+        }
+        if (!rbEl) {
+          ib.re[f] = q.pol * (ibeRe + ibcRe);
+          ib.im[f] = q.pol * (ibeIm + ibcIm);
+        }
+        if (!reEl) {
+          ie.re[f] = -(ic.re[f]! + ib.re[f]!);
+          ie.im[f] = -(ic.im[f]! + ib.im[f]!);
+        }
+      }
     }
-    if (rbEl) {
-      const c = resCurrentAc(rbEl);
-      pushComplex(`ib(${el.name})`, c.re, c.im);
+    pushComplex(`ic(${el.name})`, ic.re, ic.im);
+    pushComplex(`ib(${el.name})`, ib.re, ib.im);
+    pushComplex(`ie(${el.name})`, ie.re, ie.im);
+  }
+
+  // 6. MOSFETs / VDMOS in AC (matching ac-solver.ts sign conventions exactly)
+  for (let i = 0; i < circuit.compiledMos.length; i++) {
+    const el = circuit.mosfets[i]!;
+    const m = circuit.compiledMos[i]!;
+    const rdEl = synthRes.get(`R__VDMOS_RD_${el.name}`);
+    const rgEl = synthRes.get(`R__VDMOS_RG_${el.name}`);
+    const rsEl = synthRes.get(`R__VDMOS_RS_${el.name}`);
+    const bdEntry = synthVdmosBd.get(`D__VDMOS_BD_${el.name}`);
+    const id = rdEl ? resCurrentAc(rdEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
+    const ig = rgEl ? resCurrentAc(rgEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
+    const is = rsEl ? resCurrentAc(rsEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
+    if (!rdEl || !rgEl || !rsEl) {
+      const vd = getComplexNodeSeries(voltages, el.nodes[0]!, zeroBuf);
+      const vg = getComplexNodeSeries(voltages, el.nodes[1]!, zeroBuf);
+      const vs = getComplexNodeSeries(voltages, el.nodes[2]!, zeroBuf);
+      const vb = getComplexNodeSeries(voltages, el.nodes[3]!, zeroBuf);
+      const vd0 = getOpV(el.nodes[0]!);
+      const vg0 = getOpV(el.nodes[1]!);
+      const vs0 = getOpV(el.nodes[2]!);
+      const vb0 = getOpV(el.nodes[3]!);
+      const vgs0 = m.pol * (vg0 - vs0);
+      const vds0 = m.pol * (vd0 - vs0);
+      const vsb0 = m.pol * (vs0 - vb0);
+      const vbd0 = m.pol * (vb0 - vd0);
+      const vbs0 = m.pol * (vb0 - vs0);
+      const { gm, gds, gmb } = evalMosLevel1(m, vgs0, vds0, vsb0);
+      let gbd = 0;
+      let gbs = 0;
+      if (m.isat > 0) {
+        if (m.b !== m.d) {
+          gbd = (m.isat / m.vt) * Math.exp(Math.max(Math.min(vbd0 / m.vt, 80), -80)) + 1e-12;
+        }
+        if (m.b !== m.s) {
+          gbs = (m.isat / m.vt) * Math.exp(Math.max(Math.min(vbs0 / m.vt, 80), -80)) + 1e-12;
+        }
+      }
+      const caps = m.hasCap
+        ? evalMosCaps(m, vgs0, vds0, vsb0, vbd0, vbs0)
+        : { cgs: 0, cgd: 0, cgb: 0, cbd: 0, cbs: 0, qbd: 0, qbs: 0, qgd: 0 };
+      for (let f = 0; f < nF; f++) {
+        const w = 2 * Math.PI * freqs[f]!;
+        const vgsRe = m.pol * (vg.re[f]! - vs.re[f]!);
+        const vgsIm = m.pol * (vg.im[f]! - vs.im[f]!);
+        const vdsRe = m.pol * (vd.re[f]! - vs.re[f]!);
+        const vdsIm = m.pol * (vd.im[f]! - vs.im[f]!);
+        const vgdRe = m.pol * (vg.re[f]! - vd.re[f]!);
+        const vgdIm = m.pol * (vg.im[f]! - vd.im[f]!);
+        const vgbRe = m.pol * (vg.re[f]! - vb.re[f]!);
+        const vgbIm = m.pol * (vg.im[f]! - vb.im[f]!);
+        const vbdRe = m.pol * (vb.re[f]! - vd.re[f]!);
+        const vbdIm = m.pol * (vb.im[f]! - vd.im[f]!);
+        const vbsRe = m.pol * (vb.re[f]! - vs.re[f]!);
+        const vbsIm = m.pol * (vb.im[f]! - vs.im[f]!);
+        // ac-solver.ts stamps addVccs(d, s, b, s, gmb) => +gmb * Vbs
+        const ichRe = gm * vgsRe + gds * vdsRe + gmb * vbsRe;
+        const ichIm = gm * vgsIm + gds * vdsIm + gmb * vbsIm;
+        const igsRe = -(w * caps.cgs) * vgsIm;
+        const igsIm = (w * caps.cgs) * vgsRe;
+        const igdRe = -(w * caps.cgd) * vgdIm;
+        const igdIm = (w * caps.cgd) * vgdRe;
+        const igbRe = -(w * caps.cgb) * vgbIm;
+        const igbIm = (w * caps.cgb) * vgbRe;
+        const ibdRe = gbd * vbdRe - (w * caps.cbd) * vbdIm;
+        const ibdIm = gbd * vbdIm + (w * caps.cbd) * vbdRe;
+        const ibsRe = gbs * vbsRe - (w * caps.cbs) * vbsIm;
+        const ibsIm = gbs * vbsIm + (w * caps.cbs) * vbsRe;
+        if (!rgEl) {
+          ig.re[f] = m.pol * (igsRe + igdRe + igbRe);
+          ig.im[f] = m.pol * (igsIm + igdIm + igbIm);
+        }
+        if (!rdEl) {
+          id.re[f] = m.pol * (ichRe - igdRe - ibdRe);
+          id.im[f] = m.pol * (ichIm - igdIm - ibdIm);
+        }
+        if (!rsEl) {
+          is.re[f] = m.pol * (-ichRe - igsRe - ibsRe);
+          is.im[f] = m.pol * (-ichIm - igsIm - ibsIm);
+        }
+      }
     }
-    if (reEl) {
-      const c = resCurrentAc(reEl);
-      pushComplex(`ie(${el.name})`, c.re, c.im);
+    if (bdEntry) {
+      const ibdAc = diodeAcCurrent(bdEntry.el, bdEntry.dev);
+      for (let f = 0; f < nF; f++) {
+        id.re[f]! -= m.pol * ibdAc.re[f]!;
+        id.im[f]! -= m.pol * ibdAc.im[f]!;
+        is.re[f]! += m.pol * ibdAc.re[f]!;
+        is.im[f]! += m.pol * ibdAc.im[f]!;
+      }
     }
+    pushComplex(`id(${el.name})`, id.re, id.im);
+    pushComplex(`ig(${el.name})`, ig.re, ig.im);
+    pushComplex(`is(${el.name})`, is.re, is.im);
+  }
+
+  // 7. JFETs / MESFETs in AC (matching ac-solver.ts linearized stamp)
+  const jfetEls = circuit.elements.filter((e) => e.kind === 'J' || e.kind === 'Z');
+  for (let i = 0; i < circuit.compiledJfets.length; i++) {
+    const el = jfetEls[i]!;
+    const j = circuit.compiledJfets[i]!;
+    const vd = getComplexNodeSeries(voltages, el.nodes[0]!, zeroBuf);
+    const vg = getComplexNodeSeries(voltages, el.nodes[1]!, zeroBuf);
+    const vs = getComplexNodeSeries(voltages, el.nodes[2]!, zeroBuf);
+    const vgs0 = getOpV(el.nodes[1]!) - getOpV(el.nodes[2]!);
+    const vds0 = getOpV(el.nodes[0]!) - getOpV(el.nodes[2]!);
+    const { gm, gds, ggs, ggd } = evalJfetOrMesfet(j, vgs0, vds0);
+    const idRe = new Float64Array(nF);
+    const idIm = new Float64Array(nF);
+    const igRe = new Float64Array(nF);
+    const igIm = new Float64Array(nF);
+    const isRe = new Float64Array(nF);
+    const isIm = new Float64Array(nF);
+    for (let f = 0; f < nF; f++) {
+      const vgsR = vg.re[f]! - vs.re[f]!;
+      const vgsI = vg.im[f]! - vs.im[f]!;
+      const vdsR = vd.re[f]! - vs.re[f]!;
+      const vdsI = vd.im[f]! - vs.im[f]!;
+      const vgdR = vg.re[f]! - vd.re[f]!;
+      const vgdI = vg.im[f]! - vd.im[f]!;
+      const dR = gm * vgsR + gds * vdsR - ggd * vgdR;
+      const dI = gm * vgsI + gds * vdsI - ggd * vgdI;
+      const gR = ggs * vgsR + ggd * vgdR;
+      const gI = ggs * vgsI + ggd * vgdI;
+      idRe[f] = dR;
+      idIm[f] = dI;
+      igRe[f] = gR;
+      igIm[f] = gI;
+      isRe[f] = -(dR + gR);
+      isIm[f] = -(dI + gI);
+    }
+    pushComplex(`id(${el.name})`, idRe, idIm);
+    pushComplex(`ig(${el.name})`, igRe, igIm);
+    pushComplex(`is(${el.name})`, isRe, isIm);
   }
 
   return out;

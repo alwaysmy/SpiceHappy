@@ -694,5 +694,110 @@ describe('native-hardening-v8 regressions', () => {
       expect(warns[0]).toMatch(/warning/i);
       expect(warns[0]).toMatch(/v\(out\)\.bw3dB/);
     });
+
+    it('extracts BJT/MOS transient displacement currents and AC small-signal currents without series resistors', () => {
+      const bjtNet = [
+        '* BJT no series R displacement & AC current',
+        'Vcc c 0 5',
+        'Rc c q_c 2k',
+        'Vbb b_in 0 DC 0.72 AC 1 PULSE(0.7 0.75 0 1n 1n 50n 100n)',
+        'Rb b_in b 1k',
+        'Q1 q_c b 0 QN',
+        '.model QN NPN(IS=1e-14 BF=100 CJE=10p CJC=5p TF=1n)',
+        '.end',
+      ].join('\n');
+      const bjtTran = runNativeAnalysis(bjtNet, '.tran 0.2n 4n').raw.plots[0]!;
+      const ibIdx = bjtTran.variables.findIndex((v) => v.name.toLowerCase() === 'ib(q1)');
+      const icIdx = bjtTran.variables.findIndex((v) => v.name.toLowerCase() === 'ic(q1)');
+      const ieIdx = bjtTran.variables.findIndex((v) => v.name.toLowerCase() === 'ie(q1)');
+      const rbIdx = bjtTran.variables.findIndex((v) => v.name.toLowerCase() === 'i(rb)');
+      expect(ibIdx).toBeGreaterThanOrEqual(0);
+      expect(icIdx).toBeGreaterThanOrEqual(0);
+      expect(ieIdx).toBeGreaterThanOrEqual(0);
+      const ibSeries = bjtTran.series[ibIdx] as { kind: 'real'; data: Float64Array };
+      const icSeries = bjtTran.series[icIdx] as { kind: 'real'; data: Float64Array };
+      const ieSeries = bjtTran.series[ieIdx] as { kind: 'real'; data: Float64Array };
+      const rbSeries = bjtTran.series[rbIdx] as { kind: 'real'; data: Float64Array };
+      // During the 1ns rising edge, base displacement current flows noticeably above DC baseline
+      let maxIbDiff = 0;
+      for (let k = 0; k < ibSeries.data.length; k++) {
+        expect(Math.abs(icSeries.data[k]! + ibSeries.data[k]! + ieSeries.data[k]!)).toBeLessThan(1e-12);
+        maxIbDiff = Math.max(maxIbDiff, Math.abs(ibSeries.data[k]! - ibSeries.data[0]!));
+      }
+      expect(maxIbDiff).toBeGreaterThan(2e-5);
+      // Verify peak ib tracks external Rb current reasonably (post-solve dQ/dt)
+      const peakIb = Math.max(...Array.from(ibSeries.data, Math.abs));
+      const peakRb = Math.max(...Array.from(rbSeries.data, Math.abs));
+      expect(Math.abs(peakIb - peakRb) / peakRb).toBeLessThan(0.25);
+
+      const bjtAc = runNativeAnalysis(bjtNet, '.ac dec 2 1k 10meg').raw.plots[0]!;
+      const acRc = bjtAc.series[bjtAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rc)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const acIc = bjtAc.series[bjtAc.variables.findIndex((v) => v.name.toLowerCase() === 'ic(q1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const acRb = bjtAc.series[bjtAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rb)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const acIb = bjtAc.series[bjtAc.variables.findIndex((v) => v.name.toLowerCase() === 'ib(q1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      for (let f = 0; f < acIc.re.length; f++) {
+        expect(Math.hypot(acIc.re[f]! - acRc.re[f]!, acIc.im[f]! - acRc.im[f]!)).toBeLessThan(1e-9);
+        expect(Math.hypot(acIb.re[f]! - acRb.re[f]!, acIb.im[f]! - acRb.im[f]!)).toBeLessThan(1e-9);
+      }
+
+      const mosNet = [
+        '* MOS no series R displacement & AC current',
+        'Vdd d 0 5',
+        'Rd d dm 1k',
+        'Vg g_in 0 DC 2 AC 1 PULSE(1.5 2.5 0 1n 1n 50n 100n)',
+        'Rg g_in g 500',
+        'M1 dm g 0 0 MN W=10u L=1u',
+        '.model MN NMOS(VTO=0.7 KP=2e-4 CGSO=1n CGDO=0.5n)',
+        '.end',
+      ].join('\n');
+      const mosTran = runNativeAnalysis(mosNet, '.tran 0.2n 4n').raw.plots[0]!;
+      const igIdx = mosTran.variables.findIndex((v) => v.name.toLowerCase() === 'ig(m1)');
+      const rgIdx = mosTran.variables.findIndex((v) => v.name.toLowerCase() === 'i(rg)');
+      const igSeries = mosTran.series[igIdx] as { kind: 'real'; data: Float64Array };
+      const rgSeries = mosTran.series[rgIdx] as { kind: 'real'; data: Float64Array };
+      expect(Math.max(...Array.from(igSeries.data, Math.abs))).toBeGreaterThan(1e-5);
+      expect(Math.abs(Math.max(...Array.from(igSeries.data, Math.abs)) - Math.max(...Array.from(rgSeries.data, Math.abs))) / Math.max(...Array.from(rgSeries.data, Math.abs))).toBeLessThan(0.25);
+
+      const mosAc = runNativeAnalysis(mosNet, '.ac dec 2 1k 10meg').raw.plots[0]!;
+      const macRd = mosAc.series[mosAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rd)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const macId = mosAc.series[mosAc.variables.findIndex((v) => v.name.toLowerCase() === 'id(m1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const macRg = mosAc.series[mosAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rg)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const macIg = mosAc.series[mosAc.variables.findIndex((v) => v.name.toLowerCase() === 'ig(m1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      for (let f = 0; f < macId.re.length; f++) {
+        expect(Math.hypot(macId.re[f]! - macRd.re[f]!, macId.im[f]! - macRd.im[f]!)).toBeLessThan(1e-9);
+        expect(Math.hypot(macIg.re[f]! - macRg.re[f]!, macIg.im[f]! - macRg.im[f]!)).toBeLessThan(1e-9);
+      }
+
+      const diodeAcNet = [
+        '* Diode no Rs AC current',
+        'V1 a 0 DC 0.7 AC 1',
+        'R1 a d 1k',
+        'D1 d 0 DM',
+        '.model DM D(IS=1e-14 N=1 CJO=10p TT=1n)',
+        '.end',
+      ].join('\n');
+      const dAc = runNativeAnalysis(diodeAcNet, '.ac dec 2 1k 10meg').raw.plots[0]!;
+      const dR = dAc.series[dAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(r1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const dI = dAc.series[dAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(d1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      for (let f = 0; f < dI.re.length; f++) {
+        expect(Math.hypot(dI.re[f]! - dR.re[f]!, dI.im[f]! - dR.im[f]!)).toBeLessThan(1e-9);
+      }
+
+      const jfetAcNet = [
+        '* JFET AC current',
+        'Vdd dd 0 10',
+        'Rd dd d 1k',
+        'Vg g 0 DC -0.5 AC 1',
+        'J1 d g 0 JM',
+        '.model JM NJF(VTO=-2 BETA=1m)',
+        '.end',
+      ].join('\n');
+      const jAc = runNativeAnalysis(jfetAcNet, '.ac dec 2 1k 100k').raw.plots[0]!;
+      const jRd = jAc.series[jAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rd)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const jId = jAc.series[jAc.variables.findIndex((v) => v.name.toLowerCase() === 'id(j1)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      for (let f = 0; f < jId.re.length; f++) {
+        expect(Math.hypot(jId.re[f]! - jRd.re[f]!, jId.im[f]! - jRd.im[f]!)).toBeLessThan(1e-9);
+      }
+    });
   });
 });
