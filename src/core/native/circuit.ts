@@ -1244,8 +1244,8 @@ export class NativeCircuit {
       if (!dev.hasCap) continue;
       const vbe = vb[2 * q]!;
       const vbc = vb[2 * q + 1]!;
-      const eb = Math.max(-50, Math.min(40, vbe / dev.vtf));
-      const ec = Math.max(-50, Math.min(40, vbc / dev.vtr));
+      const eb = Math.max(-50, Math.min(50, vbe / dev.vtf));
+      const ec = Math.max(-50, Math.min(50, vbc / dev.vtr));
       const qc = bjtChargeAndCap(dev, vbe, vbc, dev.isat * (Math.exp(eb) - 1), dev.isat * (Math.exp(ec) - 1), 0, 0);
       st.bQbePrev[q] = qc.qbe;
       st.bQbcPrev[q] = qc.qbc;
@@ -1290,8 +1290,8 @@ export class NativeCircuit {
       if (!dev.hasCap) continue;
       const vbe = vb[2 * q]!;
       const vbc = vb[2 * q + 1]!;
-      const eb = Math.max(-50, Math.min(40, vbe / dev.vtf));
-      const ec = Math.max(-50, Math.min(40, vbc / dev.vtr));
+      const eb = Math.max(-50, Math.min(50, vbe / dev.vtf));
+      const ec = Math.max(-50, Math.min(50, vbc / dev.vtr));
       const qc = bjtChargeAndCap(dev, vbe, vbc, dev.isat * (Math.exp(eb) - 1), dev.isat * (Math.exp(ec) - 1), 0, 0);
       st.bIbePrev[q] = alpha * (qc.qbe - st.bQbePrev[q]!) - (isTrap ? st.bIbePrev[q]! : 0);
       st.bIbcPrev[q] = alpha * (qc.qbc - st.bQbcPrev[q]!) - (isTrap ? st.bIbcPrev[q]! : 0);

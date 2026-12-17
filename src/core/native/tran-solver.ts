@@ -371,6 +371,31 @@ export function solveTranImpl(
         mosIbs: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
       }
     : undefined;
+  const copyCapState = (dst: NonlinearCapState, src: NonlinearCapState): void => {
+    dst.dQPrev.set(src.dQPrev); dst.dIPrev.set(src.dIPrev);
+    dst.bQbePrev.set(src.bQbePrev); dst.bIbePrev.set(src.bIbePrev);
+    dst.bQbcPrev.set(src.bQbcPrev); dst.bIbcPrev.set(src.bIbcPrev);
+    dst.mQbdPrev.set(src.mQbdPrev); dst.mIbdPrev.set(src.mIbdPrev);
+    dst.mQbsPrev.set(src.mQbsPrev); dst.mIbsPrev.set(src.mIbsPrev);
+    dst.mCgsPrev.set(src.mCgsPrev); dst.mIgsPrev.set(src.mIgsPrev);
+    dst.mCgdPrev.set(src.mCgdPrev); dst.mIgdPrev.set(src.mIgdPrev);
+    dst.mQgdPrev.set(src.mQgdPrev);
+    dst.mCgbPrev.set(src.mCgbPrev); dst.mIgbPrev.set(src.mIgbPrev);
+  };
+  const subCapState: NonlinearCapState | undefined = capState
+    ? {
+        dQPrev: new Float64Array(capState.dQPrev.length), dIPrev: new Float64Array(capState.dIPrev.length),
+        bQbePrev: new Float64Array(capState.bQbePrev.length), bIbePrev: new Float64Array(capState.bIbePrev.length),
+        bQbcPrev: new Float64Array(capState.bQbcPrev.length), bIbcPrev: new Float64Array(capState.bIbcPrev.length),
+        mQbdPrev: new Float64Array(capState.mQbdPrev.length), mIbdPrev: new Float64Array(capState.mIbdPrev.length),
+        mQbsPrev: new Float64Array(capState.mQbsPrev.length), mIbsPrev: new Float64Array(capState.mIbsPrev.length),
+        mQgdPrev: new Float64Array(capState.mQgdPrev.length),
+        mCgsPrev: new Float64Array(capState.mCgsPrev.length), mIgsPrev: new Float64Array(capState.mIgsPrev.length),
+        mCgdPrev: new Float64Array(capState.mCgdPrev.length), mIgdPrev: new Float64Array(capState.mIgdPrev.length),
+        mCgbPrev: new Float64Array(capState.mCgbPrev.length), mIgbPrev: new Float64Array(capState.mIgbPrev.length),
+      }
+    : undefined;
+  const subPrevVm = capState ? new Float64Array(stateVm.length) : undefined;
   const nlPrevDI = capState ? new Float64Array(ndNl) : undefined;
   const nlPrevBIbe = capState ? new Float64Array(nqNl) : undefined;
   const nlPrevBIbc = capState ? new Float64Array(nqNl) : undefined;
@@ -981,6 +1006,7 @@ export function solveTranImpl(
           subCurVd.set(stateVd);
           subCurVb.set(stateVb);
           subCurVm.set(stateVm);
+          if (capState !== undefined && subCapState !== undefined) copyCapState(subCapState, capState);
           let allOk = true;
           for (let sub = 0; sub < subCount; sub++) {
             const subTime = step * dtEff + (sub + 1) * subDt;
@@ -998,6 +1024,8 @@ export function solveTranImpl(
               1e-12,
               50,
               subBaseA,
+              0,
+              subCapState,
             );
             if (!res.ok) {
               allOk = false;
@@ -1017,6 +1045,10 @@ export function solveTranImpl(
               const li = indI[l]!;
               const lj = indJ[l]!;
               subCurVl[l] = (li >= 0 ? subCurV[li]! : 0) - (lj >= 0 ? subCurV[lj]! : 0);
+            }
+            if (subCapState !== undefined && subPrevVm !== undefined) {
+              subPrevVm.set(subCurVm);
+              this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm);
             }
             subCurVd.set(res.vd);
             subCurVb.set(res.vb);
@@ -1048,13 +1080,14 @@ export function solveTranImpl(
             subCurVd.set(stateVd);
             subCurVb.set(stateVb);
             subCurVm.set(stateVm);
+            if (capState !== undefined && subCapState !== undefined) copyCapState(subCapState, capState);
             let allOk = true;
             for (let sub = 0; sub < cfg.subCount; sub++) {
               const subTime = step * dtEff + (sub + 1) * subDt;
               const res = solveNonlinearSubstep(
                 subDt, subTime, 'be',
                 subCurV, subCurI, subCurIc, subCurVl, subCurVd, subCurVb, subCurVm,
-                cfg.gmin, 120, subBaseA, cfg.cmin,
+                cfg.gmin, 120, subBaseA, cfg.cmin, subCapState,
               );
               if (!res.ok) { allOk = false; break; }
               subLastX.set(res.x);
@@ -1069,6 +1102,10 @@ export function solveTranImpl(
               for (let l = 0; l < this.inds.length; l++) {
                 const li = indI[l]!; const lj = indJ[l]!;
                 subCurVl[l] = (li >= 0 ? subCurV[li]! : 0) - (lj >= 0 ? subCurV[lj]! : 0);
+              }
+              if (subCapState !== undefined && subPrevVm !== undefined) {
+                subPrevVm.set(subCurVm);
+                this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm);
               }
               subCurVd.set(res.vd); subCurVb.set(res.vb); subCurVm.set(res.vm);
             }
@@ -1087,19 +1124,8 @@ export function solveTranImpl(
 
     for (let i = 0; i < n; i++) stateV[i] = x[i]!;
     for (let b = 0; b < nb; b++) stateI[b] = x[n + b]!;
-    if (usedStepHalving && capState !== undefined) {
-      const fresh = this.initNonlinearCapState(stateVd, stateVb, stateVm);
-      if (fresh) {
-        capState.dQPrev.set(fresh.dQPrev); capState.dIPrev.set(fresh.dIPrev);
-        capState.bQbePrev.set(fresh.bQbePrev); capState.bIbePrev.set(fresh.bIbePrev);
-        capState.bQbcPrev.set(fresh.bQbcPrev); capState.bIbcPrev.set(fresh.bIbcPrev);
-        capState.mQbdPrev.set(fresh.mQbdPrev); capState.mIbdPrev.set(fresh.mIbdPrev);
-        capState.mQbsPrev.set(fresh.mQbsPrev); capState.mIbsPrev.set(fresh.mIbsPrev);
-        capState.mCgsPrev.set(fresh.mCgsPrev); capState.mIgsPrev.set(fresh.mIgsPrev);
-        capState.mCgdPrev.set(fresh.mCgdPrev); capState.mIgdPrev.set(fresh.mIgdPrev);
-        capState.mQgdPrev.set(fresh.mQgdPrev);
-        capState.mCgbPrev.set(fresh.mCgbPrev); capState.mIgbPrev.set(fresh.mIgbPrev);
-      }
+    if (usedStepHalving && capState !== undefined && subCapState !== undefined) {
+      copyCapState(capState, subCapState);
     }
     if (usedStepHalving) {
       stateIc.set(subCurIc);
