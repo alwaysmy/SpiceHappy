@@ -68,7 +68,7 @@ describe('native nonlinear AC', () => {
       analyses: ['.op'],
     });
     const vd = (op.runs[0]!.metrics!.plots[0]!.variables['v(out)']! as { final: number }).final;
-    const vt = 0.025852;
+    const vt = (1.380649e-23 / 1.602176634e-19) * 300.15;
     const gd = (1e-14 / vt) * Math.exp(vd / vt);
     const expected = 20 * Math.log10(1 / (1 + 1000 * gd));
     expect(Math.abs(nativeGain - expected)).toBeLessThan(0.05);

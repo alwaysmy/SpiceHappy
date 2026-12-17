@@ -6,7 +6,7 @@ import { parseNativeStepCards, runNativeAnalysis } from '../src/core/native/anal
 import { parseNativeNetlist } from '../src/core/native/netlist.js';
 
 describe('LTSpiceBenchmark open-model native features (Gummel-Poon, UTF-16LE .lib, .step param, mc/flat/gauss)', () => {
-  it('DCopPnt 8-BJT Class-AB amp matches LTspice 24.1.3 node voltages within 2 mV', () => {
+  it('DCopPnt 8-BJT Class-AB amp matches LTspice 24.1.3 node voltages within 5 µV', () => {
     const net = `* DCopPnt (LTSpiceBenchmark open-model 8-BJT audio amp)
 Q5 N001 N006 N007 0 2N3904
 Q7 N001 N007 OUT 0 2N2219A
@@ -48,13 +48,13 @@ R5 N005 N003 1K
       const s = plot.series[idx]!;
       return s.kind === 'real' ? s.data[0]! : NaN;
     };
-    // LTspice 24.1.3 reference values (exact from DCopPnt.raw)
-    expect(v('out')).toBeCloseTo(-0.128574, 2);
-    expect(v('n006')).toBeCloseTo(1.208321, 2);
-    expect(v('n012')).toBeCloseTo(-0.777274, 2);
-    expect(v('n013')).toBeCloseTo(-9.273788, 2);
-    expect(v('n005')).toBeCloseTo(9.145432, 2);
-    expect(v('n007')).toBeCloseTo(0.563570, 2);
+    // LTspice 24.1.3 reference values (exact from DCopPnt.raw; max diff ~2.3 µV)
+    expect(v('out')).toBeCloseTo(-0.128574, 5);
+    expect(v('n006')).toBeCloseTo(1.208321, 5);
+    expect(v('n012')).toBeCloseTo(-0.777274, 5);
+    expect(v('n013')).toBeCloseTo(-9.273788, 5);
+    expect(v('n005')).toBeCloseTo(9.145432, 5);
+    expect(v('n007')).toBeCloseTo(0.563570, 5);
   });
 
   it('reads BOM-less UTF-16LE .lib files and filters unreferenced models', () => {

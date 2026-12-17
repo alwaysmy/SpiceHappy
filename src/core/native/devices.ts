@@ -6,7 +6,10 @@
 import type { NativeElement } from './netlist.js';
 import { evalBehavioralDual, type CompiledBehavioralExpr } from './behavioral.js';
 
-export const VT = 0.025852;
+/** Exact CODATA 2018 Boltzmann constant / elementary charge (V/K). */
+export const K_OVER_Q = 1.380649e-23 / 1.602176634e-19;
+/** Nominal SPICE thermal voltage at T_nom = 27 °C (300.15 K): ~0.02586492578 V. */
+export const VT = K_OVER_Q * 300.15;
 export const DEFAULT_IS = 1e-14;
 export const DEFAULT_N = 1.0;
 

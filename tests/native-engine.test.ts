@@ -87,7 +87,8 @@ describe('native engine: DC', () => {
   it('diode DC matches the analytic reference', () => {
     const c = circuit('V1 in 0 5\nR1 in d 1k\nD1 d 0\n');
     const { voltages } = c.solveDc();
-    const ref = bisect((vd) => (5 - vd) / 1e3 - 1e-14 * (Math.exp(vd / 0.025852) - 1), 0, 1);
+    const vt = (1.380649e-23 / 1.602176634e-19) * 300.15;
+    const ref = bisect((vd) => (5 - vd) / 1e3 - 1e-14 * (Math.exp(vd / vt) - 1), 0, 1);
     expect(voltages['d']).toBeCloseTo(ref, 6);
     c.dispose();
   });
@@ -103,7 +104,7 @@ describe('native engine: DC', () => {
   it('BJT common-emitter bias matches the self-consistent reference', () => {
     const c = circuit('V1 5 0 5\nRb 5 b 1meg\nRc 5 c 1k\nQ1 c b 0 NPN Is=1e-14 Bf=100\n');
     const { voltages } = c.solveDc();
-    const vt = 0.025852;
+    const vt = (1.380649e-23 / 1.602176634e-19) * 300.15;
     const ref = bisect((vbe) => vbe - vt * Math.log(100 * (5 - vbe) / (1e6 * 1e-14)), 0, 0.9);
     expect(voltages['b']).toBeCloseTo(ref, 3);
     const ic = 100 * (5 - voltages['b']!) / 1e6;

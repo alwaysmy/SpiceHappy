@@ -33,6 +33,7 @@ import {
 } from './behavioral.js';
 
 import {
+  K_OVER_Q,
   VT,
   DEFAULT_IS,
   DEFAULT_N,
@@ -213,10 +214,10 @@ export class NativeCircuit {
       return idx === undefined ? -1 : idx;
     };
 
-    // SPICE3f5 / ngspice thermal scaling (T_nom = 27 °C = 300.15 K)
+    // SPICE3f5 / LTspice thermal scaling (T_nom = 27 °C = 300.15 K)
     const tempK = this.temperatureC + 273.15;
     const isNominalTemp = Math.abs(this.temperatureC - 27) < 1e-9;
-    const vtTemp = isNominalTemp ? VT : 8.617333262e-5 * tempK;
+    const vtTemp = isNominalTemp ? VT : K_OVER_Q * tempK;
     const scaleIsat = (isNom: number, tnomC: number, eg: number, xti: number, nFactor: number): number => {
       if (isNominalTemp && Math.abs(tnomC - 27) < 1e-9) return isNom;
       const tNomK = tnomC + 273.15;
