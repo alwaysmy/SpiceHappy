@@ -51,7 +51,7 @@ function acAssemblyPlan(this: NativeCircuit): { branches: NativeElement[]; entri
   for (const e of this.elements) {
     // Nonlinear devices are stamped from their linearized operating point in
     // assembleAc(); they have no frequency-dependent (charge) terms yet.
-    if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M' || e.kind === 'S' || e.kind === 'W' || e.kind === 'B' || e.kind === 'J' || e.kind === 'Z' || e.kind === 'K' || e.kind === 'T' || (e.kind === 'L' && this.compiledCouplings.length > 0) || e.behavioral !== undefined) continue;
+    if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M' || e.kind === 'S' || e.kind === 'W' || e.kind === 'B' || e.kind === 'J' || e.kind === 'Z' || e.kind === 'K' || e.kind === 'T' || (e.kind === 'L' && this.needsAcInductorBranches) || e.behavioral !== undefined) continue;
     const entry: AcPlanEntry = { e, ii: resolve(e.nodes[0]!), jj: resolve(e.nodes[1]!), ci: -1, cmi: -1, k: -1, kv: -1 };
     if (e.kind === 'E' || e.kind === 'G') {
       const [cp, cm] = e.ctrlNodes!;
@@ -350,7 +350,7 @@ function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: 
       A.add(t.r, t.c, t.g, 0);
     }
   }
-  if (this.compiledCouplings.length > 0) {
+  if (this.needsAcInductorBranches) {
     const bidxAc = this.branchIdxMap('ac');
     for (const l of this.inds) {
       const k = bidxAc.get(l.name);
@@ -648,7 +648,7 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
   const branchRe = branches.map(() => new Float64Array(nf));
   const branchIm = branches.map(() => new Float64Array(nf));
 
-  if (size > 0 && size <= this.denseFastThreshold) {
+  if (size > 0 && size <= this.denseFastThreshold && !this.needsAcInductorBranches && this.compiledTlines.length === 0) {
     // Zero-allocation dense complex fast path (covers both linear and linearized nonlinear circuits).
     const baseRe = new Float64Array(size * size);
     const baseIm = new Float64Array(size * size);

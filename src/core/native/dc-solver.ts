@@ -409,7 +409,12 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         gVm = stepRes.vm;
         gX = stepRes.x;
         x = stepRes.x;
-      } catch {
+      } catch (err) {
+        if (gmin === 0 && gX !== undefined && /singular/i.test(err instanceof Error ? err.message : String(err))) {
+          // Keep converged gmin=1e-12 solution when exact zero-gmin matrix is topologically singular
+          x = gX;
+          break;
+        }
         chainOk = false;
         break;
       }
@@ -452,7 +457,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         break;
       }
     }
-    if (rampOk) {
+    if (rampOk && sX !== undefined) {
       try {
         const polish = runNewton(sVd, sVb, sVm, this.maxNewton, 0, 1, 0, sX);
         iterations += polish.iterations;
@@ -460,16 +465,20 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           x = polish.x;
           converged = true;
         }
-      } catch {
-        // polish failed
+      } catch (err) {
+        if (/singular/i.test(err instanceof Error ? err.message : String(err))) {
+          // Keep converged scale=1, gmin=1e-12 solution when zero-gmin matrix is topologically singular
+          x = sX;
+          converged = true;
+        }
       }
     }
   }
 
   // Stage 4: Pseudo-Transient Continuation (PTC) for severely stiff / multistable DC circuits.
   // Adds virtual node-to-ground capacitors C_p = 1e-6 F and marches pseudo-time tau -> inf,
-  // then polishes with C_p = 0. Handles circuits where Direct/Gmin/Source stepping stall.
-  if (!converged && hasNonlinear && mode === 'dc' && useDense) {
+  // then polishes with C_p = 0. Supports both dense and sparse paths.
+  if (!converged && hasNonlinear && mode === 'dc') {
     const cPseudo = 1e-6;
     const pX = new Float64Array(size);
     const iterX = new Float64Array(size);
@@ -479,7 +488,9 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     let nVd: Float64Array = new Float64Array(pVd.length);
     let nVb: Float64Array = new Float64Array(pVb.length);
     let nVm: Float64Array = new Float64Array(pVm.length);
-    this.fillDenseLinearRhs('dc', denseBaseZ!, denseBidx!, n, 0, 'be', 0, undefined, undefined, undefined, undefined, override);
+    if (useDense) {
+      this.fillDenseLinearRhs('dc', denseBaseZ!, denseBidx!, n, 0, 'be', 0, undefined, undefined, undefined, undefined, override);
+    }
     let tau = 1e-6;
     let ptcOk = false;
     for (let step = 0; step < 240; step++) {
@@ -491,38 +502,65 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       iterX.set(pX);
       for (let iter = 0; iter < 40; iter++) {
         iterations++;
-        denseWorkA!.set(denseBaseA!);
-        denseWorkZ!.set(denseBaseZ!);
-        for (let ni = 0; ni < n; ni++) {
-          denseWorkA![ni * size + ni]! += gp + 1e-12;
-          denseWorkZ![ni]! += gp * pX[ni]!;
-        }
-        if (hasIcClamp) {
-          for (let ci = 0; ci < icClamps.length; ci++) {
-            const cl = icClamps[ci]!;
-            denseWorkA![cl.idx * size + cl.idx]! += IC_CLAMP_G;
-            denseWorkZ![cl.idx]! += IC_CLAMP_G * cl.val;
+        let sol: Float64Array;
+        if (useDense) {
+          denseWorkA!.set(denseBaseA!);
+          denseWorkZ!.set(denseBaseZ!);
+          for (let ni = 0; ni < n; ni++) {
+            denseWorkA![ni * size + ni]! += gp + 1e-12;
+            denseWorkZ![ni]! += gp * pX[ni]!;
+          }
+          if (hasIcClamp) {
+            for (let ci = 0; ci < icClamps.length; ci++) {
+              const cl = icClamps[ci]!;
+              denseWorkA![cl.idx * size + cl.idx]! += IC_CLAMP_G;
+              denseWorkZ![cl.idx]! += IC_CLAMP_G * cl.val;
+            }
+          }
+          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, 0, 0, undefined, iterX, denseBidx);
+          if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
+          sol = denseWorkZ!;
+        } else {
+          try {
+            const { A, z } = this.assembleReal('dc', {
+              vd: curVd,
+              prevVd: vd,
+              vb: curVb,
+              vm: curVm,
+              curX: iterX,
+              gmin: gp + 1e-12,
+              ...(override ? { sourceOverride: override } : {}),
+            });
+            for (let ni = 0; ni < n; ni++) z[ni]! += gp * pX[ni]!;
+            if (hasIcClamp) {
+              for (let ci = 0; ci < icClamps.length; ci++) {
+                const cl = icClamps[ci]!;
+                A.add(cl.idx, cl.idx, IC_CLAMP_G);
+                z[cl.idx]! += IC_CLAMP_G * cl.val;
+              }
+            }
+            sol = this.solveReal(A, z, true);
+          } catch {
+            break;
           }
         }
-        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, 0, 0, undefined, iterX, denseBidx);
-        if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
-        const v = denseWorkZ!.subarray(0, n);
+        const v = sol.subarray(0, n);
         let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nVd, nVb, nVm, false);
         if (this.hasBehavioralOrSwitch) {
           let maxDiff = 0;
           for (let k = 0; k < size; k++) {
-            const diff = Math.abs(denseWorkZ![k]! - iterX[k]!) / (1 + Math.abs(denseWorkZ![k]!));
+            const diff = Math.abs(sol[k]! - iterX[k]!) / (1 + Math.abs(sol[k]!));
             if (diff > maxDiff) maxDiff = diff;
           }
           if (maxDiff > delta) delta = maxDiff;
           if (iter >= 8 && maxDiff > 1e-4) {
             const alpha = iter >= 20 ? 0.25 : 0.5;
-            for (let k = 0; k < size; k++) iterX[k] = iterX[k]! + alpha * (denseWorkZ![k]! - iterX[k]!);
+            for (let k = 0; k < size; k++) iterX[k] = iterX[k]! + alpha * (sol[k]! - iterX[k]!);
           } else {
-            iterX.set(denseWorkZ!);
+            iterX.set(sol);
           }
         } else {
-          iterX.set(denseWorkZ!);
+          iterX.set(sol);
         }
         curVd.set(nVd);
         curVb.set(nVb);
@@ -534,9 +572,18 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       }
       if (stepOk) {
         let maxDv = 0;
-        for (let ni = 0; ni < n; ni++) {
-          const d = Math.abs(iterX[ni]! - pX[ni]!);
-          if (d > maxDv) maxDv = d;
+        let allFinite = true;
+        for (let ni = 0; ni < size; ni++) {
+          if (!Number.isFinite(iterX[ni]!)) { allFinite = false; break; }
+          if (ni < n) {
+            const d = Math.abs(iterX[ni]! - pX[ni]!);
+            if (d > maxDv) maxDv = d;
+          }
+        }
+        if (!allFinite) {
+          tau *= 0.25;
+          if (tau < 1e-12) break;
+          continue;
         }
         pX.set(iterX);
         pVd = curVd;
@@ -553,20 +600,70 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       }
     }
     if (ptcOk) {
+      const verifyUnregularizedResidual = (): boolean => {
+        for (let i = 0; i < size; i++) {
+          if (!Number.isFinite(pX[i]!)) return false;
+        }
+        let maxRes = 0;
+        let scale = 1;
+        if (useDense) {
+          denseWorkA!.set(denseBaseA!);
+          denseWorkZ!.set(denseBaseZ!);
+          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, pVd, pVb, pVm, 0, 0, undefined, pX, denseBidx);
+          for (let r = 0; r < size; r++) {
+            let ax = 0;
+            const rowOff = r * size;
+            for (let c = 0; c < size; c++) ax += denseWorkA![rowOff + c]! * pX[c]!;
+            const res = Math.abs(ax - denseWorkZ![r]!);
+            if (!Number.isFinite(res)) return false;
+            if (res > maxRes) maxRes = res;
+            const s = Math.max(Math.abs(ax), Math.abs(denseWorkZ![r]!));
+            if (s > scale) scale = s;
+          }
+        } else {
+          const { A, z } = this.assembleReal('dc', {
+            vd: pVd,
+            prevVd: vd,
+            vb: pVb,
+            vm: pVm,
+            curX: pX,
+            gmin: 0,
+            ...(override ? { sourceOverride: override } : {}),
+          });
+          const csc = A.build();
+          const acc = new Float64Array(size);
+          for (let c = 0; c < size; c++) {
+            const xc = pX[c]!;
+            for (let k = csc.indptr[c]!; k < csc.indptr[c + 1]!; k++) {
+              acc[csc.indices[k]!]! += csc.data[k]! * xc;
+            }
+          }
+          for (let r = 0; r < size; r++) {
+            const res = Math.abs(acc[r]! - z[r]!);
+            if (!Number.isFinite(res)) return false;
+            if (res > maxRes) maxRes = res;
+            const s = Math.max(Math.abs(acc[r]!), Math.abs(z[r]!));
+            if (s > scale) scale = s;
+          }
+        }
+        return maxRes <= 1e-5 * scale;
+      };
       try {
         const polish = runNewton(pVd, pVb, pVm, this.maxNewton, 0, 1, 0, pX);
         iterations += polish.iterations;
         if (polish.ok) {
           x = polish.x;
           converged = true;
-        } else {
-          // PTC already converged to steady state (gp <= 1e-9 S); accept if polish only stalled on discontinuous IF()
+        } else if (verifyUnregularizedResidual()) {
+          // PTC converged to a verified true DC operating point (polish only stalled on discontinuous IF())
           x = pX;
           converged = true;
         }
       } catch {
-        x = pX;
-        converged = true;
+        if (verifyUnregularizedResidual()) {
+          x = pX;
+          converged = true;
+        }
       }
     }
   }

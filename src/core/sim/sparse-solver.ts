@@ -14,6 +14,8 @@ export interface SparseSolver {
   factorizeNumeric?(data: Float64Array): boolean;
   readonly supportsRealSymbolicReuse?: boolean;
   readonly realPatternToken?: number;
+  /** Monotonic counter incremented on every real factorization/dispose so shared solvers never alias stale LU cache. */
+  readonly realFactorEpoch?: number;
   /** True when compiled with WASM SIMD128 (-msimd128). */
   readonly hasSimd128?: boolean;
   /** Solve A*X = B for nrhs column-major RHS vectors (length n*nrhs). */
@@ -123,6 +125,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private pBIm = 0;
   private pXRe = 0;
   private pXIm = 0;
+  private _realFactorEpoch = 0;
 
   constructor(private readonly mod: EmscriptenModule) {}
 
@@ -196,6 +199,10 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     return this.symbolicReal?.token ?? 0;
   }
 
+  get realFactorEpoch(): number {
+    return this._realFactorEpoch;
+  }
+
   get complexPatternToken(): number {
     return this.symbolic?.token ?? 0;
   }
@@ -210,6 +217,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indices.length !== data.length) throw new Error('indices/data length mismatch');
 
     this.symbolicReal = undefined;
+    this._realFactorEpoch++;
     const nnz = data.length;
     this.ensureN(n);
     this.ensureNnz(nnz);
@@ -236,6 +244,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.mod.HEAP32.set(indices, this.pIndices >> 2);
     this.mod.HEAPF64.set(data, this.pDataRe >> 3);
     const rc = this.mod._slu_analyze_r!(n, nnz, this.pIndptr, this.pIndices, this.pDataRe);
+    this._realFactorEpoch++;
     if (rc !== 0) {
       this.symbolicReal = undefined;
       throw new Error(`real symbolic analysis failed: ${errNameComplex(rc)}`);
@@ -252,6 +261,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.ensureNnz(sym.nnz);
     this.mod.HEAPF64.set(data, this.pDataRe >> 3);
     const rc = this.mod._slu_factor_r!(this.pDataRe);
+    this._realFactorEpoch++;
     if (rc === 5 || rc === 2) {
       this.symbolicReal = undefined;
       return false;
@@ -390,7 +400,10 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.mod.HEAPF64.set(reIn, this.pDataRe >> 3);
     this.mod.HEAPF64.set(imIn, this.pDataIm >> 3);
     const rc = this.mod._slu_factor_c!(this.pDataRe, this.pDataIm);
-    if (rc !== 0) throw new Error(`complex numeric factorization failed: ${errNameComplex(rc)}`);
+    if (rc !== 0) {
+      if (rc === 5 || rc === 2) this.symbolic = undefined;
+      throw new Error(`complex numeric factorization failed: ${errNameComplex(rc)}`);
+    }
     this.nc = symbolic.n;
   }
 
@@ -496,7 +509,7 @@ function forceScalarWasmByEnv(): boolean {
  */
 export async function createWasmSolver(distDir?: string, opts?: { forceScalar?: boolean }): Promise<WasmSparseSolver> {
   const path = await import('node:path');
-  const { existsSync } = await import('node:fs');
+  const { existsSync, readFileSync } = await import('node:fs');
   const { fileURLToPath, pathToFileURL } = await import('node:url');
   const here = path.dirname(fileURLToPath(import.meta.url));
   const root = distDir ?? path.resolve(here, '..', '..', '..', 'wasm', 'dist');
@@ -521,7 +534,9 @@ export async function createWasmSolver(distDir?: string, opts?: { forceScalar?: 
   for (const modulePath of candidates) {
     try {
       const mod = await import(pathToFileURL(modulePath).href);
-      const instance = await mod.default();
+      const wasmPath = modulePath.replace(/\.mjs$/i, '.wasm');
+      const wasmBinary = existsSync(wasmPath) ? readFileSync(wasmPath) : undefined;
+      const instance = await mod.default(wasmBinary ? { wasmBinary } : undefined);
       return new WasmSparseSolver(instance as EmscriptenModule);
     } catch (err) {
       errors.push(`${path.basename(modulePath)}: ${(err as Error)?.message ?? String(err)}`);

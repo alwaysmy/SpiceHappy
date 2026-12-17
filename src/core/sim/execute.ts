@@ -293,6 +293,18 @@ function planWarningsForRun(plan: SimulationPlan): string[] {
 export function comparisonWarnings(comparisons: readonly SimComparison[]): string[] {
   const warnings: string[] = [];
   for (const cmp of comparisons) {
+    if (cmp.verdict === 'not_comparable') {
+      const detail = cmp.metrics
+        .filter((m) => m.verdict === 'not_comparable' && m.note)
+        .slice(0, 2)
+        .map((m) => m.note)
+        .join('; ');
+      warnings.push(
+        `cross-solver comparison not comparable for ${cmp.analysisId} (${cmp.solver})` +
+          (detail ? ` — ${detail}` : ' — no common comparable metrics'),
+      );
+      continue;
+    }
     if (cmp.verdict !== 'fail') continue;
     const failed = cmp.metrics.filter((m) => m.verdict === 'fail');
     const sample = failed.slice(0, 3).map((m) => `${m.variable}.${m.metric}`).join(', ');
@@ -784,7 +796,13 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const okRuns = runResults.filter((r) => r.ok).length;
   const status: SimResult['status'] = okRuns === runResults.length ? 'ok' : okRuns === 0 ? 'fail' : 'partial';
   const comparisonVerdict: SimResult['comparisonVerdict'] =
-    comparisons.length === 0 ? 'none' : comparisons.some((c) => c.verdict === 'fail') ? 'fail' : 'pass';
+    comparisons.length === 0
+      ? 'none'
+      : comparisons.some((c) => c.verdict === 'fail')
+        ? 'fail'
+        : comparisons.some((c) => c.verdict === 'pass')
+          ? 'pass'
+          : 'none';
   // 比较失败不影响 status（status 说的是"求解是否跑成功"），但必须让它可见：
   // 否则 CLI 打印 "compare → fail" 而 status 仍是 "ok"，用户会误读（审计 P1-3）。
   globalWarnings.push(...comparisonWarnings(comparisons));

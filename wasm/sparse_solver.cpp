@@ -66,7 +66,7 @@ static bool build_canonical_real(int n, int nnz, const int* indptr, const int* i
       const int r = indices[k];
       if (r < 0 || r >= n) return false;
       const double v = data[k];
-      if (v == 0.0) continue;
+      if (!build_map && v == 0.0) continue;
       col_entries.push_back({r, v, k});
     }
     std::sort(col_entries.begin(), col_entries.end(),
@@ -121,7 +121,7 @@ static bool build_canonical_complex(int n, int nnz, const int* indptr, const int
       const int r = indices[k];
       if (r < 0 || r >= n) return false;
       const double re = data_re[k], im = data_im[k];
-      if (re == 0.0 && im == 0.0) continue;
+      if (!build_map && re == 0.0 && im == 0.0) continue;
       col_entries.push_back({r, re, im, k});
     }
     std::sort(col_entries.begin(), col_entries.end(),
@@ -246,7 +246,11 @@ int slu_factor_r(const double* data) {
   if (need_full) {
     if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
     g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), g_kr.Ax.data(), g_sym_r, &g_common_r);
-    if (!klu_r_ok()) { g_status = 1; return 1; }
+    if (!klu_r_ok()) {
+      if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+      g_status = 1;
+      return 1;
+    }
   }
   g_status = 0;
   return 0;
@@ -339,7 +343,11 @@ int slu_factor_c(const double* data_re, const double* data_im) {
   if (need_full) {
     if (g_num_c) { klu_z_free_numeric(&g_num_c, &g_common_c); g_num_c = nullptr; }
     g_num_c = klu_z_factor(g_kc.Ap.data(), g_kc.Ai.data(), g_kc.Az.data(), g_sym_c, &g_common_c);
-    if (!klu_c_ok()) { g_statusc = 1; return 1; }
+    if (!klu_c_ok()) {
+      if (g_num_c) { klu_z_free_numeric(&g_num_c, &g_common_c); g_num_c = nullptr; }
+      g_statusc = 1;
+      return 1;
+    }
   }
   g_statusc = 0;
   return 0;

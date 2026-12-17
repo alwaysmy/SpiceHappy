@@ -445,7 +445,8 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     }
   }
 
-  for (const raw of joined) {
+  for (let lineIdx = 0; lineIdx < joined.length; lineIdx++) {
+    const raw = joined[lineIdx]!;
     const line = raw.replace(/(?:;|\s\$).*$/, '').trim();
     if (!line || line.startsWith('*')) continue;
     if (/^\s*\.end\b/i.test(line)) break;
@@ -599,9 +600,12 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(`native backend does not support ${UNSUPPORTED[kind]} (element ${name})`);
     }
     if (!'RVICLDQMEGFHSWBKJZT'.includes(kind)) {
-      // A title line (e.g. `cload3 (PSpice format)`) is not an element.
-      warnings.push(`ignored unrecognized line: ${line.slice(0, 80)}`);
-      continue;
+      // Only line 0 in a SPICE netlist is a title card; unrecognized lines in the body must fail closed.
+      if (lineIdx === 0) {
+        warnings.push(`ignored title line: ${line.slice(0, 80)}`);
+        continue;
+      }
+      throw new Error(`unrecognized element card for native backend: ${line}`);
     }
 
     const el = (): NativeElement => ({
@@ -638,6 +642,12 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         } else if ((kind === 'C' || kind === 'L') && p.length > restStart) {
           const extra = parseParams(p.slice(restStart));
           if (extra['ic'] !== undefined) e.params['ic'] = extra['ic'];
+          const unsupported = Object.keys(extra).filter((k) => k !== 'ic');
+          if (unsupported.length > 0) {
+            throw new Error(
+              `unsupported ${kind} instance parameter(s) for native backend (${name}): ${unsupported.join(', ')}`,
+            );
+          }
         }
         elements.push(e);
         break;
@@ -687,7 +697,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
           } else if (/^(am|trnoise|trrandom)\b/i.test(tok)) {
             throw new Error(`source waveform '${tok}' is not supported by native backend yet (${name}) — use PULSE/SIN/PWL or an external solver`);
           } else if (isParamToken(rawTok)) {
-            i++;
+            throw new Error(`unsupported ${kind} source parameter for native backend (${name}): ${rawTok}`);
           } else {
             dc = parseSpiceNumber(rawTok);
             i++;

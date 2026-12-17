@@ -3,9 +3,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { runNativeAnalysis } from '../src/core/native/analyze.js';
-import { evaluateSpiceExpr } from '../src/core/native/preprocess.js';
+import { evaluateSpiceExpr, preprocessNativeNetlist } from '../src/core/native/preprocess.js';
+import { parseNativeNetlist } from '../src/core/native/netlist.js';
 import { importDialectNetlist } from '../src/core/native/dialect.js';
 import { evalMosLevel1, type CompiledMos } from '../src/core/native/devices.js';
+import { createWasmSolver } from '../src/core/sim/sparse-solver.js';
+import { comparisonWarnings } from '../src/core/sim/execute.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES } from '../src/core/validate/compare.js';
 import { extractMetrics } from '../src/core/validate/metrics.js';
 import type { RawPlot } from '../src/core/raw/types.js';
@@ -298,5 +301,148 @@ describe('native-hardening-v8 regressions', () => {
       expect(exitCode).not.toBe(0);
       expect(stderr).toMatch(/spicehappy sim -s native/i);
     }, 25_000);
+  });
+
+  describe('Batch 3: WASM KLU symbolic reuse, DC Stages 2-4, AC I(L) coupling & parser/execute fail-closed', () => {
+    it('WASM KLU preserves explicit zeros in analyzePattern and frees numeric factor on singular refactor', async () => {
+      const solver = await createWasmSolver();
+      try {
+        expect(solver.backendName).toBe('klu');
+        // 2x2 CSC with explicit zero at (0, 1) during analyzePattern
+        const indptr = new Int32Array([0, 2, 4]);
+        const indices = new Int32Array([0, 1, 0, 1]);
+        const dataZeroOff = new Float64Array([2, 0, 0, 4]);
+        solver.analyzePattern(2, indptr, indices, dataZeroOff);
+        const epochAfterAnalyze = solver.realFactorEpoch;
+        // Now fill the previously-zero (0, 1) slot: must succeed via factorizeNumeric without rc=5 thrash
+        const dataNonZeroOff = new Float64Array([2, 0, 1, 4]);
+        expect(solver.factorizeNumeric(dataNonZeroOff)).toBe(true);
+        expect(solver.realFactorEpoch).toBeGreaterThan(epochAfterAnalyze);
+        // Solve [[2, 1], [0, 4]] * x = [5, 8] => x = [1.5, 2]
+        const x = solver.solve(new Float64Array([5, 8]));
+        expect(x[0]).toBeCloseTo(1.5, 10);
+        expect(x[1]).toBeCloseTo(2.0, 10);
+
+        // Singular numeric refactor must throw and not leave a stale singular factor usable by solve()
+        expect(() => solver.factorizeNumeric(new Float64Array([0, 0, 0, 0]))).toThrow(/failed|singular/i);
+        expect(() => solver.solve(new Float64Array([1, 1]))).toThrow(/failed/i);
+
+        // Complex symbolic reuse with explicit (0,0) becoming non-zero
+        const re0 = new Float64Array([2, 0, 0, 4]);
+        const im0 = new Float64Array([0, 0, 0, 0]);
+        solver.analyzePatternComplex(2, indptr, indices, re0, im0);
+        const re1 = new Float64Array([2, 0, 1, 4]);
+        const im1 = new Float64Array([0, 0, 0, 0]);
+        solver.factorizeNumericComplex(re1, im1);
+        const xc = solver.solveComplex(new Float64Array([5, 8]), new Float64Array([0, 0]));
+        expect(xc.re[0]).toBeCloseTo(1.5, 10);
+        expect(xc.re[1]).toBeCloseTo(2.0, 10);
+      } finally {
+        solver.dispose();
+      }
+    });
+
+    it('keeps AC inductor branch rows when B/H sources sense I(L) and matches analytical response', () => {
+      const net = [
+        '* AC I(L) coupling test',
+        'V1 in 0 AC 1',
+        'R1 in n1 10',
+        'L1 n1 0 1m',
+        'B1 out 0 V=100*I(L1)',
+        'Rload out 0 1k',
+        '.end',
+      ].join('\n');
+      const ac = runNativeAnalysis(net, '.ac dec 2 1k 10k');
+      const plot = ac.raw.plots[0]!;
+      const freqIdx = plot.variables.findIndex((v) => v.name === 'frequency');
+      const outIdx = plot.variables.findIndex((v) => v.name === 'v(out)');
+      expect(outIdx).toBeGreaterThanOrEqual(0);
+      const freqs = (plot.series[freqIdx]! as { kind: 'real'; data: Float64Array }).data;
+      const outSeries = plot.series[outIdx]! as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      for (let i = 0; i < freqs.length; i++) {
+        const w = 2 * Math.PI * freqs[i]!;
+        // I(L1) = 1 / (10 + j*w*1e-3), V(out) = 100 * I(L1)
+        const denom = 100 + (w * 1e-3) ** 2;
+        const expRe = (100 * 10) / denom;
+        const expIm = (-100 * w * 1e-3) / denom;
+        expect(outSeries.re[i]).toBeCloseTo(expRe, 5);
+        expect(outSeries.im[i]).toBeCloseTo(expIm, 5);
+      }
+    });
+
+    it('fails closed on behavioral references to unknown nodes or non-branch currents', () => {
+      const badNode = [
+        '* typo node',
+        'V1 in 0 1',
+        'B1 out 0 V=2*V(in_typo)',
+        'R1 out 0 1k',
+        '.end',
+      ].join('\n');
+      expect(() => runNativeAnalysis(badNode, '.op')).toThrow(/unknown node 'in_typo'/i);
+
+      const badCurr = [
+        '* non-branch current',
+        'V1 in 0 1',
+        'R1 in 0 1k',
+        'B1 out 0 V=10*I(R1)',
+        'R2 out 0 1k',
+        '.end',
+      ].join('\n');
+      expect(() => runNativeAnalysis(badCurr, '.op')).toThrow(/no MNA branch current/i);
+    });
+
+    it('handles nested .subckt/.ends and B-source mixed V(node)*{param} scoping', () => {
+      const net = [
+        '* nested subckt and B-source param',
+        '.param g=3',
+        '.subckt outer in out',
+        '  .subckt inner a b',
+        '    R1 a b 1k',
+        '  .ends inner',
+        '  X1 in mid inner',
+        '  R2 mid 0 1k',
+        '  B1 out 0 V=V(mid)*{g}',
+        '.ends outer',
+        'V1 vin 0 4',
+        'Xtop vin vout outer',
+        'Rload vout 0 10k',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      // mid = 2V, out = 2V * 3 = 6V
+      expect(getOpVal(plot, 'v(vout)')).toBeCloseTo(6.0, 6);
+    });
+
+    it('fails closed on unrecognized body cards and unsupported C/L/V/I instance parameters', () => {
+      const badCard = ['* title', 'V1 in 0 1', 'N1 in 0 1k', '.end'].join('\n');
+      expect(() => parseNativeNetlist(badCard)).toThrow(/unrecognized element card/i);
+
+      const badCap = ['* title', 'V1 in 0 1', 'C1 in 0 1u Rser=0.5', '.end'].join('\n');
+      expect(() => parseNativeNetlist(badCap)).toThrow(/unsupported C instance parameter/i);
+
+      const badSrc = ['* title', 'V1 in 0 5 Rser=50', 'R1 in 0 1k', '.end'].join('\n');
+      expect(() => parseNativeNetlist(badSrc)).toThrow(/unsupported V source parameter/i);
+
+      // Supported IC= on C and L must still parse cleanly
+      const okCap = ['* title', 'V1 in 0 1', 'C1 in 0 1u IC=0.5', 'L1 in 0 1m IC=1m', '.end'].join('\n');
+      expect(() => parseNativeNetlist(okCap)).not.toThrow();
+    });
+
+    it('surfaces not_comparable comparisons in comparisonWarnings', () => {
+      const warns = comparisonWarnings([
+        {
+          analysisId: 'tran#1',
+          reference: 'ltspice',
+          solver: 'native',
+          verdict: 'not_comparable',
+          metrics: [{ variable: 'v(a)', metric: 'final', ref: 1, other: NaN, diff: NaN, verdict: 'not_comparable', note: 'non-finite value' }],
+          onlyInRef: [],
+          onlyInOther: [],
+        },
+      ]);
+      expect(warns.length).toBe(1);
+      expect(warns[0]).toMatch(/not comparable/i);
+    });
   });
 });

@@ -666,17 +666,14 @@ function filterLibModels(content: string, referenced: ReadonlySet<string>): stri
 
 function expandIncludes(text: string, baseDir: string | null | undefined, visited: Set<string>, depth: number): string {
   if (depth > 16) return text;
-  const lines = text.split(/\r?\n/);
-  const referenced = collectReferencedTokens(text);
-  const out: string[] = [];
-  for (const raw of lines) {
-    const m = /^\s*\.(include|inc|lib)\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
+  // Pass 1: inline .include/.inc files first so sibling .include device references
+  // are visible before .lib model filtering runs in Pass 2.
+  const pass1Out: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const m = /^\s*\.(include|inc)\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
     if (m) {
-      const directive = m[1]!.toLowerCase();
       const rel = (m[3] ?? m[4] ?? m[5] ?? '').trim();
-      const extra = (m[6] ?? '').trim();
-      // For .lib with a section name, only inline whole file when no section or section is empty
-      if (rel && (directive !== 'lib' || !extra || extra.startsWith('*') || extra.startsWith(';'))) {
+      if (rel) {
         const resolved = path.isAbsolute(rel)
           ? rel
           : (baseDir ? path.resolve(baseDir, rel) : null);
@@ -684,7 +681,33 @@ function expandIncludes(text: string, baseDir: string | null | undefined, visite
           if (visited.has(resolved)) continue;
           visited.add(resolved);
           const rawContent = readTextFileAutoEncoding(resolved);
-          const content = directive === 'lib' ? filterLibModels(rawContent, referenced) : rawContent;
+          pass1Out.push(`* --- inlined ${rel} ---`);
+          pass1Out.push(expandIncludes(rawContent, path.dirname(resolved), visited, depth + 1));
+          continue;
+        }
+      }
+    }
+    pass1Out.push(raw);
+  }
+  const afterIncludes = pass1Out.join('\n');
+  const referenced = collectReferencedTokens(afterIncludes);
+  // Pass 2: inline .lib files using the complete referenced token set.
+  const out: string[] = [];
+  for (const raw of afterIncludes.split(/\r?\n/)) {
+    const m = /^\s*\.lib\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
+    if (m) {
+      const rel = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+      const extra = (m[5] ?? '').trim();
+      // For .lib with a section name, only inline whole file when no section or section is empty
+      if (rel && (!extra || extra.startsWith('*') || extra.startsWith(';'))) {
+        const resolved = path.isAbsolute(rel)
+          ? rel
+          : (baseDir ? path.resolve(baseDir, rel) : null);
+        if (resolved && existsSync(resolved)) {
+          if (visited.has(resolved)) continue;
+          visited.add(resolved);
+          const rawContent = readTextFileAutoEncoding(resolved);
+          const content = filterLibModels(rawContent, referenced);
           out.push(`* --- inlined ${rel} ---`);
           out.push(expandIncludes(content, path.dirname(resolved), visited, depth + 1));
           continue;
@@ -729,17 +752,26 @@ function rewriteBehavioralScope(
     return subbed.replace(/__BMASK_(\d+)__/g, (_m, i: string) => masks[Number(i)]!);
   };
 
-  if (line.includes('{')) {
-    // Rewrite V(a[,b]) and I(src) inside {...}, and substitute known .param identifiers inside {...}
-    return line.replace(/\{([^}]*)\}/g, (_all, body: string) => `{${rewriteExpr(body)}}`);
-  }
-  // Brace-less B-source: `Bname n+ n- V=<expr>` or `I=<expr>`
+  // B-source: `Bname n+ n- V=<expr>` or `I=<expr>` — may be wrapped in a single `{...}`
+  // or mix unbraced `V(node)` with `{param}` sub-expressions (e.g. `V=V(in)*{gain}`).
   if (/^b/i.test(line)) {
     const eqMatch = /\b([vi]\s*=)/i.exec(line);
     if (eqMatch) {
       const splitAt = eqMatch.index + eqMatch[0].length;
-      return line.slice(0, splitAt) + rewriteExpr(line.slice(splitAt));
+      const head = line.slice(0, splitAt);
+      const rhs = line.slice(splitAt).trim();
+      if (rhs.startsWith('{') && rhs.endsWith('}') && !rhs.slice(1, -1).includes('{')) {
+        return `${head}{${rewriteExpr(rhs.slice(1, -1))}}`;
+      }
+      const unbraced = rhs.includes('{')
+        ? rhs.replace(/\{([^}]*)\}/g, (_all, body: string) => `(${rewriteExpr(body)})`)
+        : rhs;
+      return head + rewriteExpr(unbraced);
     }
+  }
+  if (line.includes('{')) {
+    // Rewrite V(a[,b]) and I(src) inside {...}, and substitute known .param identifiers inside {...}
+    return line.replace(/\{([^}]*)\}/g, (_all, body: string) => `{${rewriteExpr(body)}}`);
   }
   return line;
 }
@@ -816,31 +848,40 @@ export function preprocessNativeNetlist(
       }
     }
     if (/^\.subckt\b/i.test(stripped)) {
-      const paramSplit = /\bparams:\s*(.*)$/i.exec(stripped);
-      const header = (paramSplit ? stripped.slice(0, paramSplit.index) : stripped).replace(/^\.subckt\b/i, '').trim();
-      const toks = header.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
-      const name = toks[0]?.toLowerCase();
-      if (!name) throw new Error(`malformed .subckt header: ${stripped}`);
-      const ports: string[] = [];
-      const defaultParams = new Map<string, number>();
-      for (let k = 1; k < toks.length; k++) {
-        if (toks[k]!.includes('=')) parseParamAssignments(toks[k]!, defaultParams, rng);
-        else ports.push(toks[k]!);
-      }
-      if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], defaultParams, rng);
-
-      const body: string[] = [];
-      let foundEnds = false;
-      for (i = i + 1; i < lines.length; i++) {
-        const inner = lines[i]!.replace(/(?:;|\s\$).*$/, '').trim();
-        if (/^\.ends\b/i.test(inner)) {
-          foundEnds = true;
-          break;
+      const parseSubcktBlock = (headerStripped: string, blockStartIdx: number, srcLines: readonly string[]): number => {
+        const paramSplit = /\bparams:\s*(.*)$/i.exec(headerStripped);
+        const header = (paramSplit ? headerStripped.slice(0, paramSplit.index) : headerStripped).replace(/^\.subckt\b/i, '').trim();
+        const toks = header.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+        const name = toks[0]?.toLowerCase();
+        if (!name) throw new Error(`malformed .subckt header: ${headerStripped}`);
+        const ports: string[] = [];
+        const defaultParams = new Map<string, number>();
+        for (let k = 1; k < toks.length; k++) {
+          if (toks[k]!.includes('=')) parseParamAssignments(toks[k]!, defaultParams, rng);
+          else ports.push(toks[k]!);
         }
-        body.push(lines[i]!);
-      }
-      if (!foundEnds) throw new Error(`.subckt '${name}' is missing closing .ends`);
-      subckts.set(name, { name, ports, defaultParams, lines: body });
+        if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], defaultParams, rng);
+
+        const body: string[] = [];
+        let foundEnds = false;
+        let idx = blockStartIdx;
+        for (idx = blockStartIdx + 1; idx < srcLines.length; idx++) {
+          const inner = srcLines[idx]!.replace(/(?:;|\s\$).*$/, '').trim();
+          if (/^\.subckt\b/i.test(inner)) {
+            idx = parseSubcktBlock(inner, idx, srcLines);
+            continue;
+          }
+          if (/^\.ends\b/i.test(inner)) {
+            foundEnds = true;
+            break;
+          }
+          body.push(srcLines[idx]!);
+        }
+        if (!foundEnds) throw new Error(`.subckt '${name}' is missing closing .ends`);
+        subckts.set(name, { name, ports, defaultParams, lines: body });
+        return idx;
+      };
+      i = parseSubcktBlock(stripped, i, lines);
       continue;
     }
     if (/^\.param\b/i.test(stripped)) {

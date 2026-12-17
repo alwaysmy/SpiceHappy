@@ -141,8 +141,9 @@ export class NativeCircuit {
     Array<{ item: CompiledLinear; branchRow: number; indBranchOffset: number }>
   >();
 
-  /** @internal */ realCache: { indptr: Int32Array; indices: Int32Array; data: Float64Array; solver: SparseSolver } | undefined;
+  /** @internal */ realCache: { indptr: Int32Array; indices: Int32Array; data: Float64Array; solver: SparseSolver; factorEpoch: number } | undefined;
   /** @internal */ realSymbolicToken = 0;
+  /** @internal */ needsAcInductorBranches = false;
   /** @internal */ tranDcInit = false;
   /** @internal */ residualScratch: Float64Array = new Float64Array(0);
   /** @internal */ complexCache: ComplexSparseSolver | undefined;
@@ -539,8 +540,58 @@ export class NativeCircuit {
         histI2: [],
       }));
 
+    let needsAcL = this.compiledCouplings.length > 0;
+    if (!needsAcL && indValByName.size > 0) {
+      for (const e of this.elements) {
+        if ((e.kind === 'F' || e.kind === 'H' || e.kind === 'W') && e.ctrlSrc && indValByName.has(e.ctrlSrc)) {
+          needsAcL = true;
+          break;
+        }
+      }
+      if (!needsAcL) {
+        for (const cb of this.compiledBehaviorals) {
+          for (const ref of cb.expr.vars) {
+            if (ref.kind === 'i' && indValByName.has(ref.source.toUpperCase())) {
+              needsAcL = true;
+              break;
+            }
+          }
+          if (needsAcL) break;
+        }
+      }
+    }
+    this.needsAcInductorBranches = needsAcL;
+
+    if (this.compiledBehaviorals.length > 0) {
+      const dcBidx = this.branchIdxMap('dc');
+      const isValidNode = (rawNode: string): boolean => {
+        const low = rawNode.toLowerCase();
+        return low === '0' || low === 'gnd' || low === 'ground' || this.index.has(low);
+      };
+      for (const cb of this.compiledBehaviorals) {
+        for (const ref of cb.expr.vars) {
+          if (ref.kind === 'v') {
+            if (!isValidNode(ref.pos)) {
+              throw new Error(`behavioral source ${cb.e.name} references unknown node '${ref.pos}'`);
+            }
+            if (ref.neg !== null && !isValidNode(ref.neg)) {
+              throw new Error(`behavioral source ${cb.e.name} references unknown node '${ref.neg}'`);
+            }
+          } else {
+            const src = ref.source.toUpperCase();
+            if (!dcBidx.has(src)) {
+              throw new Error(`behavioral source ${cb.e.name} references '${ref.source}', which has no MNA branch current`);
+            }
+          }
+        }
+      }
+    }
+
     if (this.compiledCouplings.length > 0 || this.compiledTlines.length > 0) {
       (this as unknown as { denseFastThreshold: number }).denseFastThreshold = 0;
+      this.acFastDisabled = true;
+    }
+    if (this.needsAcInductorBranches) {
       this.acFastDisabled = true;
     }
 
@@ -599,7 +650,7 @@ export class NativeCircuit {
       cached = this.elements.filter((e) => {
         if (e.kind === 'V' || e.kind === 'E' || e.kind === 'H' || (e.kind === 'B' && e.behavioral?.kind === 'v')) return true;
         if (mode === 'init') return e.kind === 'C';
-        if (e.kind === 'L') return mode !== 'ac' || this.compiledCouplings.length > 0;
+        if (e.kind === 'L') return mode !== 'ac' || this.needsAcInductorBranches;
         return false;
       });
       for (const tl of this.compiledTlines) {
@@ -3200,10 +3251,15 @@ export class NativeCircuit {
     const n = indptr.length - 1;
     let solver: SparseSolver;
     let usedRefactor = false;
-    if (assumeSameLu && this.realCache) {
+    const cacheEpochValid = Boolean(
+      this.realCache &&
+      this.realCache.factorEpoch === (this.realCache.solver.realFactorEpoch ?? 0),
+    );
+    if (assumeSameLu && cacheEpochValid && this.realCache) {
       solver = this.realCache.solver;
     } else if (
       !skipCacheCheck &&
+      cacheEpochValid &&
       this.realCache &&
       this.realCache.indptr.length === indptr.length &&
       this.realCache.indptr.every((v, i) => v === indptr[i]) &&
@@ -3255,7 +3311,7 @@ export class NativeCircuit {
         this.realSymbolicToken = 0;
         throw new Error(`matrix factorization failed: ${(err as Error).message}`);
       }
-      this.realCache = { indptr, indices, data, solver };
+      this.realCache = { indptr, indices, data, solver, factorEpoch: solver.realFactorEpoch ?? 0 };
     }
 
     const computeResidual = (sol: Float64Array): { residual: number; scale: number; finite: boolean } => {
@@ -3287,6 +3343,9 @@ export class NativeCircuit {
       // Refactorization (no pivoting) lost accuracy; retry once with full pivoting factorization.
       this.realSymbolicToken = 0;
       solver.factorize(n, indptr, indices, data);
+      if (this.realCache && this.realCache.solver === solver) {
+        this.realCache.factorEpoch = solver.realFactorEpoch ?? 0;
+      }
       x = solver.solve(z);
       check = computeResidual(x);
     }

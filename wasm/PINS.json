@@ -37,23 +37,23 @@
   "artifacts": [
     {
       "path": "wasm/dist/sparse_solver.mjs",
-      "bytes": 15072,
-      "sha256": "5c8cc4d4bfcf2dd2f12906ac53ce098f4efd3d9284c44d697afcd2f83ec31659"
+      "bytes": 15083,
+      "sha256": "45c52b57a21f0d62f522ac1382160adae93d074bcad9279921bda082fa6e34cc"
     },
     {
       "path": "wasm/dist/sparse_solver.wasm",
-      "bytes": 115535,
-      "sha256": "ad93a610a2b1df3237c2463c585716b7252e3d5f6f775853790546e581a2d4c8"
+      "bytes": 115542,
+      "sha256": "7b2dd0ced8bdb8c1142b0245755a0713138a509c455876bec86f5d5de851209d"
     },
     {
       "path": "wasm/dist/sparse_solver_scalar.mjs",
-      "bytes": 15086,
-      "sha256": "d9553fcf02a267564be19eebbc2d94b28d8485ef956ef7e770985283c0d1641e"
+      "bytes": 15097,
+      "sha256": "c2b985c8cc7218e485dc9bc7907c3227b1760e30c8ca830fbe28db0f5085d060"
     },
     {
       "path": "wasm/dist/sparse_solver_scalar.wasm",
-      "bytes": 107342,
-      "sha256": "1caeaac3d40246b70989eecd06640a46ee4aa7fdecc2fea14771249abff9713e"
+      "bytes": 107354,
+      "sha256": "a1dffb6d68c26b6db2bf8378c554058ef7584691d9bf28f195931d61530a0121"
     }
   ],
   "suitesparse": {
