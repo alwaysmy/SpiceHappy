@@ -2,12 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import { runNativeAnalysis } from '../src/core/native/analyze.js';
+import { parseNativeAnalysis, runNativeAnalysis } from '../src/core/native/analyze.js';
 import { evaluateSpiceExpr, preprocessNativeNetlist } from '../src/core/native/preprocess.js';
 import { parseNativeNetlist } from '../src/core/native/netlist.js';
 import { importDialectNetlist } from '../src/core/native/dialect.js';
 import { evalMosLevel1, type CompiledMos } from '../src/core/native/devices.js';
-import { createWasmSolver } from '../src/core/sim/sparse-solver.js';
+import { createWasmSolver, DenseSolver } from '../src/core/sim/sparse-solver.js';
 import { comparisonWarnings } from '../src/core/sim/execute.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES } from '../src/core/validate/compare.js';
 import { extractMetrics } from '../src/core/validate/metrics.js';
@@ -564,6 +564,135 @@ describe('native-hardening-v8 regressions', () => {
         }
         expect(maxKclErr).toBeLessThan(1e-12);
       }
+    });
+
+    it('reports singular error code (1) instead of symbolic failure on numerically singular KLU matrix', async () => {
+      const solver = await createWasmSolver();
+      try {
+        if (!solver.supportsRealSymbolicReuse || !solver.analyzePattern) return;
+        const indptr = new Int32Array([0, 2, 4]);
+        const indices = new Int32Array([0, 1, 0, 1]);
+        const data = new Float64Array([1, 1, 1, 1]);
+        expect(() => solver.analyzePattern!(2, indptr, indices, data)).toThrow(/singular/i);
+      } finally {
+        solver.dispose();
+      }
+    });
+
+    it('tracks DenseSolver.realFactorEpoch across factorize and dispose', () => {
+      const solver = new DenseSolver();
+      const e0 = solver.realFactorEpoch;
+      solver.factorize(2, new Int32Array([0, 1, 2]), new Int32Array([0, 1]), new Float64Array([2, 4]));
+      const e1 = solver.realFactorEpoch;
+      expect(e1).toBeGreaterThan(e0);
+      solver.dispose();
+      expect(solver.realFactorEpoch).toBeGreaterThan(e1);
+    });
+
+    it('preserves KCL for UIC t=0 capacitor current and R=0 resistor current', () => {
+      const uicRc = [
+        '* UIC RC t=0 KCL',
+        'V1 in 0 5',
+        'R1 in out 1k',
+        'C1 out 0 1u IC=0',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(uicRc, '.tran 1u 100u uic');
+      const plot = res.raw.plots[0]!;
+      const ir = plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'i(r1)')]!;
+      const ic = plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'i(c1)')]!;
+      expect(ir.kind).toBe('real');
+      expect(ic.kind).toBe('real');
+      if (ir.kind === 'real' && ic.kind === 'real') {
+        expect(Math.abs(ic.data[0]! - 5e-3)).toBeLessThan(1e-9);
+        expect(Math.abs(ic.data[0]! - ir.data[0]!)).toBeLessThan(1e-9);
+      }
+
+      const rZero = ['* R=0 current check', 'V1 in 0 1', 'R1 in out 0', 'R2 out 0 1k', '.end'].join('\n');
+      const rzPlot = runNativeAnalysis(rZero, '.op').raw.plots[0]!;
+      expect(getOpVal(rzPlot, 'i(r1)')).toBeCloseTo(getOpVal(rzPlot, 'i(r2)'), 9);
+    });
+
+    it('uses lexical scoping when global subckt is invoked inside another subckt with shadowing local', () => {
+      const net = [
+        '* lexical scope shadowing test',
+        '.subckt CELL p n',
+        'R1 p n 1k',
+        '.ends CELL',
+        '.subckt WRAP p n',
+        'X1 p n CELL',
+        '.ends WRAP',
+        '.subckt OUTER p n',
+        '.subckt CELL a b',
+        'R2 a b 9k',
+        '.ends CELL',
+        'X2 p n WRAP',
+        '.ends OUTER',
+        'V1 in 0 1',
+        'X3 in 0 OUTER',
+        '.end',
+      ].join('\n');
+      const plot = runNativeAnalysis(net, '.op').raw.plots[0]!;
+      expect(Math.abs(getOpVal(plot, 'i(v1)'))).toBeCloseTo(1e-3, 9);
+    });
+
+    it('parenthesizes negative params in B-source, accepts spaced = params, RMOD after value, and .dc comments', () => {
+      const negParam = [
+        '* negative param precedence',
+        '.param a=-2',
+        'B1 out 0 V={a^2}',
+        'R1 out 0 1k',
+        '.end',
+      ].join('\n');
+      expect(getOpVal(runNativeAnalysis(negParam, '.op').raw.plots[0]!, 'v(out)')).toBeCloseTo(4, 6);
+
+      const spaced = [
+        '* spaced equals and R value before model',
+        '.options temp = 85',
+        '.model RMOD R(tc1 = 0.001)',
+        'V1 in 0 1',
+        'R1 in out 1k RMOD',
+        'R2 out 0 1k',
+        '.end',
+      ].join('\n');
+      const parsed = parseNativeNetlist(spaced);
+      expect(parsed.temperatureC).toBeCloseTo(85, 6);
+      const r1 = parsed.elements.find((e) => e.name === 'R1')!;
+      expect(r1.model).toBe('rmod');
+      // 1k * (1 + tc1 * (85 - 27)) = 1058 ohm
+      expect(r1.value).toBeCloseTo(1058, 6);
+
+      const dc = parseNativeAnalysis('.dc V1 0 5 1 ; sweep comment');
+      expect(dc.kind).toBe('dc');
+    });
+
+    it('emits comparisonWarnings for warn verdict', () => {
+      const warns = comparisonWarnings([
+        {
+          analysisId: 'ac#1',
+          solver: 'ngspice',
+          verdict: 'warn',
+          metrics: [
+            {
+              plot: 'AC Analysis',
+              variable: 'v(out)',
+              metric: 'bw3dB',
+              ref: 1000,
+              other: null,
+              diff: null,
+              absDiff: null,
+              tolerance: '±5%',
+              verdict: 'warn',
+              note: 'present in one solver only',
+            },
+          ],
+          onlyInRef: [],
+          onlyInOther: [],
+        },
+      ]);
+      expect(warns.length).toBe(1);
+      expect(warns[0]).toMatch(/warning/i);
+      expect(warns[0]).toMatch(/v\(out\)\.bw3dB/);
     });
   });
 });

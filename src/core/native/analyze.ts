@@ -58,7 +58,7 @@ function tokens(rest: string): string[] {
 
 /** Parse one raw analysis card. Throws for unsupported analyses. */
 export function parseNativeAnalysis(card: string): NativeAnalysis {
-  const trimmed = card.trim();
+  const trimmed = card.replace(/(?:;|\s\$).*$/, '').trim();
   if (!trimmed) return { kind: 'op' };
   const m = ANALYSIS_RE.exec(trimmed);
   if (!m) throw new Error(`native backend cannot parse analysis card: ${trimmed}`);
@@ -235,7 +235,7 @@ function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnin
     const nUniform = Math.max(64, Math.min(2048, n));
     const sampleIdx = new Int32Array(nUniform);
     const sampleFrac = new Float64Array(nUniform);
-    let cursor = i0;
+    let cursor = i0 > 0 && times[i0]! > tStart ? i0 - 1 : i0;
     for (let j = 0; j < nUniform; j++) {
       const tj = tStart + (j / nUniform) * period;
       while (cursor + 1 < times.length - 1 && times[cursor + 1]! < tj) cursor++;

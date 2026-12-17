@@ -5,10 +5,10 @@
 //
 // ABI: see docs/wasm-solver-design.md. No exceptions cross the boundary.
 //   slu_factorize(n, nnz, indptr, indices, data)    -> 0 ok / 1 singular / 2 bad args
-//   slu_analyze_r(n, nnz, indptr, indices, data)    -> 0 ok / 2 bad args / 3 symbolic failed / 4 pattern mismatch
+//   slu_analyze_r(n, nnz, indptr, indices, data)    -> 0 ok / 1 singular / 2 bad args / 3 symbolic failed / 4 pattern mismatch
 //   slu_factor_r(data)                              -> 0 ok / 1 numeric failed / 2 no pattern / 5 structure changed
 //   slu_pattern_n_r() / slu_pattern_nnz_r()         -> sizes of the cached real pattern (0 = none)
-//   slu_analyze_c(n, nnz, indptr, indices, re, im)  -> 0 ok / 2 bad args / 3 symbolic failed / 4 pattern mismatch
+//   slu_analyze_c(n, nnz, indptr, indices, re, im)  -> 0 ok / 1 singular / 2 bad args / 3 symbolic failed / 4 pattern mismatch
 //   slu_factor_c(re, im)                            -> 0 ok / 1 numeric failed / 2 no pattern / 5 structure changed
 //   slu_pattern_n_c() / slu_pattern_nnz_c()         -> sizes of the cached complex pattern (0 = none)
 //   slu_has_simd128()                               -> 1 if compiled with -msimd128 else 0
@@ -212,7 +212,7 @@ int slu_analyze_r(int n, int nnz, const int* indptr, const int* indices, const d
   g_sym_r = klu_analyze(n, g_kr.Ap.data(), g_kr.Ai.data(), &g_common_r);
   if (!g_sym_r || g_common_r.status != KLU_OK) { free_klu_real(); g_kr.pos_map.clear(); g_status = 3; return 3; }
   g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), g_kr.Ax.data(), g_sym_r, &g_common_r);
-  if (!klu_r_ok()) { free_klu_real(); g_kr.pos_map.clear(); g_status = 3; return 3; }
+  if (!klu_r_ok()) { free_klu_real(); g_kr.pos_map.clear(); g_status = 1; return 1; }
   g_nnz_r = nnz;
   g_status = 0;
   return 0;
@@ -309,7 +309,7 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
   g_sym_c = klu_analyze(n, g_kc.Ap.data(), g_kc.Ai.data(), &g_common_c);
   if (!g_sym_c || g_common_c.status != KLU_OK) { free_klu_complex(); g_kc.pos_map.clear(); g_statusc = 3; return 3; }
   g_num_c = klu_z_factor(g_kc.Ap.data(), g_kc.Ai.data(), g_kc.Az.data(), g_sym_c, &g_common_c);
-  if (!klu_c_ok()) { free_klu_complex(); g_kc.pos_map.clear(); g_statusc = 3; return 3; }
+  if (!klu_c_ok()) { free_klu_complex(); g_kc.pos_map.clear(); g_statusc = 1; return 1; }
   g_nnz_c = nnz;
   g_statusc = 0;
   return 0;
@@ -317,7 +317,7 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices,
 
 int slu_factor_c(const double* data_re, const double* data_im) {
   if (!data_re || !data_im || g_nnz_c <= 0 || !g_sym_c) return 2;
-  if (static_cast<int>(g_kc.pos_map.size()) != g_nnz_c) return 5;
+  if (static_cast<int>(g_kc.pos_map.size()) != g_nnz_c) { g_statusc = 5; return 5; }
   for (int k = 0; k < g_nnz_c; ++k) {
     const int pos = g_kc.pos_map[static_cast<size_t>(k)];
     if (pos < 0) {
@@ -466,6 +466,7 @@ int slu_factorize(int n, int nnz, const int* indptr, const int* indices, const d
 
 int slu_analyze_r(int n, int nnz, const int* indptr, const int* indices, const double* data) {
   if (n <= 0 || nnz <= 0 || !indptr || !indices || !data) return 2;
+  g_lu.reset(); g_A = SpMat(); g_pos_r.clear();
   g_n = n; g_nnz_r = 0; g_status = 2;
   g_pos_r.assign(static_cast<size_t>(nnz), -1);
   std::vector<Eigen::Triplet<double>> trips;
@@ -499,7 +500,7 @@ int slu_analyze_r(int n, int nnz, const int* indptr, const int* indices, const d
   g_lu = std::make_unique<Solver>();
   g_lu->analyzePattern(g_A);
   g_lu->factorize(g_A);
-  if (g_lu->info() != Eigen::Success) { g_lu.reset(); g_pos_r.clear(); g_status = 3; return 3; }
+  if (g_lu->info() != Eigen::Success) { g_lu.reset(); g_pos_r.clear(); g_status = 1; return 1; }
   g_nnz_r = nnz; g_status = 0; return 0;
 }
 
@@ -552,6 +553,7 @@ int slu_factorize_c(int n, int nnz, const int* indptr, const int* indices, const
 
 int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices, const double* data_re, const double* data_im) {
   if (n <= 0 || nnz <= 0 || !indptr || !indices || !data_re || !data_im) return 2;
+  g_luc.reset(); g_Ac = CSpMat(); g_pos.clear();
   g_nc = n; g_nnz_c = 0; g_statusc = 2;
   g_pos.assign(static_cast<size_t>(nnz), -1);
   std::vector<Eigen::Triplet<std::complex<double>>> trips;
@@ -585,7 +587,7 @@ int slu_analyze_c(int n, int nnz, const int* indptr, const int* indices, const d
   g_luc = std::make_unique<CSolver>();
   g_luc->analyzePattern(g_Ac);
   g_luc->factorize(g_Ac);
-  if (g_luc->info() != Eigen::Success) { g_luc.reset(); g_pos.clear(); g_statusc = 3; return 3; }
+  if (g_luc->info() != Eigen::Success) { g_luc.reset(); g_pos.clear(); g_statusc = 1; return 1; }
   g_nnz_c = nnz; g_statusc = 0; return 0;
 }
 

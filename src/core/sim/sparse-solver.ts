@@ -474,6 +474,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.mod._slu_dispose_c();
     this.symbolic = undefined;
     this.symbolicReal = undefined;
+    this._realFactorEpoch++;
     this.disposed = true;
   }
 }
@@ -556,6 +557,11 @@ export class DenseSolver implements SparseSolver {
   private n = 0;
   private lu: Float64Array = new Float64Array(0);
   private piv: Int32Array = new Int32Array(0);
+  private _realFactorEpoch = 0;
+
+  get realFactorEpoch(): number {
+    return this._realFactorEpoch;
+  }
 
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
     if (indptr.length !== n + 1) throw new Error('indptr length mismatch');
@@ -593,6 +599,7 @@ export class DenseSolver implements SparseSolver {
     this.n = n;
     this.lu = a;
     this.piv = piv;
+    this._realFactorEpoch++;
   }
 
   solve(b: Float64Array): Float64Array {
@@ -617,6 +624,7 @@ export class DenseSolver implements SparseSolver {
     this.lu = new Float64Array(0);
     this.piv = new Int32Array(0);
     this.n = 0;
+    this._realFactorEpoch++;
   }
 }
 

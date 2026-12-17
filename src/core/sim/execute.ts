@@ -305,6 +305,15 @@ export function comparisonWarnings(comparisons: readonly SimComparison[]): strin
       );
       continue;
     }
+    if (cmp.verdict === 'warn') {
+      const warned = cmp.metrics.filter((m) => m.verdict === 'warn');
+      const sample = warned.slice(0, 3).map((m) => `${m.variable}.${m.metric}`).join(', ');
+      warnings.push(
+        `cross-solver comparison warning for ${cmp.analysisId} (${cmp.solver}): ${warned.length} metric(s) warned` +
+          (sample ? ` — ${sample}${warned.length > 3 ? ', …' : ''}` : ''),
+      );
+      continue;
+    }
     if (cmp.verdict !== 'fail') continue;
     const failed = cmp.metrics.filter((m) => m.verdict === 'fail');
     const sample = failed.slice(0, 3).map((m) => `${m.variable}.${m.metric}`).join(', ');
@@ -800,7 +809,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       ? 'none'
       : comparisons.some((c) => c.verdict === 'fail')
         ? 'fail'
-        : comparisons.some((c) => c.verdict === 'pass')
+        : comparisons.every((c) => c.verdict === 'pass')
           ? 'pass'
           : 'none';
   // 比较失败不影响 status（status 说的是"求解是否跑成功"），但必须让它可见：

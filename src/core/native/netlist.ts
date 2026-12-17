@@ -199,7 +199,12 @@ function node(name: string): string {
 
 function parseParams(tokens: string[]): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const tok of tokens) {
+  const normalized = tokens
+    .join(' ')
+    .replace(/\s*=\s*/g, '=')
+    .split(/\s+/)
+    .filter(Boolean);
+  for (const tok of normalized) {
     if (!tok || tok === '(' || tok === ')') continue;
     const eq = tok.indexOf('=');
     if (eq < 0) continue;
@@ -525,7 +530,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         continue;
       }
       if (/^\.(options|option)\b/i.test(line)) {
-        const opts = tokenize(line.replace(/^\.(options|option)\b/i, ''));
+        const opts = tokenize(line.replace(/^\.(options|option)\b/i, '').replace(/\s*=\s*/g, '='));
         let ignored = false;
         for (const opt of opts) {
           const kv = /^([^=]+)=(.+)$/.exec(opt);
@@ -629,9 +634,13 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         let restStart = 4;
         if (kind === 'R' && p.length >= 5) {
           const tok3Lower = p[3]!.toLowerCase();
+          const tok4Lower = p[4]!.toLowerCase();
           if (models.has(tok3Lower) || (!/^[+-]?(?:\d|\.\d)|^r=/i.test(p[3]!))) {
             e.model = tok3Lower;
             valTok = p[4]!;
+            restStart = 5;
+          } else if (models.has(tok4Lower)) {
+            e.model = tok4Lower;
             restStart = 5;
           }
         }

@@ -122,7 +122,7 @@ export function extractRealDeviceCurrents(
     const vp = getRealNodeSeries(voltages, r.nodes[0]!, nPts, zeroBuf);
     const vm = getRealNodeSeries(voltages, r.nodes[1]!, nPts, zeroBuf);
     const arr = new Float64Array(nPts);
-    const invR = r.value !== 0 ? 1 / r.value : 0;
+    const invR = 1 / (r.value === 0 ? 1e-6 : r.value);
     for (let k = 0; k < nPts; k++) arr[k] = (vp[k]! - vm[k]!) * invR;
     return arr;
   };
@@ -330,7 +330,7 @@ export function extractComplexDeviceCurrents(
     const vm = getComplexNodeSeries(voltages, r.nodes[1]!, zeroBuf);
     const re = new Float64Array(nF);
     const im = new Float64Array(nF);
-    const invR = r.value !== 0 ? 1 / r.value : 0;
+    const invR = 1 / (r.value === 0 ? 1e-6 : r.value);
     for (let f = 0; f < nF; f++) {
       re[f] = (vp.re[f]! - vm.re[f]!) * invR;
       im[f] = (vp.im[f]! - vm.im[f]!) * invR;

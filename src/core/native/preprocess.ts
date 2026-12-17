@@ -269,6 +269,8 @@ interface SubcktDef {
   defaultParams: Map<string, number>;
   lines: string[];
   localSubckts?: Map<string, SubcktDef>;
+  /** Lexical enclosing subcircuit scopes (live Map refs from outermost to innermost). */
+  enclosingScope?: Map<string, SubcktDef>[];
 }
 
 function joinLines(text: string): string[] {
@@ -444,10 +446,21 @@ function flattenBlock(
         const mm = /^\s*\.model\s+(\S+)/i.exec(l);
         if (mm) childLocalModels.add(mm[1]!.toLowerCase());
       }
-      const childSubckts =
-        def.localSubckts && def.localSubckts.size > 0
-          ? new Map<string, SubcktDef>([...subckts, ...def.localSubckts])
-          : subckts;
+      const childSubckts = (() => {
+        if (!def.enclosingScope && !(def.localSubckts && def.localSubckts.size > 0)) return subckts;
+        const merged = new Map<string, SubcktDef>();
+        if (def.enclosingScope) {
+          for (const scope of def.enclosingScope) {
+            for (const [k, v] of scope) merged.set(k, v);
+          }
+        } else {
+          for (const [k, v] of subckts) merged.set(k, v);
+        }
+        if (def.localSubckts) {
+          for (const [k, v] of def.localSubckts) merged.set(k, v);
+        }
+        return merged;
+      })();
       flattenBlock(def.lines, childSubckts, childParams, childPortMap, childPrefix, childLocalModels, depth + 1, out, rng);
       continue;
     }
@@ -696,16 +709,15 @@ function expandOnlyIncludes(
       }
     }
     // Preserve original baseDir for .lib directives inside nested .include files
+    // even when the target does not exist, so Pass 2 never falls back to top-level baseDir.
     const mLib = /^\s*\.lib\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
     if (mLib && baseDir) {
       const rel = (mLib[2] ?? mLib[3] ?? mLib[4] ?? '').trim();
       const extra = mLib[5] ?? '';
       if (rel && !path.isAbsolute(rel)) {
         const resolved = path.resolve(baseDir, rel);
-        if (existsSync(resolved)) {
-          out.push(`.lib "${resolved}"${extra}`);
-          continue;
-        }
+        out.push(`.lib "${resolved}"${extra}`);
+        continue;
       }
     }
     out.push(raw);
@@ -783,7 +795,7 @@ function rewriteBehavioralScope(
     });
     const subbed = masked.replace(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g, (id) => {
       const v = params.get(id.toLowerCase());
-      if (v !== undefined) return String(v);
+      if (v !== undefined) return v < 0 ? `(${v})` : String(v);
       return id;
     });
     return subbed.replace(/__BMASK_(\d+)__/g, (_m, i: string) => masks[Number(i)]!);
@@ -890,6 +902,7 @@ export function preprocessNativeNetlist(
         blockStartIdx: number,
         srcLines: readonly string[],
         targetMap: Map<string, SubcktDef>,
+        enclosingScope: Map<string, SubcktDef>[],
       ): number => {
         const paramSplit = /\bparams:\s*(.*)$/i.exec(headerStripped);
         const header = (paramSplit ? headerStripped.slice(0, paramSplit.index) : headerStripped).replace(/^\.subckt\b/i, '').trim();
@@ -906,12 +919,13 @@ export function preprocessNativeNetlist(
 
         const body: string[] = [];
         const localSubckts = new Map<string, SubcktDef>();
+        const innerScope = [...enclosingScope, localSubckts];
         let foundEnds = false;
         let idx = blockStartIdx;
         for (idx = blockStartIdx + 1; idx < srcLines.length; idx++) {
           const inner = srcLines[idx]!.replace(/(?:;|\s\$).*$/, '').trim();
           if (/^\.subckt\b/i.test(inner)) {
-            idx = parseSubcktBlock(inner, idx, srcLines, localSubckts);
+            idx = parseSubcktBlock(inner, idx, srcLines, localSubckts, innerScope);
             continue;
           }
           if (/^\.ends\b/i.test(inner)) {
@@ -926,11 +940,12 @@ export function preprocessNativeNetlist(
           ports,
           defaultParams,
           lines: body,
+          enclosingScope,
           ...(localSubckts.size > 0 ? { localSubckts } : {}),
         });
         return idx;
       };
-      i = parseSubcktBlock(stripped, i, lines, subckts);
+      i = parseSubcktBlock(stripped, i, lines, subckts, [subckts]);
       continue;
     }
     if (/^\.param\b/i.test(stripped)) {

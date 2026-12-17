@@ -87,6 +87,7 @@ export function solveTranImpl(
   const warnings: string[] = [];
   let stateV = new Float64Array(n);
   let stateI = new Float64Array(nb);
+  let initialUic: DcResult | undefined;
   if (!opts.uic) {
     // SPICE semantics: the transient starts at the DC operating point, so
     // capacitors are pre-charged and inductors carry their DC current.
@@ -97,6 +98,7 @@ export function solveTranImpl(
     branches.forEach((e, i) => (stateI[i] = dc.branchCurrents[e.name] ?? 0));
   } else {
     const initial = solveInitialStateUic.call(this, dtEff, warnings);
+    initialUic = initial;
     this.nodes.forEach((name, i) => (stateV[i] = initial.voltages[name] ?? 0));
     // `.ic i(L)=y` 直接指定电感初流（正方向 = 首节点→第二节点，与支路电流一致）；
     // 初始状态求解里电感以电流源参与，但 `.ic` 的设定值才是精确的 t=0 支路电流。
@@ -106,6 +108,9 @@ export function solveTranImpl(
     });
   }
   let stateIc = new Float64Array(this.caps.length);
+  if (opts.uic) {
+    this.caps.forEach((e, c) => (stateIc[c] = initialUic?.branchCurrents[e.name] ?? 0));
+  }
   let stateVl = new Float64Array(this.inds.length);
   let stateVd: Float64Array = new Float64Array(this.diodes.length);
   let stateVb: Float64Array = new Float64Array(this.bjts.length * 2);
@@ -143,6 +148,7 @@ export function solveTranImpl(
     // "按时间排列的样本"，只有全节点等电位时才会凑巧正确）。
     nodeSamples.forEach((arr, i) => arr.fill(stateV[i]!));
     branchSamples.forEach((arr, i) => (arr[0] = stateI[i]!));
+    capSamples.forEach((arr, c) => (arr[0] = stateIc[c]!));
   }
 
   const nonlinear = this.hasAnyNonlinear;
