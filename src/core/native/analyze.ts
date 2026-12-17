@@ -401,6 +401,7 @@ export function runNativeAnalysisOn(
         existingBranches,
         result.times,
         result.capCurrents,
+        result.nlCapCurrents,
       );
       const plot = rawPlot(
         'Transient Analysis',

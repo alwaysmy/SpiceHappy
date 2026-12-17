@@ -725,10 +725,10 @@ describe('native-hardening-v8 regressions', () => {
         maxIbDiff = Math.max(maxIbDiff, Math.abs(ibSeries.data[k]! - ibSeries.data[0]!));
       }
       expect(maxIbDiff).toBeGreaterThan(2e-5);
-      // Verify peak ib tracks external Rb current reasonably (post-solve dQ/dt)
+      // Verify peak ib tracks external Rb current accurately via solver companion nlCapCurrents
       const peakIb = Math.max(...Array.from(ibSeries.data, Math.abs));
       const peakRb = Math.max(...Array.from(rbSeries.data, Math.abs));
-      expect(Math.abs(peakIb - peakRb) / peakRb).toBeLessThan(0.25);
+      expect(Math.abs(peakIb - peakRb) / peakRb).toBeLessThan(0.05);
 
       const bjtAc = runNativeAnalysis(bjtNet, '.ac dec 2 1k 10meg').raw.plots[0]!;
       const acRc = bjtAc.series[bjtAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rc)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };
@@ -756,7 +756,7 @@ describe('native-hardening-v8 regressions', () => {
       const igSeries = mosTran.series[igIdx] as { kind: 'real'; data: Float64Array };
       const rgSeries = mosTran.series[rgIdx] as { kind: 'real'; data: Float64Array };
       expect(Math.max(...Array.from(igSeries.data, Math.abs))).toBeGreaterThan(1e-5);
-      expect(Math.abs(Math.max(...Array.from(igSeries.data, Math.abs)) - Math.max(...Array.from(rgSeries.data, Math.abs))) / Math.max(...Array.from(rgSeries.data, Math.abs))).toBeLessThan(0.25);
+      expect(Math.abs(Math.max(...Array.from(igSeries.data, Math.abs)) - Math.max(...Array.from(rgSeries.data, Math.abs))) / Math.max(...Array.from(rgSeries.data, Math.abs))).toBeLessThan(0.05);
 
       const mosAc = runNativeAnalysis(mosNet, '.ac dec 2 1k 10meg').raw.plots[0]!;
       const macRd = mosAc.series[mosAc.variables.findIndex((v) => v.name.toLowerCase() === 'i(rd)')] as { kind: 'complex'; re: Float64Array; im: Float64Array };

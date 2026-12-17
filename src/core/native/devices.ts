@@ -230,6 +230,17 @@ export interface DcResult {
   iterations: number;
 }
 
+export interface NonlinearCapCurrents {
+  diodeI: Float64Array[];
+  bjtIbe: Float64Array[];
+  bjtIbc: Float64Array[];
+  mosIgs: Float64Array[];
+  mosIgd: Float64Array[];
+  mosIgb: Float64Array[];
+  mosIbd: Float64Array[];
+  mosIbs: Float64Array[];
+}
+
 export interface TranResult {
   times: Float64Array;
   /** node name → samples (length = times.length) */
@@ -237,6 +248,8 @@ export interface TranResult {
   branchCurrents: Record<string, Float64Array>;
   /** Exact integration companion-model currents for capacitors (name → samples). */
   capCurrents?: Record<string, Float64Array>;
+  /** Exact integration companion-model displacement currents for nonlinear devices. */
+  nlCapCurrents?: NonlinearCapCurrents;
   /** Non-fatal notes (e.g. UIC initial state had to fall back to a short-step limit). */
   warnings: string[];
 }

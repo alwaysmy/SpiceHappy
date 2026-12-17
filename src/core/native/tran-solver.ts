@@ -7,7 +7,7 @@
 
 import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
 import type { NativeElement } from './netlist.js';
-import type { DcResult, NonlinearCapState, TranResult } from './devices.js';
+import type { DcResult, NonlinearCapCurrents, NonlinearCapState, TranResult } from './devices.js';
 import type { NativeCircuit } from './circuit.js';
 
 function solveInitialStateUic(this: NativeCircuit, dt: number, warnings: string[]): DcResult {
@@ -356,6 +356,29 @@ export function solveTranImpl(
   };
 
   const capState = this.initNonlinearCapState(stateVd, stateVb, stateVm);
+  const ndNl = this.compiledDiodes.length;
+  const nqNl = this.compiledBjts.length;
+  const nmNl = this.compiledMos.length;
+  const nlCapSamples: NonlinearCapCurrents | undefined = capState
+    ? {
+        diodeI: Array.from({ length: ndNl }, () => new Float64Array(outLen)),
+        bjtIbe: Array.from({ length: nqNl }, () => new Float64Array(outLen)),
+        bjtIbc: Array.from({ length: nqNl }, () => new Float64Array(outLen)),
+        mosIgs: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
+        mosIgd: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
+        mosIgb: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
+        mosIbd: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
+        mosIbs: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
+      }
+    : undefined;
+  const nlPrevDI = capState ? new Float64Array(ndNl) : undefined;
+  const nlPrevBIbe = capState ? new Float64Array(nqNl) : undefined;
+  const nlPrevBIbc = capState ? new Float64Array(nqNl) : undefined;
+  const nlPrevMIgs = capState ? new Float64Array(nmNl) : undefined;
+  const nlPrevMIgd = capState ? new Float64Array(nmNl) : undefined;
+  const nlPrevMIgb = capState ? new Float64Array(nmNl) : undefined;
+  const nlPrevMIbd = capState ? new Float64Array(nmNl) : undefined;
+  const nlPrevMIbs = capState ? new Float64Array(nmNl) : undefined;
 
   // Unified Adaptive LTE + Breakpoint-Locking transient path:
   // - Dense (N <= denseFastThreshold): ALL nonlinear circuits and any linear circuit
@@ -690,6 +713,14 @@ export function solveTranImpl(
         stateVb.set(adCurVb);
         stateVm.set(adCurVm);
         if (capState !== undefined) {
+          nlPrevDI!.set(capState.dIPrev);
+          nlPrevBIbe!.set(capState.bIbePrev);
+          nlPrevBIbc!.set(capState.bIbcPrev);
+          nlPrevMIgs!.set(capState.mIgsPrev);
+          nlPrevMIgd!.set(capState.mIgdPrev);
+          nlPrevMIgb!.set(capState.mIgbPrev);
+          nlPrevMIbd!.set(capState.mIbdPrev);
+          nlPrevMIbs!.set(capState.mIbsPrev);
           this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!);
         }
 
@@ -728,6 +759,20 @@ export function solveTranImpl(
             for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = vPrev[i]! * oneMinus + stateV[i]! * alpha;
             for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = iPrev[b]! * oneMinus + stateI[b]! * alpha;
             for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = icPrev[c]! * oneMinus + stateIc[c]! * alpha;
+            if (capState !== undefined && nlCapSamples !== undefined) {
+              for (let d = 0; d < ndNl; d++) nlCapSamples.diodeI[d]![outIdx] = nlPrevDI![d]! * oneMinus + capState.dIPrev[d]! * alpha;
+              for (let q = 0; q < nqNl; q++) {
+                nlCapSamples.bjtIbe[q]![outIdx] = nlPrevBIbe![q]! * oneMinus + capState.bIbePrev[q]! * alpha;
+                nlCapSamples.bjtIbc[q]![outIdx] = nlPrevBIbc![q]! * oneMinus + capState.bIbcPrev[q]! * alpha;
+              }
+              for (let m = 0; m < nmNl; m++) {
+                nlCapSamples.mosIgs[m]![outIdx] = nlPrevMIgs![m]! * oneMinus + capState.mIgsPrev[m]! * alpha;
+                nlCapSamples.mosIgd[m]![outIdx] = nlPrevMIgd![m]! * oneMinus + capState.mIgdPrev[m]! * alpha;
+                nlCapSamples.mosIgb[m]![outIdx] = nlPrevMIgb![m]! * oneMinus + capState.mIgbPrev[m]! * alpha;
+                nlCapSamples.mosIbd[m]![outIdx] = nlPrevMIbd![m]! * oneMinus + capState.mIbdPrev[m]! * alpha;
+                nlCapSamples.mosIbs[m]![outIdx] = nlPrevMIbs![m]! * oneMinus + capState.mIbsPrev[m]! * alpha;
+              }
+            }
           }
           nextOutStep++;
         }
@@ -779,6 +824,20 @@ export function solveTranImpl(
         for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
         for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
         for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = stateIc[c]!;
+        if (capState !== undefined && nlCapSamples !== undefined) {
+          for (let d = 0; d < ndNl; d++) nlCapSamples.diodeI[d]![outIdx] = capState.dIPrev[d]!;
+          for (let q = 0; q < nqNl; q++) {
+            nlCapSamples.bjtIbe[q]![outIdx] = capState.bIbePrev[q]!;
+            nlCapSamples.bjtIbc[q]![outIdx] = capState.bIbcPrev[q]!;
+          }
+          for (let m = 0; m < nmNl; m++) {
+            nlCapSamples.mosIgs[m]![outIdx] = capState.mIgsPrev[m]!;
+            nlCapSamples.mosIgd[m]![outIdx] = capState.mIgdPrev[m]!;
+            nlCapSamples.mosIgb[m]![outIdx] = capState.mIgbPrev[m]!;
+            nlCapSamples.mosIbd[m]![outIdx] = capState.mIbdPrev[m]!;
+            nlCapSamples.mosIbs[m]![outIdx] = capState.mIbsPrev[m]!;
+          }
+        }
       }
       nextOutStep++;
     }
@@ -789,7 +848,7 @@ export function solveTranImpl(
     branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
     const capCurrents: Record<string, Float64Array> = {};
     this.caps.forEach((e, c) => (capCurrents[e.name] = capSamples[c]!));
-    return { times, voltages, branchCurrents, capCurrents, warnings };
+    return { times, voltages, branchCurrents, capCurrents, ...(nlCapSamples ? { nlCapCurrents: nlCapSamples } : {}), warnings };
   }
 
   // Reusable substep recovery buffers
@@ -1087,6 +1146,20 @@ export function solveTranImpl(
       for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
       for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
       for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = stateIc[c]!;
+      if (capState !== undefined && nlCapSamples !== undefined) {
+        for (let d = 0; d < ndNl; d++) nlCapSamples.diodeI[d]![outIdx] = capState.dIPrev[d]!;
+        for (let q = 0; q < nqNl; q++) {
+          nlCapSamples.bjtIbe[q]![outIdx] = capState.bIbePrev[q]!;
+          nlCapSamples.bjtIbc[q]![outIdx] = capState.bIbcPrev[q]!;
+        }
+        for (let m = 0; m < nmNl; m++) {
+          nlCapSamples.mosIgs[m]![outIdx] = capState.mIgsPrev[m]!;
+          nlCapSamples.mosIgd[m]![outIdx] = capState.mIgdPrev[m]!;
+          nlCapSamples.mosIgb[m]![outIdx] = capState.mIgbPrev[m]!;
+          nlCapSamples.mosIbd[m]![outIdx] = capState.mIbdPrev[m]!;
+          nlCapSamples.mosIbs[m]![outIdx] = capState.mIbsPrev[m]!;
+        }
+      }
     }
   }
 
@@ -1096,5 +1169,5 @@ export function solveTranImpl(
   branches.forEach((e, i) => (branchCurrents[e.name] = branchSamples[i]!));
   const capCurrents: Record<string, Float64Array> = {};
   this.caps.forEach((e, c) => (capCurrents[e.name] = capSamples[c]!));
-  return { times, voltages, branchCurrents, capCurrents, warnings };
+  return { times, voltages, branchCurrents, capCurrents, ...(nlCapSamples ? { nlCapCurrents: nlCapSamples } : {}), warnings };
 }

@@ -11,7 +11,7 @@
  */
 import type { Series } from '../raw/types.js';
 import type { NativeCircuit } from './circuit.js';
-import type { CompiledBjt, CompiledDiode, CompiledJfet, CompiledMos } from './devices.js';
+import type { CompiledBjt, CompiledDiode, CompiledJfet, CompiledMos, NonlinearCapCurrents } from './devices.js';
 import {
   bjtChargeAndCap,
   diodeChargeAndCap,
@@ -98,6 +98,7 @@ export function extractRealDeviceCurrents(
   existingBranchNames: ReadonlySet<string>,
   times?: Float64Array,
   capCurrents?: Record<string, Float64Array>,
+  nlCapCurrents?: NonlinearCapCurrents,
 ): Array<{ name: string; data: Series }> {
   const firstNode = circuit.nodes[0];
   const nPts = firstNode ? (voltages[firstNode]?.length ?? 1) : 1;
@@ -106,7 +107,7 @@ export function extractRealDeviceCurrents(
 
   // Index synthetic parasitic resistors & VDMOS body diodes for exact external current recovery.
   const synthRes = new Map<string, NativeElement>();
-  const synthVdmosBd = new Map<string, { el: NativeElement; dev: CompiledDiode }>();
+  const synthVdmosBd = new Map<string, { el: NativeElement; dev: CompiledDiode; index: number }>();
   for (const e of circuit.elements) {
     if (e.kind === 'R' && isSyntheticElementName(e.name)) {
       synthRes.set(e.name, e);
@@ -115,7 +116,7 @@ export function extractRealDeviceCurrents(
   for (let i = 0; i < circuit.compiledDiodes.length; i++) {
     const el = circuit.diodes[i]!;
     if (el.name.startsWith('D__VDMOS_BD_')) {
-      synthVdmosBd.set(el.name, { el, dev: circuit.compiledDiodes[i]! });
+      synthVdmosBd.set(el.name, { el, dev: circuit.compiledDiodes[i]!, index: i });
     }
   }
 
@@ -176,13 +177,16 @@ export function extractRealDeviceCurrents(
     const va = getRealNodeSeries(voltages, el.nodes[0]!, nPts, zeroBuf);
     const vc = getRealNodeSeries(voltages, el.nodes[1]!, nPts, zeroBuf);
     const arr = new Float64Array(nPts);
+    const exactDi = nlCapCurrents?.diodeI[i];
     let prevQ = 0;
-    const includeCap = Boolean(times && nPts > 1 && d.hasCap);
+    const includeCap = Boolean(!exactDi && times && nPts > 1 && d.hasCap);
     for (let k = 0; k < nPts; k++) {
       const vd = va[k]! - vc[k]!;
       const ev = evalDiodeDcCurrent(d, vd);
       let cur = ev.id;
-      if (includeCap) {
+      if (exactDi && exactDi.length === nPts) {
+        cur += exactDi[k]!;
+      } else if (includeCap) {
         const qNow = diodeChargeAndCap(d, vd, ev.idFwd, 0).q;
         if (k > 0) {
           const dt = times![k]! - times![k - 1]!;
@@ -209,7 +213,10 @@ export function extractRealDeviceCurrents(
     const ibArr = rbEl ? resCurrent(rbEl) : new Float64Array(nPts);
     const ieArr = reEl ? resCurrent(reEl) : new Float64Array(nPts);
     if (!rcEl || !rbEl || !reEl) {
-      const includeCap = Boolean(times && nPts > 1 && q.hasCap);
+      const exactIbe = nlCapCurrents?.bjtIbe[i];
+      const exactIbc = nlCapCurrents?.bjtIbc[i];
+      const useExactNl = Boolean(exactIbe && exactIbc && exactIbe.length === nPts && exactIbc.length === nPts);
+      const includeCap = Boolean(!useExactNl && times && nPts > 1 && q.hasCap);
       let prevQbe = 0;
       let prevQbc = 0;
       for (let k = 0; k < nPts; k++) {
@@ -218,7 +225,10 @@ export function extractRealDeviceCurrents(
         const gp = evalBjtGummelPoon(q, vbe, vbc);
         let iqbe = 0;
         let iqbc = 0;
-        if (includeCap) {
+        if (useExactNl) {
+          iqbe = exactIbe![k]!;
+          iqbc = exactIbc![k]!;
+        } else if (includeCap) {
           const qc = bjtChargeAndCap(q, vbe, vbc, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw);
           if (k > 0) {
             const dt = times![k]! - times![k - 1]!;
@@ -258,7 +268,17 @@ export function extractRealDeviceCurrents(
     const igArr = rgEl ? resCurrent(rgEl) : new Float64Array(nPts);
     const isArr = rsEl ? resCurrent(rsEl) : new Float64Array(nPts);
     if (!rdEl || !rgEl || !rsEl) {
-      const includeCap = Boolean(times && nPts > 1 && m.hasCap);
+      const exIgs = nlCapCurrents?.mosIgs[i];
+      const exIgd = nlCapCurrents?.mosIgd[i];
+      const exIgb = nlCapCurrents?.mosIgb[i];
+      const exIbd = nlCapCurrents?.mosIbd[i];
+      const exIbs = nlCapCurrents?.mosIbs[i];
+      const useExactNl = Boolean(
+        exIgs && exIgd && exIgb && exIbd && exIbs &&
+        exIgs.length === nPts && exIgd.length === nPts && exIgb.length === nPts &&
+        exIbd.length === nPts && exIbs.length === nPts,
+      );
+      const includeCap = Boolean(!useExactNl && times && nPts > 1 && m.hasCap);
       let prevVgs = 0;
       let prevVgd = 0;
       let prevVgb = 0;
@@ -283,23 +303,30 @@ export function extractRealDeviceCurrents(
           ibd = evalSimpleDiodeCurrent(m.isat, m.vt, vbd);
           ibs = evalSimpleDiodeCurrent(m.isat, m.vt, vbs);
         }
-        let igs = 0;
-        let igd = 0;
-        let igb = 0;
+        let igsPol = 0;
+        let igdPol = 0;
+        let igbPol = 0;
         let iqbd = 0;
         let iqbs = 0;
-        if (includeCap) {
+        if (useExactNl) {
+          // mIgs/mIgd/mIgb are already polarized in circuit.ts; mIbd/mIbs are unpolarized.
+          igsPol = exIgs![k]!;
+          igdPol = exIgd![k]!;
+          igbPol = exIgb![k]!;
+          iqbd = exIbd![k]!;
+          iqbs = exIbs![k]!;
+        } else if (includeCap) {
           const caps = evalMosCaps(m, vgs, vds, vsb, vbd, vbs);
           if (k > 0) {
             const dt = times![k]! - times![k - 1]!;
             if (dt > 0) {
               if (m.isVdmos) {
-                igs = (m.cgsVdmos * (vgs - prevVgs)) / dt;
-                igd = (caps.qgd - prevQgd) / dt;
+                igsPol = m.pol * ((m.cgsVdmos * (vgs - prevVgs)) / dt);
+                igdPol = m.pol * ((caps.qgd - prevQgd) / dt);
               } else {
-                igs = (0.5 * (prevCgs + caps.cgs) * (vgs - prevVgs)) / dt;
-                igd = (0.5 * (prevCgd + caps.cgd) * (vgd - prevVgd)) / dt;
-                igb = (0.5 * (prevCgb + caps.cgb) * (vgb - prevVgb)) / dt;
+                igsPol = m.pol * ((0.5 * (prevCgs + caps.cgs) * (vgs - prevVgs)) / dt);
+                igdPol = m.pol * ((0.5 * (prevCgd + caps.cgd) * (vgd - prevVgd)) / dt);
+                igbPol = m.pol * ((0.5 * (prevCgb + caps.cgb) * (vgb - prevVgb)) / dt);
                 iqbd = (caps.qbd - prevQbd) / dt;
                 iqbs = (caps.qbs - prevQbs) / dt;
               }
@@ -315,9 +342,9 @@ export function extractRealDeviceCurrents(
           prevQbs = caps.qbs;
           prevQgd = caps.qgd;
         }
-        if (!rgEl) igArr[k] = m.pol * (igs + igd + igb);
-        if (!rdEl) idArr[k] = m.pol * (ev.idd - igd - ibd - iqbd);
-        if (!rsEl) isArr[k] = m.pol * (-ev.idd - igs - ibs - iqbs);
+        if (!rgEl) igArr[k] = igsPol + igdPol + igbPol;
+        if (!rdEl) idArr[k] = m.pol * (ev.idd - ibd - iqbd) - igdPol;
+        if (!rsEl) isArr[k] = m.pol * (-ev.idd - ibs - iqbs) - igsPol;
       }
     }
     if (bdEntry) {
@@ -328,13 +355,16 @@ export function extractRealDeviceCurrents(
             const va = getRealNodeSeries(voltages, bdEntry.el.nodes[0]!, nPts, zeroBuf);
             const vc = getRealNodeSeries(voltages, bdEntry.el.nodes[1]!, nPts, zeroBuf);
             const a = new Float64Array(nPts);
-            const includeBdCap = Boolean(times && nPts > 1 && bdEntry.dev.hasCap);
+            const exactBdI = nlCapCurrents?.diodeI[bdEntry.index];
+            const includeBdCap = Boolean(!exactBdI && times && nPts > 1 && bdEntry.dev.hasCap);
             let prevBdQ = 0;
             for (let k = 0; k < nPts; k++) {
               const vbdDiode = va[k]! - vc[k]!;
               const ev = evalDiodeDcCurrent(bdEntry.dev, vbdDiode);
               let cur = ev.id;
-              if (includeBdCap) {
+              if (exactBdI && exactBdI.length === nPts) {
+                cur += exactBdI[k]!;
+              } else if (includeBdCap) {
                 const qNow = diodeChargeAndCap(bdEntry.dev, vbdDiode, ev.idFwd, 0).q;
                 if (k > 0) {
                   const dt = times![k]! - times![k - 1]!;
