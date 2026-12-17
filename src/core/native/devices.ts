@@ -239,6 +239,8 @@ export interface NonlinearCapCurrents {
   mosIgb: Float64Array[];
   mosIbd: Float64Array[];
   mosIbs: Float64Array[];
+  jfetIgs: Float64Array[];
+  jfetIgd: Float64Array[];
 }
 
 export interface TranResult {
@@ -289,6 +291,7 @@ export interface AcSmallSignal {
   diodes: Array<{ a: number; c: number; gd: number; cd: number }>;
   bjts: Array<{ c: number; b: number; e: number; gbe: number; gbc: number; gm: number; gmr: number; cbe: number; cbc: number }>;
   mosfets: Array<{ d: number; g: number; s: number; b: number; gm: number; gds: number; gmb: number; gbd: number; gbs: number; cgs: number; cgd: number; cgb: number; cbd: number; cbs: number }>;
+  jfetCaps: Array<{ g: number; s: number; d: number; cgs: number; cgd: number }>;
   triplets: Array<{ r: number; c: number; g: number }>;
 }
 
@@ -573,6 +576,10 @@ export interface NonlinearCapState {
   mIgdPrev: Float64Array;
   mCgbPrev: Float64Array;
   mIgbPrev: Float64Array;
+  jQgsPrev: Float64Array;
+  jIgsPrev: Float64Array;
+  jQgdPrev: Float64Array;
+  jIgdPrev: Float64Array;
 }
 
 /** Exact SPICE3 PN-junction depletion charge and capacitance. */
@@ -1134,6 +1141,11 @@ export interface CompiledJfet {
   b: number;
   isat: number;
   nvt: number;
+  cgs: number;
+  cgd: number;
+  pb: number;
+  fc: number;
+  hasCap: boolean;
 }
 
 export interface CompiledCoupling {
@@ -1245,6 +1257,20 @@ export function evalJfetOrMesfet(
   }
 
   return { id, gm, gds, igs, ggs, igd, ggd };
+}
+
+/** Exact SPICE3f5 JFET/MESFET gate-source & gate-drain depletion charges and capacitances (m=0.5). */
+export function evalJfetCaps(
+  dev: CompiledJfet,
+  vgsRaw: number,
+  vdsRaw: number,
+): { qgs: number; cgs: number; qgd: number; cgd: number } {
+  if (!dev.hasCap) return { qgs: 0, cgs: 0, qgd: 0, cgd: 0 };
+  const vgs = dev.pol * vgsRaw;
+  const vgd = dev.pol * (vgsRaw - vdsRaw);
+  const gs = dev.cgs > 0 ? junctionDepletionChargeAndCap(vgs, dev.cgs, dev.pb, 0.5, dev.fc) : { q: 0, cap: 0 };
+  const gd = dev.cgd > 0 ? junctionDepletionChargeAndCap(vgd, dev.cgd, dev.pb, 0.5, dev.fc) : { q: 0, cap: 0 };
+  return { qgs: gs.q, cgs: gs.cap, qgd: gd.q, cgd: gd.cap };
 }
 
 export function interpTlineHistory(tl: CompiledTline, tDelayed: number): { v1: number; i1: number; v2: number; i2: number } {

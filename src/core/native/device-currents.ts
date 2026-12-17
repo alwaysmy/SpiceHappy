@@ -16,6 +16,7 @@ import {
   bjtChargeAndCap,
   diodeChargeAndCap,
   evalBjtGummelPoon,
+  evalJfetCaps,
   evalJfetOrMesfet,
   evalMosCaps,
   evalMosLevel1,
@@ -397,10 +398,35 @@ export function extractRealDeviceCurrents(
     const idArr = new Float64Array(nPts);
     const igArr = new Float64Array(nPts);
     const isArr = new Float64Array(nPts);
+    const exactJgs = nlCapCurrents?.jfetIgs[i];
+    const exactJgd = nlCapCurrents?.jfetIgd[i];
+    const useExactNl = Boolean(exactJgs && exactJgd && exactJgs.length === nPts && exactJgd.length === nPts);
+    const includeCap = Boolean(!useExactNl && times && nPts > 1 && j.hasCap);
+    let prevQgs = 0;
+    let prevQgd = 0;
     for (let k = 0; k < nPts; k++) {
-      const ev = evalJfetOrMesfet(j, vg[k]! - vs[k]!, vd[k]! - vs[k]!);
-      const id = j.pol * (ev.id - ev.igd);
-      const ig = j.pol * (ev.igs + ev.igd);
+      const vgsRaw = vg[k]! - vs[k]!;
+      const vdsRaw = vd[k]! - vs[k]!;
+      const ev = evalJfetOrMesfet(j, vgsRaw, vdsRaw);
+      let iGsCap = 0;
+      let iGdCap = 0;
+      if (useExactNl) {
+        iGsCap = j.pol * exactJgs![k]!;
+        iGdCap = j.pol * exactJgd![k]!;
+      } else if (includeCap) {
+        const caps = evalJfetCaps(j, vgsRaw, vdsRaw);
+        if (k > 0) {
+          const dt = times![k]! - times![k - 1]!;
+          if (dt > 0) {
+            iGsCap = j.pol * ((caps.qgs - prevQgs) / dt);
+            iGdCap = j.pol * ((caps.qgd - prevQgd) / dt);
+          }
+        }
+        prevQgs = caps.qgs;
+        prevQgd = caps.qgd;
+      }
+      const id = j.pol * (ev.id - ev.igd) - iGdCap;
+      const ig = j.pol * (ev.igs + ev.igd) + iGsCap + iGdCap;
       idArr[k] = id;
       igArr[k] = ig;
       isArr[k] = -(id + ig);
@@ -707,6 +733,7 @@ export function extractComplexDeviceCurrents(
     const vgs0 = getOpV(el.nodes[1]!) - getOpV(el.nodes[2]!);
     const vds0 = getOpV(el.nodes[0]!) - getOpV(el.nodes[2]!);
     const { gm, gds, ggs, ggd } = evalJfetOrMesfet(j, vgs0, vds0);
+    const jCaps = j.hasCap ? evalJfetCaps(j, vgs0, vds0) : { cgs: 0, cgd: 0, qgs: 0, qgd: 0 };
     const idRe = new Float64Array(nF);
     const idIm = new Float64Array(nF);
     const igRe = new Float64Array(nF);
@@ -714,16 +741,21 @@ export function extractComplexDeviceCurrents(
     const isRe = new Float64Array(nF);
     const isIm = new Float64Array(nF);
     for (let f = 0; f < nF; f++) {
+      const w = 2 * Math.PI * freqs[f]!;
       const vgsR = vg.re[f]! - vs.re[f]!;
       const vgsI = vg.im[f]! - vs.im[f]!;
       const vdsR = vd.re[f]! - vs.re[f]!;
       const vdsI = vd.im[f]! - vs.im[f]!;
       const vgdR = vg.re[f]! - vd.re[f]!;
       const vgdI = vg.im[f]! - vd.im[f]!;
-      const dR = gm * vgsR + gds * vdsR - ggd * vgdR;
-      const dI = gm * vgsI + gds * vdsI - ggd * vgdI;
-      const gR = ggs * vgsR + ggd * vgdR;
-      const gI = ggs * vgsI + ggd * vgdI;
+      const igsCapR = -(w * jCaps.cgs) * vgsI;
+      const igsCapI = (w * jCaps.cgs) * vgsR;
+      const igdCapR = -(w * jCaps.cgd) * vgdI;
+      const igdCapI = (w * jCaps.cgd) * vgdR;
+      const dR = gm * vgsR + gds * vdsR - ggd * vgdR - igdCapR;
+      const dI = gm * vgsI + gds * vdsI - ggd * vgdI - igdCapI;
+      const gR = ggs * vgsR + ggd * vgdR + igsCapR + igdCapR;
+      const gI = ggs * vgsI + ggd * vgdI + igsCapI + igdCapI;
       idRe[f] = dR;
       idIm[f] = dI;
       igRe[f] = gR;

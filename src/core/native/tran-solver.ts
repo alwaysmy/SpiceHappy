@@ -355,10 +355,11 @@ export function solveTranImpl(
     return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
   };
 
-  const capState = this.initNonlinearCapState(stateVd, stateVb, stateVm);
+  const capState = this.initNonlinearCapState(stateVd, stateVb, stateVm, stateV);
   const ndNl = this.compiledDiodes.length;
   const nqNl = this.compiledBjts.length;
   const nmNl = this.compiledMos.length;
+  const njNl = this.compiledJfets.length;
   const nlCapSamples: NonlinearCapCurrents | undefined = capState
     ? {
         diodeI: Array.from({ length: ndNl }, () => new Float64Array(outLen)),
@@ -369,6 +370,8 @@ export function solveTranImpl(
         mosIgb: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
         mosIbd: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
         mosIbs: Array.from({ length: nmNl }, () => new Float64Array(outLen)),
+        jfetIgs: Array.from({ length: njNl }, () => new Float64Array(outLen)),
+        jfetIgd: Array.from({ length: njNl }, () => new Float64Array(outLen)),
       }
     : undefined;
   const copyCapState = (dst: NonlinearCapState, src: NonlinearCapState): void => {
@@ -381,6 +384,8 @@ export function solveTranImpl(
     dst.mCgdPrev.set(src.mCgdPrev); dst.mIgdPrev.set(src.mIgdPrev);
     dst.mQgdPrev.set(src.mQgdPrev);
     dst.mCgbPrev.set(src.mCgbPrev); dst.mIgbPrev.set(src.mIgbPrev);
+    dst.jQgsPrev.set(src.jQgsPrev); dst.jIgsPrev.set(src.jIgsPrev);
+    dst.jQgdPrev.set(src.jQgdPrev); dst.jIgdPrev.set(src.jIgdPrev);
   };
   const subCapState: NonlinearCapState | undefined = capState
     ? {
@@ -393,6 +398,8 @@ export function solveTranImpl(
         mCgsPrev: new Float64Array(capState.mCgsPrev.length), mIgsPrev: new Float64Array(capState.mIgsPrev.length),
         mCgdPrev: new Float64Array(capState.mCgdPrev.length), mIgdPrev: new Float64Array(capState.mIgdPrev.length),
         mCgbPrev: new Float64Array(capState.mCgbPrev.length), mIgbPrev: new Float64Array(capState.mIgbPrev.length),
+        jQgsPrev: new Float64Array(capState.jQgsPrev.length), jIgsPrev: new Float64Array(capState.jIgsPrev.length),
+        jQgdPrev: new Float64Array(capState.jQgdPrev.length), jIgdPrev: new Float64Array(capState.jIgdPrev.length),
       }
     : undefined;
   const subPrevVm = capState ? new Float64Array(stateVm.length) : undefined;
@@ -404,6 +411,8 @@ export function solveTranImpl(
   const nlPrevMIgb = capState ? new Float64Array(nmNl) : undefined;
   const nlPrevMIbd = capState ? new Float64Array(nmNl) : undefined;
   const nlPrevMIbs = capState ? new Float64Array(nmNl) : undefined;
+  const nlPrevJIgs = capState ? new Float64Array(njNl) : undefined;
+  const nlPrevJIgd = capState ? new Float64Array(njNl) : undefined;
 
   // Unified Adaptive LTE + Breakpoint-Locking transient path:
   // - Dense (N <= denseFastThreshold): ALL nonlinear circuits and any linear circuit
@@ -746,7 +755,9 @@ export function solveTranImpl(
           nlPrevMIgb!.set(capState.mIgbPrev);
           nlPrevMIbd!.set(capState.mIbdPrev);
           nlPrevMIbs!.set(capState.mIbsPrev);
-          this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!);
+          nlPrevJIgs!.set(capState.jIgsPrev);
+          nlPrevJIgd!.set(capState.jIgdPrev);
+          this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!, stateV);
         }
 
         for (let c = 0; c < nc; c++) {
@@ -796,6 +807,10 @@ export function solveTranImpl(
                 nlCapSamples.mosIgb[m]![outIdx] = nlPrevMIgb![m]! * oneMinus + capState.mIgbPrev[m]! * alpha;
                 nlCapSamples.mosIbd[m]![outIdx] = nlPrevMIbd![m]! * oneMinus + capState.mIbdPrev[m]! * alpha;
                 nlCapSamples.mosIbs[m]![outIdx] = nlPrevMIbs![m]! * oneMinus + capState.mIbsPrev[m]! * alpha;
+              }
+              for (let j = 0; j < njNl; j++) {
+                nlCapSamples.jfetIgs[j]![outIdx] = nlPrevJIgs![j]! * oneMinus + capState.jIgsPrev[j]! * alpha;
+                nlCapSamples.jfetIgd[j]![outIdx] = nlPrevJIgd![j]! * oneMinus + capState.jIgdPrev[j]! * alpha;
               }
             }
           }
@@ -861,6 +876,10 @@ export function solveTranImpl(
             nlCapSamples.mosIgb[m]![outIdx] = capState.mIgbPrev[m]!;
             nlCapSamples.mosIbd[m]![outIdx] = capState.mIbdPrev[m]!;
             nlCapSamples.mosIbs[m]![outIdx] = capState.mIbsPrev[m]!;
+          }
+          for (let j = 0; j < njNl; j++) {
+            nlCapSamples.jfetIgs[j]![outIdx] = capState.jIgsPrev[j]!;
+            nlCapSamples.jfetIgd[j]![outIdx] = capState.jIgdPrev[j]!;
           }
         }
       }
@@ -986,7 +1005,7 @@ export function solveTranImpl(
         stateVb.set(primary.vb);
         stateVm.set(primary.vm);
         if (capState !== undefined) {
-          this.commitNonlinearCapState(capState, stepMethod, dtEff, stateVd, stateVb, stateVm, fixedPrevVm!);
+          this.commitNonlinearCapState(capState, stepMethod, dtEff, stateVd, stateVb, stateVm, fixedPrevVm!, x);
         }
       } else {
         // Adaptive step-halving retry (up to 64 substeps with Backward Euler damping)
@@ -1052,7 +1071,7 @@ export function solveTranImpl(
             }
             if (subCapState !== undefined && subPrevVm !== undefined) {
               subPrevVm.set(subCurVm);
-              this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm);
+              this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm, subCurV);
             }
             subCurVd.set(res.vd);
             subCurVb.set(res.vb);
@@ -1109,7 +1128,7 @@ export function solveTranImpl(
               }
               if (subCapState !== undefined && subPrevVm !== undefined) {
                 subPrevVm.set(subCurVm);
-                this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm);
+                this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm, subCurV);
               }
               subCurVd.set(res.vd); subCurVb.set(res.vb); subCurVm.set(res.vm);
             }
@@ -1192,6 +1211,10 @@ export function solveTranImpl(
           nlCapSamples.mosIgb[m]![outIdx] = capState.mIgbPrev[m]!;
           nlCapSamples.mosIbd[m]![outIdx] = capState.mIbdPrev[m]!;
           nlCapSamples.mosIbs[m]![outIdx] = capState.mIbsPrev[m]!;
+        }
+        for (let j = 0; j < njNl; j++) {
+          nlCapSamples.jfetIgs[j]![outIdx] = capState.jIgsPrev[j]!;
+          nlCapSamples.jfetIgd[j]![outIdx] = capState.jIgdPrev[j]!;
         }
       }
     }

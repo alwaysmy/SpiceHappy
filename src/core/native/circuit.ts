@@ -71,6 +71,7 @@ import {
   CompiledJfet,
   CompiledCoupling,
   CompiledTline,
+  evalJfetCaps,
   evalJfetOrMesfet,
   interpTlineHistory,
   ComplexCscBuilder,
@@ -484,6 +485,10 @@ export class NativeCircuit {
         const betaNom = (params['beta'] ?? (isMesfet ? 2.5e-3 : 1e-4)) * area;
         const betatce = params['betatce'] ?? 0;
         const betaScaled = betatce !== 0 && dT !== 0 ? betaNom * Math.pow(1.01, betatce * dT) : betaNom;
+        const cgs = Math.max(0, params['cgs'] ?? 0) * area;
+        const cgd = Math.max(0, params['cgd'] ?? 0) * area;
+        const pb = Math.max(0.1, params['pb'] ?? 1.0);
+        const fc = Math.min(0.95, Math.max(0.05, params['fc'] ?? 0.5));
         return {
           d: resolveIdx(e.nodes[0]),
           g: resolveIdx(e.nodes[1]),
@@ -497,6 +502,11 @@ export class NativeCircuit {
           b: params['b'] ?? 0.3,
           isat: scaleIsat((params['is'] ?? 1e-14) * area, tnomC, 1.11, 3.0, 1.0),
           nvt: vtTemp,
+          cgs,
+          cgd,
+          pb,
+          fc,
+          hasCap: cgs > 0 || cgd > 0,
         };
       });
 
@@ -1200,7 +1210,8 @@ export class NativeCircuit {
     return (
       this.compiledDiodes.some((d) => d.hasCap) ||
       this.compiledBjts.some((b) => b.hasCap) ||
-      this.compiledMos.some((m) => m.hasCap)
+      this.compiledMos.some((m) => m.hasCap) ||
+      this.compiledJfets.some((j) => j.hasCap)
     );
   }
 
@@ -1208,11 +1219,13 @@ export class NativeCircuit {
     vd: Float64Array,
     vb: Float64Array,
     vm: Float64Array,
+    curX?: Float64Array,
   ): NonlinearCapState | undefined {
     if (!this.hasAnyNonlinearCap()) return undefined;
     const nd = this.compiledDiodes.length;
     const nb = this.compiledBjts.length;
     const nm = this.compiledMos.length;
+    const nj = this.compiledJfets.length;
     const st: NonlinearCapState = {
       dQPrev: new Float64Array(nd),
       dIPrev: new Float64Array(nd),
@@ -1231,6 +1244,10 @@ export class NativeCircuit {
       mIgdPrev: new Float64Array(nm),
       mCgbPrev: new Float64Array(nm),
       mIgbPrev: new Float64Array(nm),
+      jQgsPrev: new Float64Array(nj),
+      jIgsPrev: new Float64Array(nj),
+      jQgdPrev: new Float64Array(nj),
+      jIgdPrev: new Float64Array(nj),
     };
     for (let d = 0; d < nd; d++) {
       const dev = this.compiledDiodes[d]!;
@@ -1262,6 +1279,18 @@ export class NativeCircuit {
       st.mCgdPrev[m] = c.cgd;
       st.mCgbPrev[m] = c.cgb;
     }
+    if (curX) {
+      for (let ji = 0; ji < nj; ji++) {
+        const dev = this.compiledJfets[ji]!;
+        if (!dev.hasCap) continue;
+        const vdVal = dev.d >= 0 ? curX[dev.d]! : 0;
+        const vgVal = dev.g >= 0 ? curX[dev.g]! : 0;
+        const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
+        const jc = evalJfetCaps(dev, vgVal - vsVal, vdVal - vsVal);
+        st.jQgsPrev[ji] = jc.qgs;
+        st.jQgdPrev[ji] = jc.qgd;
+      }
+    }
     return st;
   }
 
@@ -1273,6 +1302,7 @@ export class NativeCircuit {
     vb: Float64Array,
     vm: Float64Array,
     prevVm: Float64Array,
+    curX?: Float64Array,
   ): void {
     const alpha = method === 'trap' ? 2 / dt : 1 / dt;
     const isTrap = method === 'trap';
@@ -1327,6 +1357,20 @@ export class NativeCircuit {
       st.mIbsPrev[m] = alpha * (c.qbs - st.mQbsPrev[m]!) - (isTrap ? st.mIbsPrev[m]! : 0);
       st.mQbdPrev[m] = c.qbd;
       st.mQbsPrev[m] = c.qbs;
+    }
+    if (curX) {
+      for (let ji = 0; ji < this.compiledJfets.length; ji++) {
+        const dev = this.compiledJfets[ji]!;
+        if (!dev.hasCap) continue;
+        const vdVal = dev.d >= 0 ? curX[dev.d]! : 0;
+        const vgVal = dev.g >= 0 ? curX[dev.g]! : 0;
+        const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
+        const jc = evalJfetCaps(dev, vgVal - vsVal, vdVal - vsVal);
+        st.jIgsPrev[ji] = alpha * (jc.qgs - st.jQgsPrev[ji]!) - (isTrap ? st.jIgsPrev[ji]! : 0);
+        st.jIgdPrev[ji] = alpha * (jc.qgd - st.jQgdPrev[ji]!) - (isTrap ? st.jIgdPrev[ji]! : 0);
+        st.jQgsPrev[ji] = jc.qgs;
+        st.jQgdPrev[ji] = jc.qgd;
+      }
     }
   }
 
@@ -2401,6 +2445,25 @@ export class NativeCircuit {
         if (g >= 0) { A[g * size + g]! += ggd; z[g]! -= ieqGd; }
         if (d >= 0) { A[d * size + d]! += ggd; z[d]! += ieqGd; }
         if (g >= 0 && d >= 0) { A[g * size + d]! -= ggd; A[d * size + g]! -= ggd; }
+        if (dt > 0 && dev.hasCap && capState !== undefined) {
+          const nowC = evalJfetCaps(dev, vgs, vds);
+          if (nowC.cgs > 0 || dev.cgs > 0) {
+            const gGsCap = nowC.cgs * alpha;
+            const iGsCap = alpha * (nowC.qgs - capState.jQgsPrev[ji]!) - (isTrap ? capState.jIgsPrev[ji]! : 0);
+            const ieqGsCap = dev.pol * iGsCap - gGsCap * vgs;
+            if (g >= 0) { A[g * size + g]! += gGsCap; z[g]! -= ieqGsCap; }
+            if (s >= 0) { A[s * size + s]! += gGsCap; z[s]! += ieqGsCap; }
+            if (g >= 0 && s >= 0) { A[g * size + s]! -= gGsCap; A[s * size + g]! -= gGsCap; }
+          }
+          if (nowC.cgd > 0 || dev.cgd > 0) {
+            const gGdCap = nowC.cgd * alpha;
+            const iGdCap = alpha * (nowC.qgd - capState.jQgdPrev[ji]!) - (isTrap ? capState.jIgdPrev[ji]! : 0);
+            const ieqGdCap = dev.pol * iGdCap - gGdCap * vgd;
+            if (g >= 0) { A[g * size + g]! += gGdCap; z[g]! -= ieqGdCap; }
+            if (d >= 0) { A[d * size + d]! += gGdCap; z[d]! += ieqGdCap; }
+            if (g >= 0 && d >= 0) { A[g * size + d]! -= gGdCap; A[d * size + g]! -= gGdCap; }
+          }
+        }
       }
     }
 
@@ -3060,6 +3123,25 @@ export class NativeCircuit {
         if (gn >= 0) { A.add(gn, gn, ggd); z[gn]! -= ieqGd; }
         if (d >= 0) { A.add(d, d, ggd); z[d]! += ieqGd; }
         if (gn >= 0 && d >= 0) { A.add(gn, d, -ggd); A.add(d, gn, -ggd); }
+        if (dt > 0 && dev.hasCap && capState !== undefined) {
+          const nowC = evalJfetCaps(dev, vgs, vds);
+          if (nowC.cgs > 0 || dev.cgs > 0) {
+            const gGsCap = nowC.cgs * alphaCap;
+            const iGsCap = alphaCap * (nowC.qgs - capState.jQgsPrev[ji]!) - (isTrap ? capState.jIgsPrev[ji]! : 0);
+            const ieqGsCap = dev.pol * iGsCap - gGsCap * vgs;
+            if (gn >= 0) { A.add(gn, gn, gGsCap); z[gn]! -= ieqGsCap; }
+            if (sn >= 0) { A.add(sn, sn, gGsCap); z[sn]! += ieqGsCap; }
+            if (gn >= 0 && sn >= 0) { A.add(gn, sn, -gGsCap); A.add(sn, gn, -gGsCap); }
+          }
+          if (nowC.cgd > 0 || dev.cgd > 0) {
+            const gGdCap = nowC.cgd * alphaCap;
+            const iGdCap = alphaCap * (nowC.qgd - capState.jQgdPrev[ji]!) - (isTrap ? capState.jIgdPrev[ji]! : 0);
+            const ieqGdCap = dev.pol * iGdCap - gGdCap * vgd;
+            if (gn >= 0) { A.add(gn, gn, gGdCap); z[gn]! -= ieqGdCap; }
+            if (d >= 0) { A.add(d, d, gGdCap); z[d]! += ieqGdCap; }
+            if (gn >= 0 && d >= 0) { A.add(gn, d, -gGdCap); A.add(d, gn, -gGdCap); }
+          }
+        }
       }
       for (let si = 0; si < this.compiledSwitches.length; si++) {
         const sw = this.compiledSwitches[si]!;

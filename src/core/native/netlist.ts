@@ -95,8 +95,8 @@ export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, r
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
   r: ['noiseless', 't_abs', 'tc1', 'tc2', 'tc', 'tce', 'tnom'],
-  j: ['vto', 'beta', 'lambda', 'is', 'tnom', 'betatce', 'vtotc'],
-  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'tnom', 'betatce', 'vtotc'],
+  j: ['vto', 'beta', 'lambda', 'is', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
+  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
 };
 
 /**

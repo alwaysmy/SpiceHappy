@@ -800,4 +800,123 @@ describe('native-hardening-v8 regressions', () => {
       }
     });
   });
+
+  describe('JFET CGS/CGD junction capacitances (AC & TRAN)', () => {
+    it('stamps bias-dependent CGS/CGD in AC for NJF & PJF with exact gate/drain KCL', () => {
+      const net = [
+        '* Symmetric NJF & PJF common-source stages with CGS/CGD',
+        '.model JN NJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=5p CGD=3p PB=0.8 FC=0.5)',
+        '.model JP PJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=5p CGD=3p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 12',
+        'Vss vss 0 -12',
+        'Vin1 in1 0 DC -0.5 AC 1',
+        'Rg1 in1 g1 10k',
+        'Rd1 vdd d1 2k',
+        'J1 d1 g1 0 JN',
+        'Vin2 in2 0 DC 0.5 AC 1',
+        'Rg2 in2 g2 10k',
+        'Rd2 vss d2 2k',
+        'J2 d2 g2 0 JP',
+        '.end',
+      ].join('\n');
+      const ac = runNativeAnalysis(net, '.ac dec 20 1k 100Meg');
+      const plot = ac.raw.plots[0]!;
+      const m1 = ac.metrics.plots[0]!.variables['v(d1)'] as { peakGainDb: number; bw3dB?: number };
+      const m2 = ac.metrics.plots[0]!.variables['v(d2)'] as { peakGainDb: number; bw3dB?: number };
+
+      expect(m1.bw3dB).toBeDefined();
+      expect(m2.bw3dB).toBeDefined();
+      // Miller-multiplied CGD + CGS with Rg=10k gives a MHz-range -3 dB pole
+      expect(m1.bw3dB!).toBeGreaterThan(5e5);
+      expect(m1.bw3dB!).toBeLessThan(2e7);
+      // Symmetric NJF and PJF must match in both gain and -3 dB bandwidth
+      expect(Math.abs(m1.peakGainDb - m2.peakGainDb)).toBeLessThan(0.01);
+      expect(Math.abs(m1.bw3dB! - m2.bw3dB!) / m1.bw3dB!).toBeLessThan(0.005);
+
+      const getC = (name: string) =>
+        plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === name)] as {
+          kind: 'complex';
+          re: Float64Array;
+          im: Float64Array;
+        };
+      const ig1 = getC('ig(j1)');
+      const irg1 = getC('i(rg1)');
+      const id1 = getC('id(j1)');
+      const ird1 = getC('i(rd1)');
+      const ig2 = getC('ig(j2)');
+      const irg2 = getC('i(rg2)');
+      const id2 = getC('id(j2)');
+      const ird2 = getC('i(rd2)');
+
+      let maxGateMag = 0;
+      for (let f = 0; f < ig1.re.length; f++) {
+        maxGateMag = Math.max(maxGateMag, Math.hypot(ig1.re[f]!, ig1.im[f]!));
+        expect(Math.hypot(ig1.re[f]! - irg1.re[f]!, ig1.im[f]! - irg1.im[f]!)).toBeLessThan(1e-11);
+        expect(Math.hypot(id1.re[f]! - ird1.re[f]!, id1.im[f]! - ird1.im[f]!)).toBeLessThan(1e-11);
+        expect(Math.hypot(ig2.re[f]! - irg2.re[f]!, ig2.im[f]! - irg2.im[f]!)).toBeLessThan(1e-11);
+        expect(Math.hypot(id2.re[f]! - ird2.re[f]!, id2.im[f]! - ird2.im[f]!)).toBeLessThan(1e-11);
+      }
+      // At 100 MHz, gate displacement current must be non-trivial (> 10 uA)
+      expect(maxGateMag).toBeGreaterThan(1e-5);
+    });
+
+    it('integrates JFET CGS/CGD charges in TRAN for NJF & PJF with exact KCL', () => {
+      const net = [
+        '* NJF & PJF transient step with CGS/CGD Miller capacitance',
+        '.model JN NJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=10p CGD=5p PB=1.0 FC=0.5)',
+        '.model JP PJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=10p CGD=5p PB=1.0 FC=0.5)',
+        'Vdd vdd 0 12',
+        'Vss vss 0 -12',
+        'Vin1 in1 0 PULSE(-1.2 -0.2 50n 20n 20n 200n 500n)',
+        'Rg1 in1 g1 5k',
+        'Rd1 vdd d1 2k',
+        'J1 d1 g1 0 JN',
+        'Vin2 in2 0 PULSE(1.2 0.2 50n 20n 20n 200n 500n)',
+        'Rg2 in2 g2 5k',
+        'Rd2 vss d2 2k',
+        'J2 d2 g2 0 JP',
+        '.end',
+      ].join('\n');
+      const tr = runNativeAnalysis(net, '.tran 2n 400n');
+      const plot = tr.raw.plots[0]!;
+      const getR = (name: string) =>
+        (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === name)] as { kind: 'real'; data: Float64Array }).data;
+
+      const ig1 = getR('ig(j1)');
+      const irg1 = getR('i(rg1)');
+      const id1 = getR('id(j1)');
+      const ird1 = getR('i(rd1)');
+      const ig2 = getR('ig(j2)');
+      const irg2 = getR('i(rg2)');
+      const id2 = getR('id(j2)');
+      const ird2 = getR('i(rd2)');
+      const vd1 = getR('v(d1)');
+      const vd2 = getR('v(d2)');
+
+      let maxIg1 = 0;
+      let maxIgKclErr = 0;
+      let maxIdKclErr = 0;
+      for (let k = 0; k < ig1.length; k++) {
+        maxIg1 = Math.max(maxIg1, Math.abs(ig1[k]!));
+        maxIgKclErr = Math.max(
+          maxIgKclErr,
+          Math.abs(ig1[k]! - irg1[k]!),
+          Math.abs(ig2[k]! - irg2[k]!),
+        );
+        maxIdKclErr = Math.max(
+          maxIdKclErr,
+          Math.abs(id1[k]! - ird1[k]!),
+          Math.abs(id2[k]! - ird2[k]!),
+        );
+        // Symmetric NJF and PJF drain waveforms must be exact negatives
+        expect(Math.abs(vd1[k]! + vd2[k]!)).toBeLessThan(1e-6);
+      }
+      // Non-trivial displacement gate current during 20 ns edge (> 50 uA)
+      expect(maxIg1).toBeGreaterThan(5e-5);
+      // Gate KCL (linear Rg vs exact integrated jfetIgs+jfetIgd) holds to sub-nA
+      expect(maxIgKclErr).toBeLessThan(1e-9);
+      // Drain KCL (quadratic Id(vgs) evaluated on linearly interpolated grid vs Rd) within < 0.2% of ~3 mA
+      expect(maxIdKclErr).toBeLessThan(5e-6);
+    });
+  });
 });

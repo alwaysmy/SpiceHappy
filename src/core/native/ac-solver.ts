@@ -16,6 +16,7 @@ import {
   emitAcEntry,
   evalBehavioralMna,
   evalBjtGummelPoon,
+  evalJfetCaps,
   evalJfetOrMesfet,
   evalMosCaps,
   evalMosLevel1,
@@ -178,6 +179,7 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
       cbs: caps.cbs,
     });
   }
+  const jfetCaps: AcSmallSignal['jfetCaps'] = [];
   const triplets: AcSmallSignal['triplets'] = [];
   if (this.hasBehavioralOrSwitch) {
     const nNodes = this.nodes.length;
@@ -198,6 +200,10 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
       const vsVal = dev.s >= 0 ? dcX[dev.s]! : 0;
       const { gm, gds, ggs, ggd } = evalJfetOrMesfet(dev, vgVal - vsVal, vdVal - vsVal);
       const { d, g, s } = dev;
+      if (dev.hasCap) {
+        const { cgs, cgd } = evalJfetCaps(dev, vgVal - vsVal, vdVal - vsVal);
+        if (cgs > 0 || cgd > 0) jfetCaps.push({ g, s, d, cgs, cgd });
+      }
       if (d >= 0 && g >= 0) triplets.push({ r: d, c: g, g: gm });
       if (d >= 0 && s >= 0) triplets.push({ r: d, c: s, g: -(gm + gds) });
       if (d >= 0) triplets.push({ r: d, c: d, g: gds });
@@ -267,7 +273,7 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
       }
     }
   }
-  return { diodes, bjts, mosfets, triplets };
+  return { diodes, bjts, mosfets, jfetCaps, triplets };
 }
 
 function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: AcSmallSignal): {
@@ -345,6 +351,10 @@ function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: 
       addCap(m.g, m.b, m.cgb);
       addCap(m.b, m.d, m.cbd);
       addCap(m.b, m.s, m.cbs);
+    }
+    for (const j of small.jfetCaps) {
+      addCap(j.g, j.s, j.cgs);
+      addCap(j.g, j.d, j.cgd);
     }
     for (const t of small.triplets) {
       A.add(t.r, t.c, t.g, 0);
@@ -717,6 +727,10 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
         if (m.cgb > 0) varyingC.push({ ii: m.g, jj: m.b, val: m.cgb });
         if (m.cbd > 0) varyingC.push({ ii: m.b, jj: m.d, val: m.cbd });
         if (m.cbs > 0) varyingC.push({ ii: m.b, jj: m.s, val: m.cbs });
+      }
+      for (const j of small.jfetCaps) {
+        if (j.cgs > 0) varyingC.push({ ii: j.g, jj: j.s, val: j.cgs });
+        if (j.cgd > 0) varyingC.push({ ii: j.g, jj: j.d, val: j.cgd });
       }
       for (const t of small.triplets) {
         baseRe[t.r * size + t.c]! += t.g;
