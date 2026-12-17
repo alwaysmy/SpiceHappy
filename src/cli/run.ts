@@ -66,6 +66,12 @@ function measuresFor(plot: RawFile['plots'][number]): Record<string, unknown> | 
 
 export async function runCommand(netlist: string, opts: RunCliOptions): Promise<SolverRunReport[]> {
   const config = await loadConfig(opts.config);
+  const rawTokens = opts.solver.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (rawTokens.includes('native')) {
+    throw new Error(
+      `run: 'native' is a built-in engine, not an external solver — use 'spicehappy sim -s native <netlist>' instead`,
+    );
+  }
   // solver 列表/超时校验的唯一来源（审计 §8）：与 compare 及未来 HTTP/MCP 同一函数。
   const solverIds = parseSolverList(opts.solver, config, { context: 'run' });
   const timeoutMs = parseTimeoutMs(opts.timeout, { flag: '--timeout' });

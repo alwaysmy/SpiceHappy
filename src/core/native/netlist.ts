@@ -94,9 +94,9 @@ export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, r
   vdmos: ['nchan', 'pchan', 'vto', 'kp', 'lambda', 'mtriode', 'rd', 'rs', 'rg', 'rb', 'is', 'n', 'bv', 'ibv', 'cjo', 'vj', 'm', 'fc', 'tt', 'cgdmax', 'cgdmin', 'a', 'cgs', 'tnom', 'xti', 'eg'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
-  r: ['noiseless', 't_abs'],
-  j: ['vto', 'beta', 'lambda', 'is'],
-  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is'],
+  r: ['noiseless', 't_abs', 'tc1', 'tc2', 'tc', 'tce', 'tnom'],
+  j: ['vto', 'beta', 'lambda', 'is', 'tnom', 'betatce', 'vtotc'],
+  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'tnom', 'betatce', 'vtotc'],
 };
 
 /**
@@ -327,6 +327,7 @@ function elementFamily(kind: string): NativeModelFamily | null {
   if (kind === 'D') return 'd';
   if (kind === 'Q') return 'q';
   if (kind === 'M') return 'm';
+  if (kind === 'R') return 'r';
   if (kind === 'S') return 's';
   if (kind === 'W') return 'w';
   if (kind === 'J') return 'j';
@@ -632,7 +633,9 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         }
         const assignMatch = new RegExp(`^${kind}=(.+)$`, 'i').exec(valTok);
         e.value = parseSpiceNumber(assignMatch ? assignMatch[1]! : valTok);
-        if ((kind === 'C' || kind === 'L') && p.length > restStart) {
+        if (kind === 'R' && p.length > restStart) {
+          e.params = parseParams(p.slice(restStart));
+        } else if ((kind === 'C' || kind === 'L') && p.length > restStart) {
           const extra = parseParams(p.slice(restStart));
           if (extra['ic'] !== undefined) e.params['ic'] = extra['ic'];
         }
@@ -1059,6 +1062,27 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   if (elements.length === 0) throw new Error('native backend found no supported elements in the netlist');
   if (temperatureC <= -273.15) {
     throw new Error(`invalid .temp ${temperatureC} °C (must be > -273.15 °C)`);
+  }
+  // Apply SPICE3f5 / LTspice resistor thermal scaling (TC1/TC2/TC or TCE, with TNOM & T_ABS)
+  for (const e of elements) {
+    if (e.kind !== 'R') continue;
+    const mParams = e.model !== undefined ? models.get(e.model)?.params : undefined;
+    const tc1 = e.params['tc1'] ?? e.params['tc'] ?? mParams?.['tc1'] ?? mParams?.['tc'] ?? 0;
+    const tc2 = e.params['tc2'] ?? mParams?.['tc2'] ?? 0;
+    const tce = e.params['tce'] ?? mParams?.['tce'];
+    if (tc1 === 0 && tc2 === 0 && (tce === undefined || tce === 0)) continue;
+    const effTempC = e.params['t_abs'] ?? mParams?.['t_abs'] ?? temperatureC;
+    const tnomC = e.params['tnom'] ?? mParams?.['tnom'] ?? 27;
+    const dT = effTempC - tnomC;
+    if (dT === 0) continue;
+    const factor =
+      tce !== undefined && tce !== 0
+        ? Math.pow(1.01, tce * dT)
+        : 1 + tc1 * dT + tc2 * dT * dT;
+    if (!(factor > 0) || !Number.isFinite(factor)) {
+      throw new Error(`resistor ${e.name} thermal scaling factor ${factor} at T=${effTempC} °C is non-positive`);
+    }
+    e.value *= factor;
   }
   // Annotation-only parameters never change the native equations but must be
   // visible as "not modelled" (docs/native-engine.md §1.3).

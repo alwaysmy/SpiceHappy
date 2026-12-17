@@ -15,6 +15,13 @@ export function solveDcSweep(
   sourceName: string,
   values: ArrayLike<number>,
 ): { voltages: Record<string, Float64Array>; branchCurrents: Record<string, Float64Array> } {
+  const target = this.elements.find((e) => (e.kind === 'V' || e.kind === 'I') && e.name === sourceName);
+  if (!target) {
+    throw new Error(
+      `native .dc sweep requires an existing independent V or I source; '${sourceName}' not found ` +
+        `(for temperature sweeps use .temp or an external solver)`,
+    );
+  }
   const points = values.length;
   const n = this.nodes.length;
   const branches = this.branchList('dc');

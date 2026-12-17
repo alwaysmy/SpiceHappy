@@ -93,35 +93,35 @@ export function evaluateSpiceExpr(
   };
 
   const parseMul = (): number => {
-    let left = parsePow();
+    let left = parseUnary();
     while (true) {
       const ch = peek();
-      if (ch === '*' && s[pos + 1] !== '*') { pos++; left *= parsePow(); }
-      else if (ch === '/') { pos++; left /= parsePow(); }
+      if (ch === '*' && s[pos + 1] !== '*') { pos++; left *= parseUnary(); }
+      else if (ch === '/') { pos++; left /= parseUnary(); }
       else break;
     }
     return left;
-  };
-
-  const parsePow = (): number => {
-    const base = parseUnary();
-    skipWs();
-    if (s.startsWith('**', pos)) {
-      pos += 2;
-      return Math.pow(base, parsePow());
-    }
-    if (s[pos] === '^') {
-      pos++;
-      return Math.pow(base, parsePow());
-    }
-    return base;
   };
 
   const parseUnary = (): number => {
     const ch = peek();
     if (ch === '+') { pos++; return parseUnary(); }
     if (ch === '-') { pos++; return -parseUnary(); }
-    return parsePrimary();
+    return parsePow();
+  };
+
+  const parsePow = (): number => {
+    const base = parsePrimary();
+    skipWs();
+    if (s.startsWith('**', pos)) {
+      pos += 2;
+      return Math.pow(base, parseUnary());
+    }
+    if (s[pos] === '^') {
+      pos++;
+      return Math.pow(base, parseUnary());
+    }
+    return base;
   };
 
   const parsePrimary = (): number => {
@@ -162,7 +162,7 @@ export function evaluateSpiceExpr(
         return evalBuiltin(name, args, expr, rng);
       }
       if (name === 'pi') return Math.PI;
-      if (name === 'temp') return 27;
+      if (name === 'temp') return params.get('temp') ?? 27;
       const pv = params.get(name);
       if (pv !== undefined) return pv;
       throw new Error(`unknown parameter '${idMatch[0]}' in expression '${expr}'`);
@@ -297,8 +297,10 @@ function tryLowerAffineEValue(line: string, params: ReadonlyMap<string, number>)
 
   // Pattern A: [coeff*]V(n1[,n2])[+/-offset]
   // Pattern B: offset[+/-][coeff*]V(n1[,n2])
-  const vReA = /^([+-]?(?:[A-Za-z0-9_.+-]+\*)?)V\(([^,)]+)(?:,([^)]+))?\)([+-].+)?$/i;
-  const vReB = /^([+-]?[A-Za-z0-9_.+-]+)([+-])((?:[A-Za-z0-9_.+-]+\*)?)V\(([^,)]+)(?:,([^)]+))?\)$/i;
+  // Coeff tokens may only contain +/- inside scientific exponents ([eE][+-]),
+  // never unparenthesized additive operators (so `1+2*V(in)` hits Pattern B, not A).
+  const vReA = /^([+-]?(?:(?:[A-Za-z0-9_.]|[eE][+-])+\*)?)V\(([^,)]+)(?:,([^)]+))?\)([+-].+)?$/i;
+  const vReB = /^([+-]?(?:[A-Za-z0-9_.]|[eE][+-])+)([+-])((?:(?:[A-Za-z0-9_.]|[eE][+-])+\*)?)V\(([^,)]+)(?:,([^)]+))?\)$/i;
   let gain = 1;
   let ctrlP: string;
   let ctrlM: string;
@@ -787,10 +789,32 @@ export function preprocessNativeNetlist(
   }
   const pendingParams: Array<[string, string]> = [];
 
-  // Pass 1: collect .subckt blocks, .param definitions, and top-level lines
+  // Pass 1: collect .subckt blocks, .param definitions, .temp, and top-level lines
+  let parsedTempC: number | null = null;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
     const stripped = raw.replace(/(?:;|\s\$).*$/, '').trim();
+    if (/^\.temp\b/i.test(stripped)) {
+      const vals = stripped.replace(/^\.temp\b/i, '').trim().split(/\s+/).filter(Boolean);
+      if (vals.length === 1) {
+        try {
+          const v = evaluateSpiceExpr(vals[0]!, globalParams, rng);
+          if (Number.isFinite(v)) parsedTempC = v;
+        } catch {
+          // Defer invalid .temp reporting to parseNativeNetlist
+        }
+      }
+    } else if (/^\.options?\b/i.test(stripped)) {
+      const m = /\btemp\s*=\s*([^\s,]+)/i.exec(stripped);
+      if (m?.[1]) {
+        try {
+          const v = evaluateSpiceExpr(m[1], globalParams, rng);
+          if (Number.isFinite(v)) parsedTempC = v;
+        } catch {
+          // Defer invalid .options temp reporting to parseNativeNetlist
+        }
+      }
+    }
     if (/^\.subckt\b/i.test(stripped)) {
       const paramSplit = /\bparams:\s*(.*)$/i.exec(stripped);
       const header = (paramSplit ? stripped.slice(0, paramSplit.index) : stripped).replace(/^\.subckt\b/i, '').trim();
@@ -824,6 +848,10 @@ export function preprocessNativeNetlist(
       continue;
     }
     topLines.push(raw);
+  }
+
+  if (parsedTempC !== null && !globalParams.has('temp')) {
+    globalParams.set('temp', parsedTempC);
   }
 
   // Multi-pass `.param` resolution so forward references and `.step param`

@@ -608,40 +608,80 @@ export function evalBjtGummelPoon(
   gmfRaw: number;
   gmrRaw: number;
 } {
-  let eb = vbe / dev.vtf;
-  if (eb > 40) eb = 40;
-  else if (eb < -50) eb = -50;
-  let ec = vbc / dev.vtr;
-  if (ec > 40) ec = 40;
-  else if (ec < -50) ec = -50;
-  const exb = Math.exp(eb);
-  const exc = Math.exp(ec);
+  const BJT_EXP_MAX = 50;
+  const BJT_EXP_MIN = -50;
+  const BJT_E_MAX = Math.exp(BJT_EXP_MAX);
+  const BJT_E_MIN = Math.exp(BJT_EXP_MIN);
+  const eb = vbe / dev.vtf;
+  let exb: number;
+  let dexb: number;
+  if (eb > BJT_EXP_MAX) {
+    exb = BJT_E_MAX * (1 + eb - BJT_EXP_MAX);
+    dexb = BJT_E_MAX;
+  } else if (eb < BJT_EXP_MIN) {
+    exb = BJT_E_MIN;
+    dexb = 0;
+  } else {
+    exb = Math.exp(eb);
+    dexb = exb;
+  }
+  const ec = vbc / dev.vtr;
+  let exc: number;
+  let dexc: number;
+  if (ec > BJT_EXP_MAX) {
+    exc = BJT_E_MAX * (1 + ec - BJT_EXP_MAX);
+    dexc = BJT_E_MAX;
+  } else if (ec < BJT_EXP_MIN) {
+    exc = BJT_E_MIN;
+    dexc = 0;
+  } else {
+    exc = Math.exp(ec);
+    dexc = exc;
+  }
   const isat = dev.isat;
   const ifwd = isat * (exb - 1);
   const irev = isat * (exc - 1);
-  const gmfRaw = (isat / dev.vtf) * exb;
-  const gmrRaw = (isat / dev.vtr) * exc;
+  const gmfRaw = (isat / dev.vtf) * dexb;
+  const gmrRaw = (isat / dev.vtr) * dexc;
 
   // Non-ideal B-E / B-C base recombination currents (ISE/NE, ISC/NC)
   let iben = 0;
   let gben = 0;
   if (dev.ise > 0) {
-    let ebn = vbe / dev.vte;
-    if (ebn > 40) ebn = 40;
-    else if (ebn < -50) ebn = -50;
-    const exbn = Math.exp(ebn);
+    const ebn = vbe / dev.vte;
+    let exbn: number;
+    let dexbn: number;
+    if (ebn > BJT_EXP_MAX) {
+      exbn = BJT_E_MAX * (1 + ebn - BJT_EXP_MAX);
+      dexbn = BJT_E_MAX;
+    } else if (ebn < BJT_EXP_MIN) {
+      exbn = BJT_E_MIN;
+      dexbn = 0;
+    } else {
+      exbn = Math.exp(ebn);
+      dexbn = exbn;
+    }
     iben = dev.ise * (exbn - 1);
-    gben = (dev.ise / dev.vte) * exbn;
+    gben = (dev.ise / dev.vte) * dexbn;
   }
   let ibcn = 0;
   let gbcn = 0;
   if (dev.isc > 0) {
-    let ecn = vbc / dev.vtc;
-    if (ecn > 40) ecn = 40;
-    else if (ecn < -50) ecn = -50;
-    const excn = Math.exp(ecn);
+    const ecn = vbc / dev.vtc;
+    let excn: number;
+    let dexcn: number;
+    if (ecn > BJT_EXP_MAX) {
+      excn = BJT_E_MAX * (1 + ecn - BJT_EXP_MAX);
+      dexcn = BJT_E_MAX;
+    } else if (ecn < BJT_EXP_MIN) {
+      excn = BJT_E_MIN;
+      dexcn = 0;
+    } else {
+      excn = Math.exp(ecn);
+      dexcn = excn;
+    }
     ibcn = dev.isc * (excn - 1);
-    gbcn = (dev.isc / dev.vtc) * excn;
+    gbcn = (dev.isc / dev.vtc) * dexcn;
   }
 
   const ibe = ifwd / dev.bf + iben + 1e-12 * vbe;
@@ -913,11 +953,14 @@ export function evalMosLevel1(
 
   let vth = dev.vto0;
   let dvthDvsb = 0;
-  if (dev.gamma > 0 && vsb !== 0) {
-    const arg = Math.max(0.01, dev.phi + vsb);
-    const sArg = Math.sqrt(arg);
-    vth = dev.vto0 + dev.gamma * (sArg - Math.sqrt(dev.phi));
-    dvthDvsb = dev.gamma / (2 * sArg);
+  if (dev.gamma > 0) {
+    const rawArg = dev.phi + vsb;
+    const clamped = rawArg <= 0.01;
+    const sArg = Math.sqrt(clamped ? 0.01 : rawArg);
+    if (vsb !== 0) {
+      vth = dev.vto0 + dev.gamma * (sArg - Math.sqrt(dev.phi));
+    }
+    dvthDvsb = clamped ? 0 : dev.gamma / (2 * sArg);
   }
 
   const vov = vgs - vth;

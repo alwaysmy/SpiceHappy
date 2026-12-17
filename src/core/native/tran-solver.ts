@@ -1009,23 +1009,24 @@ export function solveTranImpl(
 
     for (let i = 0; i < n; i++) stateV[i] = x[i]!;
     for (let b = 0; b < nb; b++) stateI[b] = x[n + b]!;
+    if (usedStepHalving && capState !== undefined) {
+      const fresh = this.initNonlinearCapState(stateVd, stateVb, stateVm);
+      if (fresh) {
+        capState.dQPrev.set(fresh.dQPrev); capState.dIPrev.set(fresh.dIPrev);
+        capState.bQbePrev.set(fresh.bQbePrev); capState.bIbePrev.set(fresh.bIbePrev);
+        capState.bQbcPrev.set(fresh.bQbcPrev); capState.bIbcPrev.set(fresh.bIbcPrev);
+        capState.mQbdPrev.set(fresh.mQbdPrev); capState.mIbdPrev.set(fresh.mIbdPrev);
+        capState.mQbsPrev.set(fresh.mQbsPrev); capState.mIbsPrev.set(fresh.mIbsPrev);
+        capState.mCgsPrev.set(fresh.mCgsPrev); capState.mIgsPrev.set(fresh.mIgsPrev);
+        capState.mCgdPrev.set(fresh.mCgdPrev); capState.mIgdPrev.set(fresh.mIgdPrev);
+        capState.mQgdPrev.set(fresh.mQgdPrev);
+        capState.mCgbPrev.set(fresh.mCgbPrev); capState.mIgbPrev.set(fresh.mIgbPrev);
+      }
+    }
     if (method === 'trap') {
       if (usedStepHalving) {
         stateIc.set(subCurIc);
         dampNextStep = true;
-        if (capState !== undefined) {
-          const fresh = this.initNonlinearCapState(stateVd, stateVb, stateVm);
-          if (fresh) {
-            capState.dQPrev.set(fresh.dQPrev); capState.dIPrev.set(fresh.dIPrev);
-            capState.bQbePrev.set(fresh.bQbePrev); capState.bIbePrev.set(fresh.bIbePrev);
-            capState.bQbcPrev.set(fresh.bQbcPrev); capState.bIbcPrev.set(fresh.bIbcPrev);
-            capState.mQbdPrev.set(fresh.mQbdPrev); capState.mIbdPrev.set(fresh.mIbdPrev);
-            capState.mQbsPrev.set(fresh.mQbsPrev); capState.mIbsPrev.set(fresh.mIbsPrev);
-            capState.mCgsPrev.set(fresh.mCgsPrev); capState.mIgsPrev.set(fresh.mIgsPrev);
-            capState.mCgdPrev.set(fresh.mCgdPrev); capState.mIgdPrev.set(fresh.mIgdPrev);
-            capState.mCgbPrev.set(fresh.mCgbPrev); capState.mIgbPrev.set(fresh.mIgbPrev);
-          }
-        }
       } else {
         for (let c = 0; c < this.caps.length; c++) {
           const ci = capI[c]!;

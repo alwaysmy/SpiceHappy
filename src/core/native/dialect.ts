@@ -12,6 +12,8 @@
  *     MOSFET parameters (`VTH0`, `U0`, `TOX`, `KP`, `LAMBDA`) onto native Level-1 equivalents.
  */
 
+import { parseSpiceNumber } from './netlist.js';
+
 export interface DialectImportOptions {
   /** Convert BSIM / Level != 1 MOSFET models to Level-1 approximations during import. */
   importCompactModels?: boolean;
@@ -50,9 +52,10 @@ function polyMonomials(vars: string[], coeffCount: number): string[] {
     }
   }
   // Higher single-variable powers if POLY(1) has >4 coefficients
+  // Use signed exponentiation (^) rather than PWR (|x|^deg) so odd powers preserve sign.
   let deg = 4;
   while (n === 1 && out.length < coeffCount) {
-    out.push(`PWR(${vars[0]},${deg})`);
+    out.push(`(${vars[0]}^${deg})`);
     deg++;
   }
   return out;
@@ -192,11 +195,14 @@ function expandFuncCalls(line: string, funcs: Map<string, FuncDef>): string {
         }
         if (cur.trim() !== '') args.push(cur.trim());
         if (args.length !== def.params.length) break;
-        let expanded = def.body;
+        // Single-pass token replacement prevents variable capture (e.g. f(b, 1) on a+b).
+        const paramMap = new Map<string, string>();
         for (let i = 0; i < def.params.length; i++) {
-          const pRe = new RegExp(`\\b${def.params[i]!}\\b`, 'gi');
-          expanded = expanded.replace(pRe, `(${args[i]!})`);
+          paramMap.set(def.params[i]!.toLowerCase(), `(${args[i]!})`);
         }
+        const sortedNames = [...def.params].sort((a, b) => b.length - a.length).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const pRe = new RegExp(`\\b(?:${sortedNames.join('|')})\\b`, 'gi');
+        const expanded = def.body.replace(pRe, (tok) => paramMap.get(tok.toLowerCase()) ?? tok);
         out = out.slice(0, start) + `(${expanded})` + out.slice(closeIdx + 1);
         changed = true;
         re.lastIndex = start + expanded.length + 2;
@@ -259,8 +265,11 @@ function lowerCompactMosModel(line: string): { line: string; note: string } | nu
   const vto = params.get('VTO') ?? params.get('VTH0') ?? (mosType === 'PMOS' ? '-0.7' : '0.7');
   let kp = params.get('KP');
   if (!kp) {
-    const u0 = Number.parseFloat(params.get('U0') ?? params.get('UO') ?? (mosType === 'PMOS' ? '200' : '500'));
-    const tox = Number.parseFloat(params.get('TOX') ?? params.get('TOXE') ?? '1e-8');
+    const parseNumSafe = (raw: string, fallback: number): number => {
+      try { return parseSpiceNumber(raw); } catch { return fallback; }
+    };
+    const u0 = parseNumSafe(params.get('U0') ?? params.get('UO') ?? (mosType === 'PMOS' ? '200' : '500'), mosType === 'PMOS' ? 200 : 500);
+    const tox = parseNumSafe(params.get('TOX') ?? params.get('TOXE') ?? '1e-8', 1e-8);
     const epsOx = 3.453e-11; // F/m
     const u0SI = u0 > 1 ? u0 * 1e-4 : u0; // cm^2/Vs -> m^2/Vs
     const calcKp = Number.isFinite(u0SI) && Number.isFinite(tox) && tox > 0 ? u0SI * (epsOx / tox) : 1e-4;

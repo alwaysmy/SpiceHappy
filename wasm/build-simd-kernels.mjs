@@ -228,19 +228,22 @@ function buildEvalMosLevel1Batch() {
         ...loadSoa(5, 15), // phi
         OP.local_get, 37, OP.local_set, 17, // dvth = 0
 
-        // body effect: if any (gamma > 0 && vsb !== 0)
+        // body effect: if any (gamma > 0) — note dvth/dvsb is non-zero at vsb == 0
         OP.local_get, 14, OP.local_get, 37, ...OP.f64x2_gt(),
-        OP.local_get, 13, OP.local_get, 37, ...OP.f64x2_ne(),
-        ...OP.v128_and(),
         OP.local_tee, 44,
         ...OP.v128_any_true(),
         0x04, T.void, // if
-          // sArg = sqrt(max(0.01, phi + vsb))
-          OP.local_get, 41,
+          // phiPlusVsb in 19; sArg = sqrt(max(0.01, phiPlusVsb))
           OP.local_get, 15, OP.local_get, 13, ...OP.f64x2_add(),
+          OP.local_tee, 19,
+          OP.local_get, 41,
           ...OP.f64x2_max(),
           ...OP.f64x2_sqrt(),
           OP.local_set, 18,
+          // unclampedMask in 32 (overwritten by onMask below): (phi + vsb > 0.01) && (gamma > 0)
+          OP.local_get, 19, OP.local_get, 41, ...OP.f64x2_gt(),
+          OP.local_get, 44, ...OP.v128_and(),
+          OP.local_set, 32,
           // vth_new = vth0 + gamma * (sArg - sqrtPhi)
           OP.local_get, 16,
           OP.local_get, 14,
@@ -254,12 +257,12 @@ function buildEvalMosLevel1Batch() {
           OP.local_get, 44,
           ...OP.v128_bitselect(),
           OP.local_set, 16,
-          // dvth = gamma / (2 * sArg)
+          // dvth = (phi + vsb > 0.01 && gamma > 0) ? gamma / (2 * sArg) : 0
           OP.local_get, 14,
           OP.local_get, 40, OP.local_get, 18, ...OP.f64x2_mul(),
           ...OP.f64x2_div(),
           OP.local_get, 37,
-          OP.local_get, 44,
+          OP.local_get, 32,
           ...OP.v128_bitselect(),
           OP.local_set, 17,
         OP.end,

@@ -109,7 +109,9 @@ function judgeDb(plot: string, variable: string, metric: string, ref: number, ot
 }
 
 function judgePhase(plot: string, variable: string, metric: string, ref: number, other: number, tol: Tolerances): MetricComparison {
-  const diff = other - ref;
+  // Wrap phase difference into (-180, 180] so +179° vs -179° is 2°, not 358°.
+  let diff = ((other - ref + 180) % 360 + 360) % 360 - 180;
+  if (diff <= -180) diff += 360;
   const ok = Math.abs(diff) <= tol.phaseAbsDeg;
   return {
     plot, variable, metric,

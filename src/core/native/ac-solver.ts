@@ -92,7 +92,7 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
     const arg = Math.max(Math.min(vd / dev.nvt, 80), -80);
     const ex = Math.exp(arg);
     const gdFwd = (dev.isat / dev.nvt) * ex;
-    let gd = gdFwd;
+    let gd = gdFwd + 1e-12;
     if (dev.bv > 0) {
       const ib = dev.ibv * Math.exp(Math.max(Math.min(-(vd + dev.bv) / dev.nvt, 60), -60));
       gd += ib / dev.nvt;
@@ -127,8 +127,8 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
       c: idx(c),
       b: idx(b),
       e: idx(em),
-      gbe: gp.gbe - 1e-12,
-      gbc: gp.gbc - 1e-12,
+      gbe: gp.gbe,
+      gbc: gp.gbc,
       gm: gp.gm,
       gmr: gp.gmr,
       cbe,
@@ -751,6 +751,9 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
       }
       for (let k = 0; k < varyingL.length; k++) {
         const item = varyingL[k]!;
+        if (!(w * item.val > 0)) {
+          throw new Error('inductor cannot be evaluated at DC (w*L == 0) in AC analysis');
+        }
         const yIm = -1 / (w * item.val);
         const ii = item.ii;
         const jj = item.jj;

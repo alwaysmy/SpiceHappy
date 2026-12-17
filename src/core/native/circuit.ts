@@ -454,8 +454,8 @@ export class NativeCircuit {
       const b = e.behavioral!;
       const expr =
         b.mode === 'table' && b.tablePairs
-          ? compileBehavioralTable(b.expr, b.tablePairs.map(([x, y]) => `(${x},${y})`).join(' '), `${e.name} TABLE`)
-          : compileBehavioralExpr(b.expr);
+          ? compileBehavioralTable(b.expr, b.tablePairs.map(([x, y]) => `(${x},${y})`).join(' '), `${e.name} TABLE`, this.temperatureC)
+          : compileBehavioralExpr(b.expr, this.temperatureC);
       return {
         e,
         kind: b.kind,
@@ -476,19 +476,26 @@ export class NativeCircuit {
         const isP = mtype === 'pjf' || mtype === 'pmf';
         const isMesfet = e.kind === 'Z' || mtype === 'nmf' || mtype === 'pmf';
         const area = e.value > 0 ? e.value : 1;
+        const tnomC = params['tnom'] ?? 27;
+        const dT = this.temperatureC - tnomC;
+        const vtoNom = params['vto'] ?? -2.0;
+        const vtotc = params['vtotc'] ?? 0;
+        const betaNom = (params['beta'] ?? (isMesfet ? 2.5e-3 : 1e-4)) * area;
+        const betatce = params['betatce'] ?? 0;
+        const betaScaled = betatce !== 0 && dT !== 0 ? betaNom * Math.pow(1.01, betatce * dT) : betaNom;
         return {
           d: resolveIdx(e.nodes[0]),
           g: resolveIdx(e.nodes[1]),
           s: resolveIdx(e.nodes[2]),
           pol: isP ? -1 : 1,
           isMesfet,
-          vto: params['vto'] ?? -2.0,
-          beta: (params['beta'] ?? (isMesfet ? 2.5e-3 : 1e-4)) * area,
+          vto: vtoNom + vtotc * dT,
+          beta: betaScaled,
           lambda: params['lambda'] ?? 0,
           alpha: params['alpha'] ?? 2.0,
           b: params['b'] ?? 0.3,
-          isat: (params['is'] ?? 1e-14) * area,
-          nvt: VT,
+          isat: scaleIsat((params['is'] ?? 1e-14) * area, tnomC, 1.11, 3.0, 1.0),
+          nvt: vtTemp,
         };
       });
 
@@ -1307,6 +1314,7 @@ export class NativeCircuit {
       let ieq: number;
       if (
         plan.dCacheValid[d] === 1 &&
+        !(dev.hasCap && isTrap && capState !== undefined) &&
         Math.abs(vdi - plan.dCacheV[d]!) <= 1e-5 * Math.max(Math.abs(vdi), Math.abs(plan.dCacheV[d]!)) + 1e-7 &&
         (!dev.hasCap || (capKey === plan.dCacheDt[d]! && pv === plan.dCachePrevV[d]!))
       ) {
@@ -1333,12 +1341,22 @@ export class NativeCircuit {
         let idd = idFwd + 1e-12 * vdi;
         gd = gdFwd + 1e-12;
         if (dev.bv > 0) {
-          let bvArg = -(vdi + dev.bv) / nvt;
-          if (bvArg > 60) bvArg = 60;
-          else if (bvArg < -60) bvArg = -60;
-          const ib = dev.ibv * Math.exp(bvArg);
-          idd -= ib;
-          gd += ib / nvt;
+          const bvArg = -(vdi + dev.bv) / nvt;
+          let ebv: number;
+          let debv: number;
+          if (bvArg > 60) {
+            const e60 = Math.exp(60);
+            ebv = e60 * (1 + bvArg - 60);
+            debv = e60;
+          } else if (bvArg < -60) {
+            ebv = Math.exp(-60);
+            debv = 0;
+          } else {
+            ebv = Math.exp(bvArg);
+            debv = ebv;
+          }
+          idd -= dev.ibv * ebv;
+          gd += (dev.ibv / nvt) * debv;
         }
         if (dt > 0 && dev.hasCap && (capState !== undefined || prevVd !== undefined)) {
           const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);
@@ -1392,6 +1410,7 @@ export class NativeCircuit {
       let ieqCe: number;
       if (
         plan.bCacheValid[q] === 1 &&
+        !(dev.hasCap && isTrap && capState !== undefined) &&
         Math.abs(vbe - plan.bCacheV[2 * q]!) <= 1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7 &&
         Math.abs(vbc - plan.bCacheV[2 * q + 1]!) <= 1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7 &&
         (!dev.hasCap || (capKey === plan.bCacheDt[q]! && pVbe === plan.bCachePrevV[2 * q]! && pVbc === plan.bCachePrevV[2 * q + 1]!))
@@ -1628,6 +1647,7 @@ export class NativeCircuit {
         let ieqGb = 0;
         if (
           plan.mCacheValid[m] === 1 &&
+          !(hasCap && isTrap && capState !== undefined) &&
           Math.abs(vgs - plan.mCacheV[baseM]!) <= 1e-5 * Math.max(Math.abs(vgs), Math.abs(plan.mCacheV[baseM]!)) + 1e-7 &&
           Math.abs(vds - plan.mCacheV[baseM + 1]!) <= 1e-5 * Math.max(Math.abs(vds), Math.abs(plan.mCacheV[baseM + 1]!)) + 1e-7 &&
           Math.abs(vsb - plan.mCacheV[baseM + 2]!) <= 1e-5 * Math.max(Math.abs(vsb), Math.abs(plan.mCacheV[baseM + 2]!)) + 1e-7 &&
@@ -2011,12 +2031,22 @@ export class NativeCircuit {
       let idd = idFwd + 1e-12 * vdi;
       let gd = gdFwd + 1e-12;
       if (dev.bv > 0) {
-        let bvArg = -(vdi + dev.bv) / nvt;
-        if (bvArg > 60) bvArg = 60;
-        else if (bvArg < -60) bvArg = -60;
-        const ib = dev.ibv * Math.exp(bvArg);
-        idd -= ib;
-        gd += ib / nvt;
+        const bvArg = -(vdi + dev.bv) / nvt;
+        let ebv: number;
+        let debv: number;
+        if (bvArg > 60) {
+          const e60 = Math.exp(60);
+          ebv = e60 * (1 + bvArg - 60);
+          debv = e60;
+        } else if (bvArg < -60) {
+          ebv = Math.exp(-60);
+          debv = 0;
+        } else {
+          ebv = Math.exp(bvArg);
+          debv = ebv;
+        }
+        idd -= dev.ibv * ebv;
+        gd += (dev.ibv / nvt) * debv;
       }
       if (dt > 0 && dev.hasCap && (capState !== undefined || prevVd !== undefined)) {
         const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);
@@ -2762,10 +2792,22 @@ export class NativeCircuit {
         let idd = idFwd + 1e-12 * vdi;
         let gd = gdFwd + 1e-12;
         if (dev.bv > 0) {
-          const eb = Math.exp(Math.max(Math.min(-(vdi + dev.bv) / nvt, 60), -60));
-          const ib = dev.ibv * eb;
-          idd -= ib;
-          gd += ib / nvt;
+          const bvArg = -(vdi + dev.bv) / nvt;
+          let ebv: number;
+          let debv: number;
+          if (bvArg > 60) {
+            const e60 = Math.exp(60);
+            ebv = e60 * (1 + bvArg - 60);
+            debv = e60;
+          } else if (bvArg < -60) {
+            ebv = Math.exp(-60);
+            debv = 0;
+          } else {
+            ebv = Math.exp(bvArg);
+            debv = ebv;
+          }
+          idd -= dev.ibv * ebv;
+          gd += (dev.ibv / nvt) * debv;
         }
         if (dtTran > 0 && dev.hasCap && (capState !== undefined || o.prevVd !== undefined)) {
           const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);

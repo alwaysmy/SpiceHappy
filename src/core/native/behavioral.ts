@@ -183,7 +183,7 @@ function extractVarPlaceholders(expr: string): { normalized: string; vars: BehVa
   return { normalized: out, vars };
 }
 
-export function compileBehavioralExpr(rawExpr: string): CompiledBehavioralExpr {
+export function compileBehavioralExpr(rawExpr: string, tempC = 27): CompiledBehavioralExpr {
   let trimmed = rawExpr.trim();
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     trimmed = trimmed.slice(1, -1).trim();
@@ -281,7 +281,7 @@ export function compileBehavioralExpr(rawExpr: string): CompiledBehavioralExpr {
         if (close.kind !== 'rparen') throw new Error(`missing ')' in call ${t.text}(...) of '${rawExpr}'`);
         return { op: 'call', fn: lower, args };
       }
-      if (lower === 'temp') return { op: 'const', value: 27 };
+      if (lower === 'temp') return { op: 'const', value: tempC };
       if (lower === 'pi') return { op: 'const', value: Math.PI };
       throw new Error(`unknown identifier '${t.text}' in behavioral expression '${rawExpr}'`);
     }
@@ -299,8 +299,8 @@ export function compileBehavioralExpr(rawExpr: string): CompiledBehavioralExpr {
  * Compile a SPICE `TABLE {expr} = (x0,y0) (x1,y1) ...` (or `TABLE {expr} ((x0,y0)(x1,y1)...)`)
  * into a CompiledBehavioralExpr whose root is a `table` node.
  */
-export function compileBehavioralTable(argExpr: string, pairsText: string, rawCard: string): CompiledBehavioralExpr {
-  const inner = compileBehavioralExpr(argExpr);
+export function compileBehavioralTable(argExpr: string, pairsText: string, rawCard: string, tempC = 27): CompiledBehavioralExpr {
+  const inner = compileBehavioralExpr(argExpr, tempC);
   const pairs: Array<[number, number]> = [];
   const pairRe = /\(\s*([^(),\s]+)\s*,\s*([^(),\s]+)\s*\)/g;
   let m: RegExpExecArray | null;

@@ -1,0 +1,302 @@
+import { describe, it, expect } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { runNativeAnalysis } from '../src/core/native/analyze.js';
+import { evaluateSpiceExpr } from '../src/core/native/preprocess.js';
+import { importDialectNetlist } from '../src/core/native/dialect.js';
+import { evalMosLevel1, type CompiledMos } from '../src/core/native/devices.js';
+import { compareSolverMetrics, DEFAULT_TOLERANCES } from '../src/core/validate/compare.js';
+import { extractMetrics } from '../src/core/validate/metrics.js';
+import type { RawPlot } from '../src/core/raw/types.js';
+
+const execFileAsync = promisify(execFile);
+const TSX_CLI = path.resolve(process.cwd(), 'src/cli/index.ts');
+
+function getOpVal(plot: RawPlot, varName: string): number {
+  const idx = plot.variables.findIndex((v) => v.name.toLowerCase() === varName.toLowerCase());
+  expect(idx, `expected variable ${varName} in plot`).toBeGreaterThanOrEqual(0);
+  const s = plot.series[idx]!;
+  expect(s.kind).toBe('real');
+  return (s as { kind: 'real'; data: Float64Array }).data[0]!;
+}
+
+describe('native-hardening-v8 regressions', () => {
+  describe('Batch 1: .temp, resistor TC1/TC2/TCE, JFET thermal, .dc fail-closed', () => {
+    it('propagates .temp into behavioral TEMP and .param expressions', () => {
+      const net = [
+        '* temp propagation',
+        '.temp 85',
+        '.param k={TEMP + 15}',
+        'V1 ref 0 {k}',
+        'Rref ref 0 1k',
+        'B1 out 0 V=TEMP',
+        'Rout out 0 1k',
+        '.op',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      expect(getOpVal(plot, 'v(ref)')).toBeCloseTo(100, 6);
+      expect(getOpVal(plot, 'v(out)')).toBeCloseTo(85, 6);
+    });
+
+    it('scales resistors with TC1/TC2 and TCE according to .temp and TNOM', () => {
+      const net = [
+        '* resistor thermal scaling',
+        '.temp 127',
+        'I1 0 n1 1m',
+        'R1 n1 0 1k TC1=1e-3 TC2=1e-5 TNOM=27',
+        'I2 0 n2 1m',
+        'R2 n2 0 1k TCE=0.5 TNOM=27',
+        '.op',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      // dT = 100: R1 = 1000 * (1 + 0.1 + 0.1) = 1200 ohm => 1.2 V
+      expect(getOpVal(plot, 'v(n1)')).toBeCloseTo(1.2, 6);
+      // R2 = 1000 * 1.01^(0.5 * 100) = 1000 * 1.01^50
+      const expectedR2 = 1000 * Math.pow(1.01, 50);
+      expect(getOpVal(plot, 'v(n2)')).toBeCloseTo(expectedR2 * 1e-3, 5);
+    });
+
+    it('scales JFET VTO (VTOTC) and BETA (BETATCE) with .temp', () => {
+      const makeNet = (tempC: number) => [
+        '* jfet temp',
+        `.temp ${tempC}`,
+        'Vdd d 0 10',
+        'Rd d dj 1k',
+        'J1 dj 0 0 JMOD',
+        '.model JMOD NJF(VTO=-2 BETA=1m VTOTC=-2m BETATCE=-0.5 TNOM=27)',
+        '.op',
+        '.end',
+      ].join('\n');
+      const r27 = runNativeAnalysis(makeNet(27), '.op');
+      const r127 = runNativeAnalysis(makeNet(127), '.op');
+      const id27 = getOpVal(r27.raw.plots[0]!, 'id(j1)');
+      const id127 = getOpVal(r127.raw.plots[0]!, 'id(j1)');
+      // At 27C: VTO=-2, BETA=1m => Id = 1m * (0 - (-2))^2 = 4mA
+      expect(id27).toBeCloseTo(4e-3, 5);
+      // At 127C: VTO=-2.2, BETA=1m * 1.01^(-50) => Id = BETA * 2.2^2
+      const expectedId127 = 1e-3 * Math.pow(1.01, -50) * 2.2 * 2.2;
+      expect(id127).toBeCloseTo(expectedId127, 5);
+    });
+
+    it('fails closed on .dc TEMP, unknown .dc source, and 2D .dc sweeps', () => {
+      const net = 'V1 in 0 5\nR1 in 0 1k\n.end\n';
+      expect(() => runNativeAnalysis(net, '.dc TEMP -40 125 25')).toThrow(/\.dc sweep requires an existing.*TEMP/i);
+      expect(() => runNativeAnalysis(net, '.dc Vmissing 0 5 1')).toThrow(/\.dc sweep requires an existing.*VMISSING/i);
+      expect(() => runNativeAnalysis(net, '.dc V1 0 5 1 V2 0 5 1')).toThrow(/1D \.dc/i);
+    });
+  });
+
+  describe('Nonlinear physics, preprocessor & dialect edge-case fixes', () => {
+    it('computes non-zero MOSFET body-effect gmb at vsb === 0 and zero when clamped', () => {
+      const dev: CompiledMos = {
+        d: 0, g: 1, s: 2, b: 3,
+        pol: 1,
+        isVdmos: false, mtriode: 1,
+        vto0: 0.7,
+        beta: 1e-3,
+        lam: 0.02,
+        gamma: 0.5,
+        phi: 0.6,
+        isat: 1e-14,
+        vt: 0.02585,
+        vcrit: 0.7,
+        oxideCap: 0, cgsOvl: 0, cgdOvl: 0, cgbOvl: 0,
+        cgdmax: 0, cgdmin: 0, vdmosA: 1, cgsVdmos: 0,
+        czbd: 0, czbs: 0, pb: 0.8, mj: 0.5, fc: 0.5, fcpb: 0.4, f1: 0, f2: 1, f3: 0,
+        hasCap: false,
+      };
+      const atZero = evalMosLevel1(dev, 2.0, 3.0, 0);
+      const expectedDvth = 0.5 / (2 * Math.sqrt(0.6));
+      expect(atZero.gmb).toBeCloseTo(atZero.gm * expectedDvth, 10);
+      expect(atZero.gmb).toBeGreaterThan(0);
+
+      // When phi + vsb <= 0.01, sArg is clamped so dvth/dvsb === 0 => gmb === 0
+      const clamped = evalMosLevel1(dev, 2.0, 3.0, -0.6);
+      expect(clamped.gmb).toBe(0);
+    });
+
+    it('matches SPICE/math precedence for unary minus vs exponentiation (-2^2 = -4)', () => {
+      const empty = new Map<string, number>();
+      expect(evaluateSpiceExpr('-2^2', empty)).toBe(-4);
+      expect(evaluateSpiceExpr('-2**2', empty)).toBe(-4);
+      expect(evaluateSpiceExpr('(-2)^2', empty)).toBe(4);
+      expect(evaluateSpiceExpr('2^-3', empty)).toBeCloseTo(0.125, 12);
+    });
+
+    it('does not corrupt offset + coeff*V(in) in tryLowerAffineEValue', () => {
+      const net = [
+        '* affine E value',
+        'V1 in 0 3',
+        'E1 out 0 VALUE={1 + 2*V(in)}',
+        'R1 out 0 1k',
+        '.op',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      // 1 + 2*3 = 7 V (previously corrupted to 3*3 = 9 V)
+      expect(getOpVal(res.raw.plots[0]!, 'v(out)')).toBeCloseTo(7, 6);
+    });
+
+    it('fixes dialect POLY(1) odd powers, .func variable capture, and compact MOS TOX units', () => {
+      const polyNet = [
+        '* poly odd degree 5',
+        'V1 in 0 -2',
+        'E1 out 0 POLY(1) in 0 0 0 0 0 0 1',
+        'R1 out 0 1k',
+        '.op',
+        '.end',
+      ].join('\n');
+      const polyRes = runNativeAnalysis(polyNet, '.op');
+      expect(getOpVal(polyRes.raw.plots[0]!, 'v(out)')).toBeCloseTo(-32, 4);
+
+      const funcImp = importDialectNetlist('.func add(a,b) = {a + 2*b}\nV1 n1 0 {add(b, 1)}\n.param b=5\n');
+      expect(funcImp.netlist).toContain('((b) + 2*(1))');
+
+      const mosImp = importDialectNetlist('.model N1 NMOS(LEVEL=49 VTH0=0.5 U0=400 TOX=10n)\n', { importCompactModels: true });
+      // u0=400 cm^2/Vs = 0.04 m^2/Vs, epsOx=3.453e-11, tox=1e-8 => KP = 0.04 * 3.453e-3 = 1.3812e-4
+      expect(mosImp.netlist).toMatch(/KP=1\.381\d?e-4/i);
+    });
+
+    it('wraps phase difference modulo 360 deg in compareSolverMetrics', () => {
+      const makeAcPlot = (phaseDeg: number): RawPlot => {
+        const rad = (phaseDeg * Math.PI) / 180;
+        const freqs = Float64Array.of(10, 100, 1000);
+        // Include a 1 -> 0.5 rolloff so phaseAt3dB / phase metrics are populated
+        const mags = [1.0, 0.707, 0.2];
+        const re = Float64Array.from(mags, (g) => g * Math.cos(rad));
+        const im = Float64Array.from(mags, (g) => g * Math.sin(rad));
+        return {
+          title: 'AC', plotname: 'AC Analysis', command: '.ac dec 2 10 1000',
+          flags: ['complex'], rawParams: {},
+          variables: [{ name: 'frequency', type: 'frequency' }, { name: 'v(out)', type: 'complex' }],
+          nPoints: 3,
+          series: [{ kind: 'real', data: freqs }, { kind: 'complex', re, im }],
+        };
+      };
+      const m1 = extractMetrics({ dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [makeAcPlot(179)] });
+      const m2 = extractMetrics({ dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [makeAcPlot(-179)] });
+      const cmp = compareSolverMetrics('ngspice', 'native', m1, m2, DEFAULT_TOLERANCES);
+      expect(cmp.verdict).toBe('pass');
+      const phaseEntry = cmp.metrics.find((m) => m.metric.toLowerCase().includes('phase'));
+      expect(phaseEntry).toBeDefined();
+      expect(phaseEntry!.absDiff).toBeCloseTo(2, 6);
+    });
+
+    it('converges cleanly on high-Vbe BJT overdrive via C1 linear continuation', () => {
+      const net = [
+        '* high Vbe BJT overdrive',
+        'Vcc c 0 5',
+        'Rc c q_c 100',
+        'Vbb b 0 3',
+        'Rb b q_b 100',
+        'Q1 q_c q_b 0 QMOD',
+        '.model QMOD NPN(IS=1e-14 BF=100)',
+        '.op',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      expect(Number.isFinite(getOpVal(plot, 'v(q_c)'))).toBe(true);
+      expect(getOpVal(plot, 'ic(q1)')).toBeGreaterThan(0.04);
+    });
+  });
+
+  describe('Batch 2: Device branch & terminal current export + .meas ic/ib/ie/id/ig/is', () => {
+    it('exports i(r*), i(d*), ic/ib/ie(q*), id/ig/is(m*) with KCL and supports .meas', () => {
+      const net = [
+        '* device currents + meas',
+        'Vcc vcc 0 12',
+        'Rc vcc c 2k',
+        'Rb vcc b 200k',
+        'Q1 c b e QNPN',
+        'Re e 0 1k',
+        '.model QNPN NPN(IS=1e-14 BF=100 RB=50 RC=10 RE=5)',
+        '.meas op meas_ic avg ic(q1)',
+        '.meas op meas_ir avg i(rc)',
+        '.op',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op', {}, ['.meas op meas_ic avg ic(q1)', '.meas op meas_ir avg i(rc)']);
+      const plot = res.raw.plots[0]!;
+      const names = plot.variables.map((v) => v.name);
+      // Synthetic parasitic resistors must NOT leak into exported variables
+      expect(names.some((n) => n.includes('r__q_'))).toBe(false);
+
+      const ic = getOpVal(plot, 'ic(q1)');
+      const ib = getOpVal(plot, 'ib(q1)');
+      const ie = getOpVal(plot, 'ie(q1)');
+      const irc = getOpVal(plot, 'i(rc)');
+      // Exact KCL & series equality
+      expect(ic).toBeCloseTo(irc, 9);
+      expect(ic + ib + ie).toBeCloseTo(0, 9);
+      expect(ic).toBeGreaterThan(2e-3);
+      expect(ib).toBeGreaterThan(2e-5);
+      // .meas ic(q1) and i(rc)
+      const mIc = res.measurements.find((m) => m.name === 'meas_ic');
+      const mIr = res.measurements.find((m) => m.name === 'meas_ir');
+      expect(mIc?.value).toBeCloseTo(ic, 9);
+      expect(mIr?.value).toBeCloseTo(irc, 9);
+    });
+
+    it('exports i(r*) and i(c*) in transient and complex AC without duplicating i(l*)', () => {
+      const net = [
+        '* RLC tran + ac currents',
+        'V1 in 0 DC 0 AC 1 PULSE(0 5 0 1u 1u 1m 2m)',
+        'R1 in n1 100',
+        'L1 n1 out 10m',
+        'C1 out 0 10u',
+        '.end',
+      ].join('\n');
+      const acRes = runNativeAnalysis(net, '.ac dec 5 10 10k');
+      const acNames = acRes.raw.plots[0]!.variables.map((v) => v.name);
+      expect(acNames).toContain('i(r1)');
+      expect(acNames).toContain('i(c1)');
+      expect(acNames.filter((n) => n === 'i(l1)').length).toBe(1);
+
+      const tranRes = runNativeAnalysis(net, '.tran 10u 500u');
+      const tranNames = tranRes.raw.plots[0]!.variables.map((v) => v.name);
+      expect(tranNames).toContain('i(r1)');
+      expect(tranNames).toContain('i(c1)');
+      expect(tranNames.filter((n) => n === 'i(l1)').length).toBe(1);
+    });
+  });
+
+  describe('CLI regressions: sim --analysis single/repeated & run -s native hint', () => {
+    it('accepts single --analysis flag on CLI sim without throwing parseStringList error', async () => {
+      const circuit = path.resolve(process.cwd(), 'examples/regression/03_bjt_diffpair_op_ac.net');
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        ['--import', 'tsx', TSX_CLI, 'sim', circuit, '-s', 'native', '--analysis', '.op', '--json'],
+        { cwd: process.cwd(), timeout: 20_000 },
+      );
+      const parsed = JSON.parse(stdout);
+      expect(parsed.status).toBe('ok');
+      expect(parsed.runs[0].analysis).toBe('.op');
+      expect(parsed.runs[0].metrics.plots[0].variables['ic(q1)']).toBeDefined();
+    }, 25_000);
+
+    it('gives actionable hint when passing -s native to run subcommand', async () => {
+      const circuit = path.resolve(process.cwd(), 'examples/regression/03_bjt_diffpair_op_ac.net');
+      let stderr = '';
+      let exitCode = 0;
+      try {
+        await execFileAsync(
+          process.execPath,
+          ['--import', 'tsx', TSX_CLI, 'run', circuit, '-s', 'native'],
+          { cwd: process.cwd(), timeout: 20_000 },
+        );
+      } catch (err: unknown) {
+        const e = err as { stderr?: string; code?: number };
+        stderr = e.stderr ?? '';
+        exitCode = e.code ?? 1;
+      }
+      expect(exitCode).not.toBe(0);
+      expect(stderr).toMatch(/spicehappy sim -s native/i);
+    }, 25_000);
+  });
+});

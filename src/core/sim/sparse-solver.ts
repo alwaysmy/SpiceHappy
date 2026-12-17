@@ -560,7 +560,7 @@ export class DenseSolver implements SparseSolver {
         const v = Math.abs(a[i * n + k]!);
         if (v > best) { best = v; p = i; }
       }
-      if (best < 1e-14) throw new Error('matrix is singular');
+      if (!(best > 1e-18) || !Number.isFinite(best)) throw new Error('matrix is singular');
       if (p !== k) {
         for (let j = 0; j < n; j++) {
           const t = a[k * n + j]!; a[k * n + j] = a[p * n + j]!; a[p * n + j] = t;
@@ -645,7 +645,7 @@ export class DenseComplexSolver implements ComplexSparseSolver {
           p = i;
         }
       }
-      if (best < 1e-14) throw new Error('matrix is singular');
+      if (!(best > 1e-18) || !Number.isFinite(best)) throw new Error('matrix is singular');
       if (p !== k) {
         for (let j = 0; j < n; j++) {
           const tr = re[k * n + j]!; re[k * n + j] = re[p * n + j]!; re[p * n + j] = tr;

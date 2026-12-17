@@ -10,6 +10,7 @@ import type { RawFile, RawPlot, Series } from '../raw/types.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
+import { extractComplexDeviceCurrents, extractRealDeviceCurrents } from './device-currents.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
 import { preprocessNativeNetlist, substituteNativeCardExprs } from './preprocess.js';
@@ -103,6 +104,9 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
     // .dc [lin] <source> <start> <stop> <step>
     const args = p[0]?.toLowerCase() === 'lin' ? p.slice(1) : p;
     if (args.length < 4) throw new Error(`.dc needs <source> <start> <stop> <step>: ${trimmed}`);
+    if (args.length > 4) {
+      throw new Error(`native backend only supports 1D .dc sweeps (nested 2D .dc not supported): ${trimmed}`);
+    }
     if (args[0]!.toLowerCase() === 'oct' || args[0]!.toLowerCase() === 'dec') {
       throw new Error(`native backend only supports linear .dc sweeps: ${trimmed}`);
     }
@@ -122,6 +126,12 @@ function parseNativeNumber(token: string): number {
   return parseSpiceNumber(token);
 }
 
+function seriesVarType(name: string, data: Series): string {
+  if (data.kind === 'complex') return 'complex';
+  if (/^i[cbe dgs]?\(/i.test(name) || /^i[cbedgs]?\(/i.test(name)) return 'current';
+  return 'voltage';
+}
+
 function rawPlot(
   title: string,
   plotname: string,
@@ -133,7 +143,7 @@ function rawPlot(
 ): RawPlot {
   const variables = [
     ...(axis ? [{ name: axisName, type: axisType }] : []),
-    ...series.map((s) => ({ name: s.name, type: s.data.kind === 'complex' ? 'complex' : 'voltage' })),
+    ...series.map((s) => ({ name: s.name, type: seriesVarType(s.name, s.data) })),
   ];
   return {
     title,
@@ -220,12 +230,26 @@ function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnin
       continue;
     }
     const want = parts.length > 0 ? parts : plot.variables.filter((v) => /^v\(/i.test(v.name)).map((v) => v.name);
-    // Precompute harmonic cos/sin tables once per .four card via Chebyshev recurrence
-    // (shared across all variables instead of 9*N*V transcendentals).
-    const cosTab = Array.from({ length: 10 }, () => new Float64Array(n));
-    const sinTab = Array.from({ length: 10 }, () => new Float64Array(n));
-    for (let j = 0; j < n; j++) {
-      const theta = (-2 * Math.PI * j) / n;
+    // Uniformly resample [tStart, tEnd) via linear interpolation (standard SPICE .four
+    // behavior) so adaptive non-uniform LTE timesteps never skew harmonic/THD weights.
+    const nUniform = Math.max(64, Math.min(2048, n));
+    const sampleIdx = new Int32Array(nUniform);
+    const sampleFrac = new Float64Array(nUniform);
+    let cursor = i0;
+    for (let j = 0; j < nUniform; j++) {
+      const tj = tStart + (j / nUniform) * period;
+      while (cursor + 1 < times.length - 1 && times[cursor + 1]! < tj) cursor++;
+      const t0 = times[cursor]!;
+      const t1 = times[cursor + 1] ?? t0;
+      const dt = t1 - t0;
+      sampleIdx[j] = cursor;
+      sampleFrac[j] = dt > 0 ? Math.max(0, Math.min(1, (tj - t0) / dt)) : 0;
+    }
+    // Precompute harmonic cos/sin tables once per .four card via Chebyshev recurrence.
+    const cosTab = Array.from({ length: 10 }, () => new Float64Array(nUniform));
+    const sinTab = Array.from({ length: 10 }, () => new Float64Array(nUniform));
+    for (let j = 0; j < nUniform; j++) {
+      const theta = (-2 * Math.PI * j) / nUniform;
       const c1 = Math.cos(theta);
       const s1 = Math.sin(theta);
       const twoC1 = 2 * c1;
@@ -257,19 +281,23 @@ function evaluateNativeFourCards(cards: readonly string[], plot: RawPlot, warnin
       const re = new Float64Array(10);
       const im = new Float64Array(10);
       let dc = 0;
-      for (let j = 0; j < n; j++) {
-        const xj = x[i0 + j]!;
+      for (let j = 0; j < nUniform; j++) {
+        const si = sampleIdx[j]!;
+        const f = sampleFrac[j]!;
+        const x0 = x[si]!;
+        const x1 = x[si + 1] ?? x0;
+        const xj = x0 + f * (x1 - x0);
         dc += xj;
         for (let k = 1; k <= 9; k++) {
           re[k]! += xj * cosTab[k]![j]!;
           im[k]! += xj * sinTab[k]![j]!;
         }
       }
-      dc /= n;
+      dc /= nUniform;
       out.push({ name: `four(${varName})_dc`, value: dc, analysisType: 'tran', card });
       const mags: number[] = [];
       for (let k = 1; k <= 9; k++) {
-        const mag = (2 / n) * Math.hypot(re[k]!, im[k]!);
+        const mag = (2 / nUniform) * Math.hypot(re[k]!, im[k]!);
         mags.push(mag);
         out.push({ name: `four(${varName})_h${k}`, value: mag, analysisType: 'tran', card });
       }
@@ -315,7 +343,7 @@ export function validateNativeAnalysis(
     warnings.push('.nodeset ignored: UIC transient skips the DC operating point (nodeset is a DC initial guess only)');
   }
   if (parsed.nodeset.size > 0 && analysis.kind === 'ac') {
-    warnings.push('.nodeset has no effect on AC analysis (small-signal solve around zero bias)');
+    warnings.push('.nodeset only seeds the DC operating point prior to AC linearization (no effect on linear circuits)');
   }
   return warnings;
 }
@@ -334,12 +362,17 @@ export function runNativeAnalysisOn(
 
     if (analysis.kind === 'op') {
       const dc = circuit.solveDc();
+      const opVoltArrays: Record<string, Float64Array> = {};
+      for (const n of circuit.nodes) opVoltArrays[n] = Float64Array.of(dc.voltages[n]!);
+      const existingBranches = new Set(Object.keys(dc.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+      const deviceCurrents = extractRealDeviceCurrents(circuit, opVoltArrays, existingBranches);
       const series: Array<{ name: string; data: Series }> = [
-        ...circuit.nodes.map((n) => ({ name: `v(${n})`, data: { kind: 'real' as const, data: Float64Array.of(dc.voltages[n]!) } })),
+        ...circuit.nodes.map((n) => ({ name: `v(${n})`, data: { kind: 'real' as const, data: opVoltArrays[n]! } })),
         ...Object.entries(dc.branchCurrents).map(([n, v]) => ({
           name: `i(${n.toLowerCase()})`,
           data: { kind: 'real' as const, data: Float64Array.of(v) },
         })),
+        ...deviceCurrents,
       ];
       const plot: RawPlot = {
         title: 'Operating Point',
@@ -347,7 +380,7 @@ export function runNativeAnalysisOn(
         command: '.op',
         flags: ['real'],
         rawParams: {},
-        variables: series.map((s) => ({ name: s.name, type: 'voltage' })),
+        variables: series.map((s) => ({ name: s.name, type: seriesVarType(s.name, s.data) })),
         nPoints: 1,
         series: series.map((s) => s.data),
       };
@@ -361,24 +394,28 @@ export function runNativeAnalysisOn(
         ...(analysis.tmax !== null ? { tmax: analysis.tmax } : {}),
       });
       warnings.push(...result.warnings);
+      const existingBranches = new Set(Object.keys(result.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+      const deviceCurrents = extractRealDeviceCurrents(circuit, result.voltages, existingBranches, result.times);
       const plot = rawPlot(
         'Transient Analysis',
         'Transient Analysis',
         card,
         'time',
         result.times,
-        [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents)],
+        [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents), ...deviceCurrents],
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     } else if (analysis.kind === 'ac') {
       const result = circuit.acSweep(analysis.fstart, analysis.fstop, analysis.points, analysis.scale);
+      const existingBranches = new Set(Object.keys(result.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+      const deviceCurrents = extractComplexDeviceCurrents(circuit, result.voltages, result.freqs, existingBranches);
       const plot = rawPlot(
         'AC Analysis',
         'AC Analysis',
         card,
         'frequency',
         result.freqs,
-        [...nodeSeriesComplex(circuit, result.voltages), ...branchSeriesComplex(result.branchCurrents)],
+        [...nodeSeriesComplex(circuit, result.voltages), ...branchSeriesComplex(result.branchCurrents), ...deviceCurrents],
         'frequency',
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
@@ -392,13 +429,15 @@ export function runNativeAnalysisOn(
       const axis = new Float64Array(points);
       for (let i = 0; i < points; i++) axis[i] = analysis.start + analysis.step * i;
       const sweepRes = circuit.solveDcSweep(analysis.source, axis);
+      const existingBranches = new Set(Object.keys(sweepRes.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+      const deviceCurrents = extractRealDeviceCurrents(circuit, sweepRes.voltages, existingBranches);
       const plot = rawPlot(
         'DC transfer characteristic',
         'DC transfer characteristic',
         card,
         analysis.source.toLowerCase(),
         axis,
-        [...nodeSeries(circuit, sweepRes.voltages), ...branchSeries(sweepRes.branchCurrents)],
+        [...nodeSeries(circuit, sweepRes.voltages), ...branchSeries(sweepRes.branchCurrents), ...deviceCurrents],
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     }

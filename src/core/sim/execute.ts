@@ -364,7 +364,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const externalNames = externalMeasureNames(plan);
   // Native model-parameter override is an offline diagnostic switch; it may
   // arrive through the request (CLI/HTTP/MCP) or the direct API options.
-  const autoUsesNative = solvers.includes(AUTO_REQUEST_ID) && canNativeHandleCircuit(circuit.text, plan.analyses, externalMeasures);
+  const autoUsesNative = solvers.includes(AUTO_REQUEST_ID) && canNativeHandleCircuit(circuit.text, plan.analyses, externalMeasures, circuit.baseDir ?? undefined);
   const needsNative = solvers.includes(NATIVE_ID) || autoUsesNative;
   const nativeModelParamOverride =
     needsNative && (req.nativeOptions?.allowUnsupportedModelParams === true || opts.nativeOptions?.allowUnsupportedModelParams === true);
@@ -707,7 +707,10 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
         const raw = parseRaw(await readFile(result.rawPath), task.solver);
         metrics = extractMetrics(raw);
       } catch (err) {
-        warnings.push(`raw parse failed: ${(err as Error).message}`);
+        const msg = `raw parse failed: ${(err as Error).message}`;
+        warnings.push(msg);
+        ok = false;
+        error = error ? `${error} | ${msg}` : msg;
       }
     }
 

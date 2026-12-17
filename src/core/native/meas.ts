@@ -140,15 +140,17 @@ function readExpr(text: string, card: string): { exprText: string; rest: string 
   return fail(card, `unbalanced parentheses in .meas expression '${t}'`);
 }
 
+const MEAS_CURRENT_FNS = new Set(['i', 'ic', 'ib', 'ie', 'id', 'ig', 'is']);
+
 function parseMeasExpr(text: string, card: string): MeasExpr {
   const t = text.trim();
   const m = /^([A-Za-z_]\w*)\s*\((.*)\)$/s.exec(t);
   if (!m) {
-    fail(card, `unsupported .meas expression '${t}' (expected v(...), i(...), mag(...), vdb(...), vp(...), real(...), imag(...))`);
+    fail(card, `unsupported .meas expression '${t}' (expected v(...), i(...), ic/ib/ie/id/ig/is(...), mag(...), vdb(...), vp(...), real(...), imag(...))`);
   }
   const fn = m[1]!.toLowerCase();
   const inner = m[2]!.trim();
-  if (fn === 'v' || fn === 'i') {
+  if (fn === 'v' || MEAS_CURRENT_FNS.has(fn)) {
     const args = splitArgs(inner);
     if (args.length < 1 || args.length > 2) fail(card, `.meas expression '${t}' needs one or two names`);
     return { raw: t, transform: 'value', vars: args.map((a) => `${fn}(${a})`) };
