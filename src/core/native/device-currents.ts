@@ -12,7 +12,7 @@
 import type { Series } from '../raw/types.js';
 import type { NativeCircuit } from './circuit.js';
 import type { CompiledBjt, CompiledDiode, CompiledJfet, CompiledMos } from './devices.js';
-import { evalBjtGummelPoon, evalJfetOrMesfet, evalMosLevel1 } from './devices.js';
+import { diodeChargeAndCap, evalBjtGummelPoon, evalJfetOrMesfet, evalMosLevel1 } from './devices.js';
 import type { NativeElement } from './netlist.js';
 
 const SYNTHETIC_PREFIX_RE = /^(?:R__(?:RS|Q_R[CBE]|VDMOS_R[DGS])_|D__VDMOS_BD_)/;
@@ -21,41 +21,43 @@ export function isSyntheticElementName(name: string): boolean {
   return SYNTHETIC_PREFIX_RE.test(name);
 }
 
-function evalDiodeDcCurrent(dev: CompiledDiode, v: number): number {
+function evalDiodeDcCurrent(dev: CompiledDiode, v: number): { id: number; idFwd: number } {
   const nvt = dev.nvt;
   const arg = v / nvt;
-  let id: number;
-  if (arg > 40) {
-    const e40 = Math.exp(40);
-    id = dev.isat * (e40 - 1) + (dev.isat / nvt) * e40 * (v - 40 * nvt);
-  } else if (arg < -40) {
-    id = -dev.isat;
+  let ex: number;
+  if (arg > 80) {
+    const e80 = Math.exp(80);
+    ex = e80 * (1 + arg - 80);
+  } else if (arg < -80) {
+    ex = Math.exp(-80);
   } else {
-    id = dev.isat * (Math.exp(arg) - 1);
+    ex = Math.exp(arg);
   }
-  id += 1e-12 * v;
+  const idFwd = dev.isat * (ex - 1);
+  let id = idFwd + 1e-12 * v;
   if (dev.bv > 0) {
-    const vRev = -v;
-    const bvArg = (vRev - dev.bv) / nvt;
-    if (bvArg > -35) {
-      if (bvArg > 60) {
-        const e60 = Math.exp(60);
-        id -= dev.ibv * e60 * (1 + (bvArg - 60));
-      } else {
-        id -= dev.ibv * Math.exp(bvArg);
-      }
+    const bvArg = -(v + dev.bv) / nvt;
+    let ebv: number;
+    if (bvArg > 60) {
+      const e60 = Math.exp(60);
+      ebv = e60 * (1 + bvArg - 60);
+    } else if (bvArg < -60) {
+      ebv = Math.exp(-60);
+    } else {
+      ebv = Math.exp(bvArg);
     }
+    id -= dev.ibv * ebv;
   }
-  return id;
+  return { id, idFwd };
 }
 
 function evalSimpleDiodeCurrent(is: number, nvt: number, v: number): number {
   const arg = v / nvt;
-  if (arg > 40) {
-    const e40 = Math.exp(40);
-    return is * (e40 - 1) + (is / nvt) * e40 * (v - 40 * nvt) + 1e-12 * v;
+  if (arg > 80) {
+    const e80 = Math.exp(80);
+    return is * (e80 * (1 + arg - 80) - 1) + 1e-12 * v;
   }
-  if (arg < -40) return -is + 1e-12 * v;
+  if (arg < -80) return is * (Math.exp(-80) - 1) + 1e-12 * v;
   return is * (Math.exp(arg) - 1) + 1e-12 * v;
 }
 
@@ -161,8 +163,21 @@ export function extractRealDeviceCurrents(
     const va = getRealNodeSeries(voltages, el.nodes[0]!, nPts, zeroBuf);
     const vc = getRealNodeSeries(voltages, el.nodes[1]!, nPts, zeroBuf);
     const arr = new Float64Array(nPts);
+    let prevQ = 0;
+    const includeCap = Boolean(times && nPts > 1 && d.hasCap);
     for (let k = 0; k < nPts; k++) {
-      arr[k] = evalDiodeDcCurrent(d, va[k]! - vc[k]!);
+      const vd = va[k]! - vc[k]!;
+      const ev = evalDiodeDcCurrent(d, vd);
+      let cur = ev.id;
+      if (includeCap) {
+        const qNow = diodeChargeAndCap(d, vd, ev.idFwd, 0).q;
+        if (k > 0) {
+          const dt = times![k]! - times![k - 1]!;
+          if (dt > 0) cur += (qNow - prevQ) / dt;
+        }
+        prevQ = qNow;
+      }
+      arr[k] = cur;
     }
     pushReal(`i(${el.name})`, arr);
   }
@@ -239,7 +254,7 @@ export function extractRealDeviceCurrents(
             const va = getRealNodeSeries(voltages, bdEntry.el.nodes[0]!, nPts, zeroBuf);
             const vc = getRealNodeSeries(voltages, bdEntry.el.nodes[1]!, nPts, zeroBuf);
             const a = new Float64Array(nPts);
-            for (let k = 0; k < nPts; k++) a[k] = evalDiodeDcCurrent(bdEntry.dev, va[k]! - vc[k]!);
+            for (let k = 0; k < nPts; k++) a[k] = evalDiodeDcCurrent(bdEntry.dev, va[k]! - vc[k]!).id;
             return a;
           })();
       for (let k = 0; k < nPts; k++) {

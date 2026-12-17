@@ -268,6 +268,7 @@ interface SubcktDef {
   ports: string[];
   defaultParams: Map<string, number>;
   lines: string[];
+  localSubckts?: Map<string, SubcktDef>;
 }
 
 function joinLines(text: string): string[] {
@@ -443,7 +444,11 @@ function flattenBlock(
         const mm = /^\s*\.model\s+(\S+)/i.exec(l);
         if (mm) childLocalModels.add(mm[1]!.toLowerCase());
       }
-      flattenBlock(def.lines, subckts, childParams, childPortMap, childPrefix, childLocalModels, depth + 1, out, rng);
+      const childSubckts =
+        def.localSubckts && def.localSubckts.size > 0
+          ? new Map<string, SubcktDef>([...subckts, ...def.localSubckts])
+          : subckts;
+      flattenBlock(def.lines, childSubckts, childParams, childPortMap, childPrefix, childLocalModels, depth + 1, out, rng);
       continue;
     }
 
@@ -664,15 +669,18 @@ function filterLibModels(content: string, referenced: ReadonlySet<string>): stri
   return kept.join('\n');
 }
 
-function expandIncludes(text: string, baseDir: string | null | undefined, visited: Set<string>, depth: number): string {
+function expandOnlyIncludes(
+  text: string,
+  baseDir: string | null | undefined,
+  visited: Set<string>,
+  depth: number,
+): string {
   if (depth > 16) return text;
-  // Pass 1: inline .include/.inc files first so sibling .include device references
-  // are visible before .lib model filtering runs in Pass 2.
-  const pass1Out: string[] = [];
+  const out: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const m = /^\s*\.(include|inc)\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
-    if (m) {
-      const rel = (m[3] ?? m[4] ?? m[5] ?? '').trim();
+    const mInc = /^\s*\.(include|inc)\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
+    if (mInc) {
+      const rel = (mInc[3] ?? mInc[4] ?? mInc[5] ?? '').trim();
       if (rel) {
         const resolved = path.isAbsolute(rel)
           ? rel
@@ -681,16 +689,45 @@ function expandIncludes(text: string, baseDir: string | null | undefined, visite
           if (visited.has(resolved)) continue;
           visited.add(resolved);
           const rawContent = readTextFileAutoEncoding(resolved);
-          pass1Out.push(`* --- inlined ${rel} ---`);
-          pass1Out.push(expandIncludes(rawContent, path.dirname(resolved), visited, depth + 1));
+          out.push(`* --- inlined ${rel} ---`);
+          out.push(expandOnlyIncludes(rawContent, path.dirname(resolved), visited, depth + 1));
           continue;
         }
       }
     }
-    pass1Out.push(raw);
+    // Preserve original baseDir for .lib directives inside nested .include files
+    const mLib = /^\s*\.lib\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
+    if (mLib && baseDir) {
+      const rel = (mLib[2] ?? mLib[3] ?? mLib[4] ?? '').trim();
+      const extra = mLib[5] ?? '';
+      if (rel && !path.isAbsolute(rel)) {
+        const resolved = path.resolve(baseDir, rel);
+        if (existsSync(resolved)) {
+          out.push(`.lib "${resolved}"${extra}`);
+          continue;
+        }
+      }
+    }
+    out.push(raw);
   }
-  const afterIncludes = pass1Out.join('\n');
+  return out.join('\n');
+}
+
+function expandIncludes(
+  text: string,
+  baseDir: string | null | undefined,
+  visited: Set<string>,
+  depth: number,
+  inheritedReferenced?: ReadonlySet<string>,
+): string {
+  if (depth > 16) return text;
+  // Pass 1: recursively inline ALL .include/.inc files first (preserving .lib baseDirs)
+  // so device references from parent/sibling files are visible before any .lib filtering.
+  const afterIncludes = expandOnlyIncludes(text, baseDir, visited, depth);
   const referenced = collectReferencedTokens(afterIncludes);
+  if (inheritedReferenced) {
+    for (const tok of inheritedReferenced) referenced.add(tok);
+  }
   // Pass 2: inline .lib files using the complete referenced token set.
   const out: string[] = [];
   for (const raw of afterIncludes.split(/\r?\n/)) {
@@ -709,7 +746,7 @@ function expandIncludes(text: string, baseDir: string | null | undefined, visite
           const rawContent = readTextFileAutoEncoding(resolved);
           const content = filterLibModels(rawContent, referenced);
           out.push(`* --- inlined ${rel} ---`);
-          out.push(expandIncludes(content, path.dirname(resolved), visited, depth + 1));
+          out.push(expandIncludes(content, path.dirname(resolved), visited, depth + 1, referenced));
           continue;
         }
       }
@@ -764,7 +801,7 @@ function rewriteBehavioralScope(
         return `${head}{${rewriteExpr(rhs.slice(1, -1))}}`;
       }
       const unbraced = rhs.includes('{')
-        ? rhs.replace(/\{([^}]*)\}/g, (_all, body: string) => `(${rewriteExpr(body)})`)
+        ? rhs.replace(/\{([^}]*)\}/g, (_all, body: string) => `(${body})`)
         : rhs;
       return head + rewriteExpr(unbraced);
     }
@@ -848,7 +885,12 @@ export function preprocessNativeNetlist(
       }
     }
     if (/^\.subckt\b/i.test(stripped)) {
-      const parseSubcktBlock = (headerStripped: string, blockStartIdx: number, srcLines: readonly string[]): number => {
+      const parseSubcktBlock = (
+        headerStripped: string,
+        blockStartIdx: number,
+        srcLines: readonly string[],
+        targetMap: Map<string, SubcktDef>,
+      ): number => {
         const paramSplit = /\bparams:\s*(.*)$/i.exec(headerStripped);
         const header = (paramSplit ? headerStripped.slice(0, paramSplit.index) : headerStripped).replace(/^\.subckt\b/i, '').trim();
         const toks = header.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
@@ -863,12 +905,13 @@ export function preprocessNativeNetlist(
         if (paramSplit?.[1]) parseParamAssignments(paramSplit[1], defaultParams, rng);
 
         const body: string[] = [];
+        const localSubckts = new Map<string, SubcktDef>();
         let foundEnds = false;
         let idx = blockStartIdx;
         for (idx = blockStartIdx + 1; idx < srcLines.length; idx++) {
           const inner = srcLines[idx]!.replace(/(?:;|\s\$).*$/, '').trim();
           if (/^\.subckt\b/i.test(inner)) {
-            idx = parseSubcktBlock(inner, idx, srcLines);
+            idx = parseSubcktBlock(inner, idx, srcLines, localSubckts);
             continue;
           }
           if (/^\.ends\b/i.test(inner)) {
@@ -878,10 +921,16 @@ export function preprocessNativeNetlist(
           body.push(srcLines[idx]!);
         }
         if (!foundEnds) throw new Error(`.subckt '${name}' is missing closing .ends`);
-        subckts.set(name, { name, ports, defaultParams, lines: body });
+        targetMap.set(name, {
+          name,
+          ports,
+          defaultParams,
+          lines: body,
+          ...(localSubckts.size > 0 ? { localSubckts } : {}),
+        });
         return idx;
       };
-      i = parseSubcktBlock(stripped, i, lines);
+      i = parseSubcktBlock(stripped, i, lines, subckts);
       continue;
     }
     if (/^\.param\b/i.test(stripped)) {

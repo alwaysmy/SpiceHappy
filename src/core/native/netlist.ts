@@ -640,9 +640,26 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         if (kind === 'R' && p.length > restStart) {
           e.params = parseParams(p.slice(restStart));
         } else if ((kind === 'C' || kind === 'L') && p.length > restStart) {
-          const extra = parseParams(p.slice(restStart));
-          if (extra['ic'] !== undefined) e.params['ic'] = extra['ic'];
-          const unsupported = Object.keys(extra).filter((k) => k !== 'ic');
+          const normalized = p
+            .slice(restStart)
+            .join(' ')
+            .replace(/\s*=\s*/g, '=')
+            .split(/\s+/)
+            .filter(Boolean);
+          const unsupported: string[] = [];
+          for (const tok of normalized) {
+            if (tok === '(' || tok === ')') continue;
+            const eq = tok.indexOf('=');
+            if (eq > 0) {
+              const key = tok.slice(0, eq).toLowerCase();
+              const val = tok.slice(eq + 1).replace(/[()]/g, '');
+              if (key === 'ic' && val) {
+                e.params['ic'] = parseSpiceNumber(val);
+                continue;
+              }
+            }
+            unsupported.push(tok);
+          }
           if (unsupported.length > 0) {
             throw new Error(
               `unsupported ${kind} instance parameter(s) for native backend (${name}): ${unsupported.join(', ')}`,

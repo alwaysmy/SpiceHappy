@@ -444,5 +444,73 @@ describe('native-hardening-v8 regressions', () => {
       expect(warns.length).toBe(1);
       expect(warns[0]).toMatch(/not comparable/i);
     });
+
+    it('lexically scopes nested .subckt definitions without global name collision', () => {
+      const net = [
+        '* sibling nested subckts sharing inner name CELL',
+        '.subckt A p n',
+        '.subckt CELL x y',
+        'R1 x y 1k',
+        '.ends CELL',
+        'X1 p n CELL',
+        '.ends A',
+        '.subckt B p n',
+        '.subckt CELL x y',
+        'R1 x y 3k',
+        '.ends CELL',
+        'X1 p n CELL',
+        '.ends B',
+        'V1 in 0 4',
+        'XA in mid A',
+        'XB mid 0 B',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      // R_A = 1k, R_B = 3k -> V(mid) = 4 * 3 / (1 + 3) = 3V
+      expect(getOpVal(plot, 'v(mid)')).toBeCloseTo(3.0, 6);
+    });
+
+    it('does not double-map B-source V(port) inside mixed braces inside .subckt', () => {
+      const net = [
+        '* B-source with {V(in)}*{gain} inside subckt',
+        '.subckt AMP in out PARAMS: gain=2.5',
+        'B1 out 0 V={V(in)}*{gain}',
+        'Rload out 0 1k',
+        '.ends AMP',
+        'V1 vin 0 2',
+        'X1 vin vout AMP',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      expect(getOpVal(plot, 'v(vout)')).toBeCloseTo(5.0, 6);
+    });
+
+    it('fails closed on spaced or bare unknown C/L instance parameters', () => {
+      const spacedCap = ['* title', 'V1 in 0 1', 'C1 in 0 1u Rser = 10', '.end'].join('\n');
+      expect(() => parseNativeNetlist(spacedCap)).toThrow(/unsupported C instance parameter/i);
+
+      const bareInd = ['* title', 'V1 in 0 1', 'L1 in 0 1m unknown', '.end'].join('\n');
+      expect(() => parseNativeNetlist(bareInd)).toThrow(/unsupported L instance parameter/i);
+    });
+
+    it('matches solver KCL for high-forward-bias diode current extraction (arg > 40)', () => {
+      // With Is=1e-18 and I=1A, v/nVt = ln(1e18) ~ 41.4 > 40; KCL requires i(D1) == -i(V1)
+      const net = [
+        '* high forward arg diode KCL',
+        'V1 in 0 1.5',
+        'R1 in a 1',
+        'D1 a 0 DHIGH',
+        '.model DHIGH D(Is=1e-18 N=1)',
+        '.end',
+      ].join('\n');
+      const res = runNativeAnalysis(net, '.op');
+      const plot = res.raw.plots[0]!;
+      const iV1 = -getOpVal(plot, 'i(v1)');
+      const iD1 = getOpVal(plot, 'i(d1)');
+      expect(iV1).toBeGreaterThan(0.1);
+      expect(Math.abs(iD1 - iV1) / iV1).toBeLessThan(1e-6);
+    });
   });
 });

@@ -457,7 +457,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         break;
       }
     }
-    if (rampOk && sX !== undefined) {
+    if (rampOk && scale >= 1 - 1e-12 && sX !== undefined) {
       try {
         const polish = runNewton(sVd, sVb, sVm, this.maxNewton, 0, 1, 0, sX);
         iterations += polish.iterations;
@@ -604,21 +604,30 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         for (let i = 0; i < size; i++) {
           if (!Number.isFinite(pX[i]!)) return false;
         }
-        let maxRes = 0;
-        let scale = 1;
+        const checkRow = (r: number, ax: number, rhs: number): boolean => {
+          const res = Math.abs(ax - rhs);
+          if (!Number.isFinite(res)) return false;
+          const rowScale = Math.max(Math.abs(ax), Math.abs(rhs));
+          // Separate current-row KCL tolerance (r < n) from voltage-row KVL tolerance (r >= n)
+          const absTol = r < n ? 1e-8 : 1e-5;
+          return res <= absTol + 1e-5 * rowScale;
+        };
         if (useDense) {
           denseWorkA!.set(denseBaseA!);
           denseWorkZ!.set(denseBaseZ!);
+          if (hasIcClamp) {
+            for (let ci = 0; ci < icClamps.length; ci++) {
+              const cl = icClamps[ci]!;
+              denseWorkA![cl.idx * size + cl.idx]! += IC_CLAMP_G;
+              denseWorkZ![cl.idx]! += IC_CLAMP_G * cl.val;
+            }
+          }
           this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, pVd, pVb, pVm, 0, 0, undefined, pX, denseBidx);
           for (let r = 0; r < size; r++) {
             let ax = 0;
             const rowOff = r * size;
             for (let c = 0; c < size; c++) ax += denseWorkA![rowOff + c]! * pX[c]!;
-            const res = Math.abs(ax - denseWorkZ![r]!);
-            if (!Number.isFinite(res)) return false;
-            if (res > maxRes) maxRes = res;
-            const s = Math.max(Math.abs(ax), Math.abs(denseWorkZ![r]!));
-            if (s > scale) scale = s;
+            if (!checkRow(r, ax, denseWorkZ![r]!)) return false;
           }
         } else {
           const { A, z } = this.assembleReal('dc', {
@@ -630,6 +639,13 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
             gmin: 0,
             ...(override ? { sourceOverride: override } : {}),
           });
+          if (hasIcClamp) {
+            for (let ci = 0; ci < icClamps.length; ci++) {
+              const cl = icClamps[ci]!;
+              A.add(cl.idx, cl.idx, IC_CLAMP_G);
+              z[cl.idx]! += IC_CLAMP_G * cl.val;
+            }
+          }
           const csc = A.build();
           const acc = new Float64Array(size);
           for (let c = 0; c < size; c++) {
@@ -639,14 +655,10 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
             }
           }
           for (let r = 0; r < size; r++) {
-            const res = Math.abs(acc[r]! - z[r]!);
-            if (!Number.isFinite(res)) return false;
-            if (res > maxRes) maxRes = res;
-            const s = Math.max(Math.abs(acc[r]!), Math.abs(z[r]!));
-            if (s > scale) scale = s;
+            if (!checkRow(r, acc[r]!, z[r]!)) return false;
           }
         }
-        return maxRes <= 1e-5 * scale;
+        return true;
       };
       try {
         const polish = runNewton(pVd, pVb, pVm, this.maxNewton, 0, 1, 0, pX);
