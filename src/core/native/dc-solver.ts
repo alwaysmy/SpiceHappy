@@ -68,6 +68,48 @@ export function solveDcSweep(
     let nxtVm: Float64Array = new Float64Array(curVm.length);
     let nxtVj: Float64Array = new Float64Array(curVj.length);
     const sweepPrevX = new Float64Array(size);
+    if (this.nodeset.size > 0) {
+      const guess = (name: string): number => (name === '' ? 0 : (this.nodeset.get(name) ?? 0));
+      const touched = (names: string[]): boolean => names.some((nm) => nm !== '' && this.nodeset.has(nm));
+      for (const [nodeName, val] of this.nodeset) {
+        const idx = this.index.get(nodeName);
+        if (idx !== undefined) sweepPrevX[idx] = val;
+      }
+      this.diodes.forEach((e, d) => {
+        const [i, j] = e.nodes as [string, string];
+        if (touched([i, j])) curVd[d] = guess(i) - guess(j);
+      });
+      this.bjts.forEach((e, q) => {
+        const [c, b, em] = e.nodes as [string, string, string];
+        const pol = this.compiledBjts[q]!.pol;
+        if (touched([c, b, em])) {
+          curVb[2 * q] = pol * (guess(b) - guess(em));
+          curVb[2 * q + 1] = pol * (guess(b) - guess(c));
+        }
+      });
+      this.mosfets.forEach((e, m) => {
+        const [d, gate, s, bulk] = e.nodes as [string, string, string, string];
+        const pol = this.compiledMos[m]!.pol;
+        if (touched([d, gate, s, bulk])) {
+          curVm[5 * m] = pol * (guess(gate) - guess(s));
+          curVm[5 * m + 1] = pol * (guess(d) - guess(s));
+          curVm[5 * m + 2] = pol * (guess(s) - guess(bulk));
+          curVm[5 * m + 3] = pol * (guess(bulk) - guess(d));
+          curVm[5 * m + 4] = pol * (guess(bulk) - guess(s));
+        }
+      });
+      if (curVj.length > 0) {
+        const jfetEls = this.elements.filter((e) => e.kind === 'J' || e.kind === 'Z');
+        jfetEls.forEach((e, ji) => {
+          const [d, gate, s] = e.nodes as [string, string, string];
+          const pol = this.compiledJfets[ji]!.pol;
+          if (touched([d, gate, s])) {
+            curVj[2 * ji] = pol * (guess(gate) - guess(s));
+            curVj[2 * ji + 1] = pol * (guess(gate) - guess(d));
+          }
+        });
+      }
+    }
 
     for (let pt = 0; pt < points; pt++) {
       const val = values[pt]!;

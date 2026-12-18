@@ -109,8 +109,11 @@ try {
     const families = new Map();
     for (const fm of mBlock[1].matchAll(/^\s*([a-z]+):\s*\[([^\]]*)\]/gm)) {
       const fam = fm[1].toLowerCase();
-      const params = [...fm[2].matchAll(/'([^']+)'/g)].map((p) => p[1].toLowerCase());
+      const params = [...fm[2].matchAll(/['"]([^'"]+)['"]/g)].map((p) => p[1].toLowerCase());
       families.set(fam, params);
+    }
+    if (families.size === 0) {
+      issues.push('src/core/native/netlist.ts NATIVE_SUPPORTED_MODEL_PARAMS 解析为空');
     }
     const sec13After = nativeDoc.split('### 1.3')[1] ?? '';
     const sec13 = sec13After.split(/\r?\n###?\s+/)[0] ?? '';
@@ -133,6 +136,10 @@ try {
         continue;
       }
       const codeParams = new Set(families.get(fam) ?? []);
+      if (codeParams.size === 0) {
+        issues.push(`src/core/native/netlist.ts NATIVE_SUPPORTED_MODEL_PARAMS.${fam} 为空或未解析到参数`);
+        continue;
+      }
       for (const k of keys) {
         if (codeParams.has(k) && !new RegExp(`\\b${k}\\b`, 'i').test(row)) {
           issues.push(`docs/native-engine.md §1.3 的 ${fam.toUpperCase()} 行未记录已支持参数 '${k}'`);

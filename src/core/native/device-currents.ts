@@ -429,9 +429,25 @@ export function extractRealDeviceCurrents(
         prevQgd = caps.qgd;
       }
       const ig = j.pol * (ev.igs + ev.igd) + iGsCap + iGdCap;
-      igArr[k] = ig;
-      if (!rdEl) idArr[k] = j.pol * (ev.id - ev.igd) - iGdCap;
-      if (!rsEl) isArr[k] = -(idArr[k]! + ig);
+      if (rdEl && rsEl) {
+        // When both RD and RS are present, id and is are linear in node voltages,
+        // so -(id + is) preserves exact KCL and avoids O(dt^2) exponential chord
+        // error during adaptive TRAN interpolation when gate junctions conduct.
+        // For tiny reverse-bias gate leakage (<= 100 nA), keep direct evaluation
+        // so pA-level ig is not swamped by solver voltage-tolerance noise / Rd.
+        const igKcl = -(idArr[k]! + isArr[k]!);
+        igArr[k] = Math.abs(igKcl) > 1e-7 || Math.abs(ig) > 1e-7 ? igKcl : ig;
+      } else if (rdEl) {
+        igArr[k] = ig;
+        isArr[k] = -(idArr[k]! + ig);
+      } else if (rsEl) {
+        igArr[k] = ig;
+        idArr[k] = -(isArr[k]! + ig);
+      } else {
+        igArr[k] = ig;
+        idArr[k] = j.pol * (ev.id - ev.igd) - iGdCap;
+        isArr[k] = -(idArr[k]! + ig);
+      }
     }
     pushReal(`id(${el.name})`, idArr);
     pushReal(`ig(${el.name})`, igArr);

@@ -91,10 +91,15 @@ export function evaluateNativeGate(
   }
   let checked = 0;
   let worstAllowance = 0;
+  let hasTranVoltageCheck = false;
+  if (check.kind === 'voltage-outputs' && check.vars.length === 0) {
+    return fail('voltage-outputs check requires at least one target variable');
+  }
   for (const r of native) {
     const cmp = byId.get(r.analysisId);
     if (!cmp) return fail(`${r.analysisId}: no cross-solver comparison`);
     if (check.kind === 'voltage-outputs' && r.analysisType === 'tran') {
+      hasTranVoltageCheck = true;
       for (const variable of check.vars) {
         for (const metric of REQUIRED_TRAN_METRICS) {
           const matches = cmp.metrics.filter((m) => m.variable === variable && m.metric === metric);
@@ -140,7 +145,7 @@ export function evaluateNativeGate(
     }
   }
   if (checked === 0) return fail('no valid comparative metrics');
-  const voltageNote = check.kind === 'voltage-outputs' ? `; transient voltage error used at most ${(worstAllowance * 100).toFixed(1)}% of its allowance` : '';
+  const voltageNote = hasTranVoltageCheck ? `; transient voltage error used at most ${(worstAllowance * 100).toFixed(1)}% of its allowance` : '';
   return { kind: 'verified', detail: `${checked} metrics passed${voltageNote}` };
 }
 

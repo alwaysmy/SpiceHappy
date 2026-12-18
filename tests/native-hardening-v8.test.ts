@@ -1587,5 +1587,65 @@ describe('native-hardening-v8 regressions', () => {
       expect(vdST[2]!).toBeCloseTo(vdTS[1]!, 9); // (4, 75)
       expect(vdST[3]!).toBeCloseTo(vdTS[3]!, 9); // (8, 75)
     });
+
+    it('preserves exact JFET terminal KCL for forward-biased RD+RS JFET in adaptive TRAN (GPT P1 #1)', () => {
+      const net = [
+        '* Forward-biased JFET with RD+RS in adaptive TRAN (>=400 steps)',
+        '.model JM NJF(VTO=-2 BETA=1m LAMBDA=0.01 RD=50 RS=50 IS=1e-14 CGS=2p CGD=1p)',
+        'Vdd vdd 0 5',
+        'Rd vdd d 500',
+        'Vg in 0 PULSE(-1 3.5 100n 200n 200n 300n 1u)',
+        'Rg in g 200',
+        'J1 d g s JM',
+        'Rs s 0 200',
+        '.end',
+      ].join('\n');
+      const tr = runNativeAnalysis(net, '.tran 2n 1u');
+      const plot = tr.raw.plots[0]!;
+      const getR = (name: string) =>
+        (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === name)] as { kind: 'real'; data: Float64Array }).data;
+      const id = getR('id(j1)');
+      const ig = getR('ig(j1)');
+      const is = getR('is(j1)');
+      const irg = getR('i(rg)');
+      let maxIg = 0;
+      let maxKcl = 0;
+      let maxGateErr = 0;
+      for (let k = 0; k < id.length; k++) {
+        maxIg = Math.max(maxIg, Math.abs(ig[k]!));
+        maxKcl = Math.max(maxKcl, Math.abs(id[k]! + ig[k]! + is[k]!));
+        maxGateErr = Math.max(maxGateErr, Math.abs(ig[k]! - irg[k]!));
+      }
+      expect(maxIg).toBeGreaterThan(1e-3); // Gate junction is strongly forward-biased (> 1 mA)
+      expect(maxKcl).toBeLessThan(1e-12); // Exact KCL at every interpolated output point
+      expect(maxGateErr).toBeLessThan(1e-6); // Matches series gate resistor current without chord error
+    });
+
+    it('honors .nodeset on the first point of dense .dc sweeps (GPT P2 #1)', () => {
+      const baseLatch = [
+        '* Cross-coupled BJT latch with two stable states',
+        '.model QN NPN(IS=1e-14 BF=100)',
+        'Vcc vcc 0 5',
+        'Rc1 vcc c1 1k',
+        'Rc2 vcc c2 1k',
+        'Rb1 c1 b2 10k',
+        'Rb2 c2 b1 10k',
+        'Q1 c1 b1 0 QN',
+        'Q2 c2 b2 0 QN',
+        '.end',
+      ].join('\n');
+      const netA = `.nodeset v(c1)=5 v(c2)=0.2 v(b1)=0 v(b2)=0.8\n${baseLatch}`;
+      const netB = `.nodeset v(c1)=0.2 v(c2)=5 v(b1)=0.8 v(b2)=0\n${baseLatch}`;
+      const dcA = runNativeAnalysis(netA, '.dc Vcc 5 5.5 0.5').raw.plots[0]!;
+      const dcB = runNativeAnalysis(netB, '.dc Vcc 5 5.5 0.5').raw.plots[0]!;
+      const c1A = (dcA.series[dcA.variables.findIndex((v) => v.name === 'v(c1)')] as { kind: 'real'; data: Float64Array }).data[0]!;
+      const c2A = (dcA.series[dcA.variables.findIndex((v) => v.name === 'v(c2)')] as { kind: 'real'; data: Float64Array }).data[0]!;
+      const c1B = (dcB.series[dcB.variables.findIndex((v) => v.name === 'v(c1)')] as { kind: 'real'; data: Float64Array }).data[0]!;
+      const c2B = (dcB.series[dcB.variables.findIndex((v) => v.name === 'v(c2)')] as { kind: 'real'; data: Float64Array }).data[0]!;
+      expect(c1A).toBeGreaterThan(4.0);
+      expect(c2A).toBeLessThan(0.5);
+      expect(c1B).toBeLessThan(0.5);
+      expect(c2B).toBeGreaterThan(4.0);
+    });
   });
 });
