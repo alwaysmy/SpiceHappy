@@ -212,11 +212,11 @@ export function denseLuSolveInPlace(
 export function denseRealSolveInPlace(A: Float64Array, n: number, b: Float64Array): boolean {
   if (n > nzColsBuf.length) nzColsBuf = new Int32Array(n);
   const nzCols = nzColsBuf;
-  for (let k = 0; k < n; k++) {
+  for (let k = 0, kOff = 0; k < n; k++, kOff += n) {
     let pivRow = k;
-    let pivAbs = Math.abs(A[k * n + k]!);
-    for (let i = k + 1; i < n; i++) {
-      const v = Math.abs(A[i * n + k]!);
+    let pivAbs = Math.abs(A[kOff + k]!);
+    for (let i = k + 1, idx = kOff + n + k; i < n; i++, idx += n) {
+      const v = Math.abs(A[idx]!);
       if (v > pivAbs) {
         pivAbs = v;
         pivRow = i;
@@ -224,7 +224,6 @@ export function denseRealSolveInPlace(A: Float64Array, n: number, b: Float64Arra
     }
     if (!(pivAbs > 1e-18) || !Number.isFinite(pivAbs)) return false;
 
-    const kOff = k * n;
     if (pivRow !== k) {
       const pOff = pivRow * n;
       for (let j = k; j < n; j++) {
@@ -243,21 +242,38 @@ export function denseRealSolveInPlace(A: Float64Array, n: number, b: Float64Arra
     for (let j = k + 1; j < n; j++) {
       if (A[kOff + j]! !== 0) nzCols[nzLen++] = j;
     }
-    for (let i = k + 1; i < n; i++) {
-      const iOff = i * n;
-      const aik = A[iOff + k]!;
-      if (aik === 0) continue;
-      const factor = aik * invPiv;
-      for (let p = 0; p < nzLen; p++) {
-        const j = nzCols[p]!;
-        A[iOff + j]! -= factor * A[kOff + j]!;
+    if (nzLen === 0) {
+      if (bk !== 0) {
+        for (let i = k + 1, iOff = kOff + n; i < n; i++, iOff += n) {
+          const aik = A[iOff + k]!;
+          if (aik !== 0) b[i]! -= aik * invPiv * bk;
+        }
       }
-      b[i]! -= factor * bk;
+    } else if (nzLen === 1) {
+      const j0 = nzCols[0]!;
+      const ak0 = A[kOff + j0]!;
+      for (let i = k + 1, iOff = kOff + n; i < n; i++, iOff += n) {
+        const aik = A[iOff + k]!;
+        if (aik === 0) continue;
+        const factor = aik * invPiv;
+        A[iOff + j0]! -= factor * ak0;
+        b[i]! -= factor * bk;
+      }
+    } else {
+      for (let i = k + 1, iOff = kOff + n; i < n; i++, iOff += n) {
+        const aik = A[iOff + k]!;
+        if (aik === 0) continue;
+        const factor = aik * invPiv;
+        for (let p = 0; p < nzLen; p++) {
+          const j = nzCols[p]!;
+          A[iOff + j]! -= factor * A[kOff + j]!;
+        }
+        b[i]! -= factor * bk;
+      }
     }
   }
 
-  for (let i = n - 1; i >= 0; i--) {
-    const iOff = i * n;
+  for (let i = n - 1, iOff = (n - 1) * n; i >= 0; i--, iOff -= n) {
     let sum = b[i]!;
     for (let j = i + 1; j < n; j++) {
       const aij = A[iOff + j]!;

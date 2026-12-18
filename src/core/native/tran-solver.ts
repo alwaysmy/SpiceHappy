@@ -154,7 +154,23 @@ export function solveTranImpl(
 
   const nonlinear = this.hasAnyNonlinear;
   const size = n + nb;
-  const useDense = size > 0 && size <= this.denseFastThreshold;
+  const hasDiscontinuousSrc = this.elements.some(
+    (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
+  );
+  const sparseFastEligible =
+    this.compiledSwitches.length === 0 &&
+    this.compiledBehaviorals.length === 0 &&
+    this.compiledCouplings.length === 0 &&
+    this.compiledTlines.length === 0;
+  // For nonlinear/discontinuous adaptive transient with pooled WASM KLU, KLU symbolic-reuse
+  // (`klu_refactor`) overtakes O(N^3) dense LU well below N=128 (e.g. 2.27x faster at N=110).
+  // Keep dense threshold at denseFastThreshold for S/W/B/K/T (not on sparse adaptive path)
+  // and for JS-dense fallback (`ownsSolvers === true`).
+  const tranDenseThreshold =
+    sparseFastEligible && !this.ownsSolvers && (nonlinear || hasDiscontinuousSrc)
+      ? Math.min(this.denseFastThreshold, 64)
+      : this.denseFastThreshold;
+  const useDense = size > 0 && size <= tranDenseThreshold;
   const tranBidx = this.branchIdxMap('tran');
   this.lastBranches = branches;
 
@@ -425,21 +441,15 @@ export function solveTranImpl(
   const nlPrevJIgd = capState ? new Float64Array(njNl) : undefined;
 
   // Unified Adaptive LTE + Breakpoint-Locking transient path:
-  // - Dense (N <= denseFastThreshold): ALL nonlinear circuits and any linear circuit
+  // - Dense (N <= tranDenseThreshold): ALL nonlinear circuits and any linear circuit
   //   with discontinuous sources (PULSE/PWL/EXP) so narrow pulses are never stepped over.
-  // - Sparse (N > denseFastThreshold): ALL nonlinear circuits (and linear circuits with
+  // - Sparse (N > tranDenseThreshold): ALL nonlinear circuits (and linear circuits with
   //   discontinuous sources) without behavioral/switch/K/T using pre-compiled `RealFastPattern`
   //   + KLU symbolic reuse + SPICE3 device bypass.
-  const hasDiscontinuousSrc = this.elements.some(
-    (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
-  );
   const useSparseFastAdaptive =
     !useDense &&
     (nonlinear || hasDiscontinuousSrc) &&
-    this.compiledSwitches.length === 0 &&
-    this.compiledBehaviorals.length === 0 &&
-    this.compiledCouplings.length === 0 &&
-    this.compiledTlines.length === 0;
+    sparseFastEligible;
   if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
     const denseStatic = useDense ? this.buildDenseStaticTranBase(size) : undefined;
     const sparsePlan = useSparseFastAdaptive ? this.buildSparseTranPattern(size) : undefined;
@@ -685,7 +695,7 @@ export function solveTranImpl(
           gmin = gmin === 0 ? 1e-12 : Math.min(1e-6, gmin * 10);
           if (hTry * 0.5 >= hMin) {
             hTry *= 0.5;
-            if (attempt >= 10) {
+            if (attempt >= 4) {
               cmin = cmin === 0 ? 1e-13 : Math.min(1e-10, cmin * 10);
             }
           } else {
