@@ -116,7 +116,11 @@ export function limitVds(vnew: number, vold: number): number {
  *
  * Returns `false` if the matrix is singular or produces non-finite pivots.
  */
+let nzColsBuf = new Int32Array(256);
+
 export function denseLuFactorInPlace(A: Float64Array, n: number, ipiv: Int32Array): boolean {
+  if (n > nzColsBuf.length) nzColsBuf = new Int32Array(n);
+  const nzCols = nzColsBuf;
   for (let k = 0; k < n; k++) {
     let pivRow = k;
     let pivAbs = Math.abs(A[k * n + k]!);
@@ -141,15 +145,19 @@ export function denseLuFactorInPlace(A: Float64Array, n: number, ipiv: Int32Arra
     }
 
     const invPiv = 1.0 / A[kOff + k]!;
+    let nzLen = 0;
+    for (let j = k + 1; j < n; j++) {
+      if (A[kOff + j]! !== 0) nzCols[nzLen++] = j;
+    }
     for (let i = k + 1; i < n; i++) {
       const iOff = i * n;
       const lik = A[iOff + k]!;
       if (lik === 0) continue; // Exploit MNA sparsity inside dense storage
       const factor = lik * invPiv;
       A[iOff + k] = factor;
-      for (let j = k + 1; j < n; j++) {
-        const akj = A[kOff + j]!;
-        if (akj !== 0) A[iOff + j]! -= factor * akj;
+      for (let p = 0; p < nzLen; p++) {
+        const j = nzCols[p]!;
+        A[iOff + j]! -= factor * A[kOff + j]!;
       }
     }
   }
@@ -202,6 +210,8 @@ export function denseLuSolveInPlace(
  * pivoting, overwriting `A` and writing solution into `b`).
  */
 export function denseRealSolveInPlace(A: Float64Array, n: number, b: Float64Array): boolean {
+  if (n > nzColsBuf.length) nzColsBuf = new Int32Array(n);
+  const nzCols = nzColsBuf;
   for (let k = 0; k < n; k++) {
     let pivRow = k;
     let pivAbs = Math.abs(A[k * n + k]!);
@@ -229,14 +239,18 @@ export function denseRealSolveInPlace(A: Float64Array, n: number, b: Float64Arra
 
     const invPiv = 1.0 / A[kOff + k]!;
     const bk = b[k]!;
+    let nzLen = 0;
+    for (let j = k + 1; j < n; j++) {
+      if (A[kOff + j]! !== 0) nzCols[nzLen++] = j;
+    }
     for (let i = k + 1; i < n; i++) {
       const iOff = i * n;
       const aik = A[iOff + k]!;
       if (aik === 0) continue;
       const factor = aik * invPiv;
-      for (let j = k + 1; j < n; j++) {
-        const akj = A[kOff + j]!;
-        if (akj !== 0) A[iOff + j]! -= factor * akj;
+      for (let p = 0; p < nzLen; p++) {
+        const j = nzCols[p]!;
+        A[iOff + j]! -= factor * A[kOff + j]!;
       }
       b[i]! -= factor * bk;
     }

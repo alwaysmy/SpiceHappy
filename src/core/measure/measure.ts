@@ -216,64 +216,153 @@ export function timeWeightedMoments(
   return { mean, rms };
 }
 
-export function measureTran(plot: RawPlot, varIndex = 1): TranMeasures | null {
+export interface TranTimeCache {
+  dt: Float64Array;
+  totalDt: number;
+  monotonic: boolean;
+  nPoints: number;
+}
+
+/** Precompute axis step widths once per plot for reuse across all series in `extractMetrics`. */
+export function buildTranTimeCache(plot: RawPlot): TranTimeCache | null {
+  const axis = plot.series[0];
+  if (!axis || axis.kind !== 'real') return null;
+  const n = plot.nPoints;
+  const t = axis.data;
+  const dt = new Float64Array(Math.max(0, n - 1));
+  let totalDt = 0;
+  let monotonic = true;
+  for (let i = 1; i < n; i++) {
+    const d = t[i]! - t[i - 1]!;
+    if (d < 0) {
+      monotonic = false;
+      break;
+    }
+    dt[i - 1] = d;
+    totalDt += d;
+  }
+  return { dt, totalDt, monotonic, nPoints: n };
+}
+
+export function measureTran(plot: RawPlot, varIndex = 1, timeCache?: TranTimeCache | null): TranMeasures | null {
   const axis = plot.series[0];
   const s = plot.series[varIndex];
   if (!axis || !s || axis.kind !== 'real' || s.kind !== 'real') return null;
   const data = s.data;
   const t = axis.data;
+  const n = plot.nPoints;
+  if (n <= 0) return null;
 
-  let min = Infinity;
-  let max = -Infinity;
-  for (let i = 0; i < plot.nPoints; i++) {
-    const v = data[i]!;
-    if (v < min) min = v;
-    if (v > max) max = v;
+  const start = data[0]!;
+  let min = start;
+  let max = start;
+  let mean: number;
+  let rms: number;
+
+  if (timeCache && timeCache.nPoints === n) {
+    if (timeCache.monotonic && timeCache.totalDt > 0) {
+      const dtArr = timeCache.dt;
+      let sum = 0;
+      let sumSq = 0;
+      let prev = start;
+      let prevSq = prev * prev;
+      for (let i = 1; i < n; i++) {
+        const v = data[i]!;
+        if (v < min) min = v;
+        if (v > max) max = v;
+        const dt = dtArr[i - 1]!;
+        const vSq = v * v;
+        sum += 0.5 * (prev + v) * dt;
+        sumSq += 0.5 * (prevSq + vSq) * dt;
+        prev = v;
+        prevSq = vSq;
+      }
+      mean = sum / timeCache.totalDt;
+      rms = Math.sqrt(sumSq / timeCache.totalDt);
+    } else {
+      let sum = start;
+      let sumSq = start * start;
+      for (let i = 1; i < n; i++) {
+        const v = data[i]!;
+        if (v < min) min = v;
+        if (v > max) max = v;
+        sum += v;
+        sumSq += v * v;
+      }
+      mean = sum / n;
+      rms = Math.sqrt(sumSq / n);
+    }
+  } else {
+    let sum = 0;
+    let sumSq = 0;
+    let totalDt = 0;
+    let monotonic = true;
+    let prev = start;
+    let prevSq = prev * prev;
+    for (let i = 1; i < n; i++) {
+      const v = data[i]!;
+      if (v < min) min = v;
+      if (v > max) max = v;
+      if (monotonic) {
+        const dt = t[i]! - t[i - 1]!;
+        if (dt < 0) {
+          monotonic = false;
+        } else {
+          const vSq = v * v;
+          sum += 0.5 * (prev + v) * dt;
+          sumSq += 0.5 * (prevSq + vSq) * dt;
+          totalDt += dt;
+          prevSq = vSq;
+        }
+      }
+      prev = v;
+    }
+    mean = monotonic && totalDt > 0 ? sum / totalDt : avg(data, n);
+    rms = monotonic && totalDt > 0 ? Math.sqrt(sumSq / totalDt) : Math.sqrt(avgSq(data, n));
   }
-  const final = data[plot.nPoints - 1]!;
-  const span = max - min;
 
-  const { mean, rms } = timeWeightedMoments(t, data, plot.nPoints);
+  const final = data[n - 1]!;
+  const span = max - min;
 
   // 10/90% rise time on the FINAL-STEP amplitude (first sample → last sample),
   // 与接口注释一致（审计 §6：旧实现用 min/max 振幅，[0,1,2,1] 波形给 1.6 而非 0.8）。
-  const start = data[0]!;
   const step = final - start;
-  const level10 = start + 0.1 * step;
-  const level90 = start + 0.9 * step;
-  const level50 = start + 0.5 * step;
-
-  // Rise/fall time is only meaningful for a monotonic final step. A periodic
-  // waveform (sine, rectified current, ringing) crosses the levels many times;
-  // reporting the first crossing would invent a number, so return null.
-  let reversals = 0;
-  let direction = 0;
   const scale = Math.max(span, Math.abs(start), Math.abs(final));
-  const eps = scale > 0 ? 1e-12 * scale : 0;
-  for (let i = 1; i < plot.nPoints; i++) {
-    const d = data[i]! - data[i - 1]!;
-    if (Math.abs(d) <= eps) continue;
-    const sign = d > 0 ? 1 : -1;
-    if (direction === 0) direction = sign;
-    else if (sign !== direction) {
-      reversals++;
-      direction = sign;
-    }
-  }
-  const monotonicSignal = reversals <= 1;
   const hasRisingStep = step > 0 && span > 0 && step > 1e-9 * scale;
 
   let t10: number | null = null;
   let t90: number | null = null;
   let t50: number | null = null;
-  if (monotonicSignal && hasRisingStep) {
-    for (let i = 1; i < plot.nPoints; i++) {
-      const prev = data[i - 1]!;
-      const curr = data[i]!;
-      const cross = (level: number): boolean => prev < level && curr >= level;
-      if (t10 === null && cross(level10)) t10 = interpTime(t, data, i, level10);
-      if (t90 === null && cross(level90)) t90 = interpTime(t, data, i, level90);
-      if (t50 === null && cross(level50)) t50 = interpTime(t, data, i, level50);
+  if (hasRisingStep) {
+    // Rise/fall time is only meaningful for a monotonic final step. A periodic
+    // waveform (sine, rectified current, ringing) crosses the levels many times;
+    // reporting the first crossing would invent a number, so return null.
+    let reversals = 0;
+    let direction = 0;
+    const eps = scale > 0 ? 1e-12 * scale : 0;
+    for (let i = 1; i < n; i++) {
+      const d = data[i]! - data[i - 1]!;
+      if (Math.abs(d) <= eps) continue;
+      const sign = d > 0 ? 1 : -1;
+      if (direction === 0) direction = sign;
+      else if (sign !== direction) {
+        reversals++;
+        direction = sign;
+        if (reversals > 1) break;
+      }
+    }
+    if (reversals <= 1) {
+      const level10 = start + 0.1 * step;
+      const level90 = start + 0.9 * step;
+      const level50 = start + 0.5 * step;
+      for (let i = 1; i < n; i++) {
+        const prev = data[i - 1]!;
+        const curr = data[i]!;
+        if (t10 === null && prev < level10 && curr >= level10) t10 = interpTime(t, data, i, level10);
+        if (t50 === null && prev < level50 && curr >= level50) t50 = interpTime(t, data, i, level50);
+        if (t90 === null && prev < level90 && curr >= level90) t90 = interpTime(t, data, i, level90);
+        if (t10 !== null && t50 !== null && t90 !== null) break;
+      }
     }
   }
   const riseTime1090 = t10 !== null && t90 !== null && t90 > t10 ? t90 - t10 : null;

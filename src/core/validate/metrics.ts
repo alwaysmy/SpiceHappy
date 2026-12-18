@@ -1,4 +1,4 @@
-import { measureAc, measureTran } from '../measure/measure.js';
+import { buildTranTimeCache, measureAc, measureTran, type TranTimeCache } from '../measure/measure.js';
 import type { RawFile, RawPlot } from '../raw/types.js';
 
 /**
@@ -107,6 +107,7 @@ export function extractMetrics(raw: RawFile): SolverMetrics {
     const variables: Record<string, VarMetrics> = {};
     // OP 图没有坐标轴变量——第 0 个序列就是数据（审计 §6：V(in) 曾被跳过）
     const firstVar = kind === 'op' ? 0 : 1;
+    const timeCache = kind !== 'ac' && kind !== 'noise' ? buildTranTimeCache(plot) : null;
     for (let v = firstVar; v < plot.series.length; v++) {
       const rawName = plot.variables[v]?.name;
       if (!rawName) continue;
@@ -118,7 +119,7 @@ export function extractMetrics(raw: RawFile): SolverMetrics {
         continue;
       }
       const key = rawName.toLowerCase();
-      variables[key] = kind === 'ac' ? acMetricsOf(plot, v) : realMetricsOf(plot, v, realKindOf(kind));
+      variables[key] = kind === 'ac' ? acMetricsOf(plot, v) : realMetricsOf(plot, v, realKindOf(kind), timeCache);
     }
     plots.push({ plotname: plot.plotname, kind, variables });
   }
@@ -209,8 +210,13 @@ function acMetricsOf(plot: RawPlot, varIndex: number): AcVarMetrics {
   };
 }
 
-function realMetricsOf(plot: RawPlot, varIndex: number, kind: 'tran' | 'op' | 'dc'): RealVarMetrics {
-  const m = measureTran(plot, varIndex);
+function realMetricsOf(
+  plot: RawPlot,
+  varIndex: number,
+  kind: 'tran' | 'op' | 'dc',
+  timeCache?: TranTimeCache | null,
+): RealVarMetrics {
+  const m = measureTran(plot, varIndex, timeCache);
   if (!m) {
     return { kind, min: NaN, max: NaN, final: NaN, mean: NaN, rms: NaN, riseTime1090: null };
   }

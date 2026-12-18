@@ -613,6 +613,25 @@ export function junctionDepletionChargeAndCap(
   return { q, cap };
 }
 
+const BJT_EXP_MAX = 50;
+const BJT_EXP_MIN = -50;
+const BJT_E_MAX = Math.exp(BJT_EXP_MAX);
+const BJT_E_MIN = Math.exp(BJT_EXP_MIN);
+
+const BJT_GP_SCRATCH = {
+  ibe: 0,
+  ibc: 0,
+  iCe: 0,
+  gbe: 0,
+  gbc: 0,
+  gm: 0,
+  gmr: 0,
+  ifwd: 0,
+  irev: 0,
+  gmfRaw: 0,
+  gmrRaw: 0,
+};
+
 /** Exact SPICE3f5 Gummel-Poon BJT DC currents and analytical partial derivatives. */
 export function evalBjtGummelPoon(
   dev: CompiledBjt,
@@ -631,10 +650,6 @@ export function evalBjtGummelPoon(
   gmfRaw: number;
   gmrRaw: number;
 } {
-  const BJT_EXP_MAX = 50;
-  const BJT_EXP_MIN = -50;
-  const BJT_E_MAX = Math.exp(BJT_EXP_MAX);
-  const BJT_E_MIN = Math.exp(BJT_EXP_MIN);
   const eb = vbe / dev.vtf;
   let exb: number;
   let dexb: number;
@@ -715,7 +730,18 @@ export function evalBjtGummelPoon(
   const iBaseCe = isat * (exb - exc);
 
   if (dev.vaf <= 0 && dev.varEarly <= 0 && dev.ikf <= 0 && dev.ikr <= 0) {
-    return { ibe, ibc, iCe: iBaseCe, gbe, gbc, gm: gmfRaw, gmr: gmrRaw, ifwd, irev, gmfRaw, gmrRaw };
+    BJT_GP_SCRATCH.ibe = ibe;
+    BJT_GP_SCRATCH.ibc = ibc;
+    BJT_GP_SCRATCH.iCe = iBaseCe;
+    BJT_GP_SCRATCH.gbe = gbe;
+    BJT_GP_SCRATCH.gbc = gbc;
+    BJT_GP_SCRATCH.gm = gmfRaw;
+    BJT_GP_SCRATCH.gmr = gmrRaw;
+    BJT_GP_SCRATCH.ifwd = ifwd;
+    BJT_GP_SCRATCH.irev = irev;
+    BJT_GP_SCRATCH.gmfRaw = gmfRaw;
+    BJT_GP_SCRATCH.gmrRaw = gmrRaw;
+    return BJT_GP_SCRATCH;
   }
 
   // SPICE3f5 Gummel-Poon base charge factor: qb = 0.5 * q1 * (1 + sqrt(1 + 4*q2))
@@ -753,7 +779,18 @@ export function evalBjtGummelPoon(
   const gm = (gmfRaw * qb - iBaseCe * dqbDvbe) * invQb2;
   const gmr = (gmrRaw * qb + iBaseCe * dqbDvbc) * invQb2;
 
-  return { ibe, ibc, iCe, gbe, gbc, gm, gmr, ifwd, irev, gmfRaw, gmrRaw };
+  BJT_GP_SCRATCH.ibe = ibe;
+  BJT_GP_SCRATCH.ibc = ibc;
+  BJT_GP_SCRATCH.iCe = iCe;
+  BJT_GP_SCRATCH.gbe = gbe;
+  BJT_GP_SCRATCH.gbc = gbc;
+  BJT_GP_SCRATCH.gm = gm;
+  BJT_GP_SCRATCH.gmr = gmr;
+  BJT_GP_SCRATCH.ifwd = ifwd;
+  BJT_GP_SCRATCH.irev = irev;
+  BJT_GP_SCRATCH.gmfRaw = gmfRaw;
+  BJT_GP_SCRATCH.gmrRaw = gmrRaw;
+  return BJT_GP_SCRATCH;
 }
 
 /** Exact SPICE3 Gummel-Poon BJT depletion + diffusion charge and capacitance. */
@@ -1023,11 +1060,24 @@ export function evalMosLevel1(
     }
   }
   const gmb = gm * dvthDvsb;
-  if (!rev) return { idd, gm, gds, gmb };
+  if (!rev) {
+    MOS_L1_SCRATCH.idd = idd;
+    MOS_L1_SCRATCH.gm = gm;
+    MOS_L1_SCRATCH.gds = gds;
+    MOS_L1_SCRATCH.gmb = gmb;
+    return MOS_L1_SCRATCH;
+  }
   // Reverse mode: id_phys = -idd_rev; d(-idd_rev)/d(vgsIn) = -gm,
   // d(-idd_rev)/d(vdsIn) = gds + gm - gmb, d(-idd_rev)/d(vsbIn) = gmb -> d/d(vbsIn) = -gmb
-  return { idd: -idd, gm: -gm, gds: gds + gm + gmb, gmb: -gmb };
+  MOS_L1_SCRATCH.idd = -idd;
+  MOS_L1_SCRATCH.gm = -gm;
+  MOS_L1_SCRATCH.gds = gds + gm + gmb;
+  MOS_L1_SCRATCH.gmb = -gmb;
+  return MOS_L1_SCRATCH;
 }
+
+const MOS_L1_SCRATCH = { idd: 0, gm: 0, gds: 0, gmb: 0 };
+const SW_EVAL_SCRATCH = { g: 0, dg: 0 };
 
 export interface CompiledSwitch {
   kind: 'S' | 'W';
@@ -1038,6 +1088,8 @@ export interface CompiledSwitch {
   ctrlSrc?: string;
   lnGoff: number;
   lnGon: number;
+  goff?: number;
+  gon?: number;
   voff: number;
   von: number;
 }
@@ -1100,18 +1152,28 @@ export function evalBehavioralMna(
 export function evalSmoothSwitch(sw: CompiledSwitch, ctrl: number): { g: number; dg: number } {
   const span = sw.von - sw.voff;
   if (Math.abs(span) < 1e-12) {
-    const g = ctrl >= sw.von ? Math.exp(sw.lnGon) : Math.exp(sw.lnGoff);
-    return { g, dg: 0 };
+    SW_EVAL_SCRATCH.g = ctrl >= sw.von ? (sw.gon ?? Math.exp(sw.lnGon)) : (sw.goff ?? Math.exp(sw.lnGoff));
+    SW_EVAL_SCRATCH.dg = 0;
+    return SW_EVAL_SCRATCH;
   }
   const uRaw = (ctrl - sw.voff) / span;
-  if (uRaw <= 0) return { g: Math.exp(sw.lnGoff), dg: 0 };
-  if (uRaw >= 1) return { g: Math.exp(sw.lnGon), dg: 0 };
+  if (uRaw <= 0) {
+    SW_EVAL_SCRATCH.g = sw.goff ?? Math.exp(sw.lnGoff);
+    SW_EVAL_SCRATCH.dg = 0;
+    return SW_EVAL_SCRATCH;
+  }
+  if (uRaw >= 1) {
+    SW_EVAL_SCRATCH.g = sw.gon ?? Math.exp(sw.lnGon);
+    SW_EVAL_SCRATCH.dg = 0;
+    return SW_EVAL_SCRATCH;
+  }
   const s = uRaw * uRaw * (3 - 2 * uRaw);
   const dsDu = 6 * uRaw * (1 - uRaw);
   const dLnG = sw.lnGon - sw.lnGoff;
   const g = Math.exp(sw.lnGoff + s * dLnG);
-  const dg = (g * dLnG * dsDu) / span;
-  return { g, dg };
+  SW_EVAL_SCRATCH.g = g;
+  SW_EVAL_SCRATCH.dg = (g * dLnG * dsDu) / span;
+  return SW_EVAL_SCRATCH;
 }
 
 export interface CompiledLinear {

@@ -641,10 +641,9 @@ export function solveTranImpl(
             convergedStep = true;
             break;
           }
-          const v = solVec.subarray(0, n);
-          let jDelta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
+          let jDelta = this.updateNonlinearState(solVec, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
           if (adCurVj.length > 0) {
-            const jfetDelta = this.updateJfetState(v, adCurVj, adNxtVj, conservativeBjt);
+            const jfetDelta = this.updateJfetState(solVec, adCurVj, adNxtVj, conservativeBjt);
             if (jfetDelta > jDelta) jDelta = jfetDelta;
           }
           // SPICE3 reltol/vntol convergence check across all nodes (and branches for behavioral/switches)
@@ -945,6 +944,10 @@ export function solveTranImpl(
   let fixedCminFallbackSteps = 0;
   let fixedMaxGminUsed = 0;
   let fixedMaxCminUsed = 0;
+  const sparseFastRhsZ =
+    !nonlinear && !useDense && this.compiledCouplings.length === 0 && this.compiledTlines.length === 0
+      ? new Float64Array(size)
+      : undefined;
 
   for (let step = 0; step < steps; step++) {
     const tTarget = (step + 1) * dtEff;
@@ -988,6 +991,9 @@ export function solveTranImpl(
           x = this.solveRealCsc(linearCsc, z);
           luReady = true;
           lastMatrixMethod = stepMethod;
+        } else if (sparseFastRhsZ !== undefined) {
+          this.fillDenseLinearRhs('tran', sparseFastRhsZ, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl);
+          x = this.solveRealCsc(linearCsc!, sparseFastRhsZ, luReady);
         } else {
           const z = this.assembleRhsReal({
             dt: dtEff,

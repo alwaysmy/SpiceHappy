@@ -460,6 +460,8 @@ export class NativeCircuit {
         ...(e.ctrlSrc !== undefined ? { ctrlSrc: e.ctrlSrc } : {}),
         lnGoff: Math.log(1 / roff),
         lnGon: Math.log(1 / ron),
+        goff: 1 / roff,
+        gon: 1 / ron,
         voff,
         von,
       };
@@ -3633,6 +3635,16 @@ export class NativeCircuit {
     };
 
     let x = solver.solve(z);
+    if (assumeSameLu) {
+      let allFinite = true;
+      for (let i = 0; i < n; i++) {
+        if (!Number.isFinite(x[i]!)) {
+          allFinite = false;
+          break;
+        }
+      }
+      if (allFinite) return x;
+    }
     let check = computeResidual(x);
     if ((!check.finite || check.residual > 1e-8 * check.scale) && usedRefactor) {
       // Refactorization (no pivoting) lost accuracy; retry once with full pivoting factorization.
