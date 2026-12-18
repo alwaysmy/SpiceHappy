@@ -88,11 +88,12 @@ describe('native-hardening-v8 regressions', () => {
       expect(id127).toBeCloseTo(expectedId127, 5);
     });
 
-    it('fails closed on .dc TEMP, unknown .dc source, and 2D .dc sweeps', () => {
-      const net = 'V1 in 0 5\nR1 in 0 1k\n.end\n';
-      expect(() => runNativeAnalysis(net, '.dc TEMP -40 125 25')).toThrow(/\.dc sweep requires an existing.*TEMP/i);
+    it('fails closed on unknown .dc source, duplicate 2D .dc source, >2D .dc, and invalid .dc TEMP', () => {
+      const net = 'V1 in 0 5\nV2 b 0 1\nR1 in 0 1k\nR2 b 0 1k\n.end\n';
       expect(() => runNativeAnalysis(net, '.dc Vmissing 0 5 1')).toThrow(/\.dc sweep requires an existing.*VMISSING/i);
-      expect(() => runNativeAnalysis(net, '.dc V1 0 5 1 V2 0 5 1')).toThrow(/1D \.dc/i);
+      expect(() => runNativeAnalysis(net, '.dc V1 0 5 1 V1 0 5 1')).toThrow(/cannot sweep 'V1' twice/i);
+      expect(() => runNativeAnalysis(net, '.dc V1 0 5 1 V2 0 5 1 TEMP 0 50 25')).toThrow(/at most 2D \.dc/i);
+      expect(() => runNativeAnalysis(net, '.dc TEMP -300 25 25')).toThrow(/invalid \.dc TEMP/i);
     });
   });
 
@@ -1409,6 +1410,182 @@ describe('native-hardening-v8 regressions', () => {
       expect(() =>
         runNativeAnalysis('.model JOK NJF(VTO=-2 BETA=1m RD=10)\nVdd d 0 5\nJ1 d 0 0 JOK AREA=1e-200 M=1e-200\n.end', '.op'),
       ).toThrow(/area\*M/i);
+    });
+
+    it('fixes GPT audit P0/P1/P2: vcrit=0 JFET KCL, .temp self-ref, nested-only .lib diamond, RD/RS collision, implicit PJF/PMF, negative RD/RS', () => {
+      // GPT P0 #1: High-temp large-IS JFET (vcrit === 0) must NOT falsely converge with KCL violation
+      const p0Net = [
+        '* JFET vcrit=0 exact KCL verification',
+        '.temp 200',
+        '.model NJ NJF(IS=1e-8)',
+        'Vg g 0 0.1',
+        'J1 0 g 0 NJ',
+        '.end',
+      ].join('\n');
+      for (const threshold of [64, 0]) {
+        const op = runNativeAnalysis(p0Net, '.op', { denseFastThreshold: threshold });
+        const iVg = (op.metrics.plots[0]!.variables['i(vg)'] as { final: number }).final;
+        const ig = (op.metrics.plots[0]!.variables['ig(j1)'] as { final: number }).final;
+        expect(Math.abs(iVg + ig)).toBeLessThan(1e-9);
+        expect(ig).toBeGreaterThan(5.0);
+
+        const dc = runNativeAnalysis(p0Net, '.dc Vg 50m 100m 50m', { denseFastThreshold: threshold });
+        const dcPlot = dc.raw.plots[0]!;
+        const dcIvg = (dcPlot.series[dcPlot.variables.findIndex((v) => v.name === 'i(vg)')] as { kind: 'real'; data: Float64Array }).data;
+        const dcIg = (dcPlot.series[dcPlot.variables.findIndex((v) => v.name === 'ig(j1)')] as { kind: 'real'; data: Float64Array }).data;
+        expect(Math.abs(dcIvg[0]! + dcIg[0]!)).toBeLessThan(1e-9);
+        expect(Math.abs(dcIvg[1]! + dcIg[1]!)).toBeLessThan(1e-9);
+        expect(Math.abs(dcIg[1]! - ig)).toBeLessThan(1e-9);
+      }
+
+      // GPT P1 #2: Direct .temp {TEMP+10} and .options temp={TEMP+10} self-reference fails closed
+      expect(() => runNativeAnalysis('.temp {TEMP+10}\nV1 a 0 1\nR1 a 0 1k\n.end', '.op')).toThrow(/circular/i);
+      expect(() => runNativeAnalysis('.options temp={TEMP+10}\nV1 a 0 1\nR1 a 0 1k\n.end', '.op')).toThrow(/circular/i);
+
+      // GPT P2 #2: .step param TEMP list 25 75 with .temp {base+10} and .param base={TEMP} succeeds (override wins)
+      const stepTempNet = [
+        '* .step param TEMP overrides .temp',
+        '.step param TEMP list 25 75',
+        '.temp {base + 10}',
+        '.param base = {TEMP}',
+        'V1 in 0 10',
+        'R1 in out 1k TC1=0.002',
+        'R2 out 0 1k',
+        '.end',
+      ].join('\n');
+      const stepRes = runNativeAnalysis(stepTempNet, '.op');
+      expect(stepRes.raw.plots.length).toBe(2);
+
+      // GPT P1 #3: Wrapper common.lib containing ONLY .lib models.lib (>20 models) visited twice in same scope
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'spicehappy-wrapper-lib-'));
+      try {
+        const leafModels = [
+          '.model D_LEAF_A D(IS=1e-14 N=1)',
+          '.model D_LEAF_B D(IS=4e-14 N=1.2)',
+        ];
+        for (let k = 0; k < 25; k++) leafModels.push(`.model D_PAD_${k} D(IS=1e-15 N=1.1)`);
+        writeFileSync(path.join(tmp, 'models.lib'), leafModels.join('\n'));
+        writeFileSync(path.join(tmp, 'common.lib'), '.lib models.lib\n');
+        writeFileSync(path.join(tmp, 'a.lib'), '.lib common.lib\nD1 a 0 D_LEAF_A\n');
+        writeFileSync(path.join(tmp, 'b.lib'), '.lib common.lib\nD2 b 0 D_LEAF_B\n');
+        const top = [
+          '* Wrapper-only diamond .lib',
+          '.lib a.lib',
+          '.lib b.lib',
+          'V1 in 0 5',
+          'R1 in a 1k',
+          'R2 in b 1k',
+          '.end',
+        ].join('\n');
+        const opWrap = runNativeAnalysis(top, '.op', { baseDir: tmp });
+        const va = (opWrap.metrics.plots[0]!.variables['v(a)'] as { final: number }).final;
+        const vb = (opWrap.metrics.plots[0]!.variables['v(b)'] as { final: number }).final;
+        expect(va).toBeGreaterThan(0.5);
+        expect(vb).toBeGreaterThan(va);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+
+      // GPT P1 #4: User node __j_j1_di and user resistor R__J_RD_J1 do NOT collide with J1's RD parasitic
+      const collideNet = [
+        '* User node & resistor name collision with JFET RD',
+        '.model JM NJF(VTO=-2 BETA=1m RD=50)',
+        'Vdd vdd 0 10',
+        'R__J_RD_J1 vdd __j_j1_di 1k',
+        'Rload __j_j1_di 0 1k',
+        'Rd vdd d 1k',
+        'J1 d 0 0 JM',
+        '.end',
+      ].join('\n');
+      const opCol = runNativeAnalysis(collideNet, '.op');
+      // User divider vdd -> R__J_RD_J1 (1k) -> __j_j1_di -> Rload (1k) -> 0 must remain exactly 5.0 V
+      expect((opCol.metrics.plots[0]!.variables['v(__j_j1_di)'] as { final: number }).final).toBeCloseTo(5.0, 9);
+      const idCol = (opCol.metrics.plots[0]!.variables['id(j1)'] as { final: number }).final;
+      const irdCol = (opCol.metrics.plots[0]!.variables['i(rd)'] as { final: number }).final;
+      expect(Math.abs(idCol - irdCol)).toBeLessThan(1e-11);
+
+      // GPT P1 #5: Implicit PJF / PMF model names use P-channel polarity
+      const pjfImpNet = [
+        '* Implicit PJF polarity',
+        'Vss vss 0 -10',
+        'Rd vss d 1k',
+        'J1 d 0 0 PJF',
+        '.end',
+      ].join('\n');
+      const opPjf = runNativeAnalysis(pjfImpNet, '.op');
+      // P-channel JFET conducts current out of drain into negative Vss -> v(d) > -10 V (around -9.6 V)
+      const vdPjf = (opPjf.metrics.plots[0]!.variables['v(d)'] as { final: number }).final;
+      expect(vdPjf).toBeGreaterThan(-9.9);
+      expect(vdPjf).toBeLessThan(-5.0);
+
+      // GPT P2 #3: Negative RD/RS and resistor instance TNOM <= -273.15 fail closed
+      expect(() =>
+        runNativeAnalysis('.model JNEG NJF(VTO=-2 BETA=1m RD=-10)\nVdd d 0 5\nJ1 d 0 0 JNEG\n.end', '.op'),
+      ).toThrow(/RD must be >= 0/i);
+      expect(() =>
+        runNativeAnalysis('V1 a 0 5\nR1 a 0 1k TC1=0.001 TNOM=-300\n.end', '.op'),
+      ).toThrow(/invalid TNOM/i);
+    });
+
+    it('supports 1D .dc TEMP and 2D nested .dc sweeps (source×source, source×TEMP, TEMP×source)', () => {
+      // 1. 1D .dc TEMP matches individual .temp .op runs for resistor TC1, diode, JFET, and behavioral TEMP
+      const tempNet = [
+        '* 1D .dc TEMP test',
+        '.model DM D(IS=1e-14 N=1 EG=1.11 XTI=3)',
+        '.model JM NJF(VTO=-2 BETA=1m LAMBDA=0.01 VTOTC=-2m BETATCE=-0.5)',
+        'Vdd vdd 0 10',
+        'Vgs g 0 -0.5',
+        'Rd vdd d 1k TC1=0.002',
+        'J1 d g 0 JM',
+        'R1 vdd a 2k TC1=0.003',
+        'D1 a 0 DM',
+        'Bt tmon 0 V={TEMP}',
+        '.end',
+      ].join('\n');
+      const dcTemp = runNativeAnalysis(tempNet, '.dc TEMP -25 125 50');
+      const plotT = dcTemp.raw.plots[0]!;
+      expect(plotT.variables[0]!.name).toBe('temp-sweep');
+      expect(plotT.nPoints).toBe(4); // -25, 25, 75, 125
+      const getSeries = (plot: typeof plotT, name: string) =>
+        (plot.series[plot.variables.findIndex((v) => v.name === name)] as { kind: 'real'; data: Float64Array }).data;
+      const vdArr = getSeries(plotT, 'v(d)');
+      const vaArr = getSeries(plotT, 'v(a)');
+      const tmonArr = getSeries(plotT, 'v(tmon)');
+      const idArr = getSeries(plotT, 'id(j1)');
+      const irdArr = getSeries(plotT, 'i(rd)');
+      for (const [idx, T] of ([-25, 25, 75, 125] as const).entries()) {
+        const opT = runNativeAnalysis(`.temp ${T}\n${tempNet}`, '.op');
+        expect(tmonArr[idx]!).toBeCloseTo(T, 9);
+        expect(vdArr[idx]!).toBeCloseTo((opT.metrics.plots[0]!.variables['v(d)'] as { final: number }).final, 9);
+        expect(vaArr[idx]!).toBeCloseTo((opT.metrics.plots[0]!.variables['v(a)'] as { final: number }).final, 9);
+        expect(idArr[idx]!).toBeCloseTo(irdArr[idx]!, 9);
+      }
+
+      // 2. 2D nested .dc Vdd 2 6 2 Vgs -1 0 0.5 (inner=Vdd 3 pts, outer=Vgs 3 pts -> 9 pts)
+      const dc2d = runNativeAnalysis(tempNet, '.dc Vdd 2 6 2 Vgs -1 0 0.5');
+      const plot2d = dc2d.raw.plots[0]!;
+      expect(plot2d.nPoints).toBe(9);
+      const ax2d = (plot2d.series[0] as { kind: 'real'; data: Float64Array }).data;
+      expect(Array.from(ax2d)).toEqual([2, 4, 6, 2, 4, 6, 2, 4, 6]);
+      const vd2d = getSeries(plot2d, 'v(d)');
+      // Spot-check outer j=2 (Vgs=0), inner i=2 (Vdd=6) -> index 2*3+2 = 8
+      const opSpot = runNativeAnalysis(
+        tempNet.replace('Vdd vdd 0 10', 'Vdd vdd 0 6').replace('Vgs g 0 -0.5', 'Vgs g 0 0'),
+        '.op',
+      );
+      expect(vd2d[8]!).toBeCloseTo((opSpot.metrics.plots[0]!.variables['v(d)'] as { final: number }).final, 9);
+
+      // 3. 2D mixed sweeps: source × TEMP and TEMP × source
+      const dcSrcTemp = runNativeAnalysis(tempNet, '.dc Vdd 4 8 4 TEMP 25 75 50');
+      const dcTempSrc = runNativeAnalysis(tempNet, '.dc TEMP 25 75 50 Vdd 4 8 4');
+      expect(dcSrcTemp.raw.plots[0]!.nPoints).toBe(4);
+      expect(dcTempSrc.raw.plots[0]!.nPoints).toBe(4);
+      const vdST = getSeries(dcSrcTemp.raw.plots[0]!, 'v(d)'); // (Vdd=4,T=25), (8,25), (4,75), (8,75)
+      const vdTS = getSeries(dcTempSrc.raw.plots[0]!, 'v(d)'); // (T=25,Vdd=4), (75,4), (25,8), (75,8)
+      expect(vdST[0]!).toBeCloseTo(vdTS[0]!, 9); // (4, 25)
+      expect(vdST[1]!).toBeCloseTo(vdTS[2]!, 9); // (8, 25)
+      expect(vdST[2]!).toBeCloseTo(vdTS[1]!, 9); // (4, 75)
+      expect(vdST[3]!).toBeCloseTo(vdTS[3]!, 9); // (8, 75)
     });
   });
 });

@@ -43,6 +43,8 @@ export interface NativeElement {
   nodes: string[];
   /** Primary value: R/C/L ohms-farads-henries, source DC value, controlled-source gain. */
   value: number;
+  /** Unscaled nominal resistance before TC1/TC2/TCE thermal scaling (used by `.dc TEMP`). */
+  nominalValue?: number;
   ctrlNodes?: [string, string];
   ctrlSrc?: string;
   params: Record<string, number>;
@@ -159,6 +161,8 @@ export interface NativeNetlist {
   temperatureC: number;
   ic: NativeInitialConditions;
   nodeset: Map<string, number>;
+  /** Exact mapping from J/Z instance name to its synthetic parasitic RD/RS resistor names. */
+  jfetParasiticResistors?: Map<string, { rd?: string; rs?: string }>;
 }
 
 const SCALE: Record<string, number> = {
@@ -1089,13 +1093,41 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
 
   // Expand JFET/MESFET parasitic drain/source resistances (Rd/Rs > 0) into
   // internal series resistors scaled by 1/(area*M) (standard SPICE3f5 topology).
+  const usedNodes = new Set<string>();
+  const usedNames = new Set<string>();
+  for (const e of elements) {
+    usedNames.add(e.name);
+    for (const nd of e.nodes) if (nd !== '') usedNodes.add(nd);
+    for (const nd of e.ctrlNodes ?? []) if (nd !== '') usedNodes.add(nd);
+  }
+  const allocUniqueNode = (base: string): string => {
+    let cand = base;
+    let suffix = 1;
+    while (usedNodes.has(cand)) cand = `${base}_${suffix++}`;
+    usedNodes.add(cand);
+    return cand;
+  };
+  const allocUniqueName = (base: string): string => {
+    let cand = base;
+    let suffix = 1;
+    while (usedNames.has(cand)) cand = `${base}_${suffix++}`;
+    usedNames.add(cand);
+    return cand;
+  };
+  const jfetParasiticResistors = new Map<string, { rd?: string; rs?: string }>();
   const jfetResistors: NativeElement[] = [];
   for (const e of elements) {
     if (e.kind !== 'J' && e.kind !== 'Z') continue;
     const model = e.model !== undefined ? models.get(e.model) : undefined;
-    const rd = Math.max(0, e.params['rd'] ?? model?.params['rd'] ?? 0);
-    const rs = Math.max(0, e.params['rs'] ?? model?.params['rs'] ?? 0);
-    if (rd <= 0 && rs <= 0) continue;
+    const rd = e.params['rd'] ?? model?.params['rd'] ?? 0;
+    const rs = e.params['rs'] ?? model?.params['rs'] ?? 0;
+    if (!Number.isFinite(rd) || rd < 0) {
+      throw new Error(`${e.kind} element ${e.name}: RD must be >= 0 (got ${rd})`);
+    }
+    if (!Number.isFinite(rs) || rs < 0) {
+      throw new Error(`${e.kind} element ${e.name}: RS must be >= 0 (got ${rs})`);
+    }
+    if (rd === 0 && rs === 0) continue;
     const areaBase = e.params['area'] ?? e.value;
     const mult = e.params['m'] ?? 1;
     const area = areaBase * mult;
@@ -1103,16 +1135,30 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(`${e.kind} element ${e.name}: effective area*M must be > 0 (got ${area})`);
     }
     const lower = e.name.toLowerCase();
+    const rec: { rd?: string; rs?: string } = {};
     if (rd > 0) {
-      const di = `__j_${lower}_di`;
-      jfetResistors.push({ kind: 'R', name: `R__J_RD_${e.name}`, nodes: [e.nodes[0]!, di], value: rd / area, params: {}, acMag: 0, acPhase: 0 });
+      const effRd = rd / area;
+      if (!Number.isFinite(effRd) || effRd <= 0) {
+        throw new Error(`${e.kind} element ${e.name}: scaled RD=${effRd} is not finite`);
+      }
+      const di = allocUniqueNode(`__j_${lower}_di`);
+      const rdName = allocUniqueName(`R__J_RD_${e.name}`);
+      jfetResistors.push({ kind: 'R', name: rdName, nodes: [e.nodes[0]!, di], value: effRd, params: {}, acMag: 0, acPhase: 0 });
       e.nodes[0] = di;
+      rec.rd = rdName;
     }
     if (rs > 0) {
-      const si = `__j_${lower}_si`;
-      jfetResistors.push({ kind: 'R', name: `R__J_RS_${e.name}`, nodes: [e.nodes[2]!, si], value: rs / area, params: {}, acMag: 0, acPhase: 0 });
+      const effRs = rs / area;
+      if (!Number.isFinite(effRs) || effRs <= 0) {
+        throw new Error(`${e.kind} element ${e.name}: scaled RS=${effRs} is not finite`);
+      }
+      const si = allocUniqueNode(`__j_${lower}_si`);
+      const rsName = allocUniqueName(`R__J_RS_${e.name}`);
+      jfetResistors.push({ kind: 'R', name: rsName, nodes: [e.nodes[2]!, si], value: effRs, params: {}, acMag: 0, acPhase: 0 });
       e.nodes[2] = si;
+      rec.rs = rsName;
     }
+    jfetParasiticResistors.set(e.name, rec);
   }
   if (jfetResistors.length > 0) elements.push(...jfetResistors);
 
@@ -1158,9 +1204,13 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     const tc1 = e.params['tc1'] ?? e.params['tc'] ?? mParams?.['tc1'] ?? mParams?.['tc'] ?? 0;
     const tc2 = e.params['tc2'] ?? mParams?.['tc2'] ?? 0;
     const tce = e.params['tce'] ?? mParams?.['tce'];
-    if (tc1 === 0 && tc2 === 0 && (tce === undefined || tce === 0)) continue;
-    const effTempC = e.params['t_abs'] ?? mParams?.['t_abs'] ?? temperatureC;
     const tnomC = e.params['tnom'] ?? mParams?.['tnom'] ?? 27;
+    if (!Number.isFinite(tnomC) || tnomC <= -273.15) {
+      throw new Error(`resistor ${e.name}: invalid TNOM ${tnomC} °C (must be > -273.15 °C)`);
+    }
+    if (tc1 === 0 && tc2 === 0 && (tce === undefined || tce === 0)) continue;
+    e.nominalValue = e.value;
+    const effTempC = e.params['t_abs'] ?? mParams?.['t_abs'] ?? temperatureC;
     const dT = effTempC - tnomC;
     if (dT === 0) continue;
     const factor =
@@ -1170,7 +1220,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     if (!(factor > 0) || !Number.isFinite(factor)) {
       throw new Error(`resistor ${e.name} thermal scaling factor ${factor} at T=${effTempC} °C is non-positive`);
     }
-    e.value *= factor;
+    e.value = e.nominalValue * factor;
   }
   // Annotation-only parameters never change the native equations but must be
   // visible as "not modelled" (docs/native-engine.md §1.3).
@@ -1188,5 +1238,37 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(formatUnsupportedModelParamsError(errorIssues));
     }
   }
-  return { elements, models, warnings, modelParamIssues, meas, four, temperatureC, ic, nodeset };
+  return { elements, models, warnings, modelParamIssues, meas, four, temperatureC, ic, nodeset, jfetParasiticResistors };
+}
+
+/**
+ * Return a shallow copy of a parsed netlist at a new circuit temperature `tempC`,
+ * re-evaluating resistor `TC1`/`TC2`/`TCE` thermal scaling from each resistor's
+ * unscaled `nominalValue` (used by `.dc TEMP` and 2D `.dc ... TEMP` sweeps).
+ */
+export function rescaleParsedForTemp(parsed: NativeNetlist, tempC: number): NativeNetlist {
+  if (!Number.isFinite(tempC) || tempC <= -273.15) {
+    throw new Error(`invalid circuit temperature ${tempC} °C (must be > -273.15 °C)`);
+  }
+  const elements = parsed.elements.map((e) => {
+    if (e.kind !== 'R' || e.nominalValue === undefined) return e;
+    const mParams = e.model !== undefined ? parsed.models.get(e.model)?.params : undefined;
+    const tc1 = e.params['tc1'] ?? e.params['tc'] ?? mParams?.['tc1'] ?? mParams?.['tc'] ?? 0;
+    const tc2 = e.params['tc2'] ?? mParams?.['tc2'] ?? 0;
+    const tce = e.params['tce'] ?? mParams?.['tce'];
+    const effTempC = e.params['t_abs'] ?? mParams?.['t_abs'] ?? tempC;
+    const tnomC = e.params['tnom'] ?? mParams?.['tnom'] ?? 27;
+    const dT = effTempC - tnomC;
+    const factor =
+      dT === 0
+        ? 1
+        : tce !== undefined && tce !== 0
+          ? Math.pow(1.01, tce * dT)
+          : 1 + tc1 * dT + tc2 * dT * dT;
+    if (!(factor > 0) || !Number.isFinite(factor)) {
+      throw new Error(`resistor ${e.name} thermal scaling factor ${factor} at T=${effTempC} °C is non-positive`);
+    }
+    return { ...e, value: e.nominalValue * factor };
+  });
+  return { ...parsed, elements, temperatureC: tempC };
 }

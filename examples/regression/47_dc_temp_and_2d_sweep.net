@@ -1,0 +1,13 @@
+* Regression 47: .dc TEMP sweep and 2D nested .dc Vdd/Vgs sweep
+* Verifies resistor TC1/TC2, diode/JFET thermal sweep, and 2D nested DC sweep ordering.
+.model D1 D(IS=1e-14 N=1 EG=1.11 XTI=3)
+.model J1M NJF(VTO=-2 BETA=1m LAMBDA=0.01 VTOTC=-2m BETATCE=-0.5)
+Vdd vdd 0 10
+Vgs g 0 -0.5
+Rd vdd d 1k TC1=0.002
+J1 d g 0 J1M
+R1 vdd a 2k TC1=0.003 TC2=1e-5
+D1 a 0 D1
+.dc TEMP -25 125 25
+.dc Vdd 2 10 2 Vgs -1.5 0 0.5
+.end

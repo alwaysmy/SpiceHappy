@@ -8,20 +8,36 @@
 
 import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
 import type { DcResult } from './devices.js';
-import type { NativeCircuit } from './circuit.js';
+import type { NativeCircuit, SourceOverride } from './circuit.js';
 
 export function solveDcSweep(
   this: NativeCircuit,
   sourceName: string,
   values: ArrayLike<number>,
+  fixedOverride?: { name: string; value: number },
 ): { voltages: Record<string, Float64Array>; branchCurrents: Record<string, Float64Array> } {
   const target = this.elements.find((e) => (e.kind === 'V' || e.kind === 'I') && e.name === sourceName);
   if (!target) {
     throw new Error(
-      `native .dc sweep requires an existing independent V or I source; '${sourceName}' not found ` +
-        `(for temperature sweeps use .temp or an external solver)`,
+      `native .dc sweep requires an existing independent V or I source (or TEMP); '${sourceName}' not found`,
     );
   }
+  if (fixedOverride) {
+    const fixedTarget = this.elements.find((e) => (e.kind === 'V' || e.kind === 'I') && e.name === fixedOverride.name);
+    if (!fixedTarget) {
+      throw new Error(
+        `native .dc sweep requires an existing independent V or I source (or TEMP); '${fixedOverride.name}' not found`,
+      );
+    }
+  }
+  const overrideMap = fixedOverride ? new Map<string, number>([[fixedOverride.name, fixedOverride.value]]) : undefined;
+  const makeOverride = (val: number): SourceOverride => {
+    if (overrideMap) {
+      overrideMap.set(sourceName, val);
+      return overrideMap;
+    }
+    return { name: sourceName, value: val };
+  };
   const points = values.length;
   const n = this.nodes.length;
   const branches = this.branchList('dc');
@@ -55,7 +71,7 @@ export function solveDcSweep(
 
     for (let pt = 0; pt < points; pt++) {
       const val = values[pt]!;
-      const override = { name: sourceName, value: val };
+      const override = makeOverride(val);
       this.fillDenseLinearRhs('dc', baseZ, bidx, n, 0, 'be', 0, undefined, undefined, undefined, undefined, override);
       if (!hasNonlinear && luReady) {
         workZ.set(baseZ);
@@ -139,7 +155,7 @@ export function solveDcSweep(
     }
   } else {
     for (let pt = 0; pt < points; pt++) {
-      const dc = this.solveDc({ name: sourceName, value: values[pt]! });
+      const dc = this.solveDc(makeOverride(values[pt]!));
       for (let i = 0; i < n; i++) nodeSamples[i]![pt] = dc.voltages[this.nodes[i]!]!;
       for (let b = 0; b < nb; b++) branchSamples[b]![pt] = dc.branchCurrents[branches[b]!.name] ?? 0;
     }
@@ -157,7 +173,7 @@ export function solveDcSweep(
  * consistent UIC initial state (`mode: 'init'`, capacitors pinned to their
  * 0 V initial condition, inductors open, sources evaluated at t=0).
  */
-export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', override?: { name: string; value: number }): DcResult {
+export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', override?: SourceOverride): DcResult {
   const n = this.nodes.length;
   let vd = new Float64Array(this.diodes.length);
   // Zener/avalanche diodes need a reverse-bias starting point; starting at 0 V

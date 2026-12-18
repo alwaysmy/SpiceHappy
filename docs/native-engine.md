@@ -41,7 +41,7 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含 D `Cjo/Vj/M/Fc/Tt`、Q `Cje/Cjc/Tf/Tr`、M Meyer/结电容、J/Z `Cgs/Cgd/Pb/Fc`） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
-| `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
+| `.dc [lin] src1 start stop step [src2 start2 stop2 step2]` | ✅ | 单源、`TEMP` 温度扫描与 2D 嵌套线性扫描（支持 `source×source`、`source×TEMP`、`TEMP×source`）；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
 | `.meas` | ✅ 常用子集 | tran/ac/dc 的 `MAX/MIN/AVG/RMS/FINAL/WHEN/FIND/TRIG-TARG`（含 `CROSS`/`LAST`），结果进 `SimResult.measurements`；不支持的类型 fail-closed，详见 §1.1 |
@@ -316,9 +316,9 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 > 注：`.subckt`/`.param`/`.func`/`.include`、非线性 AC 小信号、LTE 自适应瞬态、通用器件（`K`/`T`/`J`/`Z`/`S`/`W`/`B`/`A`/`VDMOS`/`POLY(n)`）、`EXP`/`SFFM` 波形以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
 
 - `.meas` 仅支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
-- `.noise` / `.tf` / `.pz` / `.control` / `.step`。
+- `.noise` / `.tf` / `.pz` / `.control`（`.step` 仅支持线性/`list`/`oct`/`dec` 参数与 `TEMP` 扫描；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
 - `AM` 调幅时域波形（`PULSE`/`SIN`/`PWL`/`EXP`/`SFFM` 已支持）。
-- 高阶器件物理：`.temp ≠ 27°C`、默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、BJT/MOS 结电容与寄生电阻（`RB`/`RC`/`RE`/`RD`/`CJC`/`CJE` 等）。
+- 高阶器件物理：默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、MOS 源漏串联电阻 `RD`/`RS`/`RSH` 与侧壁电容 `CJSW`/`MJSW`（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Cje`/`Cjc`/`Tf`/`Tr`、MOS Level-1 Meyer/结电容与 J/Z `Rd`/`Rs`/`Cgs`/`Cgd` 均已原生支持）。
 - `.ic` 只支持 `v(node)`/`i(Lname)` 且必须配 UIC；`.nodeset` 只支持 `v(node)`；差分 `v(a,b)` 与未列出的 `.ic` 形式 fail-closed。
 
 这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似；使用 `-s auto` 时会自动路由至 LTspice / ngspice。

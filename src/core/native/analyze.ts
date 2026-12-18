@@ -2,8 +2,8 @@
  * Analysis cards → native engine runs → solver-agnostic RawFile + metrics
  * (+ `.meas` evaluation, see native/meas.ts).
  *
- * Supported: .op, .tran, .ac (dec/oct/lin), .dc (single source sweep).
- * `.noise/.tf/.pz` and multi-dimensional `.dc` are rejected explicitly.
+ * Supported: .op, .tran, .ac (dec/oct/lin), .dc (1D/2D linear source & TEMP sweeps).
+ * `.noise/.tf/.pz` and >2D `.dc` are rejected explicitly.
  */
 
 import type { RawFile, RawPlot, Series } from '../raw/types.js';
@@ -12,7 +12,7 @@ import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
 import { extractComplexDeviceCurrents, extractRealDeviceCurrents } from './device-currents.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
-import { parseNativeNetlist, parseSpiceNumber, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
+import { parseNativeNetlist, parseSpiceNumber, rescaleParsedForTemp, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
 import { preprocessNativeNetlist, substituteNativeCardExprs } from './preprocess.js';
 
 /** Single source of truth for native engine capabilities (consumed by MCP inspect). */
@@ -25,7 +25,7 @@ export const NATIVE_CAPABILITIES = {
     'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS Level=1 + LTspice VDMOS), J/Z(NJF/PJF/NMF/PMF: Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc + AREA/M)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
     'AC small-signal linearization around DC operating point (D/Q/M/J/Z including junction & Meyer capacitances)',
-    '.temp / .options temp=<T> temperature scaling for diodes, BJTs, MOSFETs, JFET/MESFET (Vto/Beta/Is/Cgs/Cgd/Pb) and resistors (TC1/TC2)',
+    '.temp / .options temp=<T> temperature scaling & .dc TEMP / 2D nested .dc sweeps for diodes, BJTs, MOSFETs, JFET/MESFET (Vto/Beta/Is/Cgs/Cgd/Pb) and resistors (TC1/TC2)',
     '4-stage DC convergence chain (Newton + pnjlim/fetlim -> Gmin stepping -> Source stepping -> PTC)',
     'LTE adaptive transient with breakpoint locking & step-halving retry',
   ],
@@ -35,11 +35,18 @@ export const NATIVE_CAPABILITIES = {
   ],
 } as const;
 
+export interface NativeDcSweepAxis {
+  source: string;
+  start: number;
+  stop: number;
+  step: number;
+}
+
 export type NativeAnalysis =
   | { kind: 'op' }
   | { kind: 'tran'; tstep: number; tstop: number; tstart: number; tmax: number | null; uic: boolean }
   | { kind: 'ac'; scale: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number }
-  | { kind: 'dc'; source: string; start: number; stop: number; step: number };
+  | { kind: 'dc'; source: string; start: number; stop: number; step: number; outer?: NativeDcSweepAxis };
 
 export interface NativeRunResult {
   analysis: NativeAnalysis;
@@ -101,21 +108,47 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
   }
 
   if (kind === 'dc') {
-    // .dc [lin] <source> <start> <stop> <step>
-    const args = p[0]?.toLowerCase() === 'lin' ? p.slice(1) : p;
-    if (args.length < 4) throw new Error(`.dc needs <source> <start> <stop> <step>: ${trimmed}`);
-    if (args.length > 4) {
-      throw new Error(`native backend only supports 1D .dc sweeps (nested 2D .dc not supported): ${trimmed}`);
-    }
-    if (args[0]!.toLowerCase() === 'oct' || args[0]!.toLowerCase() === 'dec') {
-      throw new Error(`native backend only supports linear .dc sweeps: ${trimmed}`);
+    // .dc [lin] <src1> <start1> <stop1> <step1> [[lin] <src2> <start2> <stop2> <step2>]
+    const parseSweepTuple = (startIdx: number): { axis: NativeDcSweepAxis; nextIdx: number } => {
+      let idx = startIdx;
+      const head = p[idx]?.toLowerCase();
+      if (head === 'oct' || head === 'dec') {
+        throw new Error(`native backend only supports linear .dc sweeps: ${trimmed}`);
+      }
+      if (head === 'lin') idx++;
+      if (idx + 4 > p.length) {
+        throw new Error(`.dc needs <source> <start> <stop> <step>: ${trimmed}`);
+      }
+      const src = p[idx]!.toUpperCase();
+      const start = parseNativeNumber(p[idx + 1]!);
+      const stop = parseNativeNumber(p[idx + 2]!);
+      const step = parseNativeNumber(p[idx + 3]!);
+      return { axis: { source: src, start, stop, step }, nextIdx: idx + 4 };
+    };
+    const first = parseSweepTuple(0);
+    if (first.nextIdx < p.length) {
+      const second = parseSweepTuple(first.nextIdx);
+      if (second.nextIdx < p.length) {
+        throw new Error(`native backend supports at most 2D .dc sweeps: ${trimmed}`);
+      }
+      if (second.axis.source === first.axis.source) {
+        throw new Error(`.dc nested sweep cannot sweep '${first.axis.source}' twice: ${trimmed}`);
+      }
+      return {
+        kind: 'dc',
+        source: first.axis.source,
+        start: first.axis.start,
+        stop: first.axis.stop,
+        step: first.axis.step,
+        outer: second.axis,
+      };
     }
     return {
       kind: 'dc',
-      source: args[0]!.toUpperCase(),
-      start: parseNativeNumber(args[1]!),
-      stop: parseNativeNumber(args[2]!),
-      step: parseNativeNumber(args[3]!),
+      source: first.axis.source,
+      start: first.axis.start,
+      stop: first.axis.stop,
+      step: first.axis.step,
     };
   }
 
@@ -427,24 +460,205 @@ export function runNativeAnalysisOn(
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     } else {
-      // DC sweep
-      if (analysis.step === 0) throw new Error('.dc step must be non-zero');
-      const span = (analysis.stop - analysis.start) / analysis.step;
-      if (span < 0) throw new Error('.dc start/stop/step have inconsistent signs');
-      const points = Math.max(1, Math.floor(span + 1e-9) + 1);
-      if (points > 100_000) throw new Error(`.dc needs ${points} points; increase the step`);
-      const axis = new Float64Array(points);
-      for (let i = 0; i < points; i++) axis[i] = analysis.start + analysis.step * i;
-      const sweepRes = circuit.solveDcSweep(analysis.source, axis);
-      const existingBranches = new Set(Object.keys(sweepRes.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
-      const deviceCurrents = extractRealDeviceCurrents(circuit, sweepRes.voltages, existingBranches);
+      // DC sweep: 1D or 2D nested linear sweep over independent V/I sources and/or TEMP
+      const buildDcAxis = (spec: NativeDcSweepAxis): Float64Array => {
+        if (!Number.isFinite(spec.start) || !Number.isFinite(spec.stop) || !Number.isFinite(spec.step) || spec.step === 0) {
+          throw new Error('.dc step must be non-zero and start/stop/step must be finite');
+        }
+        const span = (spec.stop - spec.start) / spec.step;
+        if (span < -1e-9) throw new Error('.dc start/stop/step have inconsistent signs');
+        const points = Math.max(1, Math.floor(Math.max(0, span) + 1e-9) + 1);
+        if (points > 100_000) throw new Error(`.dc needs ${points} points; increase the step`);
+        const ax = new Float64Array(points);
+        for (let i = 0; i < points; i++) ax[i] = spec.start + spec.step * i;
+        if (spec.source === 'TEMP' && (ax[0]! <= -273.15 || ax[points - 1]! <= -273.15)) {
+          throw new Error(`invalid .dc TEMP sweep range [${spec.start}, ${spec.stop}] °C (must be > -273.15 °C)`);
+        }
+        return ax;
+      };
+
+      const axis1 = buildDcAxis(analysis);
+      const axis2 = analysis.outer ? buildDcAxis(analysis.outer) : null;
+      const n1 = axis1.length;
+      const n2 = axis2 ? axis2.length : 1;
+      const totalPoints = n1 * n2;
+      if (totalPoints > 100_000) throw new Error(`.dc needs ${totalPoints} points; increase the step`);
+
+      const src1 = analysis.source;
+      const src2 = analysis.outer?.source ?? null;
+      const axisName = src1 === 'TEMP' ? 'temp-sweep' : src1.toLowerCase();
+      const axisType = src1 === 'TEMP' ? 'temperature' : src1.startsWith('I') ? 'current' : 'voltage';
+
+      let plotAxis: Float64Array;
+      let voltages: Record<string, Float64Array>;
+      let branchCurrents: Record<string, Float64Array>;
+      let deviceCurrents: Array<{ name: string; data: Series }>;
+
+      if (src2 === null && src1 !== 'TEMP') {
+        plotAxis = axis1;
+        const sweepRes = circuit.solveDcSweep(src1, axis1);
+        voltages = sweepRes.voltages;
+        branchCurrents = sweepRes.branchCurrents;
+        const existingBranches = new Set(Object.keys(branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+        deviceCurrents = extractRealDeviceCurrents(circuit, voltages, existingBranches);
+      } else if (src2 === null && src1 === 'TEMP') {
+        plotAxis = axis1;
+        voltages = {};
+        for (const node of circuit.nodes) voltages[node] = new Float64Array(n1);
+        branchCurrents = {};
+        const devOrder: string[] = [];
+        const devData = new Map<string, Float64Array>();
+        for (let i = 0; i < n1; i++) {
+          const cT = new NativeCircuit(rescaleParsedForTemp(parsed, axis1[i]!), opts);
+          try {
+            const dc = cT.solveDc();
+            const opVoltArrays: Record<string, Float64Array> = {};
+            for (const node of cT.nodes) {
+              const v = dc.voltages[node]!;
+              voltages[node]![i] = v;
+              opVoltArrays[node] = Float64Array.of(v);
+            }
+            for (const [bName, val] of Object.entries(dc.branchCurrents)) {
+              let arr = branchCurrents[bName];
+              if (!arr) {
+                arr = new Float64Array(n1);
+                branchCurrents[bName] = arr;
+              }
+              arr[i] = val;
+            }
+            const existingBranches = new Set(Object.keys(dc.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+            const subDev = extractRealDeviceCurrents(cT, opVoltArrays, existingBranches);
+            for (const s of subDev) {
+              if (s.data.kind !== 'real') continue;
+              let arr = devData.get(s.name);
+              if (!arr) {
+                arr = new Float64Array(n1);
+                devData.set(s.name, arr);
+                devOrder.push(s.name);
+              }
+              arr[i] = s.data.data[0]!;
+            }
+          } finally {
+            cT.dispose();
+          }
+        }
+        deviceCurrents = devOrder.map((name) => ({ name, data: { kind: 'real' as const, data: devData.get(name)! } }));
+      } else if (src1 !== 'TEMP' && src2 !== 'TEMP') {
+        // 2D nested source × source sweep: outer = src2, inner = src1
+        plotAxis = new Float64Array(totalPoints);
+        voltages = {};
+        for (const node of circuit.nodes) voltages[node] = new Float64Array(totalPoints);
+        branchCurrents = {};
+        for (let j = 0; j < n2; j++) {
+          const off = j * n1;
+          plotAxis.set(axis1, off);
+          const sub = circuit.solveDcSweep(src1, axis1, { name: src2!, value: axis2![j]! });
+          for (const node of circuit.nodes) voltages[node]!.set(sub.voltages[node]!, off);
+          for (const [bName, vals] of Object.entries(sub.branchCurrents)) {
+            let arr = branchCurrents[bName];
+            if (!arr) {
+              arr = new Float64Array(totalPoints);
+              branchCurrents[bName] = arr;
+            }
+            arr.set(vals, off);
+          }
+        }
+        const existingBranches = new Set(Object.keys(branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+        deviceCurrents = extractRealDeviceCurrents(circuit, voltages, existingBranches);
+      } else if (src2 === 'TEMP') {
+        // 2D nested sweep: outer = TEMP, inner = src1
+        plotAxis = new Float64Array(totalPoints);
+        voltages = {};
+        for (const node of circuit.nodes) voltages[node] = new Float64Array(totalPoints);
+        branchCurrents = {};
+        const devOrder: string[] = [];
+        const devData = new Map<string, Float64Array>();
+        for (let j = 0; j < n2; j++) {
+          const off = j * n1;
+          plotAxis.set(axis1, off);
+          const cT = new NativeCircuit(rescaleParsedForTemp(parsed, axis2![j]!), opts);
+          try {
+            const sub = cT.solveDcSweep(src1, axis1);
+            for (const node of cT.nodes) voltages[node]!.set(sub.voltages[node]!, off);
+            for (const [bName, vals] of Object.entries(sub.branchCurrents)) {
+              let arr = branchCurrents[bName];
+              if (!arr) {
+                arr = new Float64Array(totalPoints);
+                branchCurrents[bName] = arr;
+              }
+              arr.set(vals, off);
+            }
+            const existingBranches = new Set(Object.keys(sub.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+            const subDev = extractRealDeviceCurrents(cT, sub.voltages, existingBranches);
+            for (const s of subDev) {
+              if (s.data.kind !== 'real') continue;
+              let arr = devData.get(s.name);
+              if (!arr) {
+                arr = new Float64Array(totalPoints);
+                devData.set(s.name, arr);
+                devOrder.push(s.name);
+              }
+              arr.set(s.data.data, off);
+            }
+          } finally {
+            cT.dispose();
+          }
+        }
+        deviceCurrents = devOrder.map((name) => ({ name, data: { kind: 'real' as const, data: devData.get(name)! } }));
+      } else {
+        // 2D nested sweep: inner = TEMP, outer = src2
+        // Build one NativeCircuit per temperature i, warm-start sweep across outer src2, scatter to j*n1 + i
+        plotAxis = new Float64Array(totalPoints);
+        voltages = {};
+        for (const node of circuit.nodes) voltages[node] = new Float64Array(totalPoints);
+        branchCurrents = {};
+        const devOrder: string[] = [];
+        const devData = new Map<string, Float64Array>();
+        for (let i = 0; i < n1; i++) {
+          const tVal = axis1[i]!;
+          const cT = new NativeCircuit(rescaleParsedForTemp(parsed, tVal), opts);
+          try {
+            const sub = cT.solveDcSweep(src2!, axis2!);
+            const existingBranches = new Set(Object.keys(sub.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
+            const subDev = extractRealDeviceCurrents(cT, sub.voltages, existingBranches);
+            for (let j = 0; j < n2; j++) {
+              const idx = j * n1 + i;
+              plotAxis[idx] = tVal;
+              for (const node of cT.nodes) voltages[node]![idx] = sub.voltages[node]![j]!;
+              for (const [bName, vals] of Object.entries(sub.branchCurrents)) {
+                let arr = branchCurrents[bName];
+                if (!arr) {
+                  arr = new Float64Array(totalPoints);
+                  branchCurrents[bName] = arr;
+                }
+                arr[idx] = vals[j]!;
+              }
+              for (const s of subDev) {
+                if (s.data.kind !== 'real') continue;
+                let arr = devData.get(s.name);
+                if (!arr) {
+                  arr = new Float64Array(totalPoints);
+                  devData.set(s.name, arr);
+                  devOrder.push(s.name);
+                }
+                arr[idx] = s.data.data[j]!;
+              }
+            }
+          } finally {
+            cT.dispose();
+          }
+        }
+        deviceCurrents = devOrder.map((name) => ({ name, data: { kind: 'real' as const, data: devData.get(name)! } }));
+      }
+
       const plot = rawPlot(
         'DC transfer characteristic',
         'DC transfer characteristic',
         card,
-        analysis.source.toLowerCase(),
-        axis,
-        [...nodeSeries(circuit, sweepRes.voltages), ...branchSeries(sweepRes.branchCurrents), ...deviceCurrents],
+        axisName,
+        plotAxis,
+        [...nodeSeries(circuit, voltages), ...branchSeries(branchCurrents), ...deviceCurrents],
+        axisType,
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     }

@@ -822,8 +822,9 @@ function expandIncludes(
           activeLibs.add(resolved);
           try {
             const rawContent = readTextFileAutoEncoding(resolved);
+            const hasNestedIncludeOrLib = /^\s*\.(lib|include|inc)\b/im.test(rawContent);
             const { content, wholeFile } = filterLibModels(rawContent, deltaTokens, isSubsequentVisit);
-            if (wholeFile) emittedWholeLibs.add(scopeKey);
+            if (wholeFile && !hasNestedIncludeOrLib) emittedWholeLibs.add(scopeKey);
             out.push(`* --- inlined ${rel} ---`);
             out.push(
               expandIncludes(
@@ -947,9 +948,15 @@ export function preprocessNativeNetlist(
   const subckts = new Map<string, SubcktDef>();
   const topLines: string[] = [];
   const globalParams = new Map<string, number>();
+  const overrideKeys = new Set<string>();
   if (opts?.paramOverrides) {
-    for (const [k, v] of opts.paramOverrides) globalParams.set(k.toLowerCase(), v);
+    for (const [k, v] of opts.paramOverrides) {
+      const lk = k.toLowerCase();
+      globalParams.set(lk, v);
+      overrideKeys.add(lk);
+    }
   }
+  const tempOverridden = overrideKeys.has('temp');
   const pendingParams: Array<[string, string]> = [];
 
   // Pass 1: collect .subckt blocks, .param definitions, .temp, and top-level lines
@@ -963,7 +970,10 @@ export function preprocessNativeNetlist(
       const exprTok = rest.startsWith('{') && rest.endsWith('}')
         ? rest.slice(1, -1).trim()
         : (rest.split(/\s+/).filter(Boolean).length === 1 ? rest : null);
-      if (exprTok) {
+      if (exprTok && !tempOverridden) {
+        if (/\btemp\b/i.test(exprTok)) {
+          throw new Error(`circular dependency: .temp '${exprTok}' cannot reference TEMP`);
+        }
         try {
           const v = evaluateSpiceExpr(exprTok, globalParams, rng);
           if (Number.isFinite(v)) {
@@ -978,19 +988,24 @@ export function preprocessNativeNetlist(
         }
       }
     } else if (/^\.options?\b/i.test(stripped)) {
-      for (const m of stripped.matchAll(/\btemp\s*=\s*(\{[^}]+\}|[^\s,]+)/gi)) {
-        const rawTok = m[1];
-        if (!rawTok) continue;
-        const exprTok = rawTok.startsWith('{') && rawTok.endsWith('}') ? rawTok.slice(1, -1).trim() : rawTok;
-        try {
-          const v = evaluateSpiceExpr(exprTok, globalParams, rng);
-          if (Number.isFinite(v)) {
-            parsedTempC = v;
-            pendingTempExpr = null;
+      if (!tempOverridden) {
+        for (const m of stripped.matchAll(/\btemp\s*=\s*(\{[^}]+\}|[^\s,]+)/gi)) {
+          const rawTok = m[1];
+          if (!rawTok) continue;
+          const exprTok = rawTok.startsWith('{') && rawTok.endsWith('}') ? rawTok.slice(1, -1).trim() : rawTok;
+          if (/\btemp\b/i.test(exprTok)) {
+            throw new Error(`circular dependency: .options temp='${exprTok}' cannot reference TEMP`);
           }
-        } catch {
-          parsedTempC = null;
-          pendingTempExpr = exprTok;
+          try {
+            const v = evaluateSpiceExpr(exprTok, globalParams, rng);
+            if (Number.isFinite(v)) {
+              parsedTempC = v;
+              pendingTempExpr = null;
+            }
+          } catch {
+            parsedTempC = null;
+            pendingTempExpr = exprTok;
+          }
         }
       }
     }
@@ -1053,7 +1068,6 @@ export function preprocessNativeNetlist(
     topLines.push(raw);
   }
 
-  const tempOverridden = opts?.paramOverrides?.has('temp') ?? false;
   if (parsedTempC !== null && !tempOverridden) {
     globalParams.set('temp', parsedTempC);
   }
@@ -1061,7 +1075,7 @@ export function preprocessNativeNetlist(
   // Multi-pass `.param` resolution so forward references, `.step param`
   // dependencies (e.g. `.param f f1*16`), and deferred `.temp {expr}` resolve
   // regardless of line order.
-  let remaining = pendingParams.filter(([k]) => !opts?.paramOverrides?.has(k));
+  let remaining = pendingParams.filter(([k]) => !overrideKeys.has(k.toLowerCase()));
   const maxPasses = pendingParams.length + (pendingTempExpr !== null ? 2 : 0);
   for (let pass = 0; pass <= maxPasses && (remaining.length > 0 || pendingTempExpr !== null); pass++) {
     const next: Array<[string, string]> = [];

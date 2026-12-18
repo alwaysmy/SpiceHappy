@@ -26,10 +26,12 @@ export function pnjlim(vnew: number, vold: number, vt: number, vcrit: number): n
         const dv = vt * Math.log(arg);
         return vold + (dv > maxStep ? maxStep : dv < -maxStep ? -maxStep : dv);
       }
-      return vcrit;
+      return vcrit > 0 ? vcrit : Math.min(maxStep, Math.max(vt, 0.5 * vnew));
     }
-    const logV = vt * Math.log(vnew / vt);
-    return Math.min(maxStep, vcrit * 0.65, logV);
+    const logV = vnew > vt ? vt * Math.log(vnew / vt) : 0.5 * vnew;
+    const cap = vcrit > 0 ? Math.min(maxStep, vcrit * 0.65) : maxStep;
+    const stepped = Math.min(cap, Math.max(logV, Math.min(vnew, 2 * vt)));
+    return stepped > 0 ? stepped : Math.min(vnew, vt);
   }
   return vnew;
 }

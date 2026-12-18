@@ -77,6 +77,16 @@ import {
   ComplexCscBuilder,
 } from './devices.js';
 export type { DcResult, TranResult, AcResult } from './devices.js';
+export type SourceOverride = { name: string; value: number } | ReadonlyMap<string, number>;
+
+function getSourceOverride(override: SourceOverride | undefined, name: string): number | undefined {
+  if (!override) return undefined;
+  if (typeof (override as ReadonlyMap<string, number>).get === 'function') {
+    return (override as ReadonlyMap<string, number>).get(name);
+  }
+  const single = override as { name: string; value: number };
+  return single.name === name ? single.value : undefined;
+}
 import { acSweep as acSweepImpl, factorizeAndSolveComplex, solveAc as solveAcImpl } from './ac-solver.js';
 import { solveDcSweep as solveDcSweepImpl, solveOperatingPoint as solveOperatingPointImpl } from './dc-solver.js';
 import { solveTranImpl } from './tran-solver.js';
@@ -165,10 +175,13 @@ export class NativeCircuit {
   /** @internal */ lastBranches: NativeElement[] = [];
   /** SPICE3 default rise/fall edge time (= tstep) used when PULSE specifies tr=0 or tf=0. */
   /** @internal */ tranDefaultEdge = 0;
+  /** Exact mapping from J/Z instance name to its synthetic parasitic RD/RS resistor names. */
+  readonly jfetParasiticResistors: ReadonlyMap<string, { rd?: string; rs?: string }>;
 
   constructor(netlist: NativeNetlist, opts: NativeEngineOptions = {}) {
     this.elements = netlist.elements;
     this.models = netlist.models;
+    this.jfetParasiticResistors = netlist.jfetParasiticResistors ?? new Map();
     // Node numbers follow first-appearance order (part of the result contract:
     // raw plot variable order, DC result `nodeOrder`). A Set keeps dedupe O(1) —
     // `Array.includes` here made construction O(nodes²) and dominated 5k-node runs.
@@ -474,7 +487,12 @@ export class NativeCircuit {
       .map((e) => {
         const params = this.paramsOf(e);
         const model = e.model !== undefined ? this.models.get(e.model) : undefined;
-        const mtype = model?.type ?? (e.kind === 'Z' ? 'nmf' : 'njf');
+        const rawModelLower = e.model?.toLowerCase();
+        const mtype = model?.type ?? (
+          rawModelLower === 'pjf' || rawModelLower === 'njf' || rawModelLower === 'pmf' || rawModelLower === 'nmf'
+            ? rawModelLower
+            : (e.kind === 'Z' ? 'nmf' : 'njf')
+        );
         const isP = mtype === 'pjf' || mtype === 'pmf';
         const isMesfet = e.kind === 'Z' || mtype === 'nmf' || mtype === 'pmf';
         const areaBase = e.params['area'] ?? e.value;
@@ -2139,7 +2157,7 @@ export class NativeCircuit {
     stateI?: Float64Array,
     stateIc?: Float64Array,
     stateVl?: Float64Array,
-    sourceOverride?: { name: string; value: number },
+    sourceOverride?: SourceOverride,
     sourceScale?: number,
   ): void {
     z.fill(0);
@@ -2152,8 +2170,9 @@ export class NativeCircuit {
       const item = entry.item;
       const { kind, i, j, value, e } = item;
       if (kind === 'V') {
-        const raw = sourceOverride?.name === e.name
-          ? sourceOverride.value
+        const ov = getSourceOverride(sourceOverride, e.name);
+        const raw = ov !== undefined
+          ? ov
           : mode === 'dc' && !this.tranDcInit
             ? value
             : this.sourceAt(e, time);
@@ -2185,8 +2204,9 @@ export class NativeCircuit {
         }
       } else {
         // kind === 'I'
-        const raw = sourceOverride?.name === e.name
-          ? sourceOverride.value
+        const ov = getSourceOverride(sourceOverride, e.name);
+        const raw = ov !== undefined
+          ? ov
           : mode === 'dc' && !this.tranDcInit
             ? value
             : this.sourceAt(e, time);
@@ -2820,8 +2840,8 @@ export class NativeCircuit {
       }
       nextVj[2 * ji] = limGs;
       nextVj[2 * ji + 1] = limGd;
-      const d1 = Math.abs(limGs - prevGs);
-      const d2 = Math.abs(limGd - prevGd);
+      const d1 = Math.max(Math.abs(limGs - prevGs), Math.abs(rawGs - limGs));
+      const d2 = Math.max(Math.abs(limGd - prevGd), Math.abs(rawGd - limGd));
       if (d1 > delta) delta = d1;
       if (d2 > delta) delta = d2;
     }
@@ -2846,7 +2866,7 @@ export class NativeCircuit {
       vm?: Float64Array;
       prevVm?: Float64Array;
       vj?: Float64Array;
-      sourceOverride?: { name: string; value: number };
+      sourceOverride?: SourceOverride;
       time?: number;
       /** Optional diagonal conductance to ground (used by Gmin stepping). */
       gmin?: number;
@@ -2926,8 +2946,9 @@ export class NativeCircuit {
           g(i, j, 1 / (e.value === 0 ? 1e-6 : e.value));
           break;
         case 'I': {
-          const rawI = o.sourceOverride?.name === e.name
-            ? o.sourceOverride.value
+          const ovI = getSourceOverride(o.sourceOverride, e.name);
+          const rawI = ovI !== undefined
+            ? ovI
             : mode === 'dc' && !this.tranDcInit
               ? e.value
               : this.sourceAt(e, o.time ?? 0);
@@ -2979,8 +3000,9 @@ export class NativeCircuit {
         }
         case 'V': {
           const k = bidx.get(e.name)!;
-          const rawV = o.sourceOverride?.name === e.name
-            ? o.sourceOverride.value
+          const ovV = getSourceOverride(o.sourceOverride, e.name);
+          const rawV = ovV !== undefined
+            ? ovV
             : mode === 'dc' && !this.tranDcInit
               ? e.value
               : this.sourceAt(e, o.time ?? 0);
@@ -3636,7 +3658,7 @@ export class NativeCircuit {
   /** Factorize + solve one complex AC system (shared by the builder and fast paths). */
   // ---- analyses -----------------------------------------------------------
 
-  solveDc(override?: { name: string; value: number }): DcResult {
+  solveDc(override?: SourceOverride): DcResult {
     return this.solveOperatingPoint('dc', override);
   }
 
@@ -3645,11 +3667,15 @@ export class NativeCircuit {
    * consecutive sweep points (falls back to full 3-stage solveOperatingPoint
    * if any point fails to converge from the warm start).
    */
-  solveDcSweep(sourceName: string, values: ArrayLike<number>): { voltages: Record<string, Float64Array>; branchCurrents: Record<string, Float64Array> } {
-    return solveDcSweepImpl.call(this, sourceName, values);
+  solveDcSweep(
+    sourceName: string,
+    values: ArrayLike<number>,
+    fixedOverride?: { name: string; value: number },
+  ): { voltages: Record<string, Float64Array>; branchCurrents: Record<string, Float64Array> } {
+    return solveDcSweepImpl.call(this, sourceName, values, fixedOverride);
   }
 
-  /** @internal */ solveOperatingPoint(mode: 'dc' | 'init', override?: { name: string; value: number }): DcResult {
+  /** @internal */ solveOperatingPoint(mode: 'dc' | 'init', override?: SourceOverride): DcResult {
     return solveOperatingPointImpl.call(this, mode, override);
   }
 

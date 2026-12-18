@@ -392,8 +392,9 @@ export function extractRealDeviceCurrents(
   for (let i = 0; i < circuit.compiledJfets.length; i++) {
     const el = jfetEls[i]!;
     const j = circuit.compiledJfets[i]!;
-    const rdEl = synthRes.get(`R__J_RD_${el.name}`);
-    const rsEl = synthRes.get(`R__J_RS_${el.name}`);
+    const jPar = circuit.jfetParasiticResistors.get(el.name);
+    const rdEl = jPar?.rd ? synthRes.get(jPar.rd) : undefined;
+    const rsEl = jPar?.rs ? synthRes.get(jPar.rs) : undefined;
     const vd = getRealNodeSeries(voltages, el.nodes[0]!, nPts, zeroBuf);
     const vg = getRealNodeSeries(voltages, el.nodes[1]!, nPts, zeroBuf);
     const vs = getRealNodeSeries(voltages, el.nodes[2]!, nPts, zeroBuf);
@@ -728,8 +729,9 @@ export function extractComplexDeviceCurrents(
   for (let i = 0; i < circuit.compiledJfets.length; i++) {
     const el = jfetEls[i]!;
     const j = circuit.compiledJfets[i]!;
-    const rdEl = synthRes.get(`R__J_RD_${el.name}`);
-    const rsEl = synthRes.get(`R__J_RS_${el.name}`);
+    const jPar = circuit.jfetParasiticResistors.get(el.name);
+    const rdEl = jPar?.rd ? synthRes.get(jPar.rd) : undefined;
+    const rsEl = jPar?.rs ? synthRes.get(jPar.rs) : undefined;
     const vd = getComplexNodeSeries(voltages, el.nodes[0]!, zeroBuf);
     const vg = getComplexNodeSeries(voltages, el.nodes[1]!, zeroBuf);
     const vs = getComplexNodeSeries(voltages, el.nodes[2]!, zeroBuf);
