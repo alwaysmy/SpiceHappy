@@ -1647,5 +1647,61 @@ describe('native-hardening-v8 regressions', () => {
       expect(c1B).toBeLessThan(0.5);
       expect(c2B).toBeGreaterThan(4.0);
     });
+
+    it('matches analytical & finite-difference derivatives in zero-alloc evalBehavioralDual (Phase 4)', async () => {
+      const { compileBehavioralExpr, compileBehavioralTable, evalBehavioralDual } = await import('../src/core/native/behavioral.js');
+      const expr = compileBehavioralExpr('IF(V(a) > 0, LIMIT(PWR(V(a), 2) + TANH(V(b) * 0.5) - MIN(V(a), V(b)) / (1 + ABS(V(b))), -10, 10), 0)');
+      const vals = new Float64Array([1.7, 0.8]);
+      const grad = new Float64Array(2);
+      const y0 = evalBehavioralDual(expr, vals, grad);
+      const eps = 1e-6;
+      for (let i = 0; i < 2; i++) {
+        const vp = new Float64Array(vals);
+        const vm = new Float64Array(vals);
+        vp[i]! += eps;
+        vm[i]! -= eps;
+        const gTmp = new Float64Array(2);
+        const fd = (evalBehavioralDual(expr, vp, gTmp) - evalBehavioralDual(expr, vm, gTmp)) / (2 * eps);
+        expect(grad[i]).toBeCloseTo(fd, 5);
+      }
+      expect(Number.isFinite(y0)).toBe(true);
+
+      const tbl = compileBehavioralTable('V(a) * 2 - V(b)', '(-2,-4) (0,0) (2,6) (5,9)', 'B1 o 0 V=TABLE ...');
+      const tGrad = new Float64Array(2);
+      const ty = evalBehavioralDual(tbl, new Float64Array([1.2, 1.4]), tGrad); // x = 1.0 in [0,2], slope = 3
+      expect(ty).toBeCloseTo(3.0, 9);
+      expect(tGrad[0]).toBeCloseTo(6.0, 9);
+      expect(tGrad[1]).toBeCloseTo(-3.0, 9);
+    });
+
+    it('matches dense vs sparse adaptive TRAN across the N=64/65 threshold boundary (GPT P1 #3)', async () => {
+      const { loadNativeBackend } = await import('../src/core/native/backend.js');
+      const backend = await loadNativeBackend();
+      // Build a 62-stage RC ladder + nonlinear diode clamp (N=63 dense vs forced sparse)
+      const lines = [
+        '* 64/65 boundary dense vs sparse parity test',
+        '.model D1 D(IS=1e-14 N=1 CJO=2p)',
+        'Vin n0 0 PULSE(0 3 50n 20n 20n 200n 500n)',
+      ];
+      for (let i = 0; i < 62; i++) {
+        lines.push(`R${i} n${i} n${i + 1} 100`);
+        lines.push(`C${i} n${i + 1} 0 10p`);
+      }
+      lines.push('Dclamp n62 0 D1');
+      lines.push('.end');
+      const net = lines.join('\n');
+      const resDense = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, denseFastThreshold: 128 });
+      const resSparse = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, denseFastThreshold: 0 });
+      const pD = resDense.raw.plots[0]!;
+      const pS = resSparse.raw.plots[0]!;
+      const vD = (pD.series[pD.variables.findIndex((v) => v.name === 'v(n62)')] as { kind: 'real'; data: Float64Array }).data;
+      const vS = (pS.series[pS.variables.findIndex((v) => v.name === 'v(n62)')] as { kind: 'real'; data: Float64Array }).data;
+      expect(vD.length).toBe(vS.length);
+      let maxDiff = 0;
+      for (let k = 0; k < vD.length; k++) {
+        maxDiff = Math.max(maxDiff, Math.abs(vD[k]! - vS[k]!));
+      }
+      expect(maxDiff).toBeLessThan(1e-4);
+    });
   });
 });

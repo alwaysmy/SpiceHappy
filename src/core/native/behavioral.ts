@@ -325,8 +325,343 @@ export function compileBehavioralTable(argExpr: string, pairsText: string, rawCa
 }
 
 /**
+ * Reusable flat gradient scratch pool for zero-allocation forward-mode AD in
+ * `evalBehavioralDual`. Grows lazily (preserving live prefix frames) if an
+ * expression tree exceeds the initial capacity.
+ */
+let behGradPool = new Float64Array(4096);
+
+function ensureBehGradPool(needed: number): Float64Array {
+  if (needed > behGradPool.length) {
+    let cap = behGradPool.length;
+    while (cap < needed) cap *= 2;
+    const next = new Float64Array(cap);
+    next.set(behGradPool);
+    behGradPool = next;
+  }
+  return behGradPool;
+}
+
+/** Pure scalar evaluator for sub-expressions whose derivatives are discarded (e.g. IF condition, comparisons). */
+function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: string): number {
+  switch (node.op) {
+    case 'const':
+      return node.value;
+    case 'var':
+      return varValues[node.index]!;
+    case 'neg':
+      return -evalBehavioralVal(node.arg, varValues, rawExpr);
+    case 'bin': {
+      const l = evalBehavioralVal(node.left, varValues, rawExpr);
+      const r = evalBehavioralVal(node.right, varValues, rawExpr);
+      switch (node.sym) {
+        case '+': return l + r;
+        case '-': return l - r;
+        case '*': return l * r;
+        case '/': {
+          const denom = Math.abs(r) < 1e-30 ? (r >= 0 ? 1e-30 : -1e-30) : r;
+          return l / denom;
+        }
+        case '^': return Math.pow(l, r);
+        case '<': return l < r ? 1 : 0;
+        case '<=': return l <= r ? 1 : 0;
+        case '>': return l > r ? 1 : 0;
+        case '>=': return l >= r ? 1 : 0;
+        case '==': return l === r ? 1 : 0;
+        case '!=': return l !== r ? 1 : 0;
+      }
+    }
+    case 'table': {
+      const x = evalBehavioralVal(node.arg, varValues, rawExpr);
+      const xs = node.xs;
+      const ys = node.ys;
+      const len = xs.length;
+      if (x <= xs[0]!) return ys[0]!;
+      if (x >= xs[len - 1]!) return ys[len - 1]!;
+      let lo = 0;
+      let hi = len - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (xs[mid]! <= x) lo = mid;
+        else hi = mid;
+      }
+      const dx = xs[lo + 1]! - xs[lo]!;
+      const slope = dx > 0 ? (ys[lo + 1]! - ys[lo]!) / dx : 0;
+      return ys[lo]! + slope * (x - xs[lo]!);
+    }
+    case 'call': {
+      const fn = node.fn;
+      if (fn === 'if') {
+        const cond = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        return cond > 0.5
+          ? evalBehavioralVal(node.args[1]!, varValues, rawExpr)
+          : evalBehavioralVal(node.args[2]!, varValues, rawExpr);
+      }
+      if (fn === 'limit') {
+        const x = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        const a = evalBehavioralVal(node.args[1]!, varValues, rawExpr);
+        const b = evalBehavioralVal(node.args[2]!, varValues, rawExpr);
+        const lo = a <= b ? a : b;
+        const hi = a <= b ? b : a;
+        return x <= lo ? lo : x >= hi ? hi : x;
+      }
+      if (fn === 'min' || fn === 'max') {
+        const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr);
+        return fn === 'min' ? (a <= b ? a : b) : (a >= b ? a : b);
+      }
+      if (fn === 'pwr' || fn === 'pwrs') {
+        const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr);
+        const absA = Math.max(Math.abs(a), 1e-30);
+        const mag = Math.pow(absA, b);
+        const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
+        return sign * mag;
+      }
+      const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+      switch (fn) {
+        case 'abs': return Math.abs(a);
+        case 'exp': return Math.exp(Math.max(-80, Math.min(80, a)));
+        case 'log':
+        case 'ln': return Math.log(Math.max(a, 1e-30));
+        case 'log10': return Math.log10(Math.max(a, 1e-30));
+        case 'sqrt': return Math.sqrt(Math.max(a, 1e-30));
+        case 'sin': return Math.sin(a);
+        case 'cos': return Math.cos(a);
+        case 'tanh': return Math.tanh(a);
+        default:
+          throw new Error(`unsupported behavioral function '${fn}' in '${rawExpr}'`);
+      }
+    }
+  }
+}
+
+function evalBehavioralNodePool(
+  node: BehNode,
+  varValues: Float64Array,
+  k: number,
+  outOff: number,
+  sp: number,
+  rawExpr: string,
+): number {
+  switch (node.op) {
+    case 'const':
+      behGradPool.fill(0, outOff, outOff + k);
+      return node.value;
+    case 'var':
+      behGradPool.fill(0, outOff, outOff + k);
+      behGradPool[outOff + node.index] = 1;
+      return varValues[node.index]!;
+    case 'neg': {
+      const v = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr);
+      const pool = behGradPool;
+      for (let i = 0; i < k; i++) pool[outOff + i] = -pool[outOff + i]!;
+      return -v;
+    }
+    case 'bin': {
+      const sym = node.sym;
+      if (sym === '<' || sym === '<=' || sym === '>' || sym === '>=' || sym === '==' || sym === '!=') {
+        const l = evalBehavioralVal(node.left, varValues, rawExpr);
+        const r = evalBehavioralVal(node.right, varValues, rawExpr);
+        behGradPool.fill(0, outOff, outOff + k);
+        switch (sym) {
+          case '<': return l < r ? 1 : 0;
+          case '<=': return l <= r ? 1 : 0;
+          case '>': return l > r ? 1 : 0;
+          case '>=': return l >= r ? 1 : 0;
+          case '==': return l === r ? 1 : 0;
+          case '!=': return l !== r ? 1 : 0;
+        }
+      }
+      const lOff = sp;
+      const rOff = sp + k;
+      const nextSp = sp + 2 * k;
+      ensureBehGradPool(nextSp);
+      const l = evalBehavioralNodePool(node.left, varValues, k, lOff, nextSp, rawExpr);
+      const r = evalBehavioralNodePool(node.right, varValues, k, rOff, nextSp, rawExpr);
+      const pool = behGradPool;
+      switch (sym) {
+        case '+':
+          for (let i = 0; i < k; i++) pool[outOff + i] = pool[lOff + i]! + pool[rOff + i]!;
+          return l + r;
+        case '-':
+          for (let i = 0; i < k; i++) pool[outOff + i] = pool[lOff + i]! - pool[rOff + i]!;
+          return l - r;
+        case '*':
+          for (let i = 0; i < k; i++) pool[outOff + i] = pool[lOff + i]! * r + l * pool[rOff + i]!;
+          return l * r;
+        case '/': {
+          const denom = Math.abs(r) < 1e-30 ? (r >= 0 ? 1e-30 : -1e-30) : r;
+          const inv = 1 / denom;
+          const inv2 = inv * inv;
+          for (let i = 0; i < k; i++) pool[outOff + i] = (pool[lOff + i]! * denom - l * pool[rOff + i]!) * inv2;
+          return l * inv;
+        }
+        case '^': {
+          const val = Math.pow(l, r);
+          const dl = l !== 0 ? r * Math.pow(l, r - 1) : 0;
+          const dr = l > 0 ? val * Math.log(l) : 0;
+          for (let i = 0; i < k; i++) pool[outOff + i] = dl * pool[lOff + i]! + dr * pool[rOff + i]!;
+          return val;
+        }
+      }
+    }
+    case 'table': {
+      const x = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr);
+      const xs = node.xs;
+      const ys = node.ys;
+      const len = xs.length;
+      const pool = behGradPool;
+      if (x <= xs[0]!) {
+        pool.fill(0, outOff, outOff + k);
+        return ys[0]!;
+      }
+      if (x >= xs[len - 1]!) {
+        pool.fill(0, outOff, outOff + k);
+        return ys[len - 1]!;
+      }
+      // Binary search segment [lo, lo+1]
+      let lo = 0;
+      let hi = len - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (xs[mid]! <= x) lo = mid;
+        else hi = mid;
+      }
+      const dx = xs[lo + 1]! - xs[lo]!;
+      const slope = dx > 0 ? (ys[lo + 1]! - ys[lo]!) / dx : 0;
+      const val = ys[lo]! + slope * (x - xs[lo]!);
+      for (let i = 0; i < k; i++) pool[outOff + i] = slope * pool[outOff + i]!;
+      return val;
+    }
+    case 'call': {
+      const fn = node.fn;
+      if (fn === 'if') {
+        const cond = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        return cond > 0.5
+          ? evalBehavioralNodePool(node.args[1]!, varValues, k, outOff, sp, rawExpr)
+          : evalBehavioralNodePool(node.args[2]!, varValues, k, outOff, sp, rawExpr);
+      }
+      if (fn === 'limit') {
+        const xOff = sp;
+        const aOff = sp + k;
+        const bOff = sp + 2 * k;
+        const nextSp = sp + 3 * k;
+        ensureBehGradPool(nextSp);
+        const x = evalBehavioralNodePool(node.args[0]!, varValues, k, xOff, nextSp, rawExpr);
+        const a = evalBehavioralNodePool(node.args[1]!, varValues, k, aOff, nextSp, rawExpr);
+        const b = evalBehavioralNodePool(node.args[2]!, varValues, k, bOff, nextSp, rawExpr);
+        const pool = behGradPool;
+        // PSpice/LTspice LIMIT(x, a, b) works even if a > b (returns middle of {x, a, b})
+        const lo = a <= b ? a : b;
+        const hi = a <= b ? b : a;
+        const loOff = a <= b ? aOff : bOff;
+        const hiOff = a <= b ? bOff : aOff;
+        let srcOff: number;
+        let ret: number;
+        if (x <= lo) {
+          srcOff = loOff;
+          ret = lo;
+        } else if (x >= hi) {
+          srcOff = hiOff;
+          ret = hi;
+        } else {
+          srcOff = xOff;
+          ret = x;
+        }
+        for (let i = 0; i < k; i++) pool[outOff + i] = pool[srcOff + i]!;
+        return ret;
+      }
+      if (fn === 'min' || fn === 'max') {
+        const aOff = sp;
+        const bOff = sp + k;
+        const nextSp = sp + 2 * k;
+        ensureBehGradPool(nextSp);
+        const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr);
+        const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr);
+        const pool = behGradPool;
+        const pickA = fn === 'min' ? a <= b : a >= b;
+        const srcOff = pickA ? aOff : bOff;
+        for (let i = 0; i < k; i++) pool[outOff + i] = pool[srcOff + i]!;
+        return pickA ? a : b;
+      }
+      if (fn === 'pwr' || fn === 'pwrs') {
+        const aOff = sp;
+        const bOff = sp + k;
+        const nextSp = sp + 2 * k;
+        ensureBehGradPool(nextSp);
+        const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr);
+        const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr);
+        const pool = behGradPool;
+        const absA = Math.max(Math.abs(a), 1e-30);
+        const mag = Math.pow(absA, b);
+        const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
+        const val = sign * mag;
+        const da = sign * (a >= 0 ? 1 : -1) * b * Math.pow(absA, b - 1);
+        const db = val * Math.log(absA);
+        for (let i = 0; i < k; i++) pool[outOff + i] = da * pool[aOff + i]! + db * pool[bOff + i]!;
+        return val;
+      }
+      const a = evalBehavioralNodePool(node.args[0]!, varValues, k, outOff, sp, rawExpr);
+      let val: number;
+      let da: number;
+      switch (fn) {
+        case 'abs':
+          val = Math.abs(a);
+          da = a >= 0 ? 1 : -1;
+          break;
+        case 'exp': {
+          const clamped = Math.max(-80, Math.min(80, a));
+          val = Math.exp(clamped);
+          da = clamped === a ? val : 0;
+          break;
+        }
+        case 'log':
+        case 'ln': {
+          const safe = Math.max(a, 1e-30);
+          val = Math.log(safe);
+          da = 1 / safe;
+          break;
+        }
+        case 'log10': {
+          const safe = Math.max(a, 1e-30);
+          val = Math.log10(safe);
+          da = 1 / (safe * Math.LN10);
+          break;
+        }
+        case 'sqrt': {
+          const safe = Math.max(a, 1e-30);
+          val = Math.sqrt(safe);
+          da = 0.5 / val;
+          break;
+        }
+        case 'sin':
+          val = Math.sin(a);
+          da = Math.cos(a);
+          break;
+        case 'cos':
+          val = Math.cos(a);
+          da = -Math.sin(a);
+          break;
+        case 'tanh': {
+          val = Math.tanh(a);
+          da = 1 - val * val;
+          break;
+        }
+        default:
+          throw new Error(`unsupported behavioral function '${fn}' in '${rawExpr}'`);
+      }
+      const pool = behGradPool;
+      for (let i = 0; i < k; i++) pool[outOff + i] = da * pool[outOff + i]!;
+      return val;
+    }
+  }
+}
+
+/**
  * Evaluate a compiled behavioral expression and its exact analytical partial
- * derivatives with respect to each variable in `expr.vars` using forward-mode AD.
+ * derivatives with respect to each variable in `expr.vars` using zero-allocation
+ * forward-mode AD.
  */
 export function evalBehavioralDual(
   expr: CompiledBehavioralExpr,
@@ -334,206 +669,12 @@ export function evalBehavioralDual(
   outGrad: Float64Array,
 ): number {
   const k = expr.vars.length;
-
-  const evalNode = (node: BehNode, grad: Float64Array): number => {
-    switch (node.op) {
-      case 'const':
-        grad.fill(0);
-        return node.value;
-      case 'var':
-        grad.fill(0);
-        grad[node.index] = 1;
-        return varValues[node.index]!;
-      case 'neg': {
-        const v = evalNode(node.arg, grad);
-        for (let i = 0; i < k; i++) grad[i] = -grad[i]!;
-        return -v;
-      }
-      case 'bin': {
-        const gl = new Float64Array(k);
-        const gr = new Float64Array(k);
-        const l = evalNode(node.left, gl);
-        const r = evalNode(node.right, gr);
-        switch (node.sym) {
-          case '+':
-            for (let i = 0; i < k; i++) grad[i] = gl[i]! + gr[i]!;
-            return l + r;
-          case '-':
-            for (let i = 0; i < k; i++) grad[i] = gl[i]! - gr[i]!;
-            return l - r;
-          case '*':
-            for (let i = 0; i < k; i++) grad[i] = gl[i]! * r + l * gr[i]!;
-            return l * r;
-          case '/': {
-            const denom = Math.abs(r) < 1e-30 ? (r >= 0 ? 1e-30 : -1e-30) : r;
-            const inv = 1 / denom;
-            const inv2 = inv * inv;
-            for (let i = 0; i < k; i++) grad[i] = (gl[i]! * denom - l * gr[i]!) * inv2;
-            return l * inv;
-          }
-          case '^': {
-            const val = Math.pow(l, r);
-            const dl = l !== 0 ? r * Math.pow(l, r - 1) : 0;
-            const dr = l > 0 ? val * Math.log(l) : 0;
-            for (let i = 0; i < k; i++) grad[i] = dl * gl[i]! + dr * gr[i]!;
-            return val;
-          }
-          case '<':
-            grad.fill(0);
-            return l < r ? 1 : 0;
-          case '<=':
-            grad.fill(0);
-            return l <= r ? 1 : 0;
-          case '>':
-            grad.fill(0);
-            return l > r ? 1 : 0;
-          case '>=':
-            grad.fill(0);
-            return l >= r ? 1 : 0;
-          case '==':
-            grad.fill(0);
-            return l === r ? 1 : 0;
-          case '!=':
-            grad.fill(0);
-            return l !== r ? 1 : 0;
-        }
-      }
-      case 'table': {
-        const ga = new Float64Array(k);
-        const x = evalNode(node.arg, ga);
-        const xs = node.xs;
-        const ys = node.ys;
-        const len = xs.length;
-        if (x <= xs[0]!) {
-          grad.fill(0);
-          return ys[0]!;
-        }
-        if (x >= xs[len - 1]!) {
-          grad.fill(0);
-          return ys[len - 1]!;
-        }
-        // Binary search segment [lo, lo+1]
-        let lo = 0;
-        let hi = len - 1;
-        while (hi - lo > 1) {
-          const mid = (lo + hi) >> 1;
-          if (xs[mid]! <= x) lo = mid;
-          else hi = mid;
-        }
-        const dx = xs[lo + 1]! - xs[lo]!;
-        const slope = dx > 0 ? (ys[lo + 1]! - ys[lo]!) / dx : 0;
-        const val = ys[lo]! + slope * (x - xs[lo]!);
-        for (let i = 0; i < k; i++) grad[i] = slope * ga[i]!;
-        return val;
-      }
-      case 'call': {
-        const fn = node.fn;
-        if (fn === 'if') {
-          const gc = new Float64Array(k);
-          const cond = evalNode(node.args[0]!, gc);
-          return cond > 0.5 ? evalNode(node.args[1]!, grad) : evalNode(node.args[2]!, grad);
-        }
-        if (fn === 'limit') {
-          const gx = new Float64Array(k);
-          const ga = new Float64Array(k);
-          const gb = new Float64Array(k);
-          const x = evalNode(node.args[0]!, gx);
-          const a = evalNode(node.args[1]!, ga);
-          const b = evalNode(node.args[2]!, gb);
-          // PSpice/LTspice LIMIT(x, a, b) works even if a > b (returns middle of {x, a, b})
-          const lo = a <= b ? a : b;
-          const hi = a <= b ? b : a;
-          const glo = a <= b ? ga : gb;
-          const ghi = a <= b ? gb : ga;
-          if (x <= lo) {
-            grad.set(glo);
-            return lo;
-          }
-          if (x >= hi) {
-            grad.set(ghi);
-            return hi;
-          }
-          grad.set(gx);
-          return x;
-        }
-        if (fn === 'min' || fn === 'max') {
-          const ga = new Float64Array(k);
-          const gb = new Float64Array(k);
-          const a = evalNode(node.args[0]!, ga);
-          const b = evalNode(node.args[1]!, gb);
-          const pickA = fn === 'min' ? a <= b : a >= b;
-          grad.set(pickA ? ga : gb);
-          return pickA ? a : b;
-        }
-        if (fn === 'pwr' || fn === 'pwrs') {
-          const ga = new Float64Array(k);
-          const gb = new Float64Array(k);
-          const a = evalNode(node.args[0]!, ga);
-          const b = evalNode(node.args[1]!, gb);
-          const absA = Math.max(Math.abs(a), 1e-30);
-          const mag = Math.pow(absA, b);
-          const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
-          const val = sign * mag;
-          const da = sign * (a >= 0 ? 1 : -1) * b * Math.pow(absA, b - 1);
-          const db = val * Math.log(absA);
-          for (let i = 0; i < k; i++) grad[i] = da * ga[i]! + db * gb[i]!;
-          return val;
-        }
-        const ga = new Float64Array(k);
-        const a = evalNode(node.args[0]!, ga);
-        let val: number;
-        let da: number;
-        switch (fn) {
-          case 'abs':
-            val = Math.abs(a);
-            da = a >= 0 ? 1 : -1;
-            break;
-          case 'exp': {
-            const clamped = Math.max(-80, Math.min(80, a));
-            val = Math.exp(clamped);
-            da = clamped === a ? val : 0;
-            break;
-          }
-          case 'log':
-          case 'ln': {
-            const safe = Math.max(a, 1e-30);
-            val = Math.log(safe);
-            da = 1 / safe;
-            break;
-          }
-          case 'log10': {
-            const safe = Math.max(a, 1e-30);
-            val = Math.log10(safe);
-            da = 1 / (safe * Math.LN10);
-            break;
-          }
-          case 'sqrt': {
-            const safe = Math.max(a, 1e-30);
-            val = Math.sqrt(safe);
-            da = 0.5 / val;
-            break;
-          }
-          case 'sin':
-            val = Math.sin(a);
-            da = Math.cos(a);
-            break;
-          case 'cos':
-            val = Math.cos(a);
-            da = -Math.sin(a);
-            break;
-          case 'tanh': {
-            val = Math.tanh(a);
-            da = 1 - val * val;
-            break;
-          }
-          default:
-            throw new Error(`unsupported behavioral function '${fn}' in '${expr.raw}'`);
-        }
-        for (let i = 0; i < k; i++) grad[i] = da * ga[i]!;
-        return val;
-      }
-    }
-  };
-
-  return evalNode(expr.root, outGrad);
+  if (k === 0) {
+    return evalBehavioralVal(expr.root, varValues, expr.raw);
+  }
+  ensureBehGradPool(k);
+  const val = evalBehavioralNodePool(expr.root, varValues, k, 0, k, expr.raw);
+  const pool = behGradPool;
+  for (let i = 0; i < k; i++) outGrad[i] = pool[i]!;
+  return val;
 }

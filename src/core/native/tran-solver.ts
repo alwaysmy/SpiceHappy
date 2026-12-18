@@ -494,6 +494,12 @@ export function solveTranImpl(
     let cminFallbackSteps = 0;
     const maxAdaptiveSteps = Math.max(steps * 12, 200_000);
 
+    // Exact LU factor cache for linear adaptive dense steps (e.g. PULSE/PWL plateaus at hMax)
+    const adLinearLu = useDense && !nonlinear ? new Float64Array(size * size) : undefined;
+    const adLinearIpiv = useDense && !nonlinear ? new Int32Array(size) : undefined;
+    let cachedLinearH = -1;
+    let cachedLinearMethod: 'be' | 'trap' | '' = '';
+
     // Scratch state arrays for Newton inside adaptive loop
     let adCurVd: Float64Array = tmpVdA;
     let adCurVb: Float64Array = tmpVbA;
@@ -536,24 +542,28 @@ export function solveTranImpl(
       for (let attempt = 0; attempt < 36; attempt++) {
         const tNext = t + hTry;
         const scale = (tryMethod === 'trap' ? 2 : 1) / hTry;
+        const reuseLinearDenseLu =
+          useDense && !nonlinear && cmin === 0 && hTry === cachedLinearH && tryMethod === cachedLinearMethod;
         if (useDense) {
-          // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
-          stepBaseA!.set(denseStatic!.staticBaseA);
-          const capStamps = denseStatic!.capStamps;
-          for (let c = 0; c < capStamps.length; c++) {
-            const cs = capStamps[c]!;
-            const y = scale * cs.val;
-            if (cs.i >= 0) stepBaseA![cs.i * size + cs.i]! += y;
-            if (cs.j >= 0) stepBaseA![cs.j * size + cs.j]! += y;
-            if (cs.i >= 0 && cs.j >= 0) {
-              stepBaseA![cs.i * size + cs.j]! -= y;
-              stepBaseA![cs.j * size + cs.i]! -= y;
+          if (!reuseLinearDenseLu) {
+            // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
+            stepBaseA!.set(denseStatic!.staticBaseA);
+            const capStamps = denseStatic!.capStamps;
+            for (let c = 0; c < capStamps.length; c++) {
+              const cs = capStamps[c]!;
+              const y = scale * cs.val;
+              if (cs.i >= 0) stepBaseA![cs.i * size + cs.i]! += y;
+              if (cs.j >= 0) stepBaseA![cs.j * size + cs.j]! += y;
+              if (cs.i >= 0 && cs.j >= 0) {
+                stepBaseA![cs.i * size + cs.j]! -= y;
+                stepBaseA![cs.j * size + cs.i]! -= y;
+              }
             }
-          }
-          const indDiagStamps = denseStatic!.indDiagStamps;
-          for (let l = 0; l < indDiagStamps.length; l++) {
-            const ls = indDiagStamps[l]!;
-            stepBaseA![ls.k * size + ls.k]! -= scale * ls.val;
+            const indDiagStamps = denseStatic!.indDiagStamps;
+            for (let l = 0; l < indDiagStamps.length; l++) {
+              const ls = indDiagStamps[l]!;
+              stepBaseA![ls.k * size + ls.k]! -= scale * ls.val;
+            }
           }
         } else {
           // Stamp dynamic C/L directly into pre-compiled sparse pattern stepData
@@ -627,12 +637,25 @@ export function solveTranImpl(
         for (let iter = 0; iter < maxIters; iter++) {
           itersUsed = iter + 1;
           if (useDense) {
-            denseWorkA!.set(stepBaseA!);
             adWorkZ.set(adStepZ);
-            if (nonlinear) {
-              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj);
+            if (!nonlinear && cmin === 0) {
+              if (!reuseLinearDenseLu) {
+                adLinearLu!.set(stepBaseA!);
+                if (!denseLuFactorInPlace(adLinearLu!, size, adLinearIpiv!)) {
+                  cachedLinearH = -1;
+                  break;
+                }
+                cachedLinearH = hTry;
+                cachedLinearMethod = tryMethod;
+              }
+              denseLuSolveInPlace(adLinearLu!, size, adLinearIpiv!, adWorkZ);
+            } else {
+              denseWorkA!.set(stepBaseA!);
+              if (nonlinear) {
+                this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj);
+              }
+              if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             }
-            if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             solVec = adWorkZ;
           } else {
             const sp = sparsePlan!;
@@ -1003,7 +1026,7 @@ export function solveTranImpl(
           lastMatrixMethod = stepMethod;
         } else if (sparseFastRhsZ !== undefined) {
           this.fillDenseLinearRhs('tran', sparseFastRhsZ, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl);
-          x = this.solveRealCsc(linearCsc!, sparseFastRhsZ, luReady);
+          x = this.solveRealCsc(linearCsc!, sparseFastRhsZ, luReady && (step & 63) !== 0);
         } else {
           const z = this.assembleRhsReal({
             dt: dtEff,
@@ -1017,7 +1040,7 @@ export function solveTranImpl(
             bidx: tranBidx,
             branches,
           });
-          x = this.solveRealCsc(linearCsc!, z, luReady);
+          x = this.solveRealCsc(linearCsc!, z, luReady && (step & 63) !== 0);
         }
       }
     } else {
