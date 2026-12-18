@@ -1098,5 +1098,30 @@ describe('native-hardening-v8 regressions', () => {
         rmSync(tmp, { recursive: true, force: true });
       }
     });
+
+    it('converges cleanly on hard JFET gate forward-bias overdrive via pnjlim (DC & TRAN)', () => {
+      const net = [
+        '* Hard forward-bias JFET gate overdrive (20 V through 100 Ohm)',
+        '.model JOVR NJF(VTO=-2 BETA=1m LAMBDA=0.01 IS=1e-14 CGS=5p CGD=3p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 10',
+        'Vin in 0 DC 20 PULSE(-5 20 10n 5n 5n 40n 100n)',
+        'Rg in g 100',
+        'Rd vdd d 1k',
+        'J1 d g 0 JOVR',
+        '.end',
+      ].join('\n');
+      const op = runNativeAnalysis(net, '.op');
+      const vg = (op.metrics.plots[0]!.variables['v(g)'] as { final: number }).final;
+      const irg = (op.metrics.plots[0]!.variables['i(rg)'] as { final: number }).final;
+      const ig = (op.metrics.plots[0]!.variables['ig(j1)'] as { final: number }).final;
+      expect(vg).toBeGreaterThan(0.6);
+      expect(vg).toBeLessThan(1.0);
+      expect(Math.abs(irg - ig)).toBeLessThan(1e-9);
+
+      const tr = runNativeAnalysis(net, '.tran 2n 80n');
+      const vgMax = (tr.metrics.plots[0]!.variables['v(g)'] as { max: number }).max;
+      expect(vgMax).toBeGreaterThan(0.6);
+      expect(vgMax).toBeLessThan(1.1);
+    });
   });
 });

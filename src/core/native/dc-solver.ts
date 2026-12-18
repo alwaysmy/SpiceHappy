@@ -46,9 +46,11 @@ export function solveDcSweep(
     this.compiledDiodes.forEach((d, idx) => { if (d.bv > 0) curVd[idx] = -d.bv; });
     let curVb: Float64Array = new Float64Array(this.bjts.length * 2);
     let curVm: Float64Array = new Float64Array(this.mosfets.length * 5);
+    let curVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
     let nxtVd: Float64Array = new Float64Array(curVd.length);
     let nxtVb: Float64Array = new Float64Array(curVb.length);
     let nxtVm: Float64Array = new Float64Array(curVm.length);
+    let nxtVj: Float64Array = new Float64Array(curVj.length);
     const sweepPrevX = new Float64Array(size);
 
     for (let pt = 0; pt < points; pt++) {
@@ -68,11 +70,15 @@ export function solveDcSweep(
         workA.set(baseA);
         workZ.set(baseZ);
         if (hasNonlinear) {
-          this.stampNonlinearDense(workA, workZ, size, n, curVd, curVb, curVm, 0, 0, undefined, sweepPrevX, bidx);
+          this.stampNonlinearDense(workA, workZ, size, n, curVd, curVb, curVm, 0, 0, undefined, sweepPrevX, bidx, undefined, undefined, 'be', undefined, curVj);
         }
         if (!denseRealSolveInPlace(workA, size, workZ)) break;
         const v = workZ.subarray(0, n);
         let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nxtVd, nxtVb, nxtVm, false);
+        if (curVj.length > 0) {
+          const jDelta = this.updateJfetState(v, curVj, nxtVj, false);
+          if (jDelta > delta) delta = jDelta;
+        }
         if (this.hasBehavioralOrSwitch) {
           for (let k = 0; k < size; k++) {
             const diff = Math.abs(workZ[k]! - sweepPrevX[k]!) / (1 + Math.abs(workZ[k]!));
@@ -83,6 +89,7 @@ export function solveDcSweep(
         const tVd = curVd; curVd = nxtVd; nxtVd = tVd;
         const tVb = curVb; curVb = nxtVb; nxtVb = tVb;
         const tVm = curVm; curVm = nxtVm; nxtVm = tVm;
+        const tVj = curVj; curVj = nxtVj; nxtVj = tVj;
         if (delta < 1e-8) {
           ok = true;
           break;
@@ -239,9 +246,12 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     let curVd: Float64Array = initVd.slice();
     let curVb: Float64Array = initVb.slice();
     let curVm: Float64Array = initVm.slice();
+    let curVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
+    if (curVj.length > 0 && initX && initX.length >= n) this.initJfetState(initX.subarray(0, n), curVj);
     let nxtVd: Float64Array = new Float64Array(curVd.length);
     let nxtVb: Float64Array = new Float64Array(curVb.length);
     let nxtVm: Float64Array = new Float64Array(curVm.length);
+    let nxtVj: Float64Array = new Float64Array(curVj.length);
     let curX: Float64Array = new Float64Array(size);
     let iters = 0;
 
@@ -284,7 +294,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           }
         }
         if (hasNonlinear || gminVal > 0) {
-          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gminVal, 0, undefined, prevX, denseBidx);
+          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gminVal, 0, undefined, prevX, denseBidx, undefined, undefined, 'be', undefined, curVj);
         }
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
           throw new Error('matrix factorization failed: singular matrix');
@@ -296,6 +306,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           prevVd: initVd,
           vb: curVb,
           vm: curVm,
+          vj: curVj,
           curX: prevX,
           ...(override ? { sourceOverride: override } : {}),
           ...(gmin !== undefined ? { gmin } : {}),
@@ -314,6 +325,10 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       }
       const v = curX.subarray(0, n);
       let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nxtVd, nxtVb, nxtVm, false);
+      if (curVj.length > 0) {
+        const jDelta = this.updateJfetState(v, curVj, nxtVj, false);
+        if (jDelta > delta) delta = jDelta;
+      }
       if (hasBeh) {
         let maxDiff = 0;
         for (let k = 0; k < size; k++) {
@@ -340,6 +355,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       const tmpVd = curVd; curVd = nxtVd; nxtVd = tmpVd;
       const tmpVb = curVb; curVb = nxtVb; nxtVb = tmpVb;
       const tmpVm = curVm; curVm = nxtVm; nxtVm = tmpVm;
+      const tmpVj = curVj; curVj = nxtVj; nxtVj = tmpVj;
       if (delta < 1e-8) {
         return { ok: true, x: curX, vd: curVd, vb: curVb, vm: curVm, iterations: iters };
       }
@@ -485,9 +501,12 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     let pVd: Float64Array = vd.slice();
     let pVb: Float64Array = vb.slice();
     let pVm: Float64Array = vm.slice();
+    let pVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
+    if (pVj.length > 0) this.initJfetState(pX.subarray(0, n), pVj);
     let nVd: Float64Array = new Float64Array(pVd.length);
     let nVb: Float64Array = new Float64Array(pVb.length);
     let nVm: Float64Array = new Float64Array(pVm.length);
+    let nVj: Float64Array = new Float64Array(pVj.length);
     if (useDense) {
       this.fillDenseLinearRhs('dc', denseBaseZ!, denseBidx!, n, 0, 'be', 0, undefined, undefined, undefined, undefined, override);
     }
@@ -499,6 +518,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
       let curVd = pVd.slice();
       let curVb = pVb.slice();
       let curVm = pVm.slice();
+      let curVj = pVj.slice();
       iterX.set(pX);
       for (let iter = 0; iter < 40; iter++) {
         iterations++;
@@ -517,7 +537,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
               denseWorkZ![cl.idx]! += IC_CLAMP_G * cl.val;
             }
           }
-          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, 0, 0, undefined, iterX, denseBidx);
+          this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, 0, 0, undefined, iterX, denseBidx, undefined, undefined, 'be', undefined, curVj);
           if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) break;
           sol = denseWorkZ!;
         } else {
@@ -527,6 +547,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
               prevVd: vd,
               vb: curVb,
               vm: curVm,
+              vj: curVj,
               curX: iterX,
               gmin: gp + 1e-12,
               ...(override ? { sourceOverride: override } : {}),
@@ -546,6 +567,10 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         }
         const v = sol.subarray(0, n);
         let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nVd, nVb, nVm, false);
+        if (curVj.length > 0) {
+          const jDelta = this.updateJfetState(v, curVj, nVj, false);
+          if (jDelta > delta) delta = jDelta;
+        }
         if (this.hasBehavioralOrSwitch) {
           let maxDiff = 0;
           for (let k = 0; k < size; k++) {
@@ -565,6 +590,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         curVd.set(nVd);
         curVb.set(nVb);
         curVm.set(nVm);
+        curVj.set(nVj);
         if (delta < 1e-7) {
           stepOk = true;
           break;
@@ -589,6 +615,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         pVd = curVd;
         pVb = curVb;
         pVm = curVm;
+        pVj = curVj;
         if (tau >= 1e3 && maxDv < 1e-7) {
           ptcOk = true;
           break;

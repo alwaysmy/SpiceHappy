@@ -1,0 +1,13 @@
+* 45: NJF common-source amplifier with SPICE3f5 CGS/CGD junction depletion capacitances (OP/AC/TRAN)
+.model JCAP NJF(VTO=-2.0 BETA=1.2m LAMBDA=0.01 IS=1e-14 CGS=5p CGD=3p PB=0.8 FC=0.5)
+Vdd vdd 0 12
+Vin in 0 DC 0 AC 1 PULSE(-0.4 0.3 200n 20n 20n 600n 1.6u)
+Rg in g 4.7k
+Rd vdd d 2.2k
+Rs s 0 470
+Cs s 0 10u
+J1 d g s JCAP
+.op
+.ac dec 10 1k 100Meg
+.tran 20n 2u
+.end

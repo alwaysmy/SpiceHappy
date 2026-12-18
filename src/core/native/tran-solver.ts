@@ -288,6 +288,9 @@ export function solveTranImpl(
     const stepPrevX = new Float64Array(size);
     stepPrevX.set(baseV, 0);
     stepPrevX.set(baseI, n);
+    let curVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
+    let nxtVj: Float64Array = new Float64Array(curVj.length);
+    if (curVj.length > 0) this.initJfetState(baseV, curVj);
     const hasBeh = this.hasBehavioralOrSwitch;
     for (let iter = 0; iter < maxIters; iter++) {
       if (useDense) {
@@ -300,7 +303,7 @@ export function solveTranImpl(
             denseWorkZ![ni]! += gC * baseV[ni]!;
           }
         }
-        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState);
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState, curVj);
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
           return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
         }
@@ -319,6 +322,7 @@ export function solveTranImpl(
           prevVb: initVb,
           vm: curVm,
           prevVm: initVm,
+          vj: curVj,
           curX: stepPrevX,
           time: subTime,
           ...(stepCapState !== undefined ? { capState: stepCapState } : {}),
@@ -332,6 +336,10 @@ export function solveTranImpl(
       }
       const v = sol.subarray(0, n);
       let delta = this.updateNonlinearState(v, curVd, curVb, curVm, nxtVd, nxtVb, nxtVm, conservativeBjt);
+      if (curVj.length > 0) {
+        const jDelta = this.updateJfetState(v, curVj, nxtVj, conservativeBjt);
+        if (jDelta > delta) delta = jDelta;
+      }
       if (hasBeh) {
         let maxDiff = 0;
         for (let k = 0; k < size; k++) {
@@ -351,6 +359,7 @@ export function solveTranImpl(
       const sVd = curVd; curVd = nxtVd; nxtVd = sVd;
       const sVb = curVb; curVb = nxtVb; nxtVb = sVb;
       const sVm = curVm; curVm = nxtVm; nxtVm = sVm;
+      const sVj = curVj; curVj = nxtVj; nxtVj = sVj;
       if (delta < 1e-8) return { ok: true, x: sol, vd: curVd, vb: curVb, vm: curVm };
     }
     return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
@@ -590,6 +599,9 @@ export function solveTranImpl(
           adCurVm.set(stateVm);
         }
 
+        let adCurVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
+        let adNxtVj: Float64Array = new Float64Array(adCurVj.length);
+        if (adCurVj.length > 0) this.initJfetState(stateV, adCurVj);
         let convergedStep = false;
         let itersUsed = 0;
         const maxIters = !nonlinear ? 1 : (gmin > 0 ? 120 : 40);
@@ -603,7 +615,7 @@ export function solveTranImpl(
             denseWorkA!.set(stepBaseA!);
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState);
+              this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj);
             }
             if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             solVec = adWorkZ;
@@ -612,7 +624,7 @@ export function solveTranImpl(
             sp.pattern.resetWorkFromStep();
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX);
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX, adCurVj);
             }
             try {
               solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);
@@ -625,7 +637,11 @@ export function solveTranImpl(
             break;
           }
           const v = solVec.subarray(0, n);
-          const jDelta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
+          let jDelta = this.updateNonlinearState(v, adCurVd, adCurVb, adCurVm, adNxtVd, adNxtVb, adNxtVm, conservativeBjt);
+          if (adCurVj.length > 0) {
+            const jfetDelta = this.updateJfetState(v, adCurVj, adNxtVj, conservativeBjt);
+            if (jfetDelta > jDelta) jDelta = jfetDelta;
+          }
           // SPICE3 reltol/vntol convergence check across all nodes (and branches for behavioral/switches)
           let nodeConverged = jDelta < 1e-6;
           let maxRelDiff = 0;
@@ -652,6 +668,7 @@ export function solveTranImpl(
           const sVd = adCurVd; adCurVd = adNxtVd; adNxtVd = sVd;
           const sVb = adCurVb; adCurVb = adNxtVb; adNxtVb = sVb;
           const sVm = adCurVm; adCurVm = adNxtVm; adNxtVm = sVm;
+          const sVj = adCurVj; adCurVj = adNxtVj; adNxtVj = sVj;
           if (nodeConverged) {
             convergedStep = true;
             break;

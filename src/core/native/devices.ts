@@ -1142,6 +1142,7 @@ export interface CompiledJfet {
   b: number;
   isat: number;
   nvt: number;
+  vcrit: number;
   cgs: number;
   cgd: number;
   pb: number;

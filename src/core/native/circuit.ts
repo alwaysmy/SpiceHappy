@@ -491,6 +491,8 @@ export class NativeCircuit {
         const cgd = Math.max(0, params['cgd'] ?? 0) * area;
         const pb = Math.max(0.1, params['pb'] ?? 1.0);
         const fc = Math.min(0.95, Math.max(0.05, params['fc'] ?? 0.5));
+        const isatJfet = scaleIsat((params['is'] ?? 1e-14) * area, tnomC, 1.11, 3.0, 1.0);
+        const vcritJfet = vtTemp * Math.log(vtTemp / (Math.SQRT2 * Math.max(isatJfet, 1e-30)));
         return {
           d: resolveIdx(e.nodes[0]),
           g: resolveIdx(e.nodes[1]),
@@ -502,8 +504,9 @@ export class NativeCircuit {
           lambda: params['lambda'] ?? 0,
           alpha: params['alpha'] ?? 2.0,
           b: params['b'] ?? 0.3,
-          isat: scaleIsat((params['is'] ?? 1e-14) * area, tnomC, 1.11, 3.0, 1.0),
+          isat: isatJfet,
           nvt: vtTemp,
+          vcrit: vcritJfet,
           cgs,
           cgd,
           pb,
@@ -1418,6 +1421,7 @@ export class NativeCircuit {
     method: 'be' | 'trap' = 'be',
     capState?: NonlinearCapState,
     curX?: Float64Array,
+    vj?: Float64Array,
   ): void {
     const data = plan.pattern.data;
     const isTrap = method === 'trap';
@@ -1950,17 +1954,26 @@ export class NativeCircuit {
     }
 
     // 4. JFETs / MESFETs (including CGS/CGD depletion capacitances)
-    if (this.compiledJfets.length > 0 && curX) {
+    if (this.compiledJfets.length > 0 && (vj !== undefined || curX !== undefined)) {
       const jSlots = plan.jfetSlots;
       for (let ji = 0; ji < this.compiledJfets.length; ji++) {
         const dev = this.compiledJfets[ji]!;
         const { d, g: gn, s: sn } = dev;
-        const vdVal = d >= 0 ? curX[d]! : 0;
-        const vgVal = gn >= 0 ? curX[gn]! : 0;
-        const vsVal = sn >= 0 ? curX[sn]! : 0;
-        const vgs = vgVal - vsVal;
-        const vds = vdVal - vsVal;
-        const vgd = vgVal - vdVal;
+        let vgs: number;
+        let vgd: number;
+        let vds: number;
+        if (vj !== undefined) {
+          vgs = dev.pol * vj[2 * ji]!;
+          vgd = dev.pol * vj[2 * ji + 1]!;
+          vds = vgs - vgd;
+        } else {
+          const vdVal = d >= 0 ? curX![d]! : 0;
+          const vgVal = gn >= 0 ? curX![gn]! : 0;
+          const vsVal = sn >= 0 ? curX![sn]! : 0;
+          vgs = vgVal - vsVal;
+          vds = vdVal - vsVal;
+          vgd = vgVal - vdVal;
+        }
         const { id, gm, gds, igs, ggs, igd, ggd } = evalJfetOrMesfet(dev, vgs, vds);
         const ieqCh = dev.pol * id - gm * vgs - gds * vds;
         let gGsTot = ggs;
@@ -2174,6 +2187,7 @@ export class NativeCircuit {
     prevVm?: Float64Array,
     method: 'be' | 'trap' = 'be',
     capState?: NonlinearCapState,
+    vj?: Float64Array,
   ): void {
     const isTrap = method === 'trap';
     const alpha = dt > 0 ? (isTrap ? 2 / dt : 1 / dt) : 0;
@@ -2488,14 +2502,24 @@ export class NativeCircuit {
       }
     }
 
-    if (this.compiledJfets.length > 0 && curX) {
+    if (this.compiledJfets.length > 0 && (vj !== undefined || curX !== undefined)) {
       for (let ji = 0; ji < this.compiledJfets.length; ji++) {
         const dev = this.compiledJfets[ji]!;
-        const vdVal = dev.d >= 0 ? curX[dev.d]! : 0;
-        const vgVal = dev.g >= 0 ? curX[dev.g]! : 0;
-        const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
-        const vgs = vgVal - vsVal;
-        const vds = vdVal - vsVal;
+        let vgs: number;
+        let vgd: number;
+        let vds: number;
+        if (vj !== undefined) {
+          vgs = dev.pol * vj[2 * ji]!;
+          vgd = dev.pol * vj[2 * ji + 1]!;
+          vds = vgs - vgd;
+        } else {
+          const vdVal = dev.d >= 0 ? curX![dev.d]! : 0;
+          const vgVal = dev.g >= 0 ? curX![dev.g]! : 0;
+          const vsVal = dev.s >= 0 ? curX![dev.s]! : 0;
+          vgs = vgVal - vsVal;
+          vds = vdVal - vsVal;
+          vgd = vgVal - vdVal;
+        }
         const { id, gm, gds, igs, ggs, igd, ggd } = evalJfetOrMesfet(dev, vgs, vds);
         const { d, g, s } = dev;
         const ieqCh = dev.pol * id - gm * vgs - gds * vds;
@@ -2515,7 +2539,6 @@ export class NativeCircuit {
         if (g >= 0) { A[g * size + g]! += ggs; z[g]! -= ieqGs; }
         if (s >= 0) { A[s * size + s]! += ggs; z[s]! += ieqGs; }
         if (g >= 0 && s >= 0) { A[g * size + s]! -= ggs; A[s * size + g]! -= ggs; }
-        const vgd = vgVal - vdVal;
         const ieqGd = dev.pol * igd - ggd * vgd;
         if (g >= 0) { A[g * size + g]! += ggd; z[g]! -= ieqGd; }
         if (d >= 0) { A[d * size + d]! += ggd; z[d]! += ieqGd; }
@@ -2723,6 +2746,53 @@ export class NativeCircuit {
     return delta;
   }
 
+  /** Initialize JFET/MESFET polarity-normalized gate-junction states [vgsPol, vgdPol] from node voltages. */
+  /** @internal */ initJfetState(v: Float64Array, outVj: Float64Array): void {
+    const jfets = this.compiledJfets;
+    for (let ji = 0; ji < jfets.length; ji++) {
+      const dev = jfets[ji]!;
+      const vdVal = dev.d >= 0 ? v[dev.d]! : 0;
+      const vgVal = dev.g >= 0 ? v[dev.g]! : 0;
+      const vsVal = dev.s >= 0 ? v[dev.s]! : 0;
+      outVj[2 * ji] = dev.pol * (vgVal - vsVal);
+      outVj[2 * ji + 1] = dev.pol * (vgVal - vdVal);
+    }
+  }
+
+  /** Update JFET/MESFET gate-junction states with SPICE3f5 pnjlim and return max |delta|. */
+  /** @internal */ updateJfetState(
+    v: Float64Array,
+    curVj: Float64Array,
+    nextVj: Float64Array,
+    conservative = false,
+  ): number {
+    let delta = 0;
+    const jfets = this.compiledJfets;
+    for (let ji = 0; ji < jfets.length; ji++) {
+      const dev = jfets[ji]!;
+      const vdVal = dev.d >= 0 ? v[dev.d]! : 0;
+      const vgVal = dev.g >= 0 ? v[dev.g]! : 0;
+      const vsVal = dev.s >= 0 ? v[dev.s]! : 0;
+      const rawGs = dev.pol * (vgVal - vsVal);
+      const rawGd = dev.pol * (vgVal - vdVal);
+      const prevGs = curVj[2 * ji]!;
+      const prevGd = curVj[2 * ji + 1]!;
+      let limGs = pnjlim(rawGs, prevGs, dev.nvt, dev.vcrit);
+      let limGd = pnjlim(rawGd, prevGd, dev.nvt, dev.vcrit);
+      if (conservative) {
+        limGs = NativeCircuit.limit(limGs, prevGs, 0.2);
+        limGd = NativeCircuit.limit(limGd, prevGd, 0.2);
+      }
+      nextVj[2 * ji] = limGs;
+      nextVj[2 * ji + 1] = limGd;
+      const d1 = Math.abs(limGs - prevGs);
+      const d2 = Math.abs(limGd - prevGd);
+      if (d1 > delta) delta = d1;
+      if (d2 > delta) delta = d2;
+    }
+    return delta;
+  }
+
   // ---- real assembly (DC / transient) -------------------------------------
 
   /** @internal */ assembleReal(
@@ -2740,6 +2810,7 @@ export class NativeCircuit {
       prevVb?: Float64Array;
       vm?: Float64Array;
       prevVm?: Float64Array;
+      vj?: Float64Array;
       sourceOverride?: { name: string; value: number };
       time?: number;
       /** Optional diagonal conductance to ground (used by Gmin stepping). */
@@ -3167,14 +3238,24 @@ export class NativeCircuit {
         }
       }
       const curX = o.curX ?? new Float64Array(size);
+      const vjArr = o.vj;
       for (let ji = 0; ji < this.compiledJfets.length; ji++) {
         const dev = this.compiledJfets[ji]!;
-        const vdVal = dev.d >= 0 ? curX[dev.d]! : 0;
-        const vgVal = dev.g >= 0 ? curX[dev.g]! : 0;
-        const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
-        const vgs = vgVal - vsVal;
-        const vds = vdVal - vsVal;
-        const vgd = vgVal - vdVal;
+        let vgs: number;
+        let vgd: number;
+        let vds: number;
+        if (vjArr !== undefined) {
+          vgs = dev.pol * vjArr[2 * ji]!;
+          vgd = dev.pol * vjArr[2 * ji + 1]!;
+          vds = vgs - vgd;
+        } else {
+          const vdVal = dev.d >= 0 ? curX[dev.d]! : 0;
+          const vgVal = dev.g >= 0 ? curX[dev.g]! : 0;
+          const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
+          vgs = vgVal - vsVal;
+          vds = vdVal - vsVal;
+          vgd = vgVal - vdVal;
+        }
         const { id, gm, gds, igs, ggs, igd, ggd } = evalJfetOrMesfet(dev, vgs, vds);
         const { d, g: gn, s: sn } = dev;
         const ieqCh = dev.pol * id - gm * vgs - gds * vds;

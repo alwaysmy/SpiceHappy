@@ -97,6 +97,44 @@ for (const doc of ['HANDOVER.md', 'docs/DEVELOPMENT.md']) {
   }
 }
 
+// ---- 6. 原生引擎能力矩阵与 docs/native-engine.md 自动对账 ----
+try {
+  const netlistSrc = read('src/core/native/netlist.ts');
+  const analyzeSrc = read('src/core/native/analyze.ts');
+  const nativeDoc = read('docs/native-engine.md');
+  const mBlock = /NATIVE_SUPPORTED_MODEL_PARAMS[\s\S]*?=\s*\{([\s\S]*?)\};/.exec(netlistSrc);
+  if (mBlock) {
+    const families = new Map();
+    for (const fm of mBlock[1].matchAll(/^\s*([a-z]+):\s*\[([^\]]*)\]/gm)) {
+      const fam = fm[1].toLowerCase();
+      const params = [...fm[2].matchAll(/'([^']+)'/g)].map((p) => p[1].toLowerCase());
+      families.set(fam, params);
+    }
+    const sec13 = nativeDoc.split('### 1.3')[1] ?? '';
+    const sec13Lower = sec13.toLowerCase();
+    // 校验 D/Q/M/J/Z 家族与核心电容/关键参数已在 docs/native-engine.md §1.3 列出
+    const requiredDocChecks = [
+      { fam: 'd', keys: ['is', 'cjo', 'vj', 'm', 'tt', 'fc'] },
+      { fam: 'q', keys: ['is', 'bf', 'vaf'] },
+      { fam: 'm', keys: ['vto', 'kp', 'lambda', 'gamma', 'phi'] },
+      { fam: 'j', keys: ['vto', 'beta', 'lambda', 'cgs', 'cgd', 'pb', 'fc'] },
+    ];
+    for (const { fam, keys } of requiredDocChecks) {
+      const codeParams = new Set(families.get(fam) ?? []);
+      for (const k of keys) {
+        if (codeParams.has(k) && !new RegExp(`\\b${k}\\b`, 'i').test(sec13Lower)) {
+          issues.push(`docs/native-engine.md §1.3 未记录 ${fam.toUpperCase()} 模型已支持参数 '${k}'`);
+        }
+      }
+    }
+    if ((families.get('j') ?? []).includes('cgs') && /jfet\/mesfet\s+temp\s*&\s*caps/i.test(analyzeSrc)) {
+      issues.push('src/core/native/analyze.ts NATIVE_CAPABILITIES.unsupported 仍错误声称 JFET/MESFET caps 未实现');
+    }
+  }
+} catch (e) {
+  issues.push(`原生引擎能力矩阵对账失败: ${e.message}`);
+}
+
 // ---- 输出 ----
 console.log(`\nCLI 命令: ${cliCommands.length} 个 | README 提到: ${mentioned.length} 个 | 检查文档: ${docs.length} 份`);
 if (issues.length === 0) {
