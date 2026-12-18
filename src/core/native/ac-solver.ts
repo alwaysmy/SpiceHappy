@@ -72,12 +72,9 @@ function acAssemblyPlan(this: NativeCircuit): { branches: NativeElement[]; entri
 }
 
 /**
- * Linearize D/Q/M at the DC operating point for AC analysis (v0.13).
- *
- * The current device models contain no charge/capacitance parameters, so the
- * resulting stamps are real conductances/transconductances and are reused for
- * every frequency. This makes transistor-level low-frequency AC gain / loop
- * gain analyzable; high-frequency device parasitics are still unsupported.
+ * Linearize D/Q/M/J/Z/S/W/B at the DC operating point for AC analysis,
+ * including real conductances/transconductances and frequency-dependent
+ * junction/diffusion/Meyer capacitances (j*omega*C).
  */
 function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
   if (!this.hasAnyNonlinear) return undefined;
@@ -300,9 +297,8 @@ function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: 
   };
   for (const entry of entries) emitAcEntry(entry, emit);
   if (small) {
-    // Real (frequency-independent) small-signal stamps. A.add() takes the
-    // complex pair directly; the imaginary part is zero for device
-    // conductances because the models have no charge terms.
+    // Small-signal stamps at the DC operating point: real conductances/transconductances
+    // plus frequency-dependent junction/diffusion/Meyer capacitances (j*omega*C).
     const addG = (i: number, j: number, g: number): void => {
       if (i >= 0) A.add(i, i, g, 0);
       if (j >= 0) A.add(j, j, g, 0);

@@ -407,7 +407,7 @@ export function formatUnsupportedModelParamsError(issues: readonly NativeModelPa
   const lines = [
     `native backend cannot run${analysisKind ? ` .${analysisKind}` : ''} with unsupported model/instance parameters (fail-closed by default):`,
     ...issues.map((issue) => `  - ${describeIssue(issue)}`),
-    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Nf,Nr,Cje,Vje,Mje,Tf,Cjc,Vjc,Mjc,Tr,Fc,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom); everything else is unmodelled.',
+    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom), J/Z[NJF/PJF/NMF/PMF](Vto,Beta,Lambda,Alpha,B,Is,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc); everything else is unmodelled.',
     'Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.',
   ];
   return lines.join('\n');
@@ -753,10 +753,22 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
           const rest = p.slice(5);
           if (rest[0] && !isParamToken(rest[0])) {
             e.value = parseSpiceNumber(rest[0]);
+            if (!Number.isFinite(e.value) || e.value <= 0) {
+              throw new Error(`${kind} element ${e.name}: positional area must be > 0 (got ${rest[0]})`);
+            }
             e.params = parseParams(rest.slice(1));
+            if (e.params['area'] !== undefined) {
+              throw new Error(`${kind} element ${e.name}: cannot specify both positional area and AREA= parameter`);
+            }
           } else {
             e.value = 1;
             e.params = parseParams(rest);
+          }
+          if (e.params['area'] !== undefined && (!Number.isFinite(e.params['area']) || e.params['area'] <= 0)) {
+            throw new Error(`${kind} element ${e.name}: AREA must be > 0 (got ${e.params['area']})`);
+          }
+          if (e.params['m'] !== undefined && (!Number.isFinite(e.params['m']) || e.params['m'] <= 0)) {
+            throw new Error(`${kind} element ${e.name}: M must be > 0 (got ${e.params['m']})`);
           }
         } else {
           e.value = 1;

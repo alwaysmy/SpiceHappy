@@ -402,7 +402,30 @@ function flattenBlock(
       continue;
     }
     if (stripped.startsWith('.')) {
-      out.push(substituteBraceExprs(stripped, params, rng));
+      let subbed = substituteBraceExprs(stripped, params, rng);
+      if (/^\.temp\b/i.test(subbed)) {
+        const rest = subbed.replace(/^\.temp\b/i, '').trim();
+        if (rest && !/\s/.test(rest) && Number.isNaN(Number(rest))) {
+          try {
+            const v = evaluateSpiceExpr(rest, params, rng);
+            if (Number.isFinite(v)) subbed = `.temp ${formatNum(v)}`;
+          } catch {
+            // Defer invalid symbol reporting to parseNativeNetlist
+          }
+        }
+      } else if (/^\.options?\b/i.test(subbed)) {
+        subbed = subbed.replace(/\b(temp\s*=\s*)([^\s,{}]+)/gi, (full, prefix: string, rhs: string) => {
+          if (!Number.isNaN(Number(rhs))) return full;
+          try {
+            const v = evaluateSpiceExpr(rhs, params, rng);
+            if (Number.isFinite(v)) return `${prefix}${formatNum(v)}`;
+          } catch {
+            // Defer invalid symbol reporting to parseNativeNetlist
+          }
+          return full;
+        });
+      }
+      out.push(subbed);
       continue;
     }
 
@@ -656,7 +679,11 @@ function collectReferencedTokens(text: string): Set<string> {
   return refs;
 }
 
-function filterLibModels(content: string, referenced: ReadonlySet<string>): string {
+function filterLibModels(
+  content: string,
+  referenced: ReadonlySet<string>,
+  modelsOnly = false,
+): { content: string; wholeFile: boolean } {
   // Only filter standalone `.model` cards outside `.subckt` blocks so huge
   // library files (e.g. LTspice standard.bjt) only inline referenced models.
   const lines = joinLines(content);
@@ -667,7 +694,7 @@ function filterLibModels(content: string, referenced: ReadonlySet<string>): stri
     if (/^\.subckt\b/i.test(t)) hasSubckt = true;
     else if (/^\.model\b/i.test(t)) modelCount++;
   }
-  if (hasSubckt || modelCount <= 20) return content;
+  if (hasSubckt || modelCount <= 20) return { content, wholeFile: true };
   const kept: string[] = [];
   for (const l of lines) {
     const t = l.trim();
@@ -676,10 +703,10 @@ function filterLibModels(content: string, referenced: ReadonlySet<string>): stri
       if (referenced.has(mm[1]!.toLowerCase())) kept.push(l);
       continue;
     }
-    if (!t.startsWith('.')) continue;
+    if (modelsOnly || !t.startsWith('.')) continue;
     kept.push(l);
   }
-  return kept.join('\n');
+  return { content: kept.join('\n'), wholeFile: false };
 }
 
 function expandOnlyIncludes(
@@ -733,6 +760,8 @@ function expandIncludes(
   inheritedReferenced?: ReadonlySet<string>,
   emittedLibTokens: Map<string, Set<string>> = new Map(),
   activeLibs: Set<string> = new Set(),
+  emittedWholeLibs: Set<string> = new Set(),
+  scopePath = '',
 ): string {
   if (depth > 16) return text;
   // Pass 1: recursively inline ALL .include/.inc files first (preserving .lib baseDirs)
@@ -743,36 +772,54 @@ function expandIncludes(
     for (const tok of inheritedReferenced) referenced.add(tok);
   }
   // Pass 2: inline .lib files using the complete referenced token set.
-  // Track emitted tokens per resolved .lib path separately from visitedIncludes so
-  // diamond .lib dependencies with disjoint model references are never silently skipped.
+  // Key emitted tokens by (.subckt scope + resolved .lib path) so sibling .subckt
+  // blocks sharing a .lib each receive local .model definitions, while repeated
+  // visits in the same scope never duplicate whole-file .param/.options/.subckt.
   const out: string[] = [];
+  const subcktStack = scopePath ? scopePath.split('/') : [];
   for (const raw of afterIncludes.split(/\r?\n/)) {
+    const strippedLine = raw.replace(/(?:;|\s\$).*$/, '').trim();
+    const mSub = /^\.subckt\s+(\S+)/i.exec(strippedLine);
+    if (mSub) {
+      subcktStack.push(mSub[1]!.toLowerCase());
+      out.push(raw);
+      continue;
+    }
+    if (/^\.ends\b/i.test(strippedLine)) {
+      if (subcktStack.length > 0) subcktStack.pop();
+      out.push(raw);
+      continue;
+    }
     const m = /^\s*\.lib\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
     if (m) {
       const rel = (m[2] ?? m[3] ?? m[4] ?? '').trim();
       const extra = (m[5] ?? '').trim();
       // For .lib with a section name, only inline whole file when no section or section is empty
-      if (rel && (!extra || extra.startsWith('*') || extra.startsWith(';'))) {
+      if (rel && (!extra || extra.startsWith('*') || extra.startsWith(';') || extra.startsWith('$'))) {
         const resolved = path.isAbsolute(rel)
           ? rel
           : (baseDir ? path.resolve(baseDir, rel) : null);
         if (resolved && existsSync(resolved)) {
-          if (activeLibs.has(resolved)) continue;
-          let emitted = emittedLibTokens.get(resolved);
+          const curScope = subcktStack.join('/');
+          const scopeKey = `${curScope}::${resolved}`;
+          if (activeLibs.has(resolved) || emittedWholeLibs.has(scopeKey)) continue;
+          let emitted = emittedLibTokens.get(scopeKey);
           if (!emitted) {
             emitted = new Set<string>();
-            emittedLibTokens.set(resolved, emitted);
+            emittedLibTokens.set(scopeKey, emitted);
           }
           const deltaTokens = new Set<string>();
           for (const tok of referenced) {
             if (!emitted.has(tok)) deltaTokens.add(tok);
           }
-          if (emitted.size > 0 && deltaTokens.size === 0) continue;
+          const isSubsequentVisit = emitted.size > 0;
+          if (isSubsequentVisit && deltaTokens.size === 0) continue;
           for (const tok of deltaTokens) emitted.add(tok);
           activeLibs.add(resolved);
           try {
             const rawContent = readTextFileAutoEncoding(resolved);
-            const content = filterLibModels(rawContent, deltaTokens);
+            const { content, wholeFile } = filterLibModels(rawContent, deltaTokens, isSubsequentVisit);
+            if (wholeFile) emittedWholeLibs.add(scopeKey);
             out.push(`* --- inlined ${rel} ---`);
             out.push(
               expandIncludes(
@@ -783,6 +830,8 @@ function expandIncludes(
                 referenced,
                 emittedLibTokens,
                 activeLibs,
+                emittedWholeLibs,
+                curScope,
               ),
             );
           } finally {
@@ -919,6 +968,8 @@ export function preprocessNativeNetlist(
           }
         } catch {
           // Defer evaluation until after .param resolution (e.g. `.temp {t_amb}`)
+          // Clear any earlier .temp value so the latest .temp directive wins.
+          parsedTempC = null;
           pendingTempExpr = exprTok;
         }
       }
@@ -933,6 +984,7 @@ export function preprocessNativeNetlist(
             pendingTempExpr = null;
           }
         } catch {
+          parsedTempC = null;
           pendingTempExpr = exprTok;
         }
       }
@@ -996,7 +1048,8 @@ export function preprocessNativeNetlist(
     topLines.push(raw);
   }
 
-  if (parsedTempC !== null && !globalParams.has('temp')) {
+  const tempOverridden = opts?.paramOverrides?.has('temp') ?? false;
+  if (parsedTempC !== null && !tempOverridden) {
     globalParams.set('temp', parsedTempC);
   }
 
@@ -1014,7 +1067,7 @@ export function preprocessNativeNetlist(
         const v = evaluateSpiceExpr(pendingTempExpr, globalParams, rng);
         if (Number.isFinite(v)) {
           parsedTempC = v;
-          if (!globalParams.has('temp')) globalParams.set('temp', v);
+          if (!tempOverridden) globalParams.set('temp', v);
           pendingTempExpr = null;
           progressed = true;
         }
@@ -1042,7 +1095,7 @@ export function preprocessNativeNetlist(
         const v = evaluateSpiceExpr(pendingTempExpr, globalParams, rng);
         if (Number.isFinite(v)) {
           parsedTempC = v;
-          if (!globalParams.has('temp')) globalParams.set('temp', v);
+          if (!tempOverridden) globalParams.set('temp', v);
           pendingTempExpr = null;
           progressed = true;
         }
@@ -1052,6 +1105,12 @@ export function preprocessNativeNetlist(
     }
     if (!progressed && remaining.length > 0) {
       if (pendingTempExpr !== null) {
+        const circular = remaining.some(([k, expr]) =>
+          /\btemp\b/i.test(expr) && new RegExp(`\\b${k}\\b`, 'i').test(pendingTempExpr!),
+        );
+        if (circular) {
+          throw new Error(`circular dependency between .temp '${pendingTempExpr}' and .param referencing TEMP`);
+        }
         // Invalid/unresolvable .temp {expr}: drop pending guard so remaining params can use default TEMP=27
         pendingTempExpr = null;
         continue;

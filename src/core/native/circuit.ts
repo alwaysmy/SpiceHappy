@@ -477,9 +477,12 @@ export class NativeCircuit {
         const mtype = model?.type ?? (e.kind === 'Z' ? 'nmf' : 'njf');
         const isP = mtype === 'pjf' || mtype === 'pmf';
         const isMesfet = e.kind === 'Z' || mtype === 'nmf' || mtype === 'pmf';
-        const areaBase = e.params['area'] ?? (e.value > 0 ? e.value : 1);
+        const areaBase = e.params['area'] ?? e.value;
         const mult = e.params['m'] ?? 1;
-        const area = Math.max(1e-12, areaBase * mult);
+        if (!Number.isFinite(areaBase) || areaBase <= 0 || !Number.isFinite(mult) || mult <= 0) {
+          throw new Error(`${e.kind} element ${e.name}: area/M must be > 0 (got area=${areaBase}, m=${mult})`);
+        }
+        const area = areaBase * mult;
         const tnomC = params['tnom'] ?? 27;
         const dT = this.temperatureC - tnomC;
         const vtoNom = params['vto'] ?? -2.0;

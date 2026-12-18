@@ -22,16 +22,16 @@ export const NATIVE_CAPABILITIES = {
   sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL', 'EXP', 'SFFM'],
   features: [
     'recursive .include/.lib/.subckt expansion (UTF-8 & UTF-16LE), .param/{expr} evaluation (incl. mc/flat/gauss), .step param sweeps, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
-    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS Level=1 + LTspice VDMOS), J/Z(NJF/PJF/NMF/PMF: Vto,Beta,Lambda,Is,Pb,Cgs,Cgd,Fc + AREA/M)',
+    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS Level=1 + LTspice VDMOS), J/Z(NJF/PJF/NMF/PMF: Vto,Beta,Lambda,Alpha,B,Is,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc + AREA/M)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
     'AC small-signal linearization around DC operating point (D/Q/M/J/Z including junction & Meyer capacitances)',
-    '.temp / .options temp=<T> temperature scaling for diodes, BJTs, MOSFETs and resistors (TC1/TC2)',
+    '.temp / .options temp=<T> temperature scaling for diodes, BJTs, MOSFETs, JFET/MESFET (Vto/Beta/Is) and resistors (TC1/TC2)',
     '4-stage DC convergence chain (Newton + pnjlim/fetlim -> Gmin stepping -> Source stepping -> PTC)',
     'LTE adaptive transient with breakpoint locking & step-halving retry',
   ],
   unsupported: [
     '.noise/.tf/.pz/.control',
-    'MOSFET Level>=2 / BSIM3/4 without dialect import, JFET/MESFET temperature scaling (CGS/CGD/PB/FC @ TNOM only)',
+    'MOSFET Level>=2 / BSIM3/4 without dialect import, JFET/MESFET CGS/CGD/PB temperature scaling (Vto/Beta/Is scaled; CGS/CGD/PB @ TNOM)',
   ],
 } as const;
 

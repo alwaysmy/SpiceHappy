@@ -1123,5 +1123,98 @@ describe('native-hardening-v8 regressions', () => {
       expect(vgMax).toBeGreaterThan(0.6);
       expect(vgMax).toBeLessThan(1.1);
     });
+
+    it('fixes P1/P2 audit findings: subckt-scoped diamond .lib, multi/unbraced .temp, and J/Z non-positive AREA/M', () => {
+      // P1 #1a & #1b: Sibling .subckt blocks sharing the SAME .lib model (both >20 models and 1 model with identical instance name D1)
+      for (const bigLib of [false, true]) {
+        const tmp = mkdtempSync(path.join(os.tmpdir(), 'spicehappy-subckt-lib-'));
+        try {
+          const models = ['.model D_SHARED D(IS=1e-14 N=1)'];
+          if (bigLib) {
+            for (let k = 0; k < 25; k++) models.push(`.model D_PAD_${k} D(IS=1e-15 N=1.2)`);
+          }
+          writeFileSync(path.join(tmp, 'common.lib'), models.join('\n'));
+          writeFileSync(
+            path.join(tmp, 'libA.lib'),
+            ['.subckt STAGE_A in out', '.lib common.lib', 'D1 in out D_SHARED', '.ends STAGE_A'].join('\n'),
+          );
+          writeFileSync(
+            path.join(tmp, 'libB.lib'),
+            ['.subckt STAGE_B in out', '.lib common.lib', 'D1 in out D_SHARED', '.ends STAGE_B'].join('\n'),
+          );
+          const top = [
+            '* Subckt-scoped diamond .lib',
+            '.lib libA.lib $ inline comment',
+            '.lib libB.lib',
+            'V1 in 0 5',
+            'R1 in a 1k',
+            'XA a 0 STAGE_A',
+            'R2 in b 1k',
+            'XB b 0 STAGE_B',
+            '.end',
+          ].join('\n');
+          const op = runNativeAnalysis(top, '.op', { baseDir: tmp });
+          const va = (op.metrics.plots[0]!.variables['v(a)'] as { final: number }).final;
+          const vb = (op.metrics.plots[0]!.variables['v(b)'] as { final: number }).final;
+          expect(va).toBeGreaterThan(0.5);
+          expect(Math.abs(va - vb)).toBeLessThan(1e-9);
+        } finally {
+          rmSync(tmp, { recursive: true, force: true });
+        }
+      }
+
+      // P1 #2: Multiple .temp directives (.temp 25 then .temp {t_base + 50}) -> latest wins for both TEMP param and physical temp
+      const multiTempNet = [
+        '* Multiple .temp directives',
+        '.temp 25',
+        '.temp {t_base + 50}',
+        '.param t_base = 27',
+        '.param t_copy = {TEMP}',
+        'V1 in 0 10',
+        'R1 in out 1k TC1=0.002',
+        'R2 out 0 1k',
+        'B1 tmon 0 V={t_copy}',
+        '.end',
+      ].join('\n');
+      const opMulti = runNativeAnalysis(multiTempNet, '.op');
+      expect((opMulti.metrics.plots[0]!.variables['v(tmon)'] as { final: number }).final).toBeCloseTo(77, 6);
+      expect((opMulti.metrics.plots[0]!.variables['v(out)'] as { final: number }).final).toBeCloseTo(10 / 2.1, 5);
+
+      // P1 #2b: Circular .temp {t_base + 50} <-> .param t_base = {TEMP} fails closed
+      const circTempNet = [
+        '* Circular .temp',
+        '.temp {t_base + 50}',
+        '.param t_base = {TEMP}',
+        'V1 in 0 1',
+        'R1 in 0 1k',
+        '.end',
+      ].join('\n');
+      expect(() => runNativeAnalysis(circTempNet, '.op')).toThrow(/circular/i);
+
+      // P1 #3: Unbraced .temp t_base and .options temp=t_base
+      for (const tempLine of ['.temp t_base', '.options gmin=1e-12 temp=t_base']) {
+        const unbracedNet = [
+          '* Unbraced temp param',
+          tempLine,
+          '.param t_base = 77',
+          '.param t_copy = {TEMP}',
+          'V1 in 0 10',
+          'R1 in out 1k TC1=0.002',
+          'R2 out 0 1k',
+          'B1 tmon 0 V={t_copy}',
+          '.end',
+        ].join('\n');
+        const opU = runNativeAnalysis(unbracedNet, '.op');
+        expect((opU.metrics.plots[0]!.variables['v(tmon)'] as { final: number }).final).toBeCloseTo(77, 6);
+        expect((opU.metrics.plots[0]!.variables['v(out)'] as { final: number }).final).toBeCloseTo(10 / 2.1, 5);
+      }
+
+      // P2 #2: J/Z non-positive AREA/M or ambiguous positional+named AREA fails closed
+      const baseJ = '.model JM NJF(VTO=-2 BETA=1m)\nVdd d 0 5\n';
+      expect(() => runNativeAnalysis(`${baseJ}J1 d 0 0 JM AREA=-2\n.end`, '.op')).toThrow(/AREA must be > 0/i);
+      expect(() => runNativeAnalysis(`${baseJ}J1 d 0 0 JM M=0\n.end`, '.op')).toThrow(/M must be > 0/i);
+      expect(() => runNativeAnalysis(`${baseJ}J1 d 0 0 JM -1\n.end`, '.op')).toThrow(/positional area must be > 0/i);
+      expect(() => runNativeAnalysis(`${baseJ}J1 d 0 0 JM 2 AREA=3\n.end`, '.op')).toThrow(/cannot specify both/i);
+    });
   });
 });

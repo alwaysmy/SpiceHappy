@@ -37,7 +37,7 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | 卡片 | 支持 | 备注 |
 |---|---|---|
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
-| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
+| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 默认 LTE 自适应步长（Trap/BDF2 + 断点锁定 + 步长折半重试，也支持固定步长）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制最大步长；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含 D `Cjo/Vj/M/Fc/Tt`、Q `Cje/Cjc/Tf/Tr`、M Meyer/结电容、J/Z `Cgs/Cgd/Pb/Fc`） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
@@ -151,9 +151,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 
 #### 范围声明（重要）
 
-虽然原生引擎已实现二极管 `Rs`/`Cjo`/`Vj`/`M`/`Fc`/`Tt`、BJT `Vaf`/`Nf`/`Nr` 与 MOS `W`/`L`/`Gamma`/`Phi`（见 §1.3），但 **BJT/MOS 仍未建模结电容与高阶扩散电荷**。
-因此上面的验证只说明"**外部 LC/RC + 理想源/简化器件**能按解析频率起振"，**不代表**可用于
-依赖晶体管极间电容的真实高频振荡器（Colpitts/皮尔斯/环形振荡器）——此类电路仍应使用外部求解器（LTspice/ngspice）。
+原生引擎现已实现二极管（`Rs`/`Cjo`/`Vj`/`M`/`Fc`/`Tt`）、BJT Gummel-Poon（含 `Cje`/`Cjc`/`Tf`/`Tr` 与 `Rb`/`Rc`/`Re`）、MOSFET Level-1 Meyer/结电容与 JFET/MESFET `Cgs`/`Cgd`（见 §1.3），但 **BSIM/MOS Level≥2 与更精细的射频封装/衬底寄生仍未原生支持**——依赖先进工艺紧凑模型的高频电路仍应使用外部求解器（LTspice/ngspice）。
 
 ### 1.3 模型参数支持矩阵（默认 fail-closed，与 `src/core/native/netlist.ts` 同步）
 
@@ -161,32 +159,30 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 
 | 模型族 | 支持的 `.model` 参数 | 说明 |
 |---|---|---|
-| D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
-| Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Nf`, `Nr` | Ebers-Moll + Forward Early（`Vaf`）+ 正反向发射系数；完整支持 NPN & PNP 极性 |
-| M（**NMOS & PMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Gamma`, `Phi` | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ 源漏反转对称；完整支持 NMOS & PMOS 极性 |
-| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Is`, `Pb`, `Cgs`, `Cgd`, `Fc` | Shichman-Hodges JFET/MESFET + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态，TNOM 下）+ 实例 `AREA`/`M` 缩放 |
+| D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc`, `Tnom`, `Xti`, `Eg` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态）+ 温度缩放 |
+| Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Var`, `Ikf`, `Ikr`, `Ise`, `Ne`, `Isc`, `Nc`, `Nf`, `Nr`, `Rb`, `Rc`, `Re`, `Cje`, `Vje`, `Mje`, `Cjc`, `Vjc`, `Mjc`, `Fc`, `Tf`, `Tr`, `Itf`, `Vtf`, `Xtf`, `Tnom`, `Xti`, `Eg`, `Xtb` | Gummel-Poon（含 Early/大注入/非理想复合/`Rb`/`Rc`/`Re`/结电容与渡越时间/温度缩放）；完整支持 NPN & PNP 极性 |
+| M（**NMOS & PMOS / VDMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Ld`, `Gamma`, `Phi`, `Tox`, `Cgso`, `Cgdo`, `Cgbo`, `Cbd`, `Cbs`, `Pb`, `Mj`, `Fc`, `Is`, `Tnom`（及 VDMOS 参数） | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ Meyer/结电容 + 温度缩放 + LTspice VDMOS |
+| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Alpha`, `B`, `Is`, `Pb`, `Cgs`, `Cgd`, `Fc`, `Tnom`, `Betatce`, `Vtotc` | Shichman-Hodges JFET / Statz MESFET + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态，TNOM 下）+ `Vto`/`Beta`/`Is` 温度缩放 + 实例 `AREA`/`M` 缩放 |
 
 **默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` 一致处理；错误信息列出
 模型名、参数名、影响类别、分析类型，并指路 LTspice/ngspice 与离线开关）：
 
 | 未支持参数（示例，非全部） | 所属 | 影响 | 默认行为 |
 |---|---|---|---|
-| `CJ`/`CJSW`/`CJE`/`CJC`/`TF`/`TR`/`MJ`/`MJSW`/`PE`/`XC` | Q/M | BJT/MOS 结电容与电荷模型 → 高频动态 | **error** |
-| `RD`/`RSH`/`RB`/`RC`/`RE` | Q/M | BJT/MOS 寄生串联电阻 | **error** |
-| `VAR`/`IKF`/`IKR`/`ISE`/`NE`/`NK`/`ISC`/`NC` | Q | 反向 Early / 大注入 / 非理想复合 | **error** |
-| `AD`/`AS`/`PD`/`PS` | M | 源漏扩散区面积/周长寄生 | **error** |
-| `LEVEL ≠ 1`（如 Level 2/3、BSIM） | M | 高阶 MOSFET 紧凑模型 | **error** |
-| 实例级 `TEMP`/`DTEMP`/`m`/`area`/`off` | 实例 | 实例温度/面积/并联数（注：二极管 `.model` 梯度系数 `M` 已支持，实例并联数 `m=` 仍 error） | **error** |
-| `TNOM`/`XTI`/`EG`/`XTB`/`KF`/`AF` | D/Q/M | 温度/闪烁噪声标注（不影响 27 °C 下的 DC/AC/TRAN 方程） | **warning**（列入本矩阵，不改变结果） |
+| `CJSW`/`MJSW`/`PB`/`MJ` 侧壁电容与 `AD`/`AS`/`PD`/`PS` | M | 源漏扩散区面积/周长寄生 | **error** |
+| `RD`/`RS`/`RSH` | M/J/Z | MOS/JFET/MESFET 源漏寄生串联电阻（D `Rs` 与 Q `Rb/Rc/Re` 已支持） | **error** |
+| `LEVEL ≠ 1`（如 Level 2/3、BSIM） | M | 高阶 MOSFET 紧凑模型（未启用 `importCompactModels` 时） | **error** |
+| 实例级 `TEMP`/`DTEMP`/`off`；非 J/Z 的 `m`/`area` | 实例 | 实例温度/面积/并联数（注：J/Z 已支持正数 `AREA`/`M`，D/Q/M 实例级 `m`/`area` 仍 error） | **error** |
+| `KF`/`AF`/`VCEO`/`ICRATING`/`MFG`/`VPK`/`IAVE`/`TYPE` | D/Q/M/J/Z | 闪烁噪声与器件手册标注（不影响 DC/AC/TRAN 方程） | **warning**（列入本矩阵，不改变结果） |
 | 其他未知参数 / 未知模型类型 | — | 无法判断语义 | **error** |
 
-- **实例级参数**：允许白名单参数（含 MOS `W`/`L`）的实例覆盖；其余实例参数（`TEMP`/`m`/`area`/`off` 等）默认 error。
+- **实例级参数**：允许白名单参数（含 MOS `W`/`L` 与 J/Z 正数 `AREA`/`M`）的实例覆盖；其余实例参数（`TEMP`/`DTEMP`/`off`、非正 `AREA`/`M` 等）默认 error。
 - **入口**：`parseNativeNetlist`（默认严格解析）+ `runNativeAnalysisOn`（按分析类型二次校验，防止调用方先 lenient 解析绕过）。
 - **离线诊断开关**（**结果不可交付**）：`allowUnsupportedModelParams` →
   CLI `spicehappy sim <netlist> -s native --allow-unsupported-model-params`；
   HTTP `POST /sim { nativeOptions: { allowUnsupportedModelParams: true } }`；
   MCP `sim_run { allowUnsupportedModelParams: true }`。开启后降级为 warning，并在结果 `warnings` 中写 `NON-DELIVERABLE: ...`（benchmark/回归/发布禁用）。
-- **温度**：温度依赖仍未实现；`.temp` / `.options temp` 只要不是 27 °C 就**显式 fail-closed**。
+- **温度**：已支持 `.temp` / `.options temp=<T>`（含 `{expr}` 与 `.param` 延迟求值）对 R（`TC1`/`TC2`）、D、Q、M、J/Z（`Vto`/`Beta`/`Is`）的温度缩放；J/Z 结电容 `Cgs`/`Cgd`/`Pb` 目前保持 TNOM 常数。
 - **缺省 IBV**：SPICE 默认 `IBV=1e-3`（与 ngspice 一致）。
 - **齐纳与强非线性收敛**：连续 BV/IBV knee + 四级 DC 收敛（Newton `pnjlim`/`fetlim` → Gmin stepping → Source stepping → PTC），详见 §9；回归见 `tests/native-zener.test.ts`、`tests/native-model-params.test.ts` 与 `tests/native-robustness.test.ts`。
 
