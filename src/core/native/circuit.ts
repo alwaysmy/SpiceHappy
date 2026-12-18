@@ -477,7 +477,9 @@ export class NativeCircuit {
         const mtype = model?.type ?? (e.kind === 'Z' ? 'nmf' : 'njf');
         const isP = mtype === 'pjf' || mtype === 'pmf';
         const isMesfet = e.kind === 'Z' || mtype === 'nmf' || mtype === 'pmf';
-        const area = e.value > 0 ? e.value : 1;
+        const areaBase = e.params['area'] ?? (e.value > 0 ? e.value : 1);
+        const mult = e.params['m'] ?? 1;
+        const area = Math.max(1e-12, areaBase * mult);
         const tnomC = params['tnom'] ?? 27;
         const dT = this.temperatureC - tnomC;
         const vtoNom = params['vto'] ?? -2.0;
@@ -1219,7 +1221,7 @@ export class NativeCircuit {
     vd: Float64Array,
     vb: Float64Array,
     vm: Float64Array,
-    curX?: Float64Array,
+    curX: Float64Array,
   ): NonlinearCapState | undefined {
     if (!this.hasAnyNonlinearCap()) return undefined;
     const nd = this.compiledDiodes.length;
@@ -1302,7 +1304,7 @@ export class NativeCircuit {
     vb: Float64Array,
     vm: Float64Array,
     prevVm: Float64Array,
-    curX?: Float64Array,
+    curX: Float64Array,
   ): void {
     const alpha = method === 'trap' ? 2 / dt : 1 / dt;
     const isTrap = method === 'trap';

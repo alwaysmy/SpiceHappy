@@ -1082,6 +1082,8 @@ export function solveTranImpl(
             stateVd.set(subCurVd);
             stateVb.set(subCurVb);
             stateVm.set(subCurVm);
+            fixedGminFallbackSteps++;
+            if (1e-12 > fixedMaxGminUsed) fixedMaxGminUsed = 1e-12;
             recovered = true;
             usedStepHalving = true;
             break;

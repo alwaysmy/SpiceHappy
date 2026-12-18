@@ -23,7 +23,7 @@
 | D | `D1 a 0 [model] [Is/N/BV/IBV/Rs/Cjo/Vj/M/Tt/Fc]` | 指数模型 + BV/IBV 击穿 + 串联电阻 `Rs` 展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
 | Q | `Q1 c b e [s] [model] [Is/Bf/Br/Vaf/Nf/Nr]` | Ebers-Moll + Forward Early（`Vaf`）+ `Nf`/`Nr`；完整支持 **NPN & PNP** 极性 |
 | M | `M1 d g s b [model] [Level=1 Vto/Kp/Lambda/W/L/Gamma/Phi]` | Shichman-Hodges Level 1 + `W`/`L` 缩放 + `Gamma`/`Phi` 体效应 + 源漏反转对称；支持 **NMOS & PMOS** 及 LTspice 3 端 `VDMOS` 降阶 |
-| J / Z | `J1 d g s NJFMOD` / `Z1 d g s NMFMOD` | JFET（**NJF & PJF**）与 GaAs MESFET（**NMF & PMF**），支持 OP / DC / AC 小信号 / 瞬态 |
+| J / Z | `J1 d g s NJFMOD [area] [AREA=a] [M=m]` / `Z1 d g s NMFMOD` | JFET（**NJF & PJF**）与 GaAs MESFET（**NMF & PMF**），含 SPICE3f5 `CGS`/`CGD`/`PB`/`FC`（`m=0.5`）栅结耗尽电容（TNOM 下，AC & 瞬态）及 `AREA`/`M` 缩放 |
 | A | `A1 in1 in2 0 0 0 qb q 0 AND Vhigh=5 Vlow=0` | LTspice 数字门原语（`BUF`/`INV`/`AND`/`OR`/`XOR`/`SCHMITT`，标准 8 引脚顺序 `in1..in5, qbar, q, com`），经方言层平滑降阶为行为源 |
 
 时域波形：`PULSE(v1 v2 td tr tf pw per)`、`SIN(vo va freq td theta phase)`、
@@ -39,7 +39,7 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
 | `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 固定步长（trap，首步 BE）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制步长（`min(tstep,tmax)`）；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
-| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含二极管 `Cjo/Vj/M/Fc/Tt`；BJT/MOS 结电容未建模） |
+| `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含 D `Cjo/Vj/M/Fc/Tt`、Q `Cje/Cjc/Tf/Tr`、M Meyer/结电容、J/Z `Cgs/Cgd/Pb/Fc`） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
 | `.dc [lin] V1 start stop step` | ✅ | 单源线性扫描；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
 | `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
@@ -164,6 +164,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 | D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
 | Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Nf`, `Nr` | Ebers-Moll + Forward Early（`Vaf`）+ 正反向发射系数；完整支持 NPN & PNP 极性 |
 | M（**NMOS & PMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Gamma`, `Phi` | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ 源漏反转对称；完整支持 NMOS & PMOS 极性 |
+| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Is`, `Pb`, `Cgs`, `Cgd`, `Fc` | Shichman-Hodges JFET/MESFET + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态，TNOM 下）+ 实例 `AREA`/`M` 缩放 |
 
 **默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` 一致处理；错误信息列出
 模型名、参数名、影响类别、分析类型，并指路 LTspice/ngspice 与离线开关）：

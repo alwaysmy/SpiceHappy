@@ -125,15 +125,20 @@ async function main(): Promise<void> {
       path: fullPath,
     };
     if (refSolver === 'ltspice') {
-      // Disable LTspice lossy .raw waveform compression (default plotwinsize=300)
-      // so transient statistics (mean/rms/min/max) compare against uncompressed samples.
-      const rawText = readFileSync(fullPath, 'utf8');
-      if (!/plotwinsize\s*=\s*0/i.test(rawText)) {
-        const injected = /^\s*\.end\b/im.test(rawText)
-          ? rawText.replace(/^(\s*\.end\b)/im, '.options plotwinsize=0\n$1')
-          : `${rawText.trimEnd()}\n.options plotwinsize=0\n.end\n`;
-        circuitInput = { kind: 'netlist-text', text: injected, name: file };
+      // 1) Disable LTspice lossy .raw waveform compression (default plotwinsize=300)
+      //    so transient statistics (mean/rms/min/max) compare against uncompressed samples.
+      // 2) LTspice 24.1.3 parser bug: uppercase `UIC` on `.tran` is rejected with
+      //    "Expected end of line here.", while lowercase `uic` succeeds.
+      let injected = readFileSync(fullPath, 'utf8').replace(
+        /^(\s*\.tran\b[^\r\n]*)\bUIC\b/gm,
+        '$1uic',
+      );
+      if (!/plotwinsize\s*=\s*0/i.test(injected)) {
+        injected = /^\s*\.end\b/im.test(injected)
+          ? injected.replace(/^(\s*\.end\b)/im, '.options plotwinsize=0\n$1')
+          : `${injected.trimEnd()}\n.options plotwinsize=0\n.end\n`;
       }
+      circuitInput = { kind: 'netlist-text', text: injected, name: file };
     }
     const res = await simulate({ circuit: circuitInput, solvers }, { config });
 

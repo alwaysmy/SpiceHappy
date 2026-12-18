@@ -918,5 +918,79 @@ describe('native-hardening-v8 regressions', () => {
       // Drain KCL (quadratic Id(vgs) evaluated on linearly interpolated grid vs Rd) within < 0.2% of ~3 mA
       expect(maxIdKclErr).toBeLessThan(5e-6);
     });
+
+    it('keeps UIC t=0 nonlinear-cap current consistent with init OP KCL for diode & JFET', () => {
+      const net = [
+        '* UIC t=0 nonlinear cap KCL consistency (diode + JFET)',
+        'V1 in 0 5',
+        'R1 in a 1k',
+        'D1 a 0 DM',
+        'C1 a 0 10n IC=0.6',
+        'Vdd vdd 0 5',
+        'Rg a g 1k',
+        'Rd vdd d 1k',
+        'J1 d g 0 JM',
+        '.model DM D(IS=1e-14 N=1 CJO=20p VJ=0.7 M=0.5)',
+        '.model JM NJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=5p CGD=3p PB=0.8 FC=0.5)',
+        '.end',
+      ].join('\n');
+      const tr = runNativeAnalysis(net, '.tran 2n 100n UIC');
+      const plot = tr.raw.plots[0]!;
+      const getR = (name: string) =>
+        (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === name)] as { kind: 'real'; data: Float64Array }).data;
+      const ir1 = getR('i(r1)');
+      const irg = getR('i(rg)');
+      const id1 = getR('i(d1)');
+      const ic1 = getR('i(c1)');
+      const ig1 = getR('ig(j1)');
+      // At t=0 under UIC, linear C1 is clamped to IC=0.6V while D1 & J1 nonlinear cap currents are 0
+      expect(Math.abs(ir1[0]! - id1[0]! - ic1[0]! - irg[0]!)).toBeLessThan(1e-11);
+      expect(Math.abs(irg[0]! - ig1[0]!)).toBeLessThan(1e-11);
+      // For t > 0, KCL at both node a and JFET gate node g holds across the charging transient
+      let maxNodeAErr = 0;
+      let maxGateErr = 0;
+      for (let k = 1; k < ir1.length; k++) {
+        maxNodeAErr = Math.max(maxNodeAErr, Math.abs(ir1[k]! - id1[k]! - ic1[k]! - irg[k]!));
+        maxGateErr = Math.max(maxGateErr, Math.abs(irg[k]! - ig1[k]!));
+      }
+      expect(maxNodeAErr).toBeLessThan(1e-6);
+      expect(maxGateErr).toBeLessThan(1e-8);
+    });
+
+    it('supports MESFET (Z) CGS/CGD, named AREA/M scaling, forward-bias fc*pb, and sparse path', () => {
+      const net = [
+        '* MESFET with CGS/CGD, named AREA=2 M=2, forward-bias pulse',
+        '.model ZM NMF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=4p CGD=2p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 5',
+        'Vin in 0 DC 0.6 AC 1 PULSE(-0.5 0.65 20n 10n 10n 80n 200n)',
+        'Rg in g 1k',
+        'Rd vdd d 500',
+        'Z1 d g 0 ZM AREA=2 M=2',
+        '.end',
+      ].join('\n');
+      // Compare dense vs forced sparse (denseFastThreshold: 0)
+      const denseAc = runNativeAnalysis(net, '.ac dec 10 1k 100Meg');
+      const sparseAc = runNativeAnalysis(net, '.ac dec 10 1k 100Meg', { denseFastThreshold: 0 });
+      const dBw = (denseAc.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      const sBw = (sparseAc.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      expect(dBw).toBeGreaterThan(1e5);
+      expect(Math.abs(dBw - sBw) / dBw).toBeLessThan(1e-6);
+
+      // Verify AREA=2 * M=2 = 4x scaling vs unit-area device
+      const unitNet = net.replace('Z1 d g 0 ZM AREA=2 M=2', 'Z1 d g 0 ZM');
+      const unitAc = runNativeAnalysis(unitNet, '.ac dec 10 1k 100Meg');
+      const unitBw = (unitAc.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      // 4x capacitance + 4x gm -> clearly lower bandwidth than 1x
+      expect(dBw).toBeLessThan(unitBw * 0.5);
+
+      // Forward-bias transient (Vgs crosses fc*pb = 0.4 V up to ~0.65 V) in both dense adaptive and sparse fixed-step
+      const denseTr = runNativeAnalysis(net, '.tran 0.5n 180n');
+      const sparseTr = runNativeAnalysis(net, '.tran 0.5n 180n', { denseFastThreshold: 0 });
+      const dVd = denseTr.metrics.plots[0]!.variables['v(d)'] as { final: number; min: number; max: number };
+      const sVd = sparseTr.metrics.plots[0]!.variables['v(d)'] as { final: number; min: number; max: number };
+      expect(Math.abs(dVd.final - sVd.final)).toBeLessThan(5e-3);
+      expect(Math.abs(dVd.min - sVd.min)).toBeLessThan(5e-3);
+      expect(Math.abs(dVd.max - sVd.max)).toBeLessThan(5e-3);
+    });
   });
 });

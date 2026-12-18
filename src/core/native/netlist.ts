@@ -924,8 +924,13 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       const model = e.model !== undefined ? models.get(e.model) : undefined;
       const effectiveFamily = (model ? modelFamilyOfType(model.type) : null) ?? family;
       const allowedInstance = new Set(NATIVE_SUPPORTED_MODEL_PARAMS[effectiveFamily]);
+      // JFET/MESFET (J/Z) support named AREA= and M= instance scaling in circuit.ts.
+      const supportsAreaM = effectiveFamily === 'j' || effectiveFamily === 'z';
       const unsupportedInstance = Object.keys(e.params)
-        .filter((key) => INSTANCE_PARAMS.has(key) || !allowedInstance.has(key))
+        .filter((key) => {
+          if (supportsAreaM && (key === 'area' || key === 'm')) return false;
+          return INSTANCE_PARAMS.has(key) || !allowedInstance.has(key);
+        })
         .sort();
       if (unsupportedInstance.length > 0) {
         modelParamIssues.push({
