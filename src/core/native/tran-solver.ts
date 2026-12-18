@@ -695,7 +695,7 @@ export function solveTranImpl(
           gmin = gmin === 0 ? 1e-12 : Math.min(1e-6, gmin * 10);
           if (hTry * 0.5 >= hMin) {
             hTry *= 0.5;
-            if (attempt >= 4) {
+            if (attempt >= 3) {
               cmin = cmin === 0 ? 1e-13 : Math.min(1e-10, cmin * 10);
             }
           } else {

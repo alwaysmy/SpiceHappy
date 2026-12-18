@@ -91,6 +91,11 @@ import { acSweep as acSweepImpl, factorizeAndSolveComplex, solveAc as solveAcImp
 import { solveDcSweep as solveDcSweepImpl, solveOperatingPoint as solveOperatingPointImpl } from './dc-solver.js';
 import { solveTranImpl } from './tran-solver.js';
 
+const EXP_80 = Math.exp(80);
+const EXP_M80 = Math.exp(-80);
+const EXP_60 = Math.exp(60);
+const EXP_M60 = Math.exp(-60);
+
 export interface NativeEngineOptions {
   createRealSolver?: () => SparseSolver;
   createComplexSolver?: () => ComplexSparseSolver;
@@ -2257,12 +2262,11 @@ export class NativeCircuit {
       let ex: number;
       let dex: number;
       if (arg > 80) {
-        const e80 = Math.exp(80);
-        ex = e80 * (1 + arg - 80);
-        dex = e80;
+        ex = EXP_80 * (1 + arg - 80);
+        dex = EXP_80;
       } else if (arg < -80) {
-        ex = Math.exp(-80);
-        dex = ex;
+        ex = EXP_M80;
+        dex = EXP_M80;
       } else {
         ex = Math.exp(arg);
         dex = ex;
@@ -2276,11 +2280,10 @@ export class NativeCircuit {
         let ebv: number;
         let debv: number;
         if (bvArg > 60) {
-          const e60 = Math.exp(60);
-          ebv = e60 * (1 + bvArg - 60);
-          debv = e60;
+          ebv = EXP_60 * (1 + bvArg - 60);
+          debv = EXP_60;
         } else if (bvArg < -60) {
-          ebv = Math.exp(-60);
+          ebv = EXP_M60;
           debv = 0;
         } else {
           ebv = Math.exp(bvArg);
@@ -2299,7 +2302,7 @@ export class NativeCircuit {
         } else {
           const vPrev = prevVd![d]!;
           const pArg = vPrev / nvt;
-          const pEx = pArg > 80 ? Math.exp(80) * (1 + pArg - 80) : pArg < -80 ? Math.exp(-80) : Math.exp(pArg);
+          const pEx = pArg > 80 ? EXP_80 * (1 + pArg - 80) : pArg < -80 ? EXP_M80 : Math.exp(pArg);
           qPrev = diodeChargeAndCap(dev, vPrev, dev.isat * (pEx - 1), 0).q;
           iPrev = 0;
         }
@@ -2310,16 +2313,19 @@ export class NativeCircuit {
       const c = dev.c;
       const ieq = idd - gd * vdi;
       if (a >= 0) {
-        A[a * size + a]! += gd;
+        const aOff = a * size;
+        A[aOff + a]! += gd;
         z[a]! -= ieq;
-      }
-      if (c >= 0) {
+        if (c >= 0) {
+          const cOff = c * size;
+          A[cOff + c]! += gd;
+          z[c]! += ieq;
+          A[aOff + c]! -= gd;
+          A[cOff + a]! -= gd;
+        }
+      } else if (c >= 0) {
         A[c * size + c]! += gd;
         z[c]! += ieq;
-      }
-      if (a >= 0 && c >= 0) {
-        A[a * size + c]! -= gd;
-        A[c * size + a]! -= gd;
       }
     }
 
@@ -2380,36 +2386,27 @@ export class NativeCircuit {
       const c = dev.c;
       const b = dev.b;
       const e = dev.e;
-      if (b >= 0) {
-        A[b * size + b]! += gbe + gbc;
-        z[b]! -= ieqBe + ieqBc;
-      }
-      if (e >= 0) {
-        A[e * size + e]! += gbe;
-        z[e]! += ieqBe + ieqCe;
-      }
-      if (c >= 0) {
-        A[c * size + c]! += gbc;
-        z[c]! += ieqBc - ieqCe;
-      }
-      if (b >= 0 && e >= 0) {
-        A[b * size + e]! -= gbe;
-        A[e * size + b]! -= gbe;
-      }
-      if (b >= 0 && c >= 0) {
-        A[b * size + c]! -= gbc;
-        A[c * size + b]! -= gbc;
-      }
       const gmNet = gm - gmr;
-      if (c >= 0) {
-        if (b >= 0) A[c * size + b]! += gmNet;
-        if (e >= 0) A[c * size + e]! -= gm;
-        A[c * size + c]! += gmr;
+      if (b >= 0) {
+        const bOff = b * size;
+        A[bOff + b]! += gbe + gbc;
+        z[b]! -= ieqBe + ieqBc;
+        if (e >= 0) A[bOff + e]! -= gbe;
+        if (c >= 0) A[bOff + c]! -= gbc;
       }
       if (e >= 0) {
-        if (b >= 0) A[e * size + b]! -= gmNet;
-        A[e * size + e]! += gm;
-        if (c >= 0) A[e * size + c]! -= gmr;
+        const eOff = e * size;
+        A[eOff + e]! += gbe + gm;
+        z[e]! += ieqBe + ieqCe;
+        if (b >= 0) A[eOff + b]! -= gbe + gmNet;
+        if (c >= 0) A[eOff + c]! -= gmr;
+      }
+      if (c >= 0) {
+        const cOff = c * size;
+        A[cOff + c]! += gbc + gmr;
+        z[c]! += ieqBc - ieqCe;
+        if (b >= 0) A[cOff + b]! += gmNet - gbc;
+        if (e >= 0) A[cOff + e]! -= gm;
       }
     }
 
@@ -2428,19 +2425,23 @@ export class NativeCircuit {
       const s = dev.s;
       const b = dev.b;
       const ieq = dev.pol * (idd - gm * vgs - gds * vds + gmb * vsb);
+      const gSum = gm + gds + gmb;
+      const dOff = d >= 0 ? d * size : -1;
+      const sOff = s >= 0 ? s * size : -1;
+      const bOff = b >= 0 ? b * size : -1;
       if (d >= 0) {
         z[d]! -= ieq;
-        A[d * size + d]! += gds;
-        if (g >= 0) A[d * size + g]! += gm;
-        if (b >= 0) A[d * size + b]! += gmb;
-        if (s >= 0) A[d * size + s]! -= gm + gds + gmb;
+        A[dOff + d]! += gds;
+        if (g >= 0) A[dOff + g]! += gm;
+        if (b >= 0) A[dOff + b]! += gmb;
+        if (s >= 0) A[dOff + s]! -= gSum;
       }
       if (s >= 0) {
         z[s]! += ieq;
-        A[s * size + s]! += gm + gds + gmb;
-        if (g >= 0) A[s * size + g]! -= gm;
-        if (b >= 0) A[s * size + b]! -= gmb;
-        if (d >= 0) A[s * size + d]! -= gds;
+        A[sOff + s]! += gSum;
+        if (g >= 0) A[sOff + g]! -= gm;
+        if (b >= 0) A[sOff + b]! -= gmb;
+        if (d >= 0) A[sOff + d]! -= gds;
       }
       // Intrinsic Drain-Bulk and Source-Bulk body diodes (SPICE3 Level-1)
       if (dev.isat > 0) {
@@ -2450,11 +2451,10 @@ export class NativeCircuit {
           let exBd: number;
           let gbd: number;
           if (argBd > 80) {
-            const e80 = Math.exp(80);
-            exBd = e80 * (1 + argBd - 80);
-            gbd = (dev.isat / vtM) * e80 + 1e-12;
+            exBd = EXP_80 * (1 + argBd - 80);
+            gbd = (dev.isat / vtM) * EXP_80 + 1e-12;
           } else if (argBd < -80) {
-            exBd = Math.exp(-80);
+            exBd = EXP_M80;
             gbd = 1e-12;
           } else {
             exBd = Math.exp(argBd);
@@ -2463,13 +2463,13 @@ export class NativeCircuit {
           const ibd = dev.isat * (exBd - 1) + 1e-12 * vbd;
           const ieqBd = dev.pol * (ibd - gbd * vbd);
           if (b >= 0) {
-            A[b * size + b]! += gbd;
-            if (d >= 0) A[b * size + d]! -= gbd;
+            A[bOff + b]! += gbd;
+            if (d >= 0) A[bOff + d]! -= gbd;
             z[b]! -= ieqBd;
           }
           if (d >= 0) {
-            A[d * size + d]! += gbd;
-            if (b >= 0) A[d * size + b]! -= gbd;
+            A[dOff + d]! += gbd;
+            if (b >= 0) A[dOff + b]! -= gbd;
             z[d]! += ieqBd;
           }
         }
@@ -2478,11 +2478,10 @@ export class NativeCircuit {
           let exBs: number;
           let gbs: number;
           if (argBs > 80) {
-            const e80 = Math.exp(80);
-            exBs = e80 * (1 + argBs - 80);
-            gbs = (dev.isat / vtM) * e80 + 1e-12;
+            exBs = EXP_80 * (1 + argBs - 80);
+            gbs = (dev.isat / vtM) * EXP_80 + 1e-12;
           } else if (argBs < -80) {
-            exBs = Math.exp(-80);
+            exBs = EXP_M80;
             gbs = 1e-12;
           } else {
             exBs = Math.exp(argBs);
@@ -2491,13 +2490,13 @@ export class NativeCircuit {
           const ibs = dev.isat * (exBs - 1) + 1e-12 * vbs;
           const ieqBs = dev.pol * (ibs - gbs * vbs);
           if (b >= 0) {
-            A[b * size + b]! += gbs;
-            if (s >= 0) A[b * size + s]! -= gbs;
+            A[bOff + b]! += gbs;
+            if (s >= 0) A[bOff + s]! -= gbs;
             z[b]! -= ieqBs;
           }
           if (s >= 0) {
-            A[s * size + s]! += gbs;
-            if (b >= 0) A[s * size + b]! -= gbs;
+            A[sOff + s]! += gbs;
+            if (b >= 0) A[sOff + b]! -= gbs;
             z[s]! += ieqBs;
           }
         }

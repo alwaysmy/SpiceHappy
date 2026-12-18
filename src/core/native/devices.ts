@@ -1102,6 +1102,12 @@ export interface CompiledBehavioral {
   expr: CompiledBehavioralExpr;
   varValues: Float64Array;
   grad: Float64Array;
+  /** Lazily cached node indices for voltage variables (`vr.kind === 'v'`). */
+  varPosIdx?: Int32Array;
+  varNegIdx?: Int32Array;
+  /** Reusable scratch map & result container for zero-allocation Newton stamping. */
+  partialsScratch?: Map<number, number>;
+  resultScratch?: { val: number; partials: Map<number, number> };
 }
 
 export function evalBehavioralMna(
@@ -1111,12 +1117,31 @@ export function evalBehavioralMna(
   bidx: Map<string, number>,
 ): { val: number; partials: Map<number, number> } {
   const vars = beh.expr.vars;
+  const nVars = vars.length;
+  let posIdx = beh.varPosIdx;
+  let negIdx = beh.varNegIdx;
+  if (posIdx === undefined || negIdx === undefined) {
+    posIdx = new Int32Array(nVars);
+    negIdx = new Int32Array(nVars);
+    for (let i = 0; i < nVars; i++) {
+      const vr = vars[i]!;
+      if (vr.kind === 'v') {
+        posIdx[i] = vr.pos ? (nodeIndex.get(vr.pos) ?? -1) : -1;
+        negIdx[i] = vr.neg ? (nodeIndex.get(vr.neg) ?? -1) : -1;
+      } else {
+        posIdx[i] = -1;
+        negIdx[i] = -1;
+      }
+    }
+    beh.varPosIdx = posIdx;
+    beh.varNegIdx = negIdx;
+  }
   const vv = beh.varValues;
-  for (let i = 0; i < vars.length; i++) {
+  for (let i = 0; i < nVars; i++) {
     const vr = vars[i]!;
     if (vr.kind === 'v') {
-      const ia = vr.pos ? (nodeIndex.get(vr.pos) ?? -1) : -1;
-      const ib = vr.neg ? (nodeIndex.get(vr.neg) ?? -1) : -1;
+      const ia = posIdx[i]!;
+      const ib = negIdx[i]!;
       vv[i] = (ia >= 0 ? curX[ia]! : 0) - (ib >= 0 ? curX[ib]! : 0);
     } else {
       const kb = bidx.get(vr.source) ?? -1;
@@ -1128,8 +1153,14 @@ export function evalBehavioralMna(
   if (!Number.isFinite(val)) {
     throw new Error(`behavioral source ${beh.e.name} evaluated to non-finite value (${val})`);
   }
-  const partials = new Map<number, number>();
-  for (let i = 0; i < vars.length; i++) {
+  let partials = beh.partialsScratch;
+  if (partials === undefined) {
+    partials = new Map<number, number>();
+    beh.partialsScratch = partials;
+  } else {
+    partials.clear();
+  }
+  for (let i = 0; i < nVars; i++) {
     const g = grad[i]!;
     if (g === 0) continue;
     if (!Number.isFinite(g)) {
@@ -1137,8 +1168,8 @@ export function evalBehavioralMna(
     }
     const vr = vars[i]!;
     if (vr.kind === 'v') {
-      const ia = vr.pos ? (nodeIndex.get(vr.pos) ?? -1) : -1;
-      const ib = vr.neg ? (nodeIndex.get(vr.neg) ?? -1) : -1;
+      const ia = posIdx[i]!;
+      const ib = negIdx[i]!;
       if (ia >= 0) partials.set(ia, (partials.get(ia) ?? 0) + g);
       if (ib >= 0) partials.set(ib, (partials.get(ib) ?? 0) - g);
     } else {
@@ -1146,7 +1177,15 @@ export function evalBehavioralMna(
       if (kb >= 0) partials.set(kb, (partials.get(kb) ?? 0) + g);
     }
   }
-  return { val, partials };
+  let res = beh.resultScratch;
+  if (res === undefined) {
+    res = { val, partials };
+    beh.resultScratch = res;
+  } else {
+    res.val = val;
+    res.partials = partials;
+  }
+  return res;
 }
 
 export function evalSmoothSwitch(sw: CompiledSwitch, ctrl: number): { g: number; dg: number } {
