@@ -490,10 +490,39 @@ export class NativeCircuit {
         const betaNom = (params['beta'] ?? (isMesfet ? 2.5e-3 : 1e-4)) * area;
         const betatce = params['betatce'] ?? 0;
         const betaScaled = betatce !== 0 && dT !== 0 ? betaNom * Math.pow(1.01, betatce * dT) : betaNom;
-        const cgs = Math.max(0, params['cgs'] ?? 0) * area;
-        const cgd = Math.max(0, params['cgd'] ?? 0) * area;
-        const pb = Math.max(0.1, params['pb'] ?? 1.0);
+        const cgsNom = Math.max(0, params['cgs'] ?? 0) * area;
+        const cgdNom = Math.max(0, params['cgd'] ?? 0) * area;
+        const pbNom = Math.max(0.1, params['pb'] ?? 1.0);
         const fc = Math.min(0.95, Math.max(0.05, params['fc'] ?? 0.5));
+        let pb = pbNom;
+        let cgs = cgsNom;
+        let cgd = cgdNom;
+        if (Math.abs(dT) > 1e-9) {
+          const REFTEMP = 300.15;
+          const tNomK = tnomC + 273.15;
+          const vtNom = K_OVER_Q * tNomK;
+          const fact1 = tNomK / REFTEMP;
+          const fact2 = tempK / REFTEMP;
+          const eg1 = 1.16 - (7.02e-4 * tNomK * tNomK) / (tNomK + 1108.0);
+          const eg2 = 1.16 - (7.02e-4 * tempK * tempK) / (tempK + 1108.0);
+          const refEgTerm = 1.1150877 / (2 * K_OVER_Q * REFTEMP);
+          const pbfact1 = -2 * vtNom * (1.5 * Math.log(fact1) - eg1 / (2 * vtNom) + refEgTerm);
+          const pbfact2 = -2 * vtTemp * (1.5 * Math.log(fact2) - eg2 / (2 * vtTemp) + refEgTerm);
+          const pbo = (pbNom - pbfact1) / fact1;
+          const tpb = fact2 * pbo + pbfact2;
+          pb = Math.max(0.1, tpb);
+          if (Math.abs(pbo) > 1e-12 && (cgsNom > 0 || cgdNom > 0)) {
+            const gmaOld = (pbNom - pbo) / pbo;
+            const gmaNew = (pb - pbo) / pbo;
+            const denom = 1 + 0.5 * (4e-4 * (tNomK - REFTEMP) - gmaOld);
+            const numer = 1 + 0.5 * (4e-4 * (tempK - REFTEMP) - gmaNew);
+            if (denom > 1e-6 && numer > 1e-6) {
+              const capScale = numer / denom;
+              cgs = cgsNom * capScale;
+              cgd = cgdNom * capScale;
+            }
+          }
+        }
         const isatJfet = scaleIsat((params['is'] ?? 1e-14) * area, tnomC, 1.11, 3.0, 1.0);
         const vcritJfet = vtTemp * Math.log(vtTemp / (Math.SQRT2 * Math.max(isatJfet, 1e-30)));
         return {

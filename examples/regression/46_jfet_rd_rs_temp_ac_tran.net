@@ -1,0 +1,13 @@
+* JFET common-source amplifier with parasitic RD/RS and 77 C CGS/CGD/PB thermal scaling
+.temp 77
+.model JTHERM NJF(VTO=-2.0 BETA=1.5m LAMBDA=0.01 IS=1e-14 RD=50 RS=25 CGS=8p CGD=4p PB=0.9 FC=0.5)
+Vdd vdd 0 12
+Vin in 0 DC -0.4 AC 1 SIN(-0.4 0.2 1Meg)
+Rg in g 5k
+Rd vdd d 1k
+Rs s 0 200
+J1 d g s JTHERM
+.op
+.ac dec 10 1k 100Meg
+.tran 20n 2u
+.end

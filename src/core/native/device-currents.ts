@@ -23,7 +23,7 @@ import {
 } from './devices.js';
 import type { NativeElement } from './netlist.js';
 
-const SYNTHETIC_PREFIX_RE = /^(?:R__(?:RS|Q_R[CBE]|VDMOS_R[DGS])_|D__VDMOS_BD_)/;
+const SYNTHETIC_PREFIX_RE = /^(?:R__(?:RS|Q_R[CBE]|J_R[DS]|VDMOS_R[DGS])_|D__VDMOS_BD_)/;
 
 export function isSyntheticElementName(name: string): boolean {
   return SYNTHETIC_PREFIX_RE.test(name);

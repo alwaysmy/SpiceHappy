@@ -162,7 +162,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 | D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc`, `Tnom`, `Xti`, `Eg` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态）+ 温度缩放 |
 | Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Var`, `Ikf`, `Ikr`, `Ise`, `Ne`, `Isc`, `Nc`, `Nf`, `Nr`, `Rb`, `Rc`, `Re`, `Cje`, `Vje`, `Mje`, `Cjc`, `Vjc`, `Mjc`, `Fc`, `Tf`, `Tr`, `Itf`, `Vtf`, `Xtf`, `Tnom`, `Xti`, `Eg`, `Xtb` | Gummel-Poon（含 Early/大注入/非理想复合/`Rb`/`Rc`/`Re`/结电容与渡越时间/温度缩放）；完整支持 NPN & PNP 极性 |
 | M（**NMOS & PMOS / VDMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Ld`, `Gamma`, `Phi`, `Tox`, `Cgso`, `Cgdo`, `Cgbo`, `Cbd`, `Cbs`, `Pb`, `Mj`, `Fc`, `Is`, `Tnom`（及 VDMOS 参数） | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ Meyer/结电容 + 温度缩放 + LTspice VDMOS |
-| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Alpha`, `B`, `Is`, `Pb`, `Cgs`, `Cgd`, `Fc`, `Tnom`, `Betatce`, `Vtotc` | Shichman-Hodges JFET / Statz MESFET + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态，TNOM 下）+ `Vto`/`Beta`/`Is` 温度缩放 + 实例 `AREA`/`M` 缩放 |
+| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Alpha`, `B`, `Is`, `Rd`, `Rs`, `Pb`, `Cgs`, `Cgd`, `Fc`, `Tnom`, `Betatce`, `Vtotc` | Shichman-Hodges JFET / Statz MESFET + `Rd`/`Rs` 寄生电阻 + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态）+ 全量温度缩放（`Vto`/`Beta`/`Is`/`Pb`/`Cgs`/`Cgd`）+ 实例 `AREA`/`M` 缩放 |
 
 **默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` 一致处理；错误信息列出
 模型名、参数名、影响类别、分析类型，并指路 LTspice/ngspice 与离线开关）：
@@ -170,7 +170,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 | 未支持参数（示例，非全部） | 所属 | 影响 | 默认行为 |
 |---|---|---|---|
 | `CJSW`/`MJSW`/`PB`/`MJ` 侧壁电容与 `AD`/`AS`/`PD`/`PS` | M | 源漏扩散区面积/周长寄生 | **error** |
-| `RD`/`RS`/`RSH` | M/J/Z | MOS/JFET/MESFET 源漏寄生串联电阻（D `Rs` 与 Q `Rb/Rc/Re` 已支持） | **error** |
+| `RD`/`RS`/`RSH` | M | MOS 源漏寄生串联电阻（D `Rs`、Q `Rb/Rc/Re` 与 J/Z `Rd/Rs` 已支持） | **error** |
 | `LEVEL ≠ 1`（如 Level 2/3、BSIM） | M | 高阶 MOSFET 紧凑模型（未启用 `importCompactModels` 时） | **error** |
 | 实例级 `TEMP`/`DTEMP`/`off`；非 J/Z 的 `m`/`area` | 实例 | 实例温度/面积/并联数（注：J/Z 已支持正数 `AREA`/`M`，D/Q/M 实例级 `m`/`area` 仍 error） | **error** |
 | `KF`/`AF`/`VCEO`/`ICRATING`/`MFG`/`VPK`/`IAVE`/`TYPE` | D/Q/M/J/Z | 闪烁噪声与器件手册标注（不影响 DC/AC/TRAN 方程） | **warning**（列入本矩阵，不改变结果） |
@@ -182,7 +182,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
   CLI `spicehappy sim <netlist> -s native --allow-unsupported-model-params`；
   HTTP `POST /sim { nativeOptions: { allowUnsupportedModelParams: true } }`；
   MCP `sim_run { allowUnsupportedModelParams: true }`。开启后降级为 warning，并在结果 `warnings` 中写 `NON-DELIVERABLE: ...`（benchmark/回归/发布禁用）。
-- **温度**：已支持 `.temp` / `.options temp=<T>`（含 `{expr}` 与 `.param` 延迟求值）对 R（`TC1`/`TC2`）、D、Q、M、J/Z（`Vto`/`Beta`/`Is`）的温度缩放；J/Z 结电容 `Cgs`/`Cgd`/`Pb` 目前保持 TNOM 常数。
+- **温度**：已支持 `.temp` / `.options temp=<T>`（含 `{expr}` 与 `.param` 延迟求值）对 R（`TC1`/`TC2`）、D、Q、M、J/Z（含 `Vto`/`Beta`/`Is`/`Pb`/`Cgs`/`Cgd`）的温度缩放。
 - **缺省 IBV**：SPICE 默认 `IBV=1e-3`（与 ngspice 一致）。
 - **齐纳与强非线性收敛**：连续 BV/IBV knee + 四级 DC 收敛（Newton `pnjlim`/`fetlim` → Gmin stepping → Source stepping → PTC），详见 §9；回归见 `tests/native-zener.test.ts`、`tests/native-model-params.test.ts` 与 `tests/native-robustness.test.ts`。
 

@@ -95,8 +95,8 @@ export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, r
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
   r: ['noiseless', 't_abs', 'tc1', 'tc2', 'tc', 'tce', 'tnom'],
-  j: ['vto', 'beta', 'lambda', 'is', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
-  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
+  j: ['vto', 'beta', 'lambda', 'is', 'rd', 'rs', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
+  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'rd', 'rs', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
 };
 
 /**
@@ -407,7 +407,7 @@ export function formatUnsupportedModelParamsError(issues: readonly NativeModelPa
   const lines = [
     `native backend cannot run${analysisKind ? ` .${analysisKind}` : ''} with unsupported model/instance parameters (fail-closed by default):`,
     ...issues.map((issue) => `  - ${describeIssue(issue)}`),
-    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom), J/Z[NJF/PJF/NMF/PMF](Vto,Beta,Lambda,Alpha,B,Is,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc); everything else is unmodelled.',
+    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom), J/Z[NJF/PJF/NMF/PMF](Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc); everything else is unmodelled.',
     'Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.',
   ];
   return lines.join('\n');
@@ -1086,6 +1086,32 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     }
   }
   if (bjtResistors.length > 0) elements.push(...bjtResistors);
+
+  // Expand JFET/MESFET parasitic drain/source resistances (Rd/Rs > 0) into
+  // internal series resistors scaled by 1/(area*M) (standard SPICE3f5 topology).
+  const jfetResistors: NativeElement[] = [];
+  for (const e of elements) {
+    if (e.kind !== 'J' && e.kind !== 'Z') continue;
+    const model = e.model !== undefined ? models.get(e.model) : undefined;
+    const rd = Math.max(0, e.params['rd'] ?? model?.params['rd'] ?? 0);
+    const rs = Math.max(0, e.params['rs'] ?? model?.params['rs'] ?? 0);
+    if (rd <= 0 && rs <= 0) continue;
+    const areaBase = e.params['area'] ?? e.value;
+    const mult = e.params['m'] ?? 1;
+    const area = areaBase * mult;
+    const lower = e.name.toLowerCase();
+    if (rd > 0) {
+      const di = `__j_${lower}_di`;
+      jfetResistors.push({ kind: 'R', name: `R__J_RD_${e.name}`, nodes: [e.nodes[0]!, di], value: rd / area, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[0] = di;
+    }
+    if (rs > 0) {
+      const si = `__j_${lower}_si`;
+      jfetResistors.push({ kind: 'R', name: `R__J_RS_${e.name}`, nodes: [e.nodes[2]!, si], value: rs / area, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[2] = si;
+    }
+  }
+  if (jfetResistors.length > 0) elements.push(...jfetResistors);
 
   // `.ic` / `.nodeset` 的目标必须在电路里真实存在（fail-closed，不静默忽略）。
   // 注意 `+` 续行已在扫描前拼接，多行 `.ic` 的每个条目都会在这里校验。

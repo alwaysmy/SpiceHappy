@@ -1216,5 +1216,60 @@ describe('native-hardening-v8 regressions', () => {
       expect(() => runNativeAnalysis(`${baseJ}J1 d 0 0 JM -1\n.end`, '.op')).toThrow(/positional area must be > 0/i);
       expect(() => runNativeAnalysis(`${baseJ}J1 d 0 0 JM 2 AREA=3\n.end`, '.op')).toThrow(/cannot specify both/i);
     });
+
+    it('supports JFET/MESFET RD/RS parasitic resistance (1/AREA*M scaled) and SPICE3f5 CGS/CGD/PB temp scaling', () => {
+      // 1. RD/RS parasitic resistance matches explicit external series resistors (scaled by 1/(AREA*M))
+      const internalNet = [
+        '* JFET with internal RD/RS and AREA=2 M=2 (effective RD=25, RS=12.5)',
+        '.model JPAR NJF(VTO=-2 BETA=1m LAMBDA=0.01 RD=100 RS=50 CGS=5p CGD=3p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 10',
+        'Vin in 0 DC -0.3 AC 1',
+        'Rg in g 1k',
+        'Rd vdd d 500',
+        'J1 d g 0 JPAR AREA=2 M=2',
+        '.end',
+      ].join('\n');
+      const explicitNet = [
+        '* Equivalent JFET with explicit external RD=25, RS=12.5',
+        '.model JIDEAL NJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=5p CGD=3p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 10',
+        'Vin in 0 DC -0.3 AC 1',
+        'Rg in g 1k',
+        'Rd vdd d 500',
+        'Rdp d di 25',
+        'Rsp si 0 12.5',
+        'J1 di g si JIDEAL AREA=2 M=2',
+        '.end',
+      ].join('\n');
+      const opInt = runNativeAnalysis(internalNet, '.op');
+      const opExp = runNativeAnalysis(explicitNet, '.op');
+      expect((opInt.metrics.plots[0]!.variables['v(d)'] as { final: number }).final)
+        .toBeCloseTo((opExp.metrics.plots[0]!.variables['v(d)'] as { final: number }).final, 9);
+      expect((opInt.metrics.plots[0]!.variables['id(j1)'] as { final: number }).final)
+        .toBeCloseTo((opExp.metrics.plots[0]!.variables['id(j1)'] as { final: number }).final, 9);
+      const acInt = runNativeAnalysis(internalNet, '.ac dec 10 1k 100Meg');
+      const acExp = runNativeAnalysis(explicitNet, '.ac dec 10 1k 100Meg');
+      const bwInt = (acInt.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      const bwExp = (acExp.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      expect(Math.abs(bwInt - bwExp) / bwExp).toBeLessThan(1e-6);
+
+      // 2. SPICE3f5 CGS/CGD/PB temperature scaling at 77 C vs 27 C (Cgs/Cgd increase & PB decreases -> lower f_3dB)
+      const capTempBase = [
+        '.model JCAP NJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=10p CGD=5p PB=1.0 FC=0.5)',
+        'Vdd vdd 0 10',
+        'Vin in 0 DC -0.5 AC 1',
+        'Rg in g 10k',
+        'Rd vdd d 1k',
+        'J1 d g 0 JCAP',
+        '.end',
+      ].join('\n');
+      const ac27 = runNativeAnalysis(`.temp 27\n${capTempBase}`, '.ac dec 20 1k 100Meg');
+      const ac77 = runNativeAnalysis(`.temp 77\n${capTempBase}`, '.ac dec 20 1k 100Meg');
+      const bw27 = (ac27.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      const bw77 = (ac77.metrics.plots[0]!.variables['v(d)'] as { bw3dB?: number }).bw3dB!;
+      // At 77 C, PB drops (~0.953 V) and CGS/CGD increase (~3.4%), reducing 3 dB bandwidth by ~1.8% under reverse bias
+      expect(bw77).toBeLessThan(bw27 * 0.99);
+      expect(bw77).toBeGreaterThan(bw27 * 0.95);
+    });
   });
 });
