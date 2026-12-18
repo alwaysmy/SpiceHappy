@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { parseNativeAnalysis, runNativeAnalysis } from '../src/core/native/analyze.js';
@@ -983,14 +985,118 @@ describe('native-hardening-v8 regressions', () => {
       // 4x capacitance + 4x gm -> clearly lower bandwidth than 1x
       expect(dBw).toBeLessThan(unitBw * 0.5);
 
-      // Forward-bias transient (Vgs crosses fc*pb = 0.4 V up to ~0.65 V) in both dense adaptive and sparse fixed-step
+      // Forward-bias transient (Vgs crosses fc*pb = 0.4 V up to ~0.65 V) in both dense adaptive and sparse-fast adaptive (jfetSlots + KLU reuse)
       const denseTr = runNativeAnalysis(net, '.tran 0.5n 180n');
       const sparseTr = runNativeAnalysis(net, '.tran 0.5n 180n', { denseFastThreshold: 0 });
       const dVd = denseTr.metrics.plots[0]!.variables['v(d)'] as { final: number; min: number; max: number };
       const sVd = sparseTr.metrics.plots[0]!.variables['v(d)'] as { final: number; min: number; max: number };
-      expect(Math.abs(dVd.final - sVd.final)).toBeLessThan(5e-3);
-      expect(Math.abs(dVd.min - sVd.min)).toBeLessThan(5e-3);
-      expect(Math.abs(dVd.max - sVd.max)).toBeLessThan(5e-3);
+      expect(Math.abs(dVd.final - sVd.final)).toBeLessThan(1e-8);
+      expect(Math.abs(dVd.min - sVd.min)).toBeLessThan(1e-8);
+      expect(Math.abs(dVd.max - sVd.max)).toBeLessThan(1e-8);
+    });
+
+    it('reuses sparse AC fast pattern (KLU symbolic reuse) for nonlinear D/Q/M/J AC sweeps', () => {
+      const net = [
+        '* Nonlinear AC sweep with D + Q + M + J small-signal caps',
+        '.model DM D(IS=1e-14 N=1 CJO=10p VJ=0.7 M=0.5 TT=5n)',
+        '.model QM NPN(IS=1e-15 BF=100 CJE=5p CJC=2p TF=0.5n)',
+        '.model MM NMOS(LEVEL=1 VTO=1 KP=2m LAMBDA=0.01 CBD=1p CBS=1p CGSO=1p CGDO=1p)',
+        '.model JM NJF(VTO=-2 BETA=1m LAMBDA=0.01 CGS=4p CGD=2p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 10',
+        'Vin in 0 DC 1.5 AC 1',
+        'R1 in b 10k',
+        'Rc vdd c 2k',
+        'Re e 0 500',
+        'Q1 c b e QM',
+        'D1 c dnode DM',
+        'Rd1 dnode 0 10k',
+        'R2 c g 10k',
+        'Rdm vdd dm 1k',
+        'M1 dm g 0 0 MM W=10u L=1u',
+        'R3 dm jg 10k',
+        'Rdj vdd jd 1k',
+        'J1 jd jg 0 JM',
+        '.end',
+      ].join('\n');
+      const dense = runNativeAnalysis(net, '.ac dec 10 100 100Meg');
+      const sparse = runNativeAnalysis(net, '.ac dec 10 100 100Meg', { denseFastThreshold: 0 });
+      for (const node of ['v(c)', 'v(dm)', 'v(jd)']) {
+        const dM = dense.metrics.plots[0]!.variables[node] as { gainLowDb?: number; bw3dB?: number };
+        const sM = sparse.metrics.plots[0]!.variables[node] as { gainLowDb?: number; bw3dB?: number };
+        expect(Math.abs((dM.gainLowDb ?? 0) - (sM.gainLowDb ?? 0))).toBeLessThan(1e-9);
+        if (dM.bw3dB && sM.bw3dB) {
+          expect(Math.abs(dM.bw3dB - sM.bw3dB) / dM.bw3dB).toBeLessThan(1e-9);
+        }
+      }
+    });
+
+    it('resolves deferred .temp {expr} with .param and nested diamond .lib dependencies', () => {
+      // 1. Deferred .temp {t_amb} referencing a later .param and feeding into downstream .param & resistor TC1
+      const net = [
+        '* Deferred .temp {expr}',
+        '.temp {t_base + 50}',
+        '.param t_base = 27',
+        '.param t_copy = {TEMP}',
+        'V1 in 0 10',
+        'R1 in out 1k TC1=0.002',
+        'R2 out 0 1k',
+        'B1 tmon 0 V={t_copy}',
+        '.end',
+      ].join('\n');
+      const op = runNativeAnalysis(net, '.op');
+      const vTmon = (op.metrics.plots[0]!.variables['v(tmon)'] as { final: number }).final;
+      const vOut = (op.metrics.plots[0]!.variables['v(out)'] as { final: number }).final;
+      expect(vTmon).toBeCloseTo(77, 6);
+      // At 77 C (dT = +50 C), R1 = 1k * (1 + 0.002*50) = 1.1k -> v(out) = 10 * 1 / 2.1
+      expect(vOut).toBeCloseTo(10 / 2.1, 5);
+
+      // 2. Diamond nested .lib: libA and libB both .lib common.lib with disjoint models
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'spicehappy-diamond-lib-'));
+      try {
+        writeFileSync(
+          path.join(tmp, 'common.lib'),
+          [
+            '.model D_ONLY_A D(IS=1e-14 N=1)',
+            '.model D_ONLY_B D(IS=2e-14 N=1.1)',
+          ].join('\n'),
+        );
+        writeFileSync(
+          path.join(tmp, 'libA.lib'),
+          [
+            '.subckt STAGE_A in out',
+            '.lib common.lib',
+            'D1 in out D_ONLY_A',
+            '.ends STAGE_A',
+          ].join('\n'),
+        );
+        writeFileSync(
+          path.join(tmp, 'libB.lib'),
+          [
+            '.subckt STAGE_B in out',
+            '.lib common.lib',
+            'D2 in out D_ONLY_B',
+            '.ends STAGE_B',
+          ].join('\n'),
+        );
+        const top = [
+          '* Diamond nested .lib test',
+          '.lib libA.lib',
+          '.lib libB.lib',
+          'V1 in 0 5',
+          'R1 in a 1k',
+          'XA a 0 STAGE_A',
+          'R2 in b 1k',
+          'XB b 0 STAGE_B',
+          '.end',
+        ].join('\n');
+        const opLib = runNativeAnalysis(top, '.op', { baseDir: tmp });
+        const va = (opLib.metrics.plots[0]!.variables['v(a)'] as { final: number }).final;
+        const vb = (opLib.metrics.plots[0]!.variables['v(b)'] as { final: number }).final;
+        expect(va).toBeGreaterThan(0.5);
+        expect(vb).toBeGreaterThan(va);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
     });
   });
 });

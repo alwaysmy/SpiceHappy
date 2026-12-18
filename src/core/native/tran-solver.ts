@@ -36,6 +36,7 @@ function shortStepLimitUic(this: NativeCircuit, dt: number): DcResult {
     vd: new Float64Array(this.diodes.length),
     vb: new Float64Array(this.bjts.length * 2),
     vm: new Float64Array(this.mosfets.length * 5),
+    curX: new Float64Array(n + branches.length),
     time: 0,
   });
   const x = this.solveReal(A, z);
@@ -426,7 +427,8 @@ export function solveTranImpl(
   const useSparseFastAdaptive =
     !useDense &&
     (nonlinear || hasDiscontinuousSrc) &&
-    !this.hasBehavioralOrSwitch &&
+    this.compiledSwitches.length === 0 &&
+    this.compiledBehaviorals.length === 0 &&
     this.compiledCouplings.length === 0 &&
     this.compiledTlines.length === 0;
   if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
@@ -610,7 +612,7 @@ export function solveTranImpl(
             sp.pattern.resetWorkFromStep();
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState);
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX);
             }
             try {
               solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);

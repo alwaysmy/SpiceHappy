@@ -967,6 +967,7 @@ export class NativeCircuit {
     diodeSlots: Int32Array;
     bjtSlots: Int32Array;
     mosSlots: Int32Array;
+    jfetSlots: Int32Array;
     // Device bypass caches (flat typed arrays, zero per-iter allocations)
     dCacheValid: Uint8Array;
     dCacheV: Float64Array;
@@ -1104,6 +1105,12 @@ export class NativeCircuit {
         builder.reserve(b, g);
       }
     }
+    for (const dev of this.compiledJfets) {
+      const { d, g, s } = dev;
+      builder.reserve(d, d); builder.reserve(d, g); builder.reserve(d, s);
+      builder.reserve(s, s); builder.reserve(s, g); builder.reserve(s, d);
+      builder.reserve(g, g); builder.reserve(g, s); builder.reserve(g, d);
+    }
 
     const pattern = new RealFastPattern(builder);
     const diagSlots = new Int32Array(n);
@@ -1177,6 +1184,21 @@ export class NativeCircuit {
       }
     }
 
+    const jfetSlots = new Int32Array(this.compiledJfets.length * 9);
+    for (let ji = 0; ji < this.compiledJfets.length; ji++) {
+      const { d, g, s } = this.compiledJfets[ji]!;
+      const o = 9 * ji;
+      jfetSlots[o] = pattern.slot(d, d);
+      jfetSlots[o + 1] = pattern.slot(d, g);
+      jfetSlots[o + 2] = pattern.slot(d, s);
+      jfetSlots[o + 3] = pattern.slot(s, s);
+      jfetSlots[o + 4] = pattern.slot(s, g);
+      jfetSlots[o + 5] = pattern.slot(s, d);
+      jfetSlots[o + 6] = pattern.slot(g, g);
+      jfetSlots[o + 7] = pattern.slot(g, s);
+      jfetSlots[o + 8] = pattern.slot(g, d);
+    }
+
     return {
       pattern,
       bidx,
@@ -1188,6 +1210,7 @@ export class NativeCircuit {
       diodeSlots,
       bjtSlots,
       mosSlots,
+      jfetSlots,
       dCacheValid: new Uint8Array(this.compiledDiodes.length),
       dCacheV: new Float64Array(this.compiledDiodes.length),
       dCachePrevV: new Float64Array(this.compiledDiodes.length),
@@ -1394,6 +1417,7 @@ export class NativeCircuit {
     prevVm?: Float64Array,
     method: 'be' | 'trap' = 'be',
     capState?: NonlinearCapState,
+    curX?: Float64Array,
   ): void {
     const data = plan.pattern.data;
     const isTrap = method === 'trap';
@@ -1922,6 +1946,55 @@ export class NativeCircuit {
         if (dev.d >= 0) z[dev.d]! += ieqBd - ieq + ieqGd;
         if (dev.s >= 0) z[dev.s]! += ieq + ieqBs + ieqGs;
         if (dev.b >= 0) z[dev.b]! += ieqGb - ieqBd - ieqBs;
+      }
+    }
+
+    // 4. JFETs / MESFETs (including CGS/CGD depletion capacitances)
+    if (this.compiledJfets.length > 0 && curX) {
+      const jSlots = plan.jfetSlots;
+      for (let ji = 0; ji < this.compiledJfets.length; ji++) {
+        const dev = this.compiledJfets[ji]!;
+        const { d, g: gn, s: sn } = dev;
+        const vdVal = d >= 0 ? curX[d]! : 0;
+        const vgVal = gn >= 0 ? curX[gn]! : 0;
+        const vsVal = sn >= 0 ? curX[sn]! : 0;
+        const vgs = vgVal - vsVal;
+        const vds = vdVal - vsVal;
+        const vgd = vgVal - vdVal;
+        const { id, gm, gds, igs, ggs, igd, ggd } = evalJfetOrMesfet(dev, vgs, vds);
+        const ieqCh = dev.pol * id - gm * vgs - gds * vds;
+        let gGsTot = ggs;
+        let ieqGsTot = dev.pol * igs - ggs * vgs;
+        let gGdTot = ggd;
+        let ieqGdTot = dev.pol * igd - ggd * vgd;
+        if (dt > 0 && dev.hasCap && capState !== undefined) {
+          const nowC = evalJfetCaps(dev, vgs, vds);
+          if (nowC.cgs > 0) {
+            const gGsCap = nowC.cgs * alpha;
+            const iGsCap = alpha * (nowC.qgs - capState.jQgsPrev[ji]!) - (isTrap ? capState.jIgsPrev[ji]! : 0);
+            gGsTot += gGsCap;
+            ieqGsTot += dev.pol * iGsCap - gGsCap * vgs;
+          }
+          if (nowC.cgd > 0) {
+            const gGdCap = nowC.cgd * alpha;
+            const iGdCap = alpha * (nowC.qgd - capState.jQgdPrev[ji]!) - (isTrap ? capState.jIgdPrev[ji]! : 0);
+            gGdTot += gGdCap;
+            ieqGdTot += dev.pol * iGdCap - gGdCap * vgd;
+          }
+        }
+        const o = 9 * ji;
+        const sdd = jSlots[o]!; if (sdd >= 0) data[sdd]! += gds + gGdTot;
+        const sdg = jSlots[o + 1]!; if (sdg >= 0) data[sdg]! += gm - gGdTot;
+        const sds = jSlots[o + 2]!; if (sds >= 0) data[sds]! -= gm + gds;
+        const sss = jSlots[o + 3]!; if (sss >= 0) data[sss]! += gm + gds + gGsTot;
+        const ssg = jSlots[o + 4]!; if (ssg >= 0) data[ssg]! -= gm + gGsTot;
+        const ssd = jSlots[o + 5]!; if (ssd >= 0) data[ssd]! -= gds;
+        const sgg = jSlots[o + 6]!; if (sgg >= 0) data[sgg]! += gGsTot + gGdTot;
+        const sgs = jSlots[o + 7]!; if (sgs >= 0) data[sgs]! -= gGsTot;
+        const sgd = jSlots[o + 8]!; if (sgd >= 0) data[sgd]! -= gGdTot;
+        if (d >= 0) z[d]! += ieqGdTot - ieqCh;
+        if (sn >= 0) z[sn]! += ieqCh + ieqGsTot;
+        if (gn >= 0) z[gn]! -= ieqGsTot + ieqGdTot;
       }
     }
 

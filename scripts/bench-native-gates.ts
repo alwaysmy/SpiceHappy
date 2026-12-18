@@ -117,7 +117,14 @@ export function evaluateNativeGate(
       const valid = compared.filter((m) => m.verdict === 'pass'
         && isFiniteNumber(m.ref) && isFiniteNumber(m.other) && isFiniteNumber(m.absDiff)).length;
       if (cmp.verdict !== 'pass' || valid === 0 || valid !== compared.length) {
-        return fail(`${r.analysisId}: comparison ${cmp.verdict} (${valid}/${compared.length} valid passing metrics)`);
+        const failed = compared
+          .filter((m) => m.verdict !== 'pass')
+          .sort((a, b) => (b.diff ?? 0) - (a.diff ?? 0));
+        const worst = failed[0];
+        const worstNote = worst
+          ? ` | worst=${worst.variable}.${worst.metric} ref=${isFiniteNumber(worst.ref) ? worst.ref.toExponential(3) : String(worst.ref)} native=${isFiniteNumber(worst.other) ? worst.other.toExponential(3) : String(worst.other)} absDiff=${isFiniteNumber(worst.absDiff) ? worst.absDiff.toExponential(3) : String(worst.absDiff)}`
+          : '';
+        return fail(`${r.analysisId}: comparison ${cmp.verdict} (${valid}/${compared.length} valid passing metrics)${worstNote}`);
       }
       checked += valid;
     }

@@ -467,6 +467,7 @@ export interface AcFastPattern {
   zRe: Float64Array;
   zIm: Float64Array;
   varying: AcVaryingElement[];
+  smallCaps?: Array<{ pos: number; cap: number }>;
 }
 
 export interface CompiledDiode {

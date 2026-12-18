@@ -534,10 +534,13 @@ function factorizeFastAc(this: NativeCircuit, pattern: AcFastPattern): { re: Flo
 }
 
 /** Apply the cached C/L writes for one frequency (base already copied into re/im). */
-function applyAcVarying(this: NativeCircuit,     varying: readonly AcVaryingElement[],
+function applyAcVarying(
+  this: NativeCircuit,
+  varying: readonly AcVaryingElement[],
   sIm: number,
   re: Float64Array,
   im: Float64Array,
+  smallCaps?: ReadonlyArray<{ pos: number; cap: number }>,
 ): void {
   for (const element of varying) {
     acCoeff(element.code, element.e, 0, sIm);
@@ -546,6 +549,12 @@ function applyAcVarying(this: NativeCircuit,     varying: readonly AcVaryingElem
     for (const write of element.writes) {
       if (write.comp === 0) re[write.pos]! += write.sign * coefRe;
       else im[write.pos]! += write.sign * coefIm;
+    }
+  }
+  if (smallCaps) {
+    for (let k = 0; k < smallCaps.length; k++) {
+      const sc = smallCaps[k]!;
+      im[sc.pos]! += sIm * sc.cap;
     }
   }
 }
@@ -565,7 +574,9 @@ function buildAcFast(
   sFirst: { re: number; im: number },
   entries: readonly AcPlanEntry[],
   size: number,
+  small?: AcSmallSignal,
 ): AcFastPattern | undefined {
+  if (this.needsAcInductorBranches || this.compiledTlines.length > 0) return undefined;
   const { indptr, indices, re: cscRe, im: cscIm } = csc;
   const nnz = indptr[size] ?? 0;
   if (nnz === 0) return undefined;
@@ -621,10 +632,85 @@ function buildAcFast(
     emitAcEntry(entry, emit);
     if (bucket.writes.length > 0) varying.push(bucket);
   }
+  const smallCapMap = new Map<number, number>();
+  if (small) {
+    const addBase = (r: number, c: number, g: number): void => {
+      if (r < 0 || c < 0 || g === 0) return;
+      const pos = positions.get(r * size + c);
+      if (pos === undefined) {
+        mismatch = true;
+        return;
+      }
+      baseRe[pos]! += g;
+    };
+    const addG = (i: number, j: number, g: number): void => {
+      addBase(i, i, g);
+      addBase(j, j, g);
+      addBase(i, j, -g);
+      addBase(j, i, -g);
+    };
+    const addVccs = (r1: number, r2: number, c1: number, c2: number, g: number): void => {
+      addBase(r1, c1, g);
+      addBase(r1, c2, -g);
+      addBase(r2, c1, -g);
+      addBase(r2, c2, g);
+    };
+    const addCapPos = (r: number, c: number, cap: number): void => {
+      if (r < 0 || c < 0 || cap === 0) return;
+      const pos = positions.get(r * size + c);
+      if (pos === undefined) {
+        mismatch = true;
+        return;
+      }
+      smallCapMap.set(pos, (smallCapMap.get(pos) ?? 0) + cap);
+    };
+    const addCap = (i: number, j: number, cap: number): void => {
+      if (cap <= 0) return;
+      addCapPos(i, i, cap);
+      addCapPos(j, j, cap);
+      addCapPos(i, j, -cap);
+      addCapPos(j, i, -cap);
+    };
+    for (const d of small.diodes) {
+      addG(d.a, d.c, d.gd);
+      addCap(d.a, d.c, d.cd);
+    }
+    for (const q of small.bjts) {
+      addG(q.b, q.e, q.gbe);
+      addG(q.b, q.c, q.gbc);
+      addVccs(q.c, q.e, q.b, q.e, q.gm);
+      addVccs(q.c, q.e, q.b, q.c, -q.gmr);
+      addCap(q.b, q.e, q.cbe);
+      addCap(q.b, q.c, q.cbc);
+    }
+    for (const m of small.mosfets) {
+      addVccs(m.d, m.s, m.g, m.s, m.gm);
+      addVccs(m.d, m.s, m.d, m.s, m.gds);
+      if (m.gmb !== 0) addVccs(m.d, m.s, m.b, m.s, m.gmb);
+      if (m.gbd > 0) addG(m.b, m.d, m.gbd);
+      if (m.gbs > 0) addG(m.b, m.s, m.gbs);
+      addCap(m.g, m.s, m.cgs);
+      addCap(m.g, m.d, m.cgd);
+      addCap(m.g, m.b, m.cgb);
+      addCap(m.b, m.d, m.cbd);
+      addCap(m.b, m.s, m.cbs);
+    }
+    for (const j of small.jfetCaps) {
+      addCap(j.g, j.s, j.cgs);
+      addCap(j.g, j.d, j.cgd);
+    }
+    for (const t of small.triplets) {
+      addBase(t.r, t.c, t.g);
+    }
+  }
   if (mismatch) return undefined;
+  const smallCaps: Array<{ pos: number; cap: number }> | undefined =
+    smallCapMap.size > 0
+      ? Array.from(smallCapMap.entries(), ([pos, cap]) => ({ pos, cap }))
+      : undefined;
   const re = baseRe.slice();
   const im = baseIm.slice();
-  applyAcVarying.call(this, varying, sFirst.im, re, im);
+  applyAcVarying.call(this, varying, sFirst.im, re, im, smallCaps);
   let scale = 1;
   for (let k = 0; k < nnz; k++) {
     const ar = Math.abs(cscRe[k]!);
@@ -636,7 +722,7 @@ function buildAcFast(
   for (let k = 0; k < nnz; k++) {
     if (Math.abs(re[k]! - cscRe[k]!) > tol || Math.abs(im[k]! - cscIm[k]!) > tol) return undefined;
   }
-  return { size, indptr, indices, baseRe, baseIm, re, im, zRe, zIm, varying };
+  return { size, indptr, indices, baseRe, baseIm, re, im, zRe, zIm, varying, ...(smallCaps ? { smallCaps } : {}) };
 }
 
 
@@ -647,11 +733,8 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
   const nodeRe = this.nodes.map(() => new Float64Array(nf));
   const nodeIm = this.nodes.map(() => new Float64Array(nf));
   // Linearize nonlinear devices at the DC operating point first; the resulting
-  // real stamps are part of the base matrix. The position-table fast path is
-  // disabled for such circuits because its base reconstruction predates the
-  // small-signal stamps.
+  // real stamps and small-signal capacitances are folded into the fast pattern.
   const small = acSmallSignalStamps.call(this);
-  if (small) this.acFastDisabled = true;
   const { branches, entries } = acAssemblyPlan.call(this);
   this.lastBranches = branches;
   const size = n + branches.length;
@@ -792,29 +875,37 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
       }
     }
   } else {
+    // Keep nonlinear AC fast pattern scoped to this solveAc call so a later DC OP
+    // change never reuses stale linearized conductances/capacitances.
+    let localAcFast: AcFastPattern | undefined = small ? undefined : this.acFast;
+    let localAcFastDisabled = small ? false : this.acFastDisabled;
     for (let f = 0; f < nf; f++) {
       const freq = freqs[f]!;
       times[f] = freq;
       const sIm = 2 * Math.PI * freq;
       let x: { re: Float64Array; im: Float64Array };
-      if (this.acFast) {
-        // Fast path: reused pattern, constant part computed once, only C/L
-        // contributions (and the factorization) change per frequency.
-        const pattern = this.acFast;
+      if (localAcFast) {
+        // Fast path: reused pattern, constant part computed once, only C/L + small-signal
+        // capacitance contributions (and the factorization) change per frequency.
+        const pattern = localAcFast;
         pattern.re.set(pattern.baseRe);
         pattern.im.set(pattern.baseIm);
-        applyAcVarying.call(this, pattern.varying, sIm, pattern.re, pattern.im);
+        applyAcVarying.call(this, pattern.varying, sIm, pattern.re, pattern.im, pattern.smallCaps);
         x = factorizeFastAc.call(this, pattern);
       } else {
         const s = { re: 0, im: sIm };
         const { A, zRe, zIm } = assembleAc.call(this, s, small);
         const csc = A.build();
         x = factorizeAndSolveComplex.call(this, size, csc.indptr, csc.indices, csc.re, csc.im, zRe, zIm);
-        if (f === 0 && !this.acFastDisabled) {
+        if (f === 0 && !localAcFastDisabled) {
           // Derive the position table from the matrix we just solved, then use it
           // for the remaining frequencies (guarded by an exactness check).
-          this.acFast = buildAcFast.call(this, csc, s, entries, size);
-          if (!this.acFast) this.acFastDisabled = true;
+          localAcFast = buildAcFast.call(this, csc, s, entries, size, small);
+          if (!localAcFast) localAcFastDisabled = true;
+          if (!small) {
+            this.acFast = localAcFast;
+            this.acFastDisabled = localAcFastDisabled;
+          }
         }
       }
       for (let i = 0; i < n; i++) {

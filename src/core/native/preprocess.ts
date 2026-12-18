@@ -728,19 +728,23 @@ function expandOnlyIncludes(
 function expandIncludes(
   text: string,
   baseDir: string | null | undefined,
-  visited: Set<string>,
+  visitedIncludes: Set<string>,
   depth: number,
   inheritedReferenced?: ReadonlySet<string>,
+  emittedLibTokens: Map<string, Set<string>> = new Map(),
+  activeLibs: Set<string> = new Set(),
 ): string {
   if (depth > 16) return text;
   // Pass 1: recursively inline ALL .include/.inc files first (preserving .lib baseDirs)
   // so device references from parent/sibling files are visible before any .lib filtering.
-  const afterIncludes = expandOnlyIncludes(text, baseDir, visited, depth);
+  const afterIncludes = expandOnlyIncludes(text, baseDir, visitedIncludes, depth);
   const referenced = collectReferencedTokens(afterIncludes);
   if (inheritedReferenced) {
     for (const tok of inheritedReferenced) referenced.add(tok);
   }
   // Pass 2: inline .lib files using the complete referenced token set.
+  // Track emitted tokens per resolved .lib path separately from visitedIncludes so
+  // diamond .lib dependencies with disjoint model references are never silently skipped.
   const out: string[] = [];
   for (const raw of afterIncludes.split(/\r?\n/)) {
     const m = /^\s*\.lib\s+("([^"]+)"|'([^']+)'|(\S+))(.*)$/i.exec(raw);
@@ -753,12 +757,37 @@ function expandIncludes(
           ? rel
           : (baseDir ? path.resolve(baseDir, rel) : null);
         if (resolved && existsSync(resolved)) {
-          if (visited.has(resolved)) continue;
-          visited.add(resolved);
-          const rawContent = readTextFileAutoEncoding(resolved);
-          const content = filterLibModels(rawContent, referenced);
-          out.push(`* --- inlined ${rel} ---`);
-          out.push(expandIncludes(content, path.dirname(resolved), visited, depth + 1, referenced));
+          if (activeLibs.has(resolved)) continue;
+          let emitted = emittedLibTokens.get(resolved);
+          if (!emitted) {
+            emitted = new Set<string>();
+            emittedLibTokens.set(resolved, emitted);
+          }
+          const deltaTokens = new Set<string>();
+          for (const tok of referenced) {
+            if (!emitted.has(tok)) deltaTokens.add(tok);
+          }
+          if (emitted.size > 0 && deltaTokens.size === 0) continue;
+          for (const tok of deltaTokens) emitted.add(tok);
+          activeLibs.add(resolved);
+          try {
+            const rawContent = readTextFileAutoEncoding(resolved);
+            const content = filterLibModels(rawContent, deltaTokens);
+            out.push(`* --- inlined ${rel} ---`);
+            out.push(
+              expandIncludes(
+                content,
+                path.dirname(resolved),
+                visitedIncludes,
+                depth + 1,
+                referenced,
+                emittedLibTokens,
+                activeLibs,
+              ),
+            );
+          } finally {
+            activeLibs.delete(resolved);
+          }
           continue;
         }
       }
@@ -872,27 +901,39 @@ export function preprocessNativeNetlist(
 
   // Pass 1: collect .subckt blocks, .param definitions, .temp, and top-level lines
   let parsedTempC: number | null = null;
+  let pendingTempExpr: string | null = null;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
     const stripped = raw.replace(/(?:;|\s\$).*$/, '').trim();
     if (/^\.temp\b/i.test(stripped)) {
-      const vals = stripped.replace(/^\.temp\b/i, '').trim().split(/\s+/).filter(Boolean);
-      if (vals.length === 1) {
+      const rest = stripped.replace(/^\.temp\b/i, '').trim();
+      const exprTok = rest.startsWith('{') && rest.endsWith('}')
+        ? rest.slice(1, -1).trim()
+        : (rest.split(/\s+/).filter(Boolean).length === 1 ? rest : null);
+      if (exprTok) {
         try {
-          const v = evaluateSpiceExpr(vals[0]!, globalParams, rng);
-          if (Number.isFinite(v)) parsedTempC = v;
+          const v = evaluateSpiceExpr(exprTok, globalParams, rng);
+          if (Number.isFinite(v)) {
+            parsedTempC = v;
+            pendingTempExpr = null;
+          }
         } catch {
-          // Defer invalid .temp reporting to parseNativeNetlist
+          // Defer evaluation until after .param resolution (e.g. `.temp {t_amb}`)
+          pendingTempExpr = exprTok;
         }
       }
     } else if (/^\.options?\b/i.test(stripped)) {
-      const m = /\btemp\s*=\s*([^\s,]+)/i.exec(stripped);
+      const m = /\btemp\s*=\s*(\{[^}]+\}|[^\s,]+)/i.exec(stripped);
       if (m?.[1]) {
+        const exprTok = m[1].startsWith('{') && m[1].endsWith('}') ? m[1].slice(1, -1).trim() : m[1];
         try {
-          const v = evaluateSpiceExpr(m[1], globalParams, rng);
-          if (Number.isFinite(v)) parsedTempC = v;
+          const v = evaluateSpiceExpr(exprTok, globalParams, rng);
+          if (Number.isFinite(v)) {
+            parsedTempC = v;
+            pendingTempExpr = null;
+          }
         } catch {
-          // Defer invalid .options temp reporting to parseNativeNetlist
+          pendingTempExpr = exprTok;
         }
       }
     }
@@ -959,14 +1000,34 @@ export function preprocessNativeNetlist(
     globalParams.set('temp', parsedTempC);
   }
 
-  // Multi-pass `.param` resolution so forward references and `.step param`
-  // dependencies (e.g. `.param f f1*16`) resolve regardless of line order.
+  // Multi-pass `.param` resolution so forward references, `.step param`
+  // dependencies (e.g. `.param f f1*16`), and deferred `.temp {expr}` resolve
+  // regardless of line order.
   let remaining = pendingParams.filter(([k]) => !opts?.paramOverrides?.has(k));
-  for (let pass = 0; pass <= pendingParams.length && remaining.length > 0; pass++) {
+  const maxPasses = pendingParams.length + (pendingTempExpr !== null ? 2 : 0);
+  for (let pass = 0; pass <= maxPasses && (remaining.length > 0 || pendingTempExpr !== null); pass++) {
     const next: Array<[string, string]> = [];
     let progressed = false;
     let lastErr: Error | null = null;
+    if (pendingTempExpr !== null) {
+      try {
+        const v = evaluateSpiceExpr(pendingTempExpr, globalParams, rng);
+        if (Number.isFinite(v)) {
+          parsedTempC = v;
+          if (!globalParams.has('temp')) globalParams.set('temp', v);
+          pendingTempExpr = null;
+          progressed = true;
+        }
+      } catch {
+        // Wait until .param dependencies of .temp {expr} are resolved
+      }
+    }
     for (const entry of remaining) {
+      if (pendingTempExpr !== null && /\btemp\b/i.test(entry[1])) {
+        // Defer .param referencing TEMP until pending .temp {expr} resolves
+        next.push(entry);
+        continue;
+      }
       try {
         globalParams.set(entry[0], evaluateSpiceExpr(entry[1], globalParams, rng));
         progressed = true;
@@ -976,9 +1037,28 @@ export function preprocessNativeNetlist(
       }
     }
     remaining = next;
+    if (pendingTempExpr !== null) {
+      try {
+        const v = evaluateSpiceExpr(pendingTempExpr, globalParams, rng);
+        if (Number.isFinite(v)) {
+          parsedTempC = v;
+          if (!globalParams.has('temp')) globalParams.set('temp', v);
+          pendingTempExpr = null;
+          progressed = true;
+        }
+      } catch {
+        // Retry on next pass or defer invalid .temp reporting to parseNativeNetlist
+      }
+    }
     if (!progressed && remaining.length > 0) {
+      if (pendingTempExpr !== null) {
+        // Invalid/unresolvable .temp {expr}: drop pending guard so remaining params can use default TEMP=27
+        pendingTempExpr = null;
+        continue;
+      }
       throw lastErr ?? new Error(`cannot resolve .param '${remaining[0]![0]}'`);
     }
+    if (!progressed && remaining.length === 0) break;
   }
 
   if (opts?.outParams) {
