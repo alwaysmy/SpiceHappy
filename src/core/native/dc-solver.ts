@@ -134,6 +134,7 @@ export function solveDcSweep(
           curVm[5 * m + 3] = dev.pol * (vbVal - vdVal);
           curVm[5 * m + 4] = dev.pol * (vbVal - vsVal);
         }
+        if (curVj.length > 0) this.initJfetState(v, curVj);
       }
     }
   } else {
@@ -182,6 +183,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
   const hasIcClamp = icClamps.length > 0;
   const IC_CLAMP_G = 1e3;
 
+  const vj = new Float64Array(this.compiledJfets.length * 2);
   // `.nodeset v(node)=x` (and `.ic v(node)=x` during tranDcInit)：DC 工作点 Newton 的初值猜测
   if (mode === 'dc' && (this.nodeset.size > 0 || hasIcClamp)) {
     const guessMap = new Map<string, number>(this.nodeset);
@@ -213,6 +215,17 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
         vm[5 * m + 4] = pol * (guess(bulk) - guess(s));
       }
     });
+    if (vj.length > 0) {
+      const jfetEls = this.elements.filter((e) => e.kind === 'J' || e.kind === 'Z');
+      jfetEls.forEach((e, ji) => {
+        const [d, gate, s] = e.nodes as [string, string, string];
+        const pol = this.compiledJfets[ji]!.pol;
+        if (touched([d, gate, s])) {
+          vj[2 * ji] = pol * (guess(gate) - guess(s));
+          vj[2 * ji + 1] = pol * (guess(gate) - guess(d));
+        }
+      });
+    }
   }
   const hasNonlinear = this.hasAnyNonlinear;
   const branches = this.branchList(mode);
@@ -242,12 +255,19 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     sourceScale?: number,
     indRser = 0,
     initX?: Float64Array,
+    initVj?: Float64Array,
   ): { ok: boolean; x: Float64Array; vd: Float64Array; vb: Float64Array; vm: Float64Array; iterations: number } => {
     let curVd: Float64Array = initVd.slice();
     let curVb: Float64Array = initVb.slice();
     let curVm: Float64Array = initVm.slice();
     let curVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
-    if (curVj.length > 0 && initX && initX.length >= n) this.initJfetState(initX.subarray(0, n), curVj);
+    if (curVj.length > 0) {
+      if (initVj && initVj.length === curVj.length) {
+        curVj.set(initVj);
+      } else if (initX && initX.length >= n) {
+        this.initJfetState(initX.subarray(0, n), curVj);
+      }
+    }
     let nxtVd: Float64Array = new Float64Array(curVd.length);
     let nxtVb: Float64Array = new Float64Array(curVb.length);
     let nxtVm: Float64Array = new Float64Array(curVm.length);
@@ -368,7 +388,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
   let converged = false;
   let iterations = 0;
   try {
-    const direct = runNewton(vd, vb, vm, this.maxNewton);
+    const direct = runNewton(vd, vb, vm, this.maxNewton, undefined, undefined, 0, undefined, vj);
     iterations += direct.iterations;
     if (direct.ok) {
       x = direct.x;
@@ -382,7 +402,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     const isSingular = /singular/i.test(err instanceof Error ? err.message : String(err));
     if (isSingular) {
       try {
-        const reg = runNewton(vd, vb, vm, this.maxNewton, 1e-12, undefined, 1e-9);
+        const reg = runNewton(vd, vb, vm, this.maxNewton, 1e-12, undefined, 1e-9, undefined, vj);
         iterations += reg.iterations;
         if (reg.ok) {
           x = reg.x;
@@ -414,7 +434,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     let chainOk = true;
     for (const gmin of [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12, 0]) {
       try {
-        const stepRes = runNewton(gVd, gVb, gVm, this.maxNewton, gmin, undefined, 0, gX);
+        const stepRes = runNewton(gVd, gVb, gVm, this.maxNewton, gmin, undefined, 0, gX, gX === undefined ? vj : undefined);
         iterations += stepRes.iterations;
         if (!stepRes.ok) {
           chainOk = false;
@@ -501,8 +521,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     let pVd: Float64Array = vd.slice();
     let pVb: Float64Array = vb.slice();
     let pVm: Float64Array = vm.slice();
-    let pVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
-    if (pVj.length > 0) this.initJfetState(pX.subarray(0, n), pVj);
+    let pVj: Float64Array = vj.slice();
     let nVd: Float64Array = new Float64Array(pVd.length);
     let nVb: Float64Array = new Float64Array(pVb.length);
     let nVm: Float64Array = new Float64Array(pVm.length);

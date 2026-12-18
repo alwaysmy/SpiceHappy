@@ -491,6 +491,9 @@ export function solveTranImpl(
     let adNxtVd: Float64Array = tmpVdB;
     let adNxtVb: Float64Array = tmpVbB;
     let adNxtVm: Float64Array = tmpVmB;
+    const stateVj = new Float64Array(this.compiledJfets.length * 2);
+    let adCurVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
+    let adNxtVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
     const adPrevVm = capState !== undefined ? new Float64Array(stateVm.length) : undefined;
 
     while (t < tstop - tTol) {
@@ -593,15 +596,17 @@ export function solveTranImpl(
         if (nonlinear && extrapRatio > 0 && attempt === 0 && !forceBe) {
           // Warm-start junction states from predicted voltage (safely limited via pnjlim/fetlim)
           this.updateNonlinearState(vPred, stateVd, stateVb, stateVm, adCurVd, adCurVb, adCurVm, false);
+          if (adCurVj.length > 0) {
+            this.initJfetState(stateV, stateVj);
+            this.updateJfetState(vPred, stateVj, adCurVj, false);
+          }
         } else {
           adCurVd.set(stateVd);
           adCurVb.set(stateVb);
           adCurVm.set(stateVm);
+          if (adCurVj.length > 0) this.initJfetState(stateV, adCurVj);
         }
 
-        let adCurVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
-        let adNxtVj: Float64Array = new Float64Array(adCurVj.length);
-        if (adCurVj.length > 0) this.initJfetState(stateV, adCurVj);
         let convergedStep = false;
         let itersUsed = 0;
         const maxIters = !nonlinear ? 1 : (gmin > 0 ? 120 : 40);

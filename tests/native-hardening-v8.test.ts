@@ -1271,5 +1271,144 @@ describe('native-hardening-v8 regressions', () => {
       expect(bw77).toBeLessThan(bw27 * 0.99);
       expect(bw77).toBeGreaterThan(bw27 * 0.95);
     });
+
+    it('fixes P1/P2 audit findings: high-temp JFET vcrit, multi-hop .temp cycle, nested big .lib, multi-temp .options, RD/RS TRAN KCL, TNOM/AREA guards', () => {
+      // P1 #1: High-temp + large IS JFET (IS=1e-8 at 200 C -> isat*sqrt(2) > vt) converges without NaN via diodeVcrit
+      const hotJfetNet = [
+        '* High-temp large-IS JFET gate forward-bias',
+        '.temp 200',
+        '.model JHOT NJF(VTO=-2 BETA=1m LAMBDA=0.01 IS=1e-8)',
+        'Vdd vdd 0 10',
+        'Vin in 0 5',
+        'Rg in g 100',
+        'Rd vdd d 1k',
+        'J1 d g 0 JHOT',
+        '.end',
+      ].join('\n');
+      const hotOp = runNativeAnalysis(hotJfetNet, '.op');
+      const hotVg = (hotOp.metrics.plots[0]!.variables['v(g)'] as { final: number }).final;
+      expect(Number.isFinite(hotVg)).toBe(true);
+      expect(hotVg).toBeGreaterThan(0);
+      expect(hotVg).toBeLessThan(2);
+
+      // P1 #2: 2-hop transitive circular .temp {a + 1} -> .param a={b + 1} -> .param b={TEMP} fails closed
+      const multiHopCircNet = [
+        '* 2-hop circular .temp',
+        '.temp {a + 1}',
+        '.param a = {b + 1}',
+        '.param b = {TEMP}',
+        'V1 in 0 1',
+        'R1 in 0 1k',
+        '.end',
+      ].join('\n');
+      expect(() => runNativeAnalysis(multiHopCircNet, '.op')).toThrow(/circular/i);
+
+      // P1 #3: Large >20-model .lib containing nested .lib sub.lib visited twice by libA and libB emits M_B
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'spicehappy-nested-big-lib-'));
+      try {
+        writeFileSync(
+          path.join(tmp, 'sub.lib'),
+          [
+            '.model D_SUB_A D(IS=1e-14 N=1)',
+            '.model D_SUB_B D(IS=3e-14 N=1.15)',
+          ].join('\n'),
+        );
+        const bigLines = ['.lib sub.lib'];
+        for (let k = 0; k < 25; k++) bigLines.push(`.model D_BIG_${k} D(IS=1e-15 N=1.2)`);
+        writeFileSync(path.join(tmp, 'big.lib'), bigLines.join('\n'));
+        writeFileSync(
+          path.join(tmp, 'libA.lib'),
+          ['.subckt STAGE_A in out', '.lib big.lib', 'D1 in out D_SUB_A', '.ends STAGE_A'].join('\n'),
+        );
+        writeFileSync(
+          path.join(tmp, 'libB.lib'),
+          ['.subckt STAGE_B in out', '.lib big.lib', 'D2 in out D_SUB_B', '.ends STAGE_B'].join('\n'),
+        );
+        const top = [
+          '* Nested big .lib diamond test',
+          '.lib libA.lib',
+          '.lib libB.lib',
+          'V1 in 0 5',
+          'R1 in a 1k',
+          'XA a 0 STAGE_A',
+          'R2 in b 1k',
+          'XB b 0 STAGE_B',
+          '.end',
+        ].join('\n');
+        const opNested = runNativeAnalysis(top, '.op', { baseDir: tmp });
+        const va = (opNested.metrics.plots[0]!.variables['v(a)'] as { final: number }).final;
+        const vb = (opNested.metrics.plots[0]!.variables['v(b)'] as { final: number }).final;
+        expect(va).toBeGreaterThan(0.5);
+        expect(vb).toBeGreaterThan(va);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+
+      // P1 #4: Single-line .options temp=25 temp=85 uses last value (85) for both TEMP param and physical temp
+      const multiOptTemp = [
+        '* Multiple temp= on one .options line',
+        '.options temp=25 temp=85',
+        '.param t_copy = {TEMP}',
+        'V1 in 0 10',
+        'R1 in out 1k TC1=0.002',
+        'R2 out 0 1k',
+        'B1 tmon 0 V={t_copy}',
+        '.end',
+      ].join('\n');
+      const opOpt = runNativeAnalysis(multiOptTemp, '.op');
+      expect((opOpt.metrics.plots[0]!.variables['v(tmon)'] as { final: number }).final).toBeCloseTo(85, 6);
+      // At 85 C (dT = +58 C from 27 C), R1 = 1k * (1 + 0.002 * 58) = 1.116k
+      expect((opOpt.metrics.plots[0]!.variables['v(out)'] as { final: number }).final).toBeCloseTo(10 / 2.116, 5);
+
+      // P1 #5: JFET with internal RD/RS + CGS/CGD in TRAN & AC preserves exact KCL id(j1) == i(rd)
+      const rdRsTranNet = [
+        '* JFET with internal RD/RS + CGS/CGD transient & AC KCL',
+        '.model JPAR2 NJF(VTO=-2 BETA=1m LAMBDA=0.01 RD=50 RS=25 CGS=10p CGD=5p PB=0.8 FC=0.5)',
+        'Vdd vdd 0 10',
+        'Vin in 0 DC -0.4 AC 1 PULSE(-1.2 -0.2 20n 10n 10n 60n 150n)',
+        'Rg in g 2k',
+        'Rd vdd d 1k',
+        'J1 d g 0 JPAR2',
+        '.end',
+      ].join('\n');
+      const trPar = runNativeAnalysis(rdRsTranNet, '.tran 2n 120n');
+      const trPlot = trPar.raw.plots[0]!;
+      const getR = (name: string) =>
+        (trPlot.series[trPlot.variables.findIndex((v) => v.name.toLowerCase() === name)] as { kind: 'real'; data: Float64Array }).data;
+      const idTr = getR('id(j1)');
+      const irdTr = getR('i(rd)');
+      const isTr = getR('is(j1)');
+      const igTr = getR('ig(j1)');
+      let maxTrKclErr = 0;
+      let maxTrSumErr = 0;
+      for (let k = 0; k < idTr.length; k++) {
+        maxTrKclErr = Math.max(maxTrKclErr, Math.abs(idTr[k]! - irdTr[k]!));
+        maxTrSumErr = Math.max(maxTrSumErr, Math.abs(idTr[k]! + igTr[k]! + isTr[k]!));
+      }
+      expect(maxTrKclErr).toBeLessThan(1e-11);
+      expect(maxTrSumErr).toBeLessThan(1e-9);
+
+      const acPar = runNativeAnalysis(rdRsTranNet, '.ac dec 10 1k 100Meg');
+      const acPlot = acPar.raw.plots[0]!;
+      const getC = (name: string) =>
+        acPlot.series[acPlot.variables.findIndex((v) => v.name.toLowerCase() === name)] as {
+          kind: 'complex';
+          re: Float64Array;
+          im: Float64Array;
+        };
+      const idAc = getC('id(j1)');
+      const irdAc = getC('i(rd)');
+      for (let f = 0; f < idAc.re.length; f++) {
+        expect(Math.hypot(idAc.re[f]! - irdAc.re[f]!, idAc.im[f]! - irdAc.im[f]!)).toBeLessThan(1e-11);
+      }
+
+      // P2 #3: .model TNOM <= -273.15 fails closed; underflowing AREA*M fails closed
+      expect(() =>
+        runNativeAnalysis('.model JBAD NJF(VTO=-2 BETA=1m TNOM=-300)\nVdd d 0 5\nJ1 d 0 0 JBAD\n.end', '.op'),
+      ).toThrow(/invalid TNOM.*-273\.15/i);
+      expect(() =>
+        runNativeAnalysis('.model JOK NJF(VTO=-2 BETA=1m RD=10)\nVdd d 0 5\nJ1 d 0 0 JOK AREA=1e-200 M=1e-200\n.end', '.op'),
+      ).toThrow(/area\*M/i);
+    });
   });
 });

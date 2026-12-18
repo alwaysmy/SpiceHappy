@@ -178,7 +178,7 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
   }
   const jfetCaps: AcSmallSignal['jfetCaps'] = [];
   const triplets: AcSmallSignal['triplets'] = [];
-  if (this.hasBehavioralOrSwitch) {
+  if (this.hasBehavioralOrSwitch || this.compiledJfets.length > 0) {
     const nNodes = this.nodes.length;
     const dcBranches = this.branchList('dc');
     const dcBidx = this.branchIdxMap('dc');

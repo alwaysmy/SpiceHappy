@@ -479,11 +479,14 @@ export class NativeCircuit {
         const isMesfet = e.kind === 'Z' || mtype === 'nmf' || mtype === 'pmf';
         const areaBase = e.params['area'] ?? e.value;
         const mult = e.params['m'] ?? 1;
-        if (!Number.isFinite(areaBase) || areaBase <= 0 || !Number.isFinite(mult) || mult <= 0) {
+        const area = areaBase * mult;
+        if (!Number.isFinite(areaBase) || areaBase <= 0 || !Number.isFinite(mult) || mult <= 0 || !Number.isFinite(area) || area <= 0) {
           throw new Error(`${e.kind} element ${e.name}: area/M must be > 0 (got area=${areaBase}, m=${mult})`);
         }
-        const area = areaBase * mult;
         const tnomC = params['tnom'] ?? 27;
+        if (!Number.isFinite(tnomC) || tnomC <= -273.15) {
+          throw new Error(`${e.kind} element ${e.name}: invalid TNOM ${tnomC} °C (must be > -273.15 °C)`);
+        }
         const dT = this.temperatureC - tnomC;
         const vtoNom = params['vto'] ?? -2.0;
         const vtotc = params['vtotc'] ?? 0;
@@ -524,7 +527,7 @@ export class NativeCircuit {
           }
         }
         const isatJfet = scaleIsat((params['is'] ?? 1e-14) * area, tnomC, 1.11, 3.0, 1.0);
-        const vcritJfet = vtTemp * Math.log(vtTemp / (Math.SQRT2 * Math.max(isatJfet, 1e-30)));
+        const vcritJfet = diodeVcrit(vtTemp, isatJfet);
         return {
           d: resolveIdx(e.nodes[0]),
           g: resolveIdx(e.nodes[1]),
@@ -2195,7 +2198,7 @@ export class NativeCircuit {
   }
 
   /** @internal */ get hasBehavioralOrSwitch(): boolean {
-    return this.compiledSwitches.length + this.compiledBehaviorals.length + this.compiledJfets.length > 0;
+    return this.compiledSwitches.length + this.compiledBehaviorals.length > 0;
   }
 
   /** @internal */ get hasAnyNonlinear(): boolean {

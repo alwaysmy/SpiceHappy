@@ -103,32 +103,44 @@ try {
   const analyzeSrc = read('src/core/native/analyze.ts');
   const nativeDoc = read('docs/native-engine.md');
   const mBlock = /NATIVE_SUPPORTED_MODEL_PARAMS[\s\S]*?=\s*\{([\s\S]*?)\};/.exec(netlistSrc);
-  if (mBlock) {
+  if (!mBlock) {
+    issues.push('src/core/native/netlist.ts 未找到 NATIVE_SUPPORTED_MODEL_PARAMS 定义');
+  } else {
     const families = new Map();
     for (const fm of mBlock[1].matchAll(/^\s*([a-z]+):\s*\[([^\]]*)\]/gm)) {
       const fam = fm[1].toLowerCase();
       const params = [...fm[2].matchAll(/'([^']+)'/g)].map((p) => p[1].toLowerCase());
       families.set(fam, params);
     }
-    const sec13 = nativeDoc.split('### 1.3')[1] ?? '';
-    const sec13Lower = sec13.toLowerCase();
-    // 校验 D/Q/M/J/Z 家族与核心电容/关键参数已在 docs/native-engine.md §1.3 列出
-    const requiredDocChecks = [
-      { fam: 'd', keys: ['is', 'cjo', 'vj', 'm', 'tt', 'fc'] },
-      { fam: 'q', keys: ['is', 'bf', 'vaf'] },
-      { fam: 'm', keys: ['vto', 'kp', 'lambda', 'gamma', 'phi'] },
-      { fam: 'j', keys: ['vto', 'beta', 'lambda', 'cgs', 'cgd', 'pb', 'fc'] },
+    const sec13After = nativeDoc.split('### 1.3')[1] ?? '';
+    const sec13 = sec13After.split(/\r?\n###?\s+/)[0] ?? '';
+    const rowFor = (prefixRe) => {
+      for (const line of sec13.split(/\r?\n/)) {
+        if (prefixRe.test(line)) return line.toLowerCase();
+      }
+      return '';
+    };
+    const rowChecks = [
+      { fam: 'd', row: rowFor(/^\|\s*D（/), keys: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc', 'tnom', 'xti', 'eg'] },
+      { fam: 'q', row: rowFor(/^\|\s*Q（/), keys: ['is', 'bf', 'br', 'vaf', 'var', 'ikf', 'ikr', 'rb', 'rc', 're', 'cje', 'cjc', 'tf', 'tr', 'tnom'] },
+      { fam: 'm', row: rowFor(/^\|\s*M（/), keys: ['vto', 'kp', 'lambda', 'gamma', 'phi', 'tox', 'cgso', 'cgdo', 'cbd', 'cbs', 'tnom'] },
+      { fam: 'j', row: rowFor(/^\|\s*J\s*\/\s*Z（/), keys: families.get('j') ?? [] },
+      { fam: 'z', row: rowFor(/^\|\s*J\s*\/\s*Z（/), keys: families.get('z') ?? [] },
     ];
-    for (const { fam, keys } of requiredDocChecks) {
+    for (const { fam, row, keys } of rowChecks) {
+      if (!row) {
+        issues.push(`docs/native-engine.md §1.3 缺少 ${fam.toUpperCase()} 模型家族说明行`);
+        continue;
+      }
       const codeParams = new Set(families.get(fam) ?? []);
       for (const k of keys) {
-        if (codeParams.has(k) && !new RegExp(`\\b${k}\\b`, 'i').test(sec13Lower)) {
-          issues.push(`docs/native-engine.md §1.3 未记录 ${fam.toUpperCase()} 模型已支持参数 '${k}'`);
+        if (codeParams.has(k) && !new RegExp(`\\b${k}\\b`, 'i').test(row)) {
+          issues.push(`docs/native-engine.md §1.3 的 ${fam.toUpperCase()} 行未记录已支持参数 '${k}'`);
         }
       }
     }
-    if ((families.get('j') ?? []).includes('cgs') && /jfet\/mesfet\s+temp\s*&\s*caps/i.test(analyzeSrc)) {
-      issues.push('src/core/native/analyze.ts NATIVE_CAPABILITIES.unsupported 仍错误声称 JFET/MESFET caps 未实现');
+    if ((families.get('j') ?? []).includes('cgs') && /unsupported:\s*\[[\s\S]*?jfet\/mesfet/i.test(analyzeSrc)) {
+      issues.push('src/core/native/analyze.ts NATIVE_CAPABILITIES.unsupported 仍错误声称 JFET/MESFET 未实现');
     }
   }
 } catch (e) {

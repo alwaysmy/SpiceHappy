@@ -1099,6 +1099,9 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     const areaBase = e.params['area'] ?? e.value;
     const mult = e.params['m'] ?? 1;
     const area = areaBase * mult;
+    if (!Number.isFinite(area) || area <= 0) {
+      throw new Error(`${e.kind} element ${e.name}: effective area*M must be > 0 (got ${area})`);
+    }
     const lower = e.name.toLowerCase();
     if (rd > 0) {
       const di = `__j_${lower}_di`;
@@ -1141,6 +1144,12 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   if (elements.length === 0) throw new Error('native backend found no supported elements in the netlist');
   if (temperatureC <= -273.15) {
     throw new Error(`invalid .temp ${temperatureC} °C (must be > -273.15 °C)`);
+  }
+  for (const [mName, model] of models) {
+    const tnom = model.params['tnom'];
+    if (tnom !== undefined && (!Number.isFinite(tnom) || tnom <= -273.15)) {
+      throw new Error(`model ${mName}: invalid TNOM ${tnom} °C (must be > -273.15 °C)`);
+    }
   }
   // Apply SPICE3f5 / LTspice resistor thermal scaling (TC1/TC2/TC or TCE, with TNOM & T_ABS)
   for (const e of elements) {

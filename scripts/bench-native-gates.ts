@@ -121,11 +121,15 @@ export function evaluateNativeGate(
           if (!isFiniteNumber(m.ref) || !isFiniteNumber(m.other) || !isFiniteNumber(m.absDiff)) {
             return Number.POSITIVE_INFINITY;
           }
-          return Math.abs(m.absDiff ?? m.diff ?? 0);
+          return isFiniteNumber(m.diff) ? Math.abs(m.diff) : Math.abs(m.absDiff);
         };
         const failed = compared
           .filter((m) => m.verdict !== 'pass' || !isFiniteNumber(m.ref) || !isFiniteNumber(m.other) || !isFiniteNumber(m.absDiff))
-          .sort((a, b) => score(b) - score(a));
+          .sort((a, b) => {
+            const sa = score(a);
+            const sb = score(b);
+            return sb === sa ? 0 : sb > sa ? 1 : -1;
+          });
         const worst = failed[0];
         const worstNote = worst
           ? ` | worst=${worst.variable}.${worst.metric} ref=${isFiniteNumber(worst.ref) ? worst.ref.toExponential(3) : String(worst.ref)} native=${isFiniteNumber(worst.other) ? worst.other.toExponential(3) : String(worst.other)} absDiff=${isFiniteNumber(worst.absDiff) ? worst.absDiff.toExponential(3) : String(worst.absDiff)}`

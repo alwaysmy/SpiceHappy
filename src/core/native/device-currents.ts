@@ -392,12 +392,14 @@ export function extractRealDeviceCurrents(
   for (let i = 0; i < circuit.compiledJfets.length; i++) {
     const el = jfetEls[i]!;
     const j = circuit.compiledJfets[i]!;
+    const rdEl = synthRes.get(`R__J_RD_${el.name}`);
+    const rsEl = synthRes.get(`R__J_RS_${el.name}`);
     const vd = getRealNodeSeries(voltages, el.nodes[0]!, nPts, zeroBuf);
     const vg = getRealNodeSeries(voltages, el.nodes[1]!, nPts, zeroBuf);
     const vs = getRealNodeSeries(voltages, el.nodes[2]!, nPts, zeroBuf);
-    const idArr = new Float64Array(nPts);
+    const idArr = rdEl ? resCurrent(rdEl) : new Float64Array(nPts);
     const igArr = new Float64Array(nPts);
-    const isArr = new Float64Array(nPts);
+    const isArr = rsEl ? resCurrent(rsEl) : new Float64Array(nPts);
     const exactJgs = nlCapCurrents?.jfetIgs[i];
     const exactJgd = nlCapCurrents?.jfetIgd[i];
     const useExactNl = Boolean(exactJgs && exactJgd && exactJgs.length === nPts && exactJgd.length === nPts);
@@ -425,11 +427,10 @@ export function extractRealDeviceCurrents(
         prevQgs = caps.qgs;
         prevQgd = caps.qgd;
       }
-      const id = j.pol * (ev.id - ev.igd) - iGdCap;
       const ig = j.pol * (ev.igs + ev.igd) + iGsCap + iGdCap;
-      idArr[k] = id;
       igArr[k] = ig;
-      isArr[k] = -(id + ig);
+      if (!rdEl) idArr[k] = j.pol * (ev.id - ev.igd) - iGdCap;
+      if (!rsEl) isArr[k] = -(idArr[k]! + ig);
     }
     pushReal(`id(${el.name})`, idArr);
     pushReal(`ig(${el.name})`, igArr);
@@ -727,6 +728,8 @@ export function extractComplexDeviceCurrents(
   for (let i = 0; i < circuit.compiledJfets.length; i++) {
     const el = jfetEls[i]!;
     const j = circuit.compiledJfets[i]!;
+    const rdEl = synthRes.get(`R__J_RD_${el.name}`);
+    const rsEl = synthRes.get(`R__J_RS_${el.name}`);
     const vd = getComplexNodeSeries(voltages, el.nodes[0]!, zeroBuf);
     const vg = getComplexNodeSeries(voltages, el.nodes[1]!, zeroBuf);
     const vs = getComplexNodeSeries(voltages, el.nodes[2]!, zeroBuf);
@@ -734,12 +737,10 @@ export function extractComplexDeviceCurrents(
     const vds0 = getOpV(el.nodes[0]!) - getOpV(el.nodes[2]!);
     const { gm, gds, ggs, ggd } = evalJfetOrMesfet(j, vgs0, vds0);
     const jCaps = j.hasCap ? evalJfetCaps(j, vgs0, vds0) : { cgs: 0, cgd: 0, qgs: 0, qgd: 0 };
-    const idRe = new Float64Array(nF);
-    const idIm = new Float64Array(nF);
+    const idAc = rdEl ? resCurrentAc(rdEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
     const igRe = new Float64Array(nF);
     const igIm = new Float64Array(nF);
-    const isRe = new Float64Array(nF);
-    const isIm = new Float64Array(nF);
+    const isAc = rsEl ? resCurrentAc(rsEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
     for (let f = 0; f < nF; f++) {
       const w = 2 * Math.PI * freqs[f]!;
       const vgsR = vg.re[f]! - vs.re[f]!;
@@ -752,20 +753,22 @@ export function extractComplexDeviceCurrents(
       const igsCapI = (w * jCaps.cgs) * vgsR;
       const igdCapR = -(w * jCaps.cgd) * vgdI;
       const igdCapI = (w * jCaps.cgd) * vgdR;
-      const dR = gm * vgsR + gds * vdsR - ggd * vgdR - igdCapR;
-      const dI = gm * vgsI + gds * vdsI - ggd * vgdI - igdCapI;
       const gR = ggs * vgsR + ggd * vgdR + igsCapR + igdCapR;
       const gI = ggs * vgsI + ggd * vgdI + igsCapI + igdCapI;
-      idRe[f] = dR;
-      idIm[f] = dI;
       igRe[f] = gR;
       igIm[f] = gI;
-      isRe[f] = -(dR + gR);
-      isIm[f] = -(dI + gI);
+      if (!rdEl) {
+        idAc.re[f] = gm * vgsR + gds * vdsR - ggd * vgdR - igdCapR;
+        idAc.im[f] = gm * vgsI + gds * vdsI - ggd * vgdI - igdCapI;
+      }
+      if (!rsEl) {
+        isAc.re[f] = -(idAc.re[f]! + gR);
+        isAc.im[f] = -(idAc.im[f]! + gI);
+      }
     }
-    pushComplex(`id(${el.name})`, idRe, idIm);
+    pushComplex(`id(${el.name})`, idAc.re, idAc.im);
     pushComplex(`ig(${el.name})`, igRe, igIm);
-    pushComplex(`is(${el.name})`, isRe, isIm);
+    pushComplex(`is(${el.name})`, isAc.re, isAc.im);
   }
 
   return out;

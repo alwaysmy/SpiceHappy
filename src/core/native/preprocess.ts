@@ -703,7 +703,11 @@ function filterLibModels(
       if (referenced.has(mm[1]!.toLowerCase())) kept.push(l);
       continue;
     }
-    if (modelsOnly || !t.startsWith('.')) continue;
+    if (modelsOnly) {
+      if (/^\.(?:lib|include|inc)\b/i.test(t)) kept.push(l);
+      continue;
+    }
+    if (!t.startsWith('.')) continue;
     kept.push(l);
   }
   return { content: kept.join('\n'), wholeFile: false };
@@ -974,9 +978,10 @@ export function preprocessNativeNetlist(
         }
       }
     } else if (/^\.options?\b/i.test(stripped)) {
-      const m = /\btemp\s*=\s*(\{[^}]+\}|[^\s,]+)/i.exec(stripped);
-      if (m?.[1]) {
-        const exprTok = m[1].startsWith('{') && m[1].endsWith('}') ? m[1].slice(1, -1).trim() : m[1];
+      for (const m of stripped.matchAll(/\btemp\s*=\s*(\{[^}]+\}|[^\s,]+)/gi)) {
+        const rawTok = m[1];
+        if (!rawTok) continue;
+        const exprTok = rawTok.startsWith('{') && rawTok.endsWith('}') ? rawTok.slice(1, -1).trim() : rawTok;
         try {
           const v = evaluateSpiceExpr(exprTok, globalParams, rng);
           if (Number.isFinite(v)) {
@@ -1105,9 +1110,33 @@ export function preprocessNativeNetlist(
     }
     if (!progressed && remaining.length > 0) {
       if (pendingTempExpr !== null) {
-        const circular = remaining.some(([k, expr]) =>
-          /\btemp\b/i.test(expr) && new RegExp(`\\b${k}\\b`, 'i').test(pendingTempExpr!),
-        );
+        const remMap = new Map<string, string>();
+        for (const [k, expr] of remaining) remMap.set(k.toLowerCase(), expr);
+        const visited = new Set<string>();
+        const queue: string[] = [];
+        for (const m of pendingTempExpr.matchAll(/\b([a-z_][a-z0-9_]*)\b/gi)) {
+          const id = m[1]!.toLowerCase();
+          if (remMap.has(id) && !visited.has(id)) {
+            visited.add(id);
+            queue.push(id);
+          }
+        }
+        let circular = /\btemp\b/i.test(pendingTempExpr);
+        while (!circular && queue.length > 0) {
+          const cur = queue.shift()!;
+          const expr = remMap.get(cur)!;
+          if (/\btemp\b/i.test(expr)) {
+            circular = true;
+            break;
+          }
+          for (const m of expr.matchAll(/\b([a-z_][a-z0-9_]*)\b/gi)) {
+            const id = m[1]!.toLowerCase();
+            if (remMap.has(id) && !visited.has(id)) {
+              visited.add(id);
+              queue.push(id);
+            }
+          }
+        }
         if (circular) {
           throw new Error(`circular dependency between .temp '${pendingTempExpr}' and .param referencing TEMP`);
         }
