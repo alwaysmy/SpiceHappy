@@ -194,9 +194,12 @@ static bool klu_c_ok() {
   return g_num_c != nullptr && g_common_c.status == KLU_OK;
 }
 
+static void nr_mos_clear_trial();
+
 extern "C" {
 
 int slu_factorize(int n, int nnz, const int* indptr, const int* indices, const double* data) {
+  nr_mos_clear_trial();
   if (n <= 0 || nnz < 0 || !indptr || !indices || !data) return 2;
   free_klu_real();
   klu_defaults(&g_common_r);
@@ -214,6 +217,7 @@ int slu_factorize(int n, int nnz, const int* indptr, const int* indices, const d
 }
 
 int slu_analyze_r(int n, int nnz, const int* indptr, const int* indices, const double* data) {
+  nr_mos_clear_trial();
   if (n <= 0 || nnz <= 0 || !indptr || !indices || !data) return 2;
   free_klu_real();
   klu_defaults(&g_common_r);
@@ -232,6 +236,7 @@ int slu_analyze_r(int n, int nnz, const int* indptr, const int* indices, const d
 }
 
 int slu_factor_r(const double* data) {
+  nr_mos_clear_trial();
   if (!data || g_nnz_r <= 0 || !g_sym_r) return 2;
   if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) return 5;
   for (int k = 0; k < g_nnz_r; ++k) {
@@ -282,6 +287,7 @@ int slu_solve(const double* b, double* x) {
 }
 
 int slu_factor_solve_r(const double* data, const double* b, double* x, double tol_ratio) {
+  nr_mos_clear_trial();
   if (!data || !b || !x || !(tol_ratio > 0.0) || g_n <= 0 || g_nnz_r <= 0 || !g_sym_r) return 2;
   if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) { g_status = 5; return 5; }
   if (g_kr.is_identity_map) {
@@ -410,6 +416,10 @@ struct NrMosState {
 
 static NrMosState g_nr_mos;
 
+static void nr_mos_clear_trial() {
+  g_nr_mos.has_trial_vm = false;
+}
+
 static inline double nr_limit(double vnew, double vold, double max_step) {
   const double dv = vnew - vold;
   if (dv > max_step) return vold + max_step;
@@ -482,6 +492,7 @@ int slu_nr_mos_setup(
     const double* pol, const double* vto0, const double* beta, const double* lam,
     const double* gamma, const double* phi, const double* isat, const double* vt, const double* vcrit,
     const int* mos_slots16, const int* diag_slots) {
+  g_nr_mos.has_trial_vm = false;
   g_nr_mos.ready = false;
   if (n_nodes <= 0 || n_size <= 0 || n_nodes > n_size || n_size != g_n || n_mos <= 0 || !g_sym_r || g_nnz_r <= 0) return 2;
   if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) return 2;
@@ -697,8 +708,28 @@ static int nr_mos_solve_core(
             (!hasBs || std::fabs(dvbs) <= 1e-5 * std::max(std::fabs(vbs), std::fabs(cV[baseM + 4])) + 1e-7) &&
             ((vdsIn < 0.0) == (cV[baseM + 1] < 0.0))) {
           const double cVov = cVovArr[m];
-          const double vStep = std::fabs(dvgs) + std::fabs(dvds) + std::fabs(dvsb);
-          const bool safeVov = std::fabs(cVov) > 1e-3 && vStep < 0.25 * std::fabs(cVov);
+          const double gam = has_gamma ? mGamma[m] : 0.0;
+          bool safeBody = true;
+          double dvthBound = 0.0;
+          if (gam > 0.0) {
+            const bool cRev = cV[baseM + 1] < 0.0;
+            const double cVsbEff = cRev ? (cV[baseM + 2] + cV[baseM + 1]) : cV[baseM + 2];
+            const double nVsbEff = cRev ? (vsbIn + vdsIn) : vsbIn;
+            const double cArg = mPhi[m] + cVsbEff;
+            const double nArg = mPhi[m] + nVsbEff;
+            const double minArg = std::min(cArg, nArg);
+            const double maxArg = std::max(cArg, nArg);
+            if (maxArg <= 0.01) {
+              safeBody = true;
+            } else if (minArg > 0.01) {
+              safeBody = true;
+              dvthBound = (gam / (2.0 * std::sqrt(minArg))) * std::fabs(nVsbEff - cVsbEff);
+            } else {
+              safeBody = false;
+            }
+          }
+          const double vStep = std::fabs(dvgs) + std::fabs(dvds) + dvthBound;
+          const bool safeVov = safeBody && std::fabs(cVov) > 1e-3 && vStep < 0.25 * std::fabs(cVov);
           const double cVdsAbs = std::fabs(cV[baseM + 1]);
           const bool safeSat = (cVov <= 0.0) || (std::fabs(cVdsAbs - cVov) > 1e-3 && vStep < 0.25 * std::fabs(cVdsAbs - cVov));
           if (safeVov && safeSat) {
@@ -885,6 +916,11 @@ static int nr_mos_solve_core(
       g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, &g_common_r);
       if (!klu_r_ok()) {
         if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+        if (axDirtyIncremental) {
+          forceFullRestamp = true;
+          if (iter + 1 >= iterLimit && iterLimit == max_iters) iterLimit = max_iters + 1;
+          continue;
+        }
         std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
         g_status = 1;
         return 0;
@@ -898,6 +934,11 @@ static int nr_mos_solve_core(
       g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, &g_common_r);
       if (!klu_r_ok()) {
         if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+        if (axDirtyIncremental) {
+          forceFullRestamp = true;
+          if (iter + 1 >= iterLimit && iterLimit == max_iters) iterLimit = max_iters + 1;
+          continue;
+        }
         std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
         g_status = 1;
         return 0;
@@ -907,6 +948,11 @@ static int nr_mos_solve_core(
       res_ok = (ok && g_common_r.status == KLU_OK) && check_residual(out_x, work_z);
     }
     if (!res_ok) {
+      if (axDirtyIncremental) {
+        forceFullRestamp = true;
+        if (iter + 1 >= iterLimit && iterLimit == max_iters) iterLimit = max_iters + 1;
+        continue;
+      }
       std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
       g_status = 1;
       return 0;

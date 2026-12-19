@@ -3899,5 +3899,309 @@ describe('native-hardening-v8 regressions', () => {
         }
       }
     });
+
+    it('prevents sparse HV Zener diode and BJT bypass corruption from scale-amplified relative tolerance', async () => {
+      const zenerNet = [
+        '* HV Zener 9mV step at 1000V bias',
+        'V1 in 0 PWL(0 1000 1n 1000.009)',
+        'D1 0 in DZ',
+        'B1 out 0 V=V(in)',
+        '.model DZ D(IS=1e-14 N=1 BV=1000 IBV=1m)',
+        '.tran 1n 1n',
+        '.end',
+      ].join('\n');
+      const denseRes = runNativeAnalysis(zenerNet, '.tran 1n 1n', { denseFastThreshold: 10_000 });
+      const densePlot = denseRes.raw.plots[0]!;
+      const denseId = (densePlot.series[densePlot.variables.findIndex((v) => v.name.toLowerCase() === 'i(v1)')] as { kind: 'real'; data: Float64Array }).data;
+      const exactFinal = denseId[denseId.length - 1]!;
+      expect(Math.abs(exactFinal - (-1.4161788e-3))).toBeLessThan(2e-6);
+
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const sparseRes = runNativeAnalysis(zenerNet, '.tran 1n 1n', {
+            createRealSolver: () => solver,
+            ownsSolvers: false,
+            denseFastThreshold: 0,
+          });
+          const sparsePlot = sparseRes.raw.plots[0]!;
+          const sparseId = (sparsePlot.series[sparsePlot.variables.findIndex((v) => v.name.toLowerCase() === 'i(v1)')] as { kind: 'real'; data: Float64Array }).data;
+          expect(Math.abs(sparseId[sparseId.length - 1]! - exactFinal)).toBeLessThan(1e-7);
+        } finally {
+          solver.dispose();
+        }
+      }
+
+      // Sibling: BJT with high reverse Vbc bias and small 9mV Vbe step
+      const bjtNet = [
+        '* HV BJT small Vbe step',
+        'Vc c 0 1000',
+        'Vb b 0 PWL(0 0.700 1n 0.709)',
+        'Q1 c b 0 QN',
+        '.model QN NPN(IS=1e-14 BF=100)',
+        '.tran 1n 1n',
+        '.end',
+      ].join('\n');
+      const denseBjt = runNativeAnalysis(bjtNet, '.tran 1n 1n', { denseFastThreshold: 10_000 }).raw.plots[0]!;
+      const denseIc = (denseBjt.series[denseBjt.variables.findIndex((v) => v.name.toLowerCase() === 'i(vc)')] as { kind: 'real'; data: Float64Array }).data;
+      const solver = await createWasmSolver();
+      try {
+        const sparseBjt = runNativeAnalysis(bjtNet, '.tran 1n 1n', {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        }).raw.plots[0]!;
+        const sparseIc = (sparseBjt.series[sparseBjt.variables.findIndex((v) => v.name.toLowerCase() === 'i(vc)')] as { kind: 'real'; data: Float64Array }).data;
+        expect(Math.abs(sparseIc[sparseIc.length - 1]! - denseIc[denseIc.length - 1]!)).toBeLessThan(
+          1e-5 * Math.abs(denseIc[denseIc.length - 1]!) + 1e-9,
+        );
+      } finally {
+        solver.dispose();
+      }
+    });
+
+    it('guards MOSFET body-effect clamp-boundary bypass in both forward and reverse modes (WASM + TS sparse)', async () => {
+      const fwdNet = [
+        '* MOSFET bulk crossing phi+vsb=0.01 clamp (forward mode)',
+        'Vd d 0 1',
+        'Vg g 0 0',
+        'Vb b 0 PWL(0 0.8000005 1n 0.7999935)',
+        'M1 d g 0 b MN W=1 L=1',
+        '.model MN NMOS(VTO=0.798 KP=1 GAMMA=1 PHI=0.81 IS=0)',
+        '.tran 1n 1n',
+        '.end',
+      ].join('\n');
+      const denseFwd = runNativeAnalysis(fwdNet, '.tran 1n 1n', { denseFastThreshold: 10_000 }).raw.plots[0]!;
+      const denseIdFwd = (denseFwd.series[denseFwd.variables.findIndex((v) => v.name.toLowerCase() === 'i(vd)')] as { kind: 'real'; data: Float64Array }).data;
+      const exactFwd = denseIdFwd[denseIdFwd.length - 1]!;
+      expect(Math.abs(exactFwd - (-1.9355385e-6))).toBeLessThan(1e-9);
+
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const sparseFwd = runNativeAnalysis(fwdNet, '.tran 1n 1n', {
+            createRealSolver: () => solver,
+            ownsSolvers: false,
+            denseFastThreshold: 0,
+          }).raw.plots[0]!;
+          const sparseIdFwd = (sparseFwd.series[sparseFwd.variables.findIndex((v) => v.name.toLowerCase() === 'i(vd)')] as { kind: 'real'; data: Float64Array }).data;
+          expect(Math.abs(sparseIdFwd[sparseIdFwd.length - 1]! - exactFwd)).toBeLessThan(1e-10);
+        } finally {
+          solver.dispose();
+        }
+      }
+
+      // Reverse mode (Vds < 0): effective vsbEff = vsb + vds = v(d) - v(b) crosses phi + vsbEff = 0.01
+      const revNet = [
+        '* MOSFET bulk crossing phi+vsbEff=0.01 clamp (reverse mode)',
+        'Vs s 0 1',
+        'Vg g 0 0',
+        'Vb b 0 PWL(0 0.8000005 1n 0.7999935)',
+        'M1 0 g s b MN W=1 L=1',
+        '.model MN NMOS(VTO=0.798 KP=1 GAMMA=1 PHI=0.81 IS=0)',
+        '.tran 1n 1n',
+        '.end',
+      ].join('\n');
+      const denseRev = runNativeAnalysis(revNet, '.tran 1n 1n', { denseFastThreshold: 10_000 }).raw.plots[0]!;
+      const denseIsRev = (denseRev.series[denseRev.variables.findIndex((v) => v.name.toLowerCase() === 'i(vs)')] as { kind: 'real'; data: Float64Array }).data;
+      const solverRev = await createWasmSolver();
+      try {
+        const sparseRev = runNativeAnalysis(revNet, '.tran 1n 1n', {
+          createRealSolver: () => solverRev,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        }).raw.plots[0]!;
+        const sparseIsRev = (sparseRev.series[sparseRev.variables.findIndex((v) => v.name.toLowerCase() === 'i(vs)')] as { kind: 'real'; data: Float64Array }).data;
+        expect(Math.abs(sparseIsRev[sparseIsRev.length - 1]! - denseIsRev[denseIsRev.length - 1]!)).toBeLessThan(1e-10);
+      } finally {
+        solverRev.dispose();
+      }
+    });
+
+    it('recovers from WASM incremental stamping cancellation via full restamp instead of spurious singularity', async () => {
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          // 2x2 diagonal pattern: node 0 has tiny conductance 2**-42, node 1 is 1.0
+          // MOSFET with beta=8192 stamped on iter 0 wipes 2**-42 in float64; turning off on iter 1
+          // would leave Ax[0]==0 under incremental subtraction unless full-restamp retry recovers it.
+          const indptr = new Int32Array([0, 2, 3]);
+          const indices = new Int32Array([0, 1, 1]);
+          const baseData = new Float64Array([2 ** -42, 0, 1]);
+          solver.analyzePattern(2, indptr, indices, baseData);
+          const okSetup = solver.setupNrMos({
+            nNodes: 2,
+            nSize: 2,
+            count: 1,
+            d: new Int32Array([0]),
+            g: new Int32Array([1]),
+            s: new Int32Array([-1]),
+            b: new Int32Array([-1]),
+            pol: new Float64Array([1]),
+            vto0: new Float64Array([0.5]),
+            beta: new Float64Array([8192]),
+            lam: new Float64Array([0]),
+            gamma: new Float64Array([0]),
+            phi: new Float64Array([0.6]),
+            isat: new Float64Array([0]),
+            vt: new Float64Array([0.02585]),
+            vcrit: new Float64Array([0.6]),
+            mosSlots16: new Int32Array([0, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]),
+            diagSlots: new Int32Array([0, 2]),
+          });
+          expect(okSetup).toBe(true);
+          expect(solver.setNrMosVm(new Float64Array([1.5, 0.0, 0.0, 0.0, 0.0]))).toBe(true);
+          const stepZ = new Float64Array([2 ** -42, 0]);
+          const initPrevX = new Float64Array([0, 0]);
+          const outX = new Float64Array(2);
+          const res = solver.solveNrMosStep(baseData, stepZ, initPrevX, null, 0, 20, false, outX, 1e-8);
+          expect(res.converged).toBe(true);
+          expect(Math.abs(outX[0]! - 1.0)).toBeLessThan(1e-6);
+          expect(Math.abs(outX[1]!)).toBeLessThan(1e-12);
+        } finally {
+          solver.dispose();
+        }
+      }
+    });
+
+    it('invalidates resident MOSFET trial state on failed factorize/numeric/setup calls', async () => {
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const indptr = new Int32Array([0, 1, 2]);
+          const indices = new Int32Array([0, 1]);
+          const baseData = new Float64Array([1, 1]);
+          const setupValidTrial = (): void => {
+            solver.analyzePattern(2, indptr, indices, baseData);
+            expect(
+              solver.setupNrMos({
+                nNodes: 2,
+                nSize: 2,
+                count: 1,
+                d: new Int32Array([0]),
+                g: new Int32Array([1]),
+                s: new Int32Array([-1]),
+                b: new Int32Array([-1]),
+                pol: new Float64Array([1]),
+                vto0: new Float64Array([0.7]),
+                beta: new Float64Array([1e-3]),
+                lam: new Float64Array([0]),
+                gamma: new Float64Array([0]),
+                phi: new Float64Array([0.6]),
+                isat: new Float64Array([0]),
+                vt: new Float64Array([0.02585]),
+                vcrit: new Float64Array([0.6]),
+                mosSlots16: new Int32Array([0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]),
+                diagSlots: new Int32Array([0, 1]),
+              }),
+            ).toBe(true);
+            expect(solver.setNrMosVm(new Float64Array([0, 0, 0, 0, 0]))).toBe(true);
+            const outX = new Float64Array(2);
+            const res = solver.solveNrMosStep(baseData, new Float64Array([0, 0]), new Float64Array([0, 0]), null, 1e-12, 20, false, outX);
+            expect(res.converged).toBe(true);
+          };
+
+          // 1. factorize() throwing on bad indptr length must clear trial
+          setupValidTrial();
+          expect(() => solver.factorize(2, new Int32Array([0]), indices, baseData)).toThrow();
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          // 2. factorizeNumeric() returning false on bad length must clear trial
+          setupValidTrial();
+          expect(solver.factorizeNumeric(new Float64Array([1]))).toBe(false);
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          // 3. factorizeAndSolveNumeric() returning false on bad length must clear trial
+          setupValidTrial();
+          expect(solver.factorizeAndSolveNumeric(new Float64Array([1]), new Float64Array([0, 0]), new Float64Array(2))).toBe(false);
+          expect(solver.commitNrMosVm()).toBe(false);
+        } finally {
+          solver.dispose();
+        }
+      }
+    });
+
+    it('propagates T-line breakpoints through T#1/T#2 branch CCVS, catches SIN td>0 corners, resists 1ps unrelated neighbor breakpoints, and resets UIC tline history', () => {
+      // 1. H-source sensing T1#1 driving T2 (union-find must register T1#1/T1#2)
+      const hTlineNet = [
+        '* H-source sensing T1#1 driving T2',
+        'V1 src 0 PULSE(0 1 1n 10p 10p 100n 200n)',
+        'R1 src p1 50',
+        'T1 p1 0 p2 0 Z0=50 TD=20n',
+        'R2 p2 0 50',
+        'H1 x 0 T1#1 100',
+        'R3 x p3 50',
+        'T2 p3 0 rx 0 Z0=50 TD=79n',
+        'R4 rx 0 50',
+        '.tran 1n 100n',
+        '.end',
+      ].join('\n');
+      const hPlot = runNativeAnalysis(hTlineNet, '.tran 1n 100n').raw.plots[0]!;
+      const hTime = (hPlot.series[0] as { kind: 'real'; data: Float64Array }).data;
+      const hRx = (hPlot.series[hPlot.variables.findIndex((v) => v.name.toLowerCase() === 'v(rx)')] as { kind: 'real'; data: Float64Array }).data;
+      // Wave enters T1 at 1n (i(T1#1)=10mA -> H1=1V -> 0.5V into matched T2) and arrives at rx at 80n
+      const idx85 = Array.from(hTime).findIndex((t) => t >= 85e-9);
+      expect(idx85).toBeGreaterThan(0);
+      expect(Math.abs(hRx[idx85]! - 0.5)).toBeLessThan(0.02);
+
+      // 2. High-frequency SIN with td > 0 must hit td breakpoint across be/trap/gear
+      const sinTdNet = [
+        '* High-freq SIN with td>0 phase=90',
+        'V1 in 0 SIN(0 1 137meg 1n 1e11 90)',
+        'R1 in out 1k',
+        '.tran 0.5n 2n',
+        '.end',
+      ].join('\n');
+      for (const method of ['be', 'trap', 'gear'] as const) {
+        const res = runNativeAnalysis(sinTdNet, '.tran 0.5n 2n', { method });
+        const plot = res.raw.plots[0]!;
+        const tArr = (plot.series[0] as { kind: 'real'; data: Float64Array }).data;
+        const vOut = (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+        const idx1n = Array.from(tArr).findIndex((t) => Math.abs(t - 1e-9) < 1e-12);
+        expect(idx1n).toBeGreaterThanOrEqual(0);
+        expect(Math.abs(vOut[idx1n]! - 1.0)).toBeLessThan(1e-3);
+      }
+
+      // 3. Cascaded T-line with 100V DC + 10uV pulse and unrelated 1ps-adjacent breakpoint
+      const cascNet = [
+        '* Cascaded T-line 100V DC + 10uV pulse + unrelated 1ps neighbor',
+        'V1 s1 0 PWL(0 200 1n 200 1.0001n 200.00002 10n 200.00002)',
+        'R1 s1 a 50',
+        'T1 a 0 b 0 Z0=50 TD=79n',
+        'T2 b 0 rx 0 Z0=50 TD=53n',
+        'R2 rx 0 50',
+        'V2 aux 0 PWL(0 0 79.999999n 0 80.000001n 1)',
+        'R3 aux 0 1k',
+        '.tran 1n 140n',
+        '.end',
+      ].join('\n');
+      const cascPlot = runNativeAnalysis(cascNet, '.tran 1n 140n').raw.plots[0]!;
+      const cTime = (cascPlot.series[0] as { kind: 'real'; data: Float64Array }).data;
+      const cRx = (cascPlot.series[cascPlot.variables.findIndex((v) => v.name.toLowerCase() === 'v(rx)')] as { kind: 'real'; data: Float64Array }).data;
+      const idx135 = Array.from(cTime).findIndex((t) => t >= 135e-9);
+      expect(idx135).toBeGreaterThan(0);
+      // 100V DC + 10uV step arrives at 1n + 79n + 53n = 133n
+      expect(Math.abs((cRx[idx135]! - 100) - 10e-6)).toBeLessThan(1e-6);
+
+      // 4. Repeated solveTran with UIC must not leak stale tline history from prior run
+      const uicTlineNet = [
+        '* Repeated solveTran UIC tline history reset',
+        'V1 s 0 PULSE(0 5 0 1n 1n 50n 100n)',
+        'R1 s p1 50',
+        'T1 p1 0 p2 0 Z0=50 TD=10n',
+        'R2 p2 0 50',
+        '.end',
+      ].join('\n');
+      const parsed = parseNativeNetlist(uicTlineNet);
+      const circReuse = new NativeCircuit(parsed);
+      circReuse.solveTran(30e-9, 1e-9);
+      const uicAfter = circReuse.solveTran(5e-9, 1e-9, 'trap', { uic: true });
+      const circFresh = new NativeCircuit(parsed);
+      const uicFresh = circFresh.solveTran(5e-9, 1e-9, 'trap', { uic: true });
+      const p2After = uicAfter.voltages['p2']!;
+      const p2Fresh = uicFresh.voltages['p2']!;
+      expect(Math.abs(p2After[0]! - p2Fresh[0]!)).toBeLessThan(1e-12);
+      expect(Math.abs(p2After[p2After.length - 1]! - p2Fresh[p2Fresh.length - 1]!)).toBeLessThan(1e-12);
+    });
   });
 });

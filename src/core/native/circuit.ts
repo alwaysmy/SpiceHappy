@@ -1843,10 +1843,13 @@ export class NativeCircuit {
       const pv = prevVd !== undefined ? prevVd[d]! : 0;
       let gd: number;
       let ieq: number;
+      const dv = vdi - plan.dCacheV[d]!;
+      const cIdd = plan.dCacheG[d]! * plan.dCacheV[d]! + plan.dCacheIeq[d]!;
       if (
         plan.dCacheValid[d] === 1 &&
         !(dev.hasCap && isMultiStep && capState !== undefined) &&
-        Math.abs(vdi - plan.dCacheV[d]!) <= 1e-5 * Math.max(Math.abs(vdi), Math.abs(plan.dCacheV[d]!)) + 1e-7 &&
+        Math.abs(dv) <= Math.min(1e-5 * Math.max(Math.abs(vdi), Math.abs(plan.dCacheV[d]!)) + 1e-7, 1e-4 * dev.nvt) &&
+        Math.abs(plan.dCacheG[d]! * dv) <= 1e-5 * Math.abs(cIdd) + 1e-12 &&
         (!dev.hasCap || (capKey === plan.dCacheDt[d]! && pv === plan.dCachePrevV[d]!))
       ) {
         gd = plan.dCacheG[d]!;
@@ -1941,11 +1944,23 @@ export class NativeCircuit {
       let ieqBe: number;
       let ieqBc: number;
       let ieqCe: number;
+      const dvbe = vbe - plan.bCacheV[2 * q]!;
+      const dvbc = vbc - plan.bCacheV[2 * q + 1]!;
+      const cGbe = plan.bCacheStamp[bo]!;
+      const cGbc = plan.bCacheStamp[bo + 1]!;
+      const cGm = plan.bCacheStamp[bo + 2]!;
+      const cGmr = plan.bCacheStamp[bo + 3]!;
+      const cIbe = cGbe * plan.bCacheV[2 * q]! + dev.pol * plan.bCacheStamp[bo + 4]!;
+      const cIbc = cGbc * plan.bCacheV[2 * q + 1]! + dev.pol * plan.bCacheStamp[bo + 5]!;
+      const cIce = cGm * plan.bCacheV[2 * q]! - cGmr * plan.bCacheV[2 * q + 1]! + dev.pol * plan.bCacheStamp[bo + 6]!;
       if (
         plan.bCacheValid[q] === 1 &&
         !(dev.hasCap && isMultiStep && capState !== undefined) &&
-        Math.abs(vbe - plan.bCacheV[2 * q]!) <= 1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7 &&
-        Math.abs(vbc - plan.bCacheV[2 * q + 1]!) <= 1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7 &&
+        Math.abs(dvbe) <= Math.min(1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7, 1e-4 * dev.vtf) &&
+        Math.abs(dvbc) <= Math.min(1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7, 1e-4 * dev.vtr) &&
+        Math.abs(cGbe * dvbe) <= 1e-5 * Math.abs(cIbe) + 1e-12 &&
+        Math.abs(cGbc * dvbc) <= 1e-5 * Math.abs(cIbc) + 1e-12 &&
+        Math.abs(cGm * dvbe - cGmr * dvbc) <= 1e-5 * Math.abs(cIce) + 1e-12 &&
         (!dev.hasCap || (capKey === plan.bCacheDt[q]! && pVbe === plan.bCachePrevV[2 * q]! && pVbc === plan.bCachePrevV[2 * q + 1]!))
       ) {
         gbe = plan.bCacheStamp[bo]!;
@@ -2094,8 +2109,28 @@ export class NativeCircuit {
             (vdsIn < 0) === (mCacheV[baseM + 1]! < 0)
           ) {
             const cVov = mCacheStamp[mo + 8]!;
-            const vStep = Math.abs(dvgs) + Math.abs(dvds) + Math.abs(dvsb);
-            const safeVov = Math.abs(cVov) > 1e-3 && vStep < 0.25 * Math.abs(cVov);
+            const gam = hasAnyGamma ? mGamma[m]! : 0;
+            let safeBody = true;
+            let dvthBound = 0;
+            if (gam > 0) {
+              const cRev = mCacheV[baseM + 1]! < 0;
+              const cVsbEff = cRev ? mCacheV[baseM + 2]! + mCacheV[baseM + 1]! : mCacheV[baseM + 2]!;
+              const nVsbEff = cRev ? vsbIn + vdsIn : vsbIn;
+              const cArg = mPhi[m]! + cVsbEff;
+              const nArg = mPhi[m]! + nVsbEff;
+              const minArg = Math.min(cArg, nArg);
+              const maxArg = Math.max(cArg, nArg);
+              if (maxArg <= 0.01) {
+                safeBody = true;
+              } else if (minArg > 0.01) {
+                safeBody = true;
+                dvthBound = (gam / (2 * Math.sqrt(minArg))) * Math.abs(nVsbEff - cVsbEff);
+              } else {
+                safeBody = false;
+              }
+            }
+            const vStep = Math.abs(dvgs) + Math.abs(dvds) + dvthBound;
+            const safeVov = safeBody && Math.abs(cVov) > 1e-3 && vStep < 0.25 * Math.abs(cVov);
             const cVdsAbs = Math.abs(mCacheV[baseM + 1]!);
             const safeSat = cVov <= 0 || (Math.abs(cVdsAbs - cVov) > 1e-3 && vStep < 0.25 * Math.abs(cVdsAbs - cVov));
             if (safeVov && safeSat) {
@@ -2261,13 +2296,30 @@ export class NativeCircuit {
         let ieqBd: number;
         let gbs: number;
         let ieqBs: number;
+        const dvgs = vgs - plan.mCacheV[baseM]!;
+        const dvds = vds - plan.mCacheV[baseM + 1]!;
+        const dvsb = vsb - plan.mCacheV[baseM + 2]!;
+        const dvbd = vbd - plan.mCacheV[baseM + 3]!;
+        const dvbs = vbs - plan.mCacheV[baseM + 4]!;
+        let safeBody = true;
+        if (dev.gamma > 0 && plan.mCacheValid[m] === 1 && (vds < 0) === (plan.mCacheV[baseM + 1]! < 0)) {
+          const cRev = plan.mCacheV[baseM + 1]! < 0;
+          const cArg = dev.phi + (cRev ? plan.mCacheV[baseM + 2]! + plan.mCacheV[baseM + 1]! : plan.mCacheV[baseM + 2]!);
+          const nArg = dev.phi + (cRev ? vsb + vds : vsb);
+          safeBody = (cArg <= 0.01 && nArg <= 0.01) || (cArg > 0.01 && nArg > 0.01);
+        }
         if (
           plan.mCacheValid[m] === 1 &&
-          Math.abs(vgs - plan.mCacheV[baseM]!) <= 1e-5 * Math.max(Math.abs(vgs), Math.abs(plan.mCacheV[baseM]!)) + 1e-7 &&
-          Math.abs(vds - plan.mCacheV[baseM + 1]!) <= 1e-5 * Math.max(Math.abs(vds), Math.abs(plan.mCacheV[baseM + 1]!)) + 1e-7 &&
-          Math.abs(vsb - plan.mCacheV[baseM + 2]!) <= 1e-5 * Math.max(Math.abs(vsb), Math.abs(plan.mCacheV[baseM + 2]!)) + 1e-7 &&
-          Math.abs(vbd - plan.mCacheV[baseM + 3]!) <= 1e-5 * Math.max(Math.abs(vbd), Math.abs(plan.mCacheV[baseM + 3]!)) + 1e-7 &&
-          Math.abs(vbs - plan.mCacheV[baseM + 4]!) <= 1e-5 * Math.max(Math.abs(vbs), Math.abs(plan.mCacheV[baseM + 4]!)) + 1e-7
+          safeBody &&
+          (vds < 0) === (plan.mCacheV[baseM + 1]! < 0) &&
+          Math.abs(dvgs) <= 1e-7 &&
+          Math.abs(dvds) <= 1e-7 &&
+          Math.abs(dvsb) <= 1e-7 &&
+          Math.abs(dvbd) <= 1e-7 &&
+          Math.abs(dvbs) <= 1e-7 &&
+          Math.abs(plan.mCacheStamp[mo]! * dvgs + plan.mCacheStamp[mo + 1]! * dvds - plan.mCacheStamp[mo + 2]! * dvsb) <= 1e-12 &&
+          Math.abs(plan.mCacheStamp[mo + 4]! * dvbd) <= 1e-12 &&
+          Math.abs(plan.mCacheStamp[mo + 6]! * dvbs) <= 1e-12
         ) {
           gm = plan.mCacheStamp[mo]!;
           gds = plan.mCacheStamp[mo + 1]!;
@@ -2386,14 +2438,31 @@ export class NativeCircuit {
         let ieqGd = 0;
         let gGb = 0;
         let ieqGb = 0;
+        const dvgs = vgs - plan.mCacheV[baseM]!;
+        const dvds = vds - plan.mCacheV[baseM + 1]!;
+        const dvsb = vsb - plan.mCacheV[baseM + 2]!;
+        const dvbd = vbd - plan.mCacheV[baseM + 3]!;
+        const dvbs = vbs - plan.mCacheV[baseM + 4]!;
+        let safeBody = true;
+        if (dev.gamma > 0 && plan.mCacheValid[m] === 1 && (vds < 0) === (plan.mCacheV[baseM + 1]! < 0)) {
+          const cRev = plan.mCacheV[baseM + 1]! < 0;
+          const cArg = dev.phi + (cRev ? plan.mCacheV[baseM + 2]! + plan.mCacheV[baseM + 1]! : plan.mCacheV[baseM + 2]!);
+          const nArg = dev.phi + (cRev ? vsb + vds : vsb);
+          safeBody = (cArg <= 0.01 && nArg <= 0.01) || (cArg > 0.01 && nArg > 0.01);
+        }
         if (
           plan.mCacheValid[m] === 1 &&
           !(hasCap && isMultiStep && capState !== undefined) &&
-          Math.abs(vgs - plan.mCacheV[baseM]!) <= 1e-5 * Math.max(Math.abs(vgs), Math.abs(plan.mCacheV[baseM]!)) + 1e-7 &&
-          Math.abs(vds - plan.mCacheV[baseM + 1]!) <= 1e-5 * Math.max(Math.abs(vds), Math.abs(plan.mCacheV[baseM + 1]!)) + 1e-7 &&
-          Math.abs(vsb - plan.mCacheV[baseM + 2]!) <= 1e-5 * Math.max(Math.abs(vsb), Math.abs(plan.mCacheV[baseM + 2]!)) + 1e-7 &&
-          Math.abs(vbd - plan.mCacheV[baseM + 3]!) <= 1e-5 * Math.max(Math.abs(vbd), Math.abs(plan.mCacheV[baseM + 3]!)) + 1e-7 &&
-          Math.abs(vbs - plan.mCacheV[baseM + 4]!) <= 1e-5 * Math.max(Math.abs(vbs), Math.abs(plan.mCacheV[baseM + 4]!)) + 1e-7 &&
+          safeBody &&
+          (vds < 0) === (plan.mCacheV[baseM + 1]! < 0) &&
+          Math.abs(dvgs) <= 1e-7 &&
+          Math.abs(dvds) <= 1e-7 &&
+          Math.abs(dvsb) <= 1e-7 &&
+          Math.abs(dvbd) <= 1e-7 &&
+          Math.abs(dvbs) <= 1e-7 &&
+          Math.abs(plan.mCacheStamp[mo]! * dvgs + plan.mCacheStamp[mo + 1]! * dvds - plan.mCacheStamp[mo + 2]! * dvsb) <= 1e-12 &&
+          Math.abs(plan.mCacheStamp[mo + 4]! * dvbd) <= 1e-12 &&
+          Math.abs(plan.mCacheStamp[mo + 6]! * dvbs) <= 1e-12 &&
           (!hasCap || (
             capKey === plan.mCacheDt[m]! &&
             pVgs === plan.mCachePrevV[baseM]! &&
@@ -3094,6 +3163,13 @@ export class NativeCircuit {
       for (let i = 0; i < ufParent.length; i++) ufParent[i] = i;
       const elemByName = new Map<string, NativeElement>();
       for (const e of this.elements) elemByName.set(e.name.toUpperCase(), e);
+      for (const tl of this.compiledTlines) {
+        const tlElem = elemByName.get(tl.name.toUpperCase());
+        if (tlElem) {
+          elemByName.set(tl.b1Name.toUpperCase(), tlElem);
+          elemByName.set(tl.b2Name.toUpperCase(), tlElem);
+        }
+      }
       for (const e of this.elements) {
         if (e.kind === 'K') continue;
         let rep = ufUnionNodes(e.nodes, -1);
@@ -3188,6 +3264,7 @@ export class NativeCircuit {
         pushBp(src.td1, srcComp);
         pushBp(src.td2, srcComp);
       } else if (src.kind === 'sin') {
+        if (src.td > 0) pushBp(src.td, srcComp);
         if (src.freq > maxSinFreq) maxSinFreq = src.freq;
       } else if (src.kind === 'sffm') {
         const fBound = Math.max(Math.abs(src.fc), Math.abs(src.fs));

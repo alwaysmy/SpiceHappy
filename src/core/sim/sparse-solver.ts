@@ -368,11 +368,11 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     if (indptr.length !== n + 1) throw new Error(`indptr length ${indptr.length} != n+1 (${n + 1})`);
     if (indices.length !== data.length) throw new Error('indices/data length mismatch');
 
     this.symbolicReal = undefined;
-    this.hasResidentTrial = false;
     this._realFactorEpoch++;
     const nnz = data.length;
     this.ensureN(n);
@@ -412,6 +412,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   factorizeNumeric(data: Float64Array): boolean {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (!sym || !this.supportsRealSymbolicReuse) return false;
     if (data.length !== sym.nnz) return false;
@@ -435,6 +436,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     tolRatio = 1e-8,
   ): boolean {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (!sym || !this.supportsFusedRealSolve) return false;
     if (data.length !== sym.nnz || b.length !== sym.n || outX.length < sym.n) return false;

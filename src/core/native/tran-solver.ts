@@ -166,6 +166,15 @@ export function solveTranImpl(
   let stateV = new Float64Array(n);
   let stateI = new Float64Array(nb);
   let initialUic: DcResult | undefined;
+  // Clear any prior run's transmission-line history before UIC / DC initialization
+  // so singular-fallback UIC evaluation cannot read stale delayed waves.
+  for (const tl of this.compiledTlines) {
+    tl.histT = [];
+    tl.histV1 = [];
+    tl.histI1 = [];
+    tl.histV2 = [];
+    tl.histI2 = [];
+  }
   if (!opts.uic) {
     // SPICE semantics: the transient starts at the DC operating point, so
     // capacitors are pre-charged and inductors carry their DC current.
@@ -241,7 +250,7 @@ export function solveTranImpl(
           e.source?.kind === 'exp' ||
           e.source?.kind === 'fra_sweep' ||
           e.source?.kind === 'startup_ramp' ||
-          (e.source?.kind === 'sin' && e.source.freq > 0 && 1 / (40 * e.source.freq) < dtEff)),
+          (e.source?.kind === 'sin' && (e.source.td > 0 || (e.source.freq > 0 && 1 / (40 * e.source.freq) < dtEff)))),
     ) ||
     this.compiledTlines.some((tl) => tl.td > 0 && tl.td * 0.5 < dtEff);
   const sparseFastEligible =
@@ -1482,11 +1491,11 @@ export function solveTranImpl(
               const rel2 = pendingTlineFromSrc && isLinear2 ? 0 : 5e-4;
               const tol1 =
                 rel1 * Math.max(Math.abs(s1New), Math.abs(s1Pred), Math.abs(s1Old)) +
-                (1e-11 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-14) / dtMin +
+                (1e-13 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               const tol2 =
                 rel2 * Math.max(Math.abs(s2New), Math.abs(s2Pred), Math.abs(s2Old)) +
-                (1e-11 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-14) / dtMin +
+                (1e-13 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               if (dSlope1 > tol1 || dSlope2 > tol2) {
                 const tb = pendingTlineBpT + tl.td;
