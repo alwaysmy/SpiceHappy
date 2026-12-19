@@ -396,6 +396,11 @@ struct NrMosState {
   std::vector<double> work_z;
   std::vector<double> prev_x;
   std::vector<double> nxt_vm;
+  std::vector<double> state_vm;
+  std::vector<double> trial_vm;
+  bool step_ax_loaded = false;
+  bool has_state_vm = false;
+  bool has_trial_vm = false;
   std::vector<uint8_t> cache_valid;
   std::vector<double> cache_v;     // 5 * n_mos
   std::vector<double> cache_stamp; // 8 * n_mos: gm,gds,gmb,ieq,gbd,ieqBd,gbs,ieqBs
@@ -551,6 +556,11 @@ int slu_nr_mos_setup(
   g_nr_mos.work_z.resize(static_cast<size_t>(n_size));
   g_nr_mos.prev_x.resize(static_cast<size_t>(n_size));
   g_nr_mos.nxt_vm.resize(nm * 5);
+  g_nr_mos.state_vm.assign(nm * 5, 0.0);
+  g_nr_mos.trial_vm.assign(nm * 5, 0.0);
+  g_nr_mos.step_ax_loaded = false;
+  g_nr_mos.has_state_vm = false;
+  g_nr_mos.has_trial_vm = false;
   g_nr_mos.cache_valid.assign(nm, 0);
   g_nr_mos.cache_v.assign(nm * 5, 0.0);
   g_nr_mos.cache_stamp.assign(nm * 8, 0.0);
@@ -561,15 +571,9 @@ int slu_nr_mos_setup(
   return 0;
 }
 
-// Returns: 1 = converged, 0 = did not converge / singular, -1 = bad args / not setup, -2 = pattern changed
-int slu_nr_mos_solve(
-    const double* step_data, const double* step_z, const double* init_prev_x,
-    double* vm_io, double gmin, int max_iters, int conservative, double tol_ratio,
-    double* out_x, int* out_iters) {
-  if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !step_data || !step_z || !init_prev_x || !vm_io || !out_x || !out_iters) return -1;
-  if (g_nr_mos.n_size != g_n || !g_sym_r || g_nnz_r <= 0 || !(tol_ratio > 0.0) || max_iters <= 0) return -1;
+static int nr_mos_load_step_ax(const double* step_data) {
+  g_nr_mos.step_ax_loaded = false;
   if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) return -2;
-
   const size_t ax_len = g_kr.Ax.size();
   if (g_nr_mos.step_ax.size() != ax_len) g_nr_mos.step_ax.resize(ax_len);
   double* step_ax = g_nr_mos.step_ax.data();
@@ -585,7 +589,16 @@ int slu_nr_mos_solve(
       step_ax[pos] = step_data[k];
     }
   }
+  g_nr_mos.step_ax_loaded = true;
+  return 0;
+}
 
+static int nr_mos_solve_core(
+    const double* step_z, const double* init_prev_x,
+    double* cur_vm, double gmin, int max_iters, int conservative, double tol_ratio,
+    double* out_x, int* out_iters) {
+  const size_t ax_len = g_kr.Ax.size();
+  const double* step_ax = g_nr_mos.step_ax.data();
   const int n_nodes = g_nr_mos.n_nodes;
   const int n_size = g_nr_mos.n_size;
   const int n_mos = g_nr_mos.n_mos;
@@ -615,12 +628,10 @@ int slu_nr_mos_solve(
   double* cIddArr = g_nr_mos.cache_idd.data();
   double* work_z = g_nr_mos.work_z.data();
   double* prev_x = g_nr_mos.prev_x.data();
-  double* cur_vm = vm_io;
   double* nxt_vm = g_nr_mos.nxt_vm.data();
   std::memcpy(prev_x, init_prev_x, static_cast<size_t>(n_size) * sizeof(double));
 
   const double EXP_P80 = std::exp(80.0);
-  const double EXP_M80 = std::exp(-80.0);
 
   auto check_residual = [&](const double* sol, const double* rhs) -> bool {
     if (static_cast<int>(g_res_acc.size()) < n_size) g_res_acc.resize(static_cast<size_t>(n_size));
@@ -1069,6 +1080,114 @@ int slu_nr_mos_solve(
   std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
   g_status = 0;
   return 0;
+}
+
+// Returns: 1 = converged, 0 = did not converge / singular, -1 = bad args / not setup, -2 = pattern changed
+int slu_nr_mos_solve(
+    const double* step_data, const double* step_z, const double* init_prev_x,
+    double* vm_io, double gmin, int max_iters, int conservative, double tol_ratio,
+    double* out_x, int* out_iters) {
+  if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !step_data || !step_z || !init_prev_x || !vm_io || !out_x || !out_iters) return -1;
+  if (g_nr_mos.n_size != g_n || !g_sym_r || g_nnz_r <= 0 || !(tol_ratio > 0.0) || max_iters <= 0) return -1;
+  const int load_rc = nr_mos_load_step_ax(step_data);
+  if (load_rc != 0) return load_rc;
+  return nr_mos_solve_core(step_z, init_prev_x, vm_io, gmin, max_iters, conservative, tol_ratio, out_x, out_iters);
+}
+
+// Seed resident MOSFET terminal state (5*n_mos doubles) inside WASM.
+// Returns: 0 = ok, -1 = not setup / bad args
+int slu_nr_mos_set_vm(const double* vm_in) {
+  if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !vm_in || g_nr_mos.n_mos <= 0) return -1;
+  const size_t vm_len = static_cast<size_t>(g_nr_mos.n_mos) * 5;
+  if (g_nr_mos.state_vm.size() != vm_len) g_nr_mos.state_vm.resize(vm_len);
+  if (g_nr_mos.trial_vm.size() != vm_len) g_nr_mos.trial_vm.resize(vm_len);
+  std::memcpy(g_nr_mos.state_vm.data(), vm_in, vm_len * sizeof(double));
+  g_nr_mos.has_state_vm = true;
+  g_nr_mos.has_trial_vm = false;
+  return 0;
+}
+
+// Commit the last converged trial_vm into resident state_vm (O(1) swap).
+// Returns: 0 = ok, -1 = not setup / no converged trial
+int slu_nr_mos_commit_vm() {
+  if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !g_nr_mos.has_trial_vm) return -1;
+  std::swap(g_nr_mos.state_vm, g_nr_mos.trial_vm);
+  g_nr_mos.has_state_vm = true;
+  g_nr_mos.has_trial_vm = false;
+  return 0;
+}
+
+// Resident-state transient step NR solver:
+// - step_data_or_null: pass NULL to reuse previously loaded step_ax (zero-copy skip when step scale/gC unchanged)
+// - v_pred_or_null: pass predicted node voltages (length n_nodes) for in-WASM fetlim/pnjlim warm-start, or NULL to start from state_vm
+// Returns: 1 = converged, 0 = did not converge / singular, -1 = bad args / not setup, -2 = pattern changed
+int slu_nr_mos_solve_step(
+    const double* step_data_or_null, const double* step_z, const double* init_prev_x,
+    const double* v_pred_or_null, double gmin, int max_iters, int conservative, double tol_ratio,
+    double* out_x, int* out_iters) {
+  g_nr_mos.has_trial_vm = false;
+  if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !g_nr_mos.has_state_vm) return -1;
+  if (!step_z || !init_prev_x || !out_x || !out_iters) return -1;
+  if (g_nr_mos.n_size != g_n || !g_sym_r || g_nnz_r <= 0 || !(tol_ratio > 0.0) || max_iters <= 0) return -1;
+
+  if (step_data_or_null != nullptr) {
+    const int load_rc = nr_mos_load_step_ax(step_data_or_null);
+    if (load_rc != 0) return load_rc;
+  } else if (!g_nr_mos.step_ax_loaded) {
+    return -1;
+  }
+
+  const int n_mos = g_nr_mos.n_mos;
+  const size_t vm_len = static_cast<size_t>(n_mos) * 5;
+  const double* state_vm = g_nr_mos.state_vm.data();
+  double* trial_vm = g_nr_mos.trial_vm.data();
+  if (v_pred_or_null != nullptr) {
+    const bool has_gamma = g_nr_mos.has_any_gamma;
+    const int* mD = g_nr_mos.d.data();
+    const int* mG = g_nr_mos.g.data();
+    const int* mS = g_nr_mos.s.data();
+    const int* mB = g_nr_mos.b.data();
+    const double* mPol = g_nr_mos.pol.data();
+    const double* mVto0 = g_nr_mos.vto0.data();
+    const double* mVt = g_nr_mos.vt.data();
+    const double* mVcrit = g_nr_mos.vcrit.data();
+    const uint8_t* mHasBd = g_nr_mos.has_bd.data();
+    const uint8_t* mHasBs = g_nr_mos.has_bs.data();
+    for (int m = 0, baseM = 0; m < n_mos; ++m, baseM += 5) {
+      const int sIdx = mS[m];
+      const int dIdx = mD[m];
+      const int gIdx = mG[m];
+      const double pol = mPol[m];
+      const double vsVal = sIdx >= 0 ? v_pred_or_null[sIdx] : 0.0;
+      const double vdVal = dIdx >= 0 ? v_pred_or_null[dIdx] : 0.0;
+      const double rawGs = pol * ((gIdx >= 0 ? v_pred_or_null[gIdx] : 0.0) - vsVal);
+      const double rawDs = pol * (vdVal - vsVal);
+      trial_vm[baseM] = nr_fetlim(rawGs, state_vm[baseM], mVto0[m]);
+      trial_vm[baseM + 1] = nr_limit_vds(rawDs, state_vm[baseM + 1]);
+      const bool hasBd = mHasBd[m] == 1;
+      const bool hasBs = mHasBs[m] == 1;
+      if (has_gamma || hasBd || hasBs) {
+        const int bIdx = mB[m];
+        const double vbVal = bIdx >= 0 ? v_pred_or_null[bIdx] : 0.0;
+        trial_vm[baseM + 2] = has_gamma ? nr_limit(pol * (vsVal - vbVal), state_vm[baseM + 2], 1.0) : state_vm[baseM + 2];
+        trial_vm[baseM + 3] = hasBd ? nr_pnjlim(pol * (vbVal - vdVal), state_vm[baseM + 3], mVt[m], mVcrit[m]) : state_vm[baseM + 3];
+        trial_vm[baseM + 4] = hasBs ? nr_pnjlim(pol * (vbVal - vsVal), state_vm[baseM + 4], mVt[m], mVcrit[m]) : state_vm[baseM + 4];
+      } else {
+        trial_vm[baseM + 2] = state_vm[baseM + 2];
+        trial_vm[baseM + 3] = state_vm[baseM + 3];
+        trial_vm[baseM + 4] = state_vm[baseM + 4];
+      }
+    }
+  } else {
+    std::memcpy(trial_vm, state_vm, vm_len * sizeof(double));
+  }
+
+  g_nr_mos.has_trial_vm = false;
+  const int rc = nr_mos_solve_core(step_z, init_prev_x, trial_vm, gmin, max_iters, conservative, tol_ratio, out_x, out_iters);
+  if (rc == 1) {
+    g_nr_mos.has_trial_vm = true;
+  }
+  return rc;
 }
 
 void slu_dispose() {

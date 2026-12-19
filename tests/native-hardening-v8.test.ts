@@ -2857,6 +2857,11 @@ describe('native-hardening-v8 regressions', () => {
         nrMosCalls++;
         return origSolveNrMos(...args);
       };
+      const origSolveNrMosStep = wasmSolver.solveNrMosStep.bind(wasmSolver);
+      wasmSolver.solveNrMosStep = (...args) => {
+        nrMosCalls++;
+        return origSolveNrMosStep(...args);
+      };
       try {
         // Run with shared pooled WASM solver (forces sparse WASM NR kernel since N=74 > 64)
         const cktWasmA1 = new NativeCircuit(parseNativeNetlist(netA), {
@@ -3133,6 +3138,11 @@ describe('native-hardening-v8 regressions', () => {
       wasmSolver.solveNrMos = (...args) => {
         nrMosCalls++;
         return origSolveNrMos(...args);
+      };
+      const origSolveNrMosStep = wasmSolver.solveNrMosStep.bind(wasmSolver);
+      wasmSolver.solveNrMosStep = (...args) => {
+        nrMosCalls++;
+        return origSolveNrMosStep(...args);
       };
       try {
         const cktWasm = new NativeCircuit(parseNativeNetlist(net), {
@@ -3417,6 +3427,81 @@ describe('native-hardening-v8 regressions', () => {
         }
       } finally {
         wasm2.dispose();
+      }
+    });
+
+    it('Phase 5B-2A: resident-state WASM MOSFET step ABI skips unchanged stepData, warm-starts vPred, and matches dense on SIMD + scalar', async () => {
+      const stages = 20;
+      const lines = [
+        `* ${stages}-stage CMOS chain for Phase 5B-2A`,
+        'Vdd vdd 0 3.3',
+        'Vin n0 0 PULSE(0 3.3 5n 1n 1n 20n 50n)',
+        '.model NMOS1 NMOS (VTO=0.7 KP=200u LAMBDA=0.02)',
+        '.model PMOS1 PMOS (VTO=-0.7 KP=100u LAMBDA=0.02)',
+      ];
+      for (let i = 0; i < stages; i++) {
+        lines.push(`Mn${i} n${i + 1} n${i} 0 0 NMOS1 W=10u L=1u`);
+        lines.push(`Mp${i} n${i + 1} n${i} vdd vdd PMOS1 W=20u L=1u`);
+        lines.push(`C${i} n${i + 1} 0 50f`);
+      }
+      lines.push('.tran 0.5n 80n', '.end');
+      const cmosNet = lines.join('\n');
+
+      const denseRes = runNativeAnalysis(cmosNet, '.tran 0.5n 80n', { denseFastThreshold: 10_000 });
+      const densePlot = denseRes.raw.plots[0]!;
+      const denseOut = (densePlot.series[densePlot.variables.findIndex((v) => v.name === `v(n${stages})`)] as { kind: 'real'; data: Float64Array }).data;
+
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          expect(solver.supportsNrMosStepKernel).toBe(true);
+          let setVmCalls = 0;
+          let stepCalls = 0;
+          let nullStepDataCalls = 0;
+          let vPredCalls = 0;
+          let commitCalls = 0;
+          const origSetVm = solver.setNrMosVm.bind(solver);
+          const origSolveStep = solver.solveNrMosStep.bind(solver);
+          const origCommit = solver.commitNrMosVm.bind(solver);
+          solver.setNrMosVm = (vm) => {
+            setVmCalls++;
+            return origSetVm(vm);
+          };
+          solver.solveNrMosStep = (stepData, stepZ, initPrevX, vPred, gmin, maxIters, conservative, outX, tolRatio) => {
+            stepCalls++;
+            if (stepData === null) nullStepDataCalls++;
+            if (vPred !== null) vPredCalls++;
+            return origSolveStep(stepData, stepZ, initPrevX, vPred, gmin, maxIters, conservative, outX, tolRatio);
+          };
+          solver.commitNrMosVm = () => {
+            commitCalls++;
+            return origCommit();
+          };
+
+          const sparseRes = runNativeAnalysis(cmosNet, '.tran 0.5n 80n', {
+            createRealSolver: () => solver,
+            ownsSolvers: false,
+            denseFastThreshold: 0,
+          });
+          const sparsePlot = sparseRes.raw.plots[0]!;
+          const sparseOut = (sparsePlot.series[sparsePlot.variables.findIndex((v) => v.name === `v(n${stages})`)] as { kind: 'real'; data: Float64Array }).data;
+
+          expect(setVmCalls).toBe(1);
+          expect(stepCalls).toBeGreaterThan(100);
+          expect(nullStepDataCalls).toBeGreaterThan(0);
+          expect(vPredCalls).toBeGreaterThan(50);
+          expect(commitCalls).toBeGreaterThan(100);
+          expect(commitCalls).toBeLessThanOrEqual(stepCalls);
+          expect(sparseOut.length).toBe(denseOut.length);
+          let maxDiff = 0;
+          for (let k = 0; k < denseOut.length; k++) {
+            const d = Math.abs(sparseOut[k]! - denseOut[k]!);
+            if (d > maxDiff) maxDiff = d;
+          }
+          expect(maxDiff).toBeLessThan(2e-3);
+        } finally {
+          solver.dispose();
+        }
       }
     });
   });

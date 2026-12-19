@@ -52,9 +52,24 @@ export interface SparseSolver {
     outX: Float64Array,
     tolRatio?: number,
   ): { converged: boolean; iters: number } | null;
+  /** Optional resident-state transient step ABI for Level-1 MOSFET NR kernel (Phase 5B-2A). */
+  setNrMosVm?(vm: Float64Array): boolean;
+  solveNrMosStep?(
+    stepData: Float64Array | null,
+    stepZ: Float64Array,
+    initPrevX: Float64Array,
+    vPred: Float64Array | null,
+    gmin: number,
+    maxIters: number,
+    conservative: boolean,
+    outX: Float64Array,
+    tolRatio?: number,
+  ): { converged: boolean; iters: number } | null;
+  commitNrMosVm?(): boolean;
   readonly supportsRealSymbolicReuse?: boolean;
   readonly supportsFusedRealSolve?: boolean;
   readonly supportsNrMosKernel?: boolean;
+  readonly supportsNrMosStepKernel?: boolean;
   readonly nrMosPatternToken?: number;
   readonly realPatternToken?: number;
   /** Monotonic counter incremented on every real factorization/dispose so shared solvers never alias stale LU cache. */
@@ -123,6 +138,13 @@ interface EmscriptenModule {
     vmIo: number, gmin: number, maxIters: number, conservative: number, tolRatio: number,
     outX: number, outIters: number,
   ): number;
+  _slu_nr_mos_set_vm?(vmIn: number): number;
+  _slu_nr_mos_commit_vm?(): number;
+  _slu_nr_mos_solve_step?(
+    stepDataOrNull: number, stepZ: number, initPrevX: number,
+    vPredOrNull: number, gmin: number, maxIters: number, conservative: number, tolRatio: number,
+    outX: number, outIters: number,
+  ): number;
   _slu_pattern_n_r?(): number;
   _slu_pattern_nnz_r?(): number;
   _slu_factorize_c(n: number, nnz: number, indptr: number, indices: number, dataRe: number, dataIm: number): number;
@@ -184,10 +206,12 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private capNrN = 0;
   private capNrMos = 0;
   private pNrPrevX = 0;
+  private pNrVPred = 0;
   private pNrVm = 0;
   private pNrOutIters = 0;
   private nrMosToken = 0;
   private nrMosCount = 0;
+  private nrMosNodes = 0;
   private _realFactorEpoch = 0;
 
   constructor(private readonly mod: EmscriptenModule) {}
@@ -253,9 +277,12 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     const needMos = Math.max(1, nMos);
     if (needN > this.capNrN) {
       if (this.pNrPrevX) this.mod._free(this.pNrPrevX);
+      if (this.pNrVPred) this.mod._free(this.pNrVPred);
       this.pNrPrevX = 0;
+      this.pNrVPred = 0;
       this.capNrN = 0;
       this.pNrPrevX = this.allocChecked(needN * 8);
+      this.pNrVPred = this.allocChecked(needN * 8);
       this.capNrN = needN;
     }
     if (needMos > this.capNrMos) {
@@ -272,12 +299,14 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   private freeNr(): void {
     if (this.pNrPrevX) this.mod._free(this.pNrPrevX);
+    if (this.pNrVPred) this.mod._free(this.pNrVPred);
     if (this.pNrVm) this.mod._free(this.pNrVm);
     if (this.pNrOutIters) this.mod._free(this.pNrOutIters);
-    this.pNrPrevX = this.pNrVm = this.pNrOutIters = 0;
+    this.pNrPrevX = this.pNrVPred = this.pNrVm = this.pNrOutIters = 0;
     this.capNrN = this.capNrMos = 0;
     this.nrMosToken = 0;
     this.nrMosCount = 0;
+    this.nrMosNodes = 0;
   }
 
   /** True when the loaded WASM artifact exports the complex symbolic-reuse ABI. */
@@ -302,6 +331,16 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       this.supportsRealSymbolicReuse &&
       typeof this.mod._slu_nr_mos_setup === 'function' &&
       typeof this.mod._slu_nr_mos_solve === 'function'
+    );
+  }
+
+  /** True when the loaded WASM artifact exports the resident-state transient step ABI for Level-1 MOSFET NR. */
+  get supportsNrMosStepKernel(): boolean {
+    return (
+      this.supportsNrMosKernel &&
+      typeof this.mod._slu_nr_mos_set_vm === 'function' &&
+      typeof this.mod._slu_nr_mos_solve_step === 'function' &&
+      typeof this.mod._slu_nr_mos_commit_vm === 'function'
     );
   }
 
@@ -427,6 +466,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     ) {
       this.nrMosToken = 0;
       this.nrMosCount = 0;
+      this.nrMosNodes = 0;
       return false;
     }
     const nm = params.count;
@@ -449,6 +489,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     ) {
       this.nrMosToken = 0;
       this.nrMosCount = 0;
+      this.nrMosNodes = 0;
       return false;
     }
     const allocs: number[] = [];
@@ -489,10 +530,12 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       if (rc !== 0) {
         this.nrMosToken = 0;
         this.nrMosCount = 0;
+        this.nrMosNodes = 0;
         return false;
       }
       this.nrMosToken = sym.token;
       this.nrMosCount = nm;
+      this.nrMosNodes = params.nNodes;
       return true;
     } finally {
       for (let i = 0; i < allocs.length; i++) this.mod._free(allocs[i]!);
@@ -545,6 +588,94 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     const iters = this.mod.HEAP32[this.pNrOutIters >> 2]!;
     const vmBase = this.pNrVm >> 3;
     vmIo.set(this.mod.HEAPF64.subarray(vmBase, vmBase + vmLen));
+    if (rc === 1) {
+      this.n = sym.n;
+      const xBase = this.pXRe >> 3;
+      outX.set(this.mod.HEAPF64.subarray(xBase, xBase + sym.n));
+      return { converged: true, iters };
+    }
+    return { converged: false, iters };
+  }
+
+  setNrMosVm(vm: Float64Array): boolean {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (!sym || !this.supportsNrMosStepKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return false;
+    const vmLen = this.nrMosCount * 5;
+    if (vm.length < vmLen) return false;
+    this.ensureNr(sym.n, this.nrMosCount);
+    this.mod.HEAPF64.set(vm.length === vmLen ? vm : vm.subarray(0, vmLen), this.pNrVm >> 3);
+    return this.mod._slu_nr_mos_set_vm!(this.pNrVm) === 0;
+  }
+
+  commitNrMosVm(): boolean {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (!sym || !this.supportsNrMosStepKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return false;
+    return this.mod._slu_nr_mos_commit_vm!() === 0;
+  }
+
+  solveNrMosStep(
+    stepData: Float64Array | null,
+    stepZ: Float64Array,
+    initPrevX: Float64Array,
+    vPred: Float64Array | null,
+    gmin: number,
+    maxIters: number,
+    conservative: boolean,
+    outX: Float64Array,
+    tolRatio = 1e-8,
+  ): { converged: boolean; iters: number } | null {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (!sym || !this.supportsNrMosStepKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return null;
+    if (
+      (stepData !== null && stepData.length !== sym.nnz) ||
+      stepZ.length !== sym.n ||
+      initPrevX.length !== sym.n ||
+      (vPred !== null && vPred.length < this.nrMosNodes) ||
+      outX.length < sym.n
+    ) {
+      return null;
+    }
+    this.ensureN(sym.n);
+    this.ensureNnz(sym.nnz);
+    this.ensureNr(sym.n, this.nrMosCount);
+    let pStepData = 0;
+    if (stepData !== null) {
+      this.mod.HEAPF64.set(stepData, this.pDataRe >> 3);
+      pStepData = this.pDataRe;
+    }
+    this.mod.HEAPF64.set(stepZ, this.pBRe >> 3);
+    this.mod.HEAPF64.set(initPrevX, this.pNrPrevX >> 3);
+    let pVPred = 0;
+    if (vPred !== null) {
+      this.mod.HEAPF64.set(
+        vPred.length === this.nrMosNodes ? vPred : vPred.subarray(0, this.nrMosNodes),
+        this.pNrVPred >> 3,
+      );
+      pVPred = this.pNrVPred;
+    }
+    const rc = this.mod._slu_nr_mos_solve_step!(
+      pStepData,
+      this.pBRe,
+      this.pNrPrevX,
+      pVPred,
+      gmin,
+      maxIters,
+      conservative ? 1 : 0,
+      tolRatio,
+      this.pXRe,
+      this.pNrOutIters,
+    );
+    this._realFactorEpoch++;
+    if (rc === -2) {
+      this.symbolicReal = undefined;
+      this.nrMosToken = 0;
+      return null;
+    }
+    if (rc < 0) return null;
+    const iters = this.mod.HEAP32[this.pNrOutIters >> 2]!;
     if (rc === 1) {
       this.n = sym.n;
       const xBase = this.pXRe >> 3;

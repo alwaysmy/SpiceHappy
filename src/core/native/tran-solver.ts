@@ -693,6 +693,42 @@ export function solveTranImpl(
     let adCurVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
     let adNxtVj: Float64Array = new Float64Array(this.compiledJfets.length * 2);
     const adPrevVm = capState !== undefined ? new Float64Array(stateVm.length) : undefined;
+    const canUseWasmNrMosBase =
+      !useDense &&
+      nonlinear &&
+      !this.hasBehavioralOrSwitch &&
+      this.compiledCouplings.length === 0 &&
+      this.compiledTlines.length === 0 &&
+      capState === undefined &&
+      this.compiledDiodes.length === 0 &&
+      this.compiledBjts.length === 0 &&
+      this.compiledJfets.length === 0 &&
+      this.mosSoa.count > 0 &&
+      this.mosSoa.allSimpleLevel1 &&
+      sparsePlan !== undefined &&
+      !sparsePlan.hasAnyMosCap;
+    const syncStateVmFromV = (): void => {
+      const ms = this.mosSoa;
+      for (let m = 0, baseM = 0; m < ms.count; m++, baseM += 5) {
+        const dIdx = ms.d[m]!;
+        const gIdx = ms.g[m]!;
+        const sIdx = ms.s[m]!;
+        const bIdx = ms.b[m]!;
+        const pol = ms.pol[m]!;
+        const vd = dIdx >= 0 ? stateV[dIdx]! : 0;
+        const vg = gIdx >= 0 ? stateV[gIdx]! : 0;
+        const vs = sIdx >= 0 ? stateV[sIdx]! : 0;
+        const vb = bIdx >= 0 ? stateV[bIdx]! : 0;
+        stateVm[baseM] = pol * (vg - vs);
+        stateVm[baseM + 1] = pol * (vd - vs);
+        stateVm[baseM + 2] = pol * (vs - vb);
+        stateVm[baseM + 3] = pol * (vb - vd);
+        stateVm[baseM + 4] = pol * (vb - vs);
+      }
+    };
+    let wasmNrVmSeededToken = 0;
+    let wasmNrStepDataUploaded = false;
+    let wasmNrStepActive = false;
 
     while (t < tstop - tTol) {
       if (totalAccepted > maxAdaptiveSteps) {
@@ -800,6 +836,7 @@ export function solveTranImpl(
           }
           lastSparseScale = scale;
           lastSparseGc = gC;
+          wasmNrStepDataUploaded = false;
         }
 
         if (useFastTranRhs) {
@@ -872,20 +909,6 @@ export function solveTranImpl(
           vPred.set(stateV);
         }
 
-        if (nonlinear && extrapRatio > 0 && attempt === 0 && !forceBe) {
-          // Warm-start junction states from predicted voltage (safely limited via pnjlim/fetlim)
-          this.updateNonlinearState(vPred, stateVd, stateVb, stateVm, adCurVd, adCurVb, adCurVm, false);
-          if (adCurVj.length > 0) {
-            this.initJfetState(stateV, stateVj);
-            this.updateJfetState(vPred, stateVj, adCurVj, false);
-          }
-        } else {
-          adCurVd.set(stateVd);
-          adCurVb.set(stateVb);
-          adCurVm.set(stateVm);
-          if (adCurVj.length > 0) this.initJfetState(stateV, adCurVj);
-        }
-
         let convergedStep = false;
         let itersUsed = 0;
         const maxIters = !nonlinear ? 1 : (gmin > 0 ? 120 : 40);
@@ -893,32 +916,22 @@ export function solveTranImpl(
         adPrevX.set(stateV, 0);
         adPrevX.set(stateI, n);
         const hasBehAd = this.hasBehavioralOrSwitch;
+        const warmStartVPred = nonlinear && extrapRatio > 0 && attempt === 0 && !forceBe;
 
         // Zero-copy WASM Newton-Raphson fast path for pure Level-1 MOSFET sparse circuits:
-        // runs stamp + KLU refactor/solve/residual + fetlim/pnjlim + convergence check inside WASM.
+        // Phase 5B-2A resident-state step ABI skips JS updateNonlinearState, vm copy, and unchanged stepData copy.
         let handledByWasmNr = false;
-        if (
-          !useDense &&
-          nonlinear &&
-          !hasBehAd &&
-          this.compiledCouplings.length === 0 &&
-          this.compiledTlines.length === 0 &&
-          capState === undefined &&
-          this.compiledDiodes.length === 0 &&
-          this.compiledBjts.length === 0 &&
-          this.compiledJfets.length === 0 &&
-          this.mosSoa.count > 0 &&
-          this.mosSoa.allSimpleLevel1 &&
-          sparsePlan !== undefined &&
-          !sparsePlan.hasAnyMosCap
-        ) {
+        let usedWasmStepThisAttempt = false;
+        if (canUseWasmNrMosBase) {
           const rc = this.realCache;
-          const sp = sparsePlan;
+          const sp = sparsePlan!;
           if (
             rc !== undefined &&
-            rc.solver.supportsNrMosKernel === true &&
+            rc.solver.supportsNrMosStepKernel === true &&
             rc.solver.setupNrMos !== undefined &&
-            rc.solver.solveNrMos !== undefined &&
+            rc.solver.setNrMosVm !== undefined &&
+            rc.solver.solveNrMosStep !== undefined &&
+            rc.solver.commitNrMosVm !== undefined &&
             this.realSymbolicToken > 0 &&
             rc.solver.realPatternToken === this.realSymbolicToken &&
             rc.indptr === sp.pattern.csc.indptr &&
@@ -947,13 +960,22 @@ export function solveTranImpl(
                 mosSlots16: sp.mosSlots,
                 diagSlots: sp.diagSlots,
               });
+              wasmNrVmSeededToken = 0;
+              wasmNrStepDataUploaded = false;
             }
-            if (nrReady) {
-              const nrRes = rc.solver.solveNrMos(
-                sp.pattern.stepData,
+            if (nrReady && wasmNrVmSeededToken !== this.realSymbolicToken) {
+              if (wasmNrStepActive) syncStateVmFromV();
+              if (rc.solver.setNrMosVm(stateVm)) {
+                wasmNrVmSeededToken = this.realSymbolicToken;
+                wasmNrStepActive = true;
+              }
+            }
+            if (nrReady && wasmNrVmSeededToken === this.realSymbolicToken) {
+              const nrRes = rc.solver.solveNrMosStep(
+                wasmNrStepDataUploaded ? null : sp.pattern.stepData,
                 adStepZ,
                 adPrevX,
-                adCurVm,
+                warmStartVPred ? vPred : null,
                 gmin,
                 maxIters,
                 conservativeBjt,
@@ -961,10 +983,103 @@ export function solveTranImpl(
                 1e-8,
               );
               if (nrRes !== null) {
+                wasmNrStepDataUploaded = true;
                 itersUsed = nrRes.iters;
                 convergedStep = nrRes.converged;
                 if (convergedStep) solVec = adSolVec;
                 handledByWasmNr = true;
+                usedWasmStepThisAttempt = true;
+              } else {
+                wasmNrStepDataUploaded = false;
+                wasmNrVmSeededToken = 0;
+                if (wasmNrStepActive) {
+                  syncStateVmFromV();
+                  wasmNrStepActive = false;
+                }
+              }
+            }
+          }
+        }
+
+        if (!handledByWasmNr) {
+          if (wasmNrStepActive) {
+            syncStateVmFromV();
+            wasmNrStepActive = false;
+            wasmNrVmSeededToken = 0;
+            wasmNrStepDataUploaded = false;
+          }
+          if (warmStartVPred) {
+            // Warm-start junction states from predicted voltage (safely limited via pnjlim/fetlim)
+            this.updateNonlinearState(vPred, stateVd, stateVb, stateVm, adCurVd, adCurVb, adCurVm, false);
+            if (adCurVj.length > 0) {
+              this.initJfetState(stateV, stateVj);
+              this.updateJfetState(vPred, stateVj, adCurVj, false);
+            }
+          } else {
+            adCurVd.set(stateVd);
+            adCurVb.set(stateVb);
+            adCurVm.set(stateVm);
+            if (adCurVj.length > 0) this.initJfetState(stateV, adCurVj);
+          }
+
+          // Fallback to legacy vmIo WASM NR ABI if resident-state step ABI is not exported
+          if (canUseWasmNrMosBase) {
+            const rc = this.realCache;
+            const sp = sparsePlan!;
+            if (
+              rc !== undefined &&
+              rc.solver.supportsNrMosKernel === true &&
+              rc.solver.setupNrMos !== undefined &&
+              rc.solver.solveNrMos !== undefined &&
+              this.realSymbolicToken > 0 &&
+              rc.solver.realPatternToken === this.realSymbolicToken &&
+              rc.indptr === sp.pattern.csc.indptr &&
+              rc.indices === sp.pattern.csc.indices
+            ) {
+              let nrReady = rc.solver.nrMosPatternToken === this.realSymbolicToken;
+              if (!nrReady) {
+                const ms = this.mosSoa;
+                nrReady = rc.solver.setupNrMos({
+                  nNodes: n,
+                  nSize: size,
+                  count: ms.count,
+                  d: ms.d,
+                  g: ms.g,
+                  s: ms.s,
+                  b: ms.b,
+                  pol: ms.pol,
+                  vto0: ms.vto0,
+                  beta: ms.beta,
+                  lam: ms.lam,
+                  gamma: ms.gamma,
+                  phi: ms.phi,
+                  isat: ms.isat,
+                  vt: ms.vt,
+                  vcrit: ms.vcrit,
+                  mosSlots16: sp.mosSlots,
+                  diagSlots: sp.diagSlots,
+                });
+                wasmNrStepDataUploaded = false;
+                wasmNrVmSeededToken = 0;
+              }
+              if (nrReady) {
+                const nrRes = rc.solver.solveNrMos(
+                  sp.pattern.stepData,
+                  adStepZ,
+                  adPrevX,
+                  adCurVm,
+                  gmin,
+                  maxIters,
+                  conservativeBjt,
+                  adSolVec,
+                  1e-8,
+                );
+                if (nrRes !== null) {
+                  itersUsed = nrRes.iters;
+                  convergedStep = nrRes.converged;
+                  if (convergedStep) solVec = adSolVec;
+                  handledByWasmNr = true;
+                }
               }
             }
           }
@@ -1187,9 +1302,17 @@ export function solveTranImpl(
         for (let i = 0; i < n; i++) stateV[i] = solVec[i]!;
         for (let b = 0; b < nb; b++) stateI[b] = solVec[n + b]!;
         if (adPrevVm !== undefined) adPrevVm.set(stateVm);
-        stateVd.set(adCurVd);
-        stateVb.set(adCurVb);
-        stateVm.set(adCurVm);
+        if (usedWasmStepThisAttempt) {
+          if (!this.realCache?.solver.commitNrMosVm?.()) {
+            wasmNrVmSeededToken = 0;
+            wasmNrStepActive = false;
+            syncStateVmFromV();
+          }
+        } else {
+          stateVd.set(adCurVd);
+          stateVb.set(adCurVb);
+          stateVm.set(adCurVm);
+        }
         if (capState !== undefined) {
           nlPrevDI!.set(capState.dIPrev);
           nlPrevBIbe!.set(capState.bIbePrev);
@@ -1300,6 +1423,7 @@ export function solveTranImpl(
           nextOutStep++;
         }
 
+        const ltePrevHPrev2 = hPrev2;
         hPrev2 = hitBp || tryMethod === 'be' ? 0 : hPrev;
         hPrev = hTry;
         totalAccepted++;
@@ -1326,7 +1450,7 @@ export function solveTranImpl(
             // Optimal cubic/quadratic LTE step-size controller (Hairer-Wanner / SPICE3)
             // with deadband hysteresis [0.92, 1.12] to prevent sawtooth rejections and
             // maximize sparse step-matrix cache hits without relaxing lteLimit.
-            const rawFactor = hPrev2 > 0
+            const rawFactor = ltePrevHPrev2 > 0
               ? 0.9 * Math.cbrt(1.8 / maxErr)
               : 0.9 * Math.sqrt(2.5 / maxErr);
             const maxGrow = itersUsed > 14 ? 0.85 : itersUsed > 10 ? 1.2 : 1.8;
