@@ -3097,6 +3097,7 @@ export class NativeCircuit {
       for (const e of this.elements) {
         if (e.kind === 'K') continue;
         let rep = ufUnionNodes(e.nodes, -1);
+        if (e.ctrlNodes) rep = ufUnionNodes(e.ctrlNodes, rep);
         if ((e.kind === 'F' || e.kind === 'H' || e.kind === 'W') && e.ctrlSrc) {
           const ctrl = elemByName.get(e.ctrlSrc.toUpperCase());
           if (ctrl) rep = ufUnionNodes(ctrl.nodes, rep);

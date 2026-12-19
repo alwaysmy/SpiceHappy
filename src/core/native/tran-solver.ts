@@ -749,6 +749,7 @@ export function solveTranImpl(
     // Provides unlimited reflection depth while keeping unrelated clocks/matched lines noise-free.
     const nTlines = this.compiledTlines.length;
     const tlineBpTimes: number[] = [];
+    const tlineBpFromSrc: number[] = [];
     const MAX_TLINE_BP_HEAP = 200_000;
     const tlineLastSched = new Float64Array(nTlines);
     const tlinePendW1 = new Float64Array(nTlines);
@@ -759,6 +760,7 @@ export function solveTranImpl(
     const tlinePendCheck = new Uint8Array(nTlines);
     let pendingTlineBpT = nTlines > 0 ? 0 : -1;
     let pendingTlineSmooth = false;
+    let pendingTlineFromSrc = false;
     if (nTlines > 0) {
       tlineLastSched.fill(-1);
       tlinePendCheck.fill(1);
@@ -768,7 +770,7 @@ export function solveTranImpl(
         tlinePendW2[ti] = tl.histV2[0]! + tl.z0 * tl.histI2[0]!;
       }
     }
-    const pushTlineBp = (tb: number): void => {
+    const pushTlineBp = (tb: number, fromSrc = 0): void => {
       if (!(tb > tTol && tb < tstop - tTol)) return;
       if (tlineBpTimes.length >= MAX_TLINE_BP_HEAP) {
         throw new Error(
@@ -777,17 +779,21 @@ export function solveTranImpl(
       }
       let idx = tlineBpTimes.length;
       tlineBpTimes.push(tb);
+      tlineBpFromSrc.push(fromSrc);
       while (idx > 0) {
         const parent = (idx - 1) >> 1;
         if (tlineBpTimes[parent]! <= tb) break;
         tlineBpTimes[idx] = tlineBpTimes[parent]!;
+        tlineBpFromSrc[idx] = tlineBpFromSrc[parent]!;
         idx = parent;
       }
       tlineBpTimes[idx] = tb;
+      tlineBpFromSrc[idx] = fromSrc;
     };
     const popTlineBp = (): number => {
-      const tb = tlineBpTimes[0]!;
+      const fromSrc = tlineBpFromSrc[0]!;
       const lastT = tlineBpTimes.pop()!;
+      const lastSrc = tlineBpFromSrc.pop()!;
       const len = tlineBpTimes.length;
       if (len > 0) {
         let idx = 0;
@@ -798,11 +804,13 @@ export function solveTranImpl(
           const child = right < len && tlineBpTimes[right]! < tlineBpTimes[left]! ? right : left;
           if (tlineBpTimes[child]! >= lastT) break;
           tlineBpTimes[idx] = tlineBpTimes[child]!;
+          tlineBpFromSrc[idx] = tlineBpFromSrc[child]!;
           idx = child;
         }
         tlineBpTimes[idx] = lastT;
+        tlineBpFromSrc[idx] = lastSrc;
       }
-      return tb;
+      return fromSrc;
     };
 
     while (t < tstop - tTol) {
@@ -1435,6 +1443,8 @@ export function solveTranImpl(
               const s2New = (w2Now - tlinePendW2[ti]!) / dtPend;
               let s1Pred = s1Old;
               let s2Pred = s2Old;
+              let isLinear1 = false;
+              let isLinear2 = false;
               // Quadratic (2nd-order divided-difference) slope predictor when 3 smooth pre-breakpoint
               // samples exist: cancels smooth C^2 curvature (e.g. SIN/RC) while preserving 100% of
               // true PWL/PULSE slope discontinuities (including small pulses on steep ramps).
@@ -1452,29 +1462,35 @@ export function solveTranImpl(
                   const extrap = (dt1 + dtPend) / (dt2 + dt1);
                   s1Pred = s1Old + (s1Old - s1Prev2) * extrap;
                   s2Pred = s2Old + (s2Old - s2Prev2) * extrap;
+                  // On locally linear (zero-curvature) traveling waves originating from an explicit
+                  // source corner, the quadratic predictor has zero curvature error, so we can drop
+                  // the 5e-4 smooth-curvature margin and preserve arbitrarily small reflected pulses.
+                  isLinear1 = Math.abs(s1Old - s1Prev2) <= 1e-5 * Math.max(Math.abs(s1Old), Math.abs(s1Prev2), 1e-12);
+                  isLinear2 = Math.abs(s2Old - s2Prev2) <= 1e-5 * Math.max(Math.abs(s2Old), Math.abs(s2Prev2), 1e-12);
                 }
               }
               const dSlope1 = Math.abs(s1New - s1Pred);
               const dSlope2 = Math.abs(s2New - s2Pred);
               // Pure slope-discontinuity check (SPICE3f5 TRAaccept): invariant to DC bias and dtPend.
-              // 5e-4 (0.05%) stays >10x above quadratic SIN curvature error (~4e-5) while catching
-              // reflections of tiny pulses on steep ramps; explicit own-component source corners
-              // bypass this check altogether via tlineSrcBps.
+              // 5e-4 (0.05%) stays >10x above quadratic SIN curvature error (~4e-5); zero relative
+              // floor when reflecting a source-origin corner on a locally linear wave.
               const dtMin = hPrev > 0 && hPrev < dtPend ? hPrev : dtPend;
               const physFloor = 1e-9 / tl.td;
+              const rel1 = pendingTlineFromSrc && isLinear1 ? 0 : 5e-4;
+              const rel2 = pendingTlineFromSrc && isLinear2 ? 0 : 5e-4;
               const tol1 =
-                5e-4 * Math.max(Math.abs(s1New), Math.abs(s1Pred), Math.abs(s1Old)) +
+                rel1 * Math.max(Math.abs(s1New), Math.abs(s1Pred), Math.abs(s1Old)) +
                 (1e-11 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               const tol2 =
-                5e-4 * Math.max(Math.abs(s2New), Math.abs(s2Pred), Math.abs(s2Old)) +
+                rel2 * Math.max(Math.abs(s2New), Math.abs(s2Pred), Math.abs(s2Old)) +
                 (1e-11 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               if (dSlope1 > tol1 || dSlope2 > tol2) {
                 const tb = pendingTlineBpT + tl.td;
                 if (tb - tlineLastSched[ti]! > tTol) {
                   tlineLastSched[ti] = tb;
-                  pushTlineBp(tb);
+                  pushTlineBp(tb, pendingTlineFromSrc ? 1 : 0);
                 }
               }
             }
@@ -1576,12 +1592,13 @@ export function solveTranImpl(
         if (hitBp && t < tstop - tTol) {
           let hitSrcBp = false;
           let hitTlineBp = false;
+          let hitTlineFromSrc = false;
           while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) {
             hitSrcBp = true;
             bpIdx++;
           }
           while (tlineBpTimes.length > 0 && tlineBpTimes[0]! <= t + tTol) {
-            popTlineBp();
+            if (popTlineBp() !== 0) hitTlineFromSrc = true;
             hitTlineBp = true;
           }
           if (hitTlineBp && !hitSrcBp) {
@@ -1608,7 +1625,7 @@ export function solveTranImpl(
                 const tb = t + tl.td;
                 if (tb - tlineLastSched[ti]! > tTol) {
                   tlineLastSched[ti] = tb;
-                  pushTlineBp(tb);
+                  pushTlineBp(tb, 1);
                 }
               } else if (hitTlineBp) {
                 // Delayed T-line arrival: arm TRAaccept reflection corner detector for next step.
@@ -1634,6 +1651,7 @@ export function solveTranImpl(
             if (anyPendingCheck) {
               pendingTlineBpT = t;
               pendingTlineSmooth = ltePrevHPrev2 > 0;
+              pendingTlineFromSrc = hitTlineFromSrc;
             }
           }
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
