@@ -3617,13 +3617,15 @@ describe('native-hardening-v8 regressions', () => {
         const vRx = (epPlot.series[epPlot.variables.findIndex((v) => v.name === 'v(rx)')] as { kind: 'real'; data: Float64Array }).data;
         expect(Math.abs(vRx[80]! - 0.5005)).toBeLessThan(1e-7);
       }
-      const makeMismatchRamp = (ampV: number): number => {
+      const makeMismatchRamp = (ampV: number, clkDelay: string | null): number => {
         const net = [
           '* P0-2g Mismatched T-line 3rd-hop reflection of 10uV ramp pulse',
           `V1 in 0 PWL(0 0 0.9n 0.9 1n ${1 + ampV} 1.1n 1.1 2n 2 200n 2)`,
           'Rs in p1 1',
           'T1 p1 0 rx 0 Z0=50 TD=79n',
           'Rterm rx 0 10k',
+          clkDelay ? `V2 aux 0 PULSE(0 1 ${clkDelay} 1n 1n 3n 300n)` : 'V2 aux 0 0',
+          'R2 aux 0 1k',
           '.tran 1n 500n',
           '.end',
         ].join('\n');
@@ -3631,7 +3633,9 @@ describe('native-hardening-v8 regressions', () => {
         return (p.series[p.variables.findIndex((v) => v.name === 'v(rx)')] as { kind: 'real'; data: Float64Array }).data[238]!;
       };
       const expected3rdHop = 1e-5 * ((50 / 51) * (20000 / 10050) * ((-49 / 51) * (9950 / 10050)));
-      expect(Math.abs(makeMismatchRamp(1e-5) - makeMismatchRamp(0) - expected3rdHop)).toBeLessThan(1e-7);
+      for (const clkDelay of [null, '79.999n', '79.9999n', '158.999n'] as const) {
+        expect(Math.abs(makeMismatchRamp(1e-5, clkDelay) - makeMismatchRamp(0, clkDelay) - expected3rdHop)).toBeLessThan(1e-7);
+      }
 
       // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps without regressing steps*12
       const hiFreqSinNet = [

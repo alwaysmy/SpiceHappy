@@ -1449,24 +1449,26 @@ export function solveTranImpl(
               // samples exist: cancels smooth C^2 curvature (e.g. SIN/RC) while preserving 100% of
               // true PWL/PULSE slope discontinuities (including small pulses on steep ramps).
               const preLen = tl.histT.length;
-              if (pendingTlineSmooth && preLen >= 3) {
+              if (preLen >= 3) {
                 const dt1 = tl.histT[preLen - 1]! - tl.histT[preLen - 2]!;
                 const dt2 = tl.histT[preLen - 2]! - tl.histT[preLen - 3]!;
-                if (dt1 > 0 && dt2 > 0 && dt1 + dtPend <= 4 * (dt2 + dt1)) {
+                if (dt1 > 0 && dt2 > 0) {
                   const w1P1 = tl.histV1[preLen - 2]! + tl.z0 * tl.histI1[preLen - 2]!;
                   const w2P1 = tl.histV2[preLen - 2]! + tl.z0 * tl.histI2[preLen - 2]!;
                   const w1P2 = tl.histV1[preLen - 3]! + tl.z0 * tl.histI1[preLen - 3]!;
                   const w2P2 = tl.histV2[preLen - 3]! + tl.z0 * tl.histI2[preLen - 3]!;
                   const s1Prev2 = (w1P1 - w1P2) / dt2;
                   const s2Prev2 = (w2P1 - w2P2) / dt2;
-                  const extrap = (dt1 + dtPend) / (dt2 + dt1);
-                  s1Pred = s1Old + (s1Old - s1Prev2) * extrap;
-                  s2Pred = s2Old + (s2Old - s2Prev2) * extrap;
                   // On locally linear (zero-curvature) traveling waves originating from an explicit
-                  // source corner, the quadratic predictor has zero curvature error, so we can drop
-                  // the 5e-4 smooth-curvature margin and preserve arbitrarily small reflected pulses.
+                  // source corner, drop the 5e-4 smooth-curvature margin even if an adjacent
+                  // unrelated clock breakpoint shrank dt1/dt2 below the quadratic extrapolation guard.
                   isLinear1 = Math.abs(s1Old - s1Prev2) <= 1e-5 * Math.max(Math.abs(s1Old), Math.abs(s1Prev2), 1e-12);
                   isLinear2 = Math.abs(s2Old - s2Prev2) <= 1e-5 * Math.max(Math.abs(s2Old), Math.abs(s2Prev2), 1e-12);
+                  if (pendingTlineSmooth && dt1 + dtPend <= 4 * (dt2 + dt1)) {
+                    const extrap = (dt1 + dtPend) / (dt2 + dt1);
+                    s1Pred = s1Old + (s1Old - s1Prev2) * extrap;
+                    s2Pred = s2Old + (s2Old - s2Prev2) * extrap;
+                  }
                 }
               }
               const dSlope1 = Math.abs(s1New - s1Pred);
