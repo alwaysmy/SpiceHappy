@@ -18,7 +18,7 @@
 | T | `T1 p1 p2 p3 p4 Z0=50 TD=10n` | 无损传输线（Branin 时域延迟线 + 频域精确 ABCD 矩阵 AC） |
 | E / G | `E1 out 0 in 0 100k` / `VALUE={...}` / `TABLE` / `POLY(n)` | VCVS / VCCS；支持通用表达式 `VALUE={...}`、`TABLE`、`IF`、`LIMIT` 与 `POLY(n)` 降阶 |
 | F / H | `F1 a 0 V1 2` / `POLY(n)` | CCCS / CCVS，控制源必须是 V/E/H/L；支持 `POLY(n)` 降阶 |
-| B | `B1 out 0 V=0.5*V(in)^2` / `I=...` | 通用非线性行为电压/电流源（支持数值雅可比 AC 小信号线性化、DC 与瞬态） |
+| B | `B1 out 0 V=0.5*V(in)^2` / `I=...` | 通用非线性行为电压/电流源（支持 `time`、`ddt()`、`idt()`/`sdt()` 与数值雅可比 AC 小信号线性化、DC 与瞬态） |
 | S / W | `S1 a b c d SWMOD` / `W1 a b Vctrl ISWMOD` | 平滑压控/流控开关（支持 `Vt`/`Vh`/`Ron`/`Roff` 及反转 `Ion < Ioff`） |
 | D | `D1 a 0 [model] [Is/N/BV/IBV/Rs/Cjo/Vj/M/Tt/Fc]` | 指数模型 + BV/IBV 击穿 + 串联电阻 `Rs` 展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态） |
 | Q | `Q1 c b e [s] [model] [Is/Bf/Br/Vaf/Nf/Nr]` | Ebers-Moll + Forward Early（`Vaf`）+ `Nf`/`Nr`；完整支持 **NPN & PNP** 极性 |
@@ -37,7 +37,8 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | 卡片 | 支持 | 备注 |
 |---|---|---|
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
-| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 默认 LTE 自适应步长（Trap/BDF2 + 断点锁定 + 步长折半重试，也支持固定步长）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制最大步长；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
+| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 默认 LTE 自适应步长（支持 `.options method=trap\|modtrap\|gear\|be` + 断点锁定 + 步长折半重试，也支持固定步长）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制最大步长；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
+| `.fra [startup]` | ✅ | LTspice 24 兼容的时域频率响应分析（`@` 注入源 / `&` 探针、`dec/oct/lin/flist/fcoarse`、分段 `nmax`、斜坡 `pp`、环路增益/输出阻抗与相位/增益裕度） |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic` = UIC 瞬态初值（电容初压由两端节点电压差决定、电感初流直接指定）；`.nodeset` = DC 工作点 Newton 初值猜测。未知节点/未知电感/非法语法/`.ic` 无 UIC 全部 fail-closed，详见 §1.2 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含 D `Cjo/Vj/M/Fc/Tt`、Q `Cje/Cjc/Tf/Tr`、M Meyer/结电容、J/Z `Cgs/Cgd/Pb/Fc`） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
@@ -318,7 +319,7 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 > 注：`.subckt`/`.param`/`.func`/`.include`、非线性 AC 小信号、LTE 自适应瞬态、通用器件（`K`/`T`/`J`/`Z`/`S`/`W`/`B`/`A`/`VDMOS`/`POLY(n)`）、`EXP`/`SFFM` 波形以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
 
 - `.meas` 仅支持 §1.1 的常用子集：`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
-- `.noise` / `.tf` / `.pz` / `.control`（`.step` 仅支持线性/`list`/`oct`/`dec` 参数与 `TEMP` 扫描；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
+- `.pz` / `.control`（`.tf`、`.noise`、`.fra` 均已原生支持；`.step` 仅支持线性/`list`/`oct`/`dec` 参数与 `TEMP` 扫描；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
 - `AM` 调幅时域波形（`PULSE`/`SIN`/`PWL`/`EXP`/`SFFM` 已支持）。
 - 高阶器件物理：默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、MOS 源漏串联电阻 `RD`/`RS`/`RSH` 与侧壁电容 `CJSW`/`MJSW`（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Cje`/`Cjc`/`Tf`/`Tr`、MOS Level-1 Meyer/结电容与 J/Z `Rd`/`Rs`/`Cgs`/`Cgd` 均已原生支持）。
 - `.ic` 只支持 `v(node)`/`i(Lname)` 且必须配 UIC；`.nodeset` 只支持 `v(node)`；差分 `v(a,b)` 与未列出的 `.ic` 形式 fail-closed。
@@ -345,7 +346,9 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 | `src/core/sim/contract.ts` | `SimRequest/SimResult` |
 | `src/core/sim/split.ts` | 分析拆分与 `.meas` 归属 |
 | `src/core/sim/execute.ts` | 任务矩阵、并行、结果合并（native `.meas` → `measurements`） |
-| `wasm/sparse_solver.cpp` | Eigen SparseLU C ABI（实数 + 复数） |
+| `src/core/native/tf-noise-solver.ts` | `.tf` 传递函数与伴随 `.noise`（热/散粒/闪烁噪声）求解器 |
+| `src/core/native/fra-solver.ts` | LTspice 24 兼容时域频率响应分析（`@`/`&`/`.fra`） |
+| `wasm/sparse_solver.cpp` | SuiteSparse KLU 2.3.6 WASM（默认，含融合分解求解与零拷贝 NR MOSFET 内核）+ Eigen 3.4.0 回退 C ABI |
 | `scripts/bench-native.ts` | 规模基准 |
 
 
@@ -353,8 +356,8 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 
 ### 9.1 四级 DC 收敛与 LTE 自适应瞬态
 - **四级 DC 工作点收敛**：直解 Newton（SPICE3 `pnjlim`/`fetlim` 结压限幅）→ Gmin stepping → Source stepping → Stage 4 伪瞬态延拓（PTC，Pseudo-Transient Continuation），覆盖强滞回锁存器、高增益差分级与陡峭齐纳击穿电路。
-- **LTE 自适应瞬态与断点锁定**：大步数非线性瞬态（`steps >= 400`，稠密快速路径）自动锁定所有 `PULSE`/`PWL` 跳变断点，硬切换首步采用 BE 阻尼并在失败时自动触发步长二分重试（step-halving retry），最终精确插值回 `.tran` 输出网格（保持 `.meas`/`.four` 契约不变）。
-- **零分配稠密 LU 快速路径**：节点 + 支路数 `N <= 64` 自动启用零分配稠密 LU 与高速 DC/OP 蒙特卡洛路径；大电路自动走 WASM Eigen SparseLU。
+- **LTE 自适应瞬态与断点锁定**：统一稠密与稀疏（`RealFastPattern`）二阶差分 LTE 自适应瞬态，支持 `.options method=trap|modtrap|gear|be`、自动锁定所有 `PULSE`/`PWL` 跳变断点、硬切换首步 BE 阻尼与步长折半重试，最终精确插值回 `.tran` 输出网格（保持 `.meas`/`.four` 契约不变）。
+- **零分配稠密 LU 与 WASM KLU 稀疏路径**：中小电路（`N <= 64`）启用零分配稠密 LU 快速路径；大规模稀疏电路走 WASM SuiteSparse KLU 2.3.6（符号复用 + 融合 `slu_factor_solve_r` + 零拷贝 `slu_nr_mos_*` NR MOSFET 内核）。
 
 ### 9.2 SPICE3 语法兼容
 - MOSFET `.model` 显式 `Level=1` 白名单放行（`Level != 1` 继续 fail-closed）。
