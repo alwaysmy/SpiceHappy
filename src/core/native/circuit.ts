@@ -1161,10 +1161,20 @@ export class NativeCircuit {
     capVals: Float64Array;
     indSlots: Int32Array;
     indVals: Float64Array;
+    couplingSlots: Int32Array; // stride 2: [slot(k1,k2), slot(k2,k1)]
+    couplingM: Float64Array;
     diodeSlots: Int32Array;
     bjtSlots: Int32Array;
     mosSlots: Int32Array;
     jfetSlots: Int32Array;
+    switchSlots: Int32Array; // stride 8: [aa, bb, ab, ba, aca, acb, bca, bcb]
+    behSlots: Array<{
+      kind: 'i' | 'v';
+      k: number;
+      slotA: Map<number, number>;
+      slotB: Map<number, number>;
+      slotK: Map<number, number>;
+    }>;
     // Device bypass caches (flat typed arrays, zero per-iter allocations)
     dCacheValid: Uint8Array;
     dCacheV: Float64Array;
@@ -1275,6 +1285,41 @@ export class NativeCircuit {
       }
     }
 
+    // Coupled inductors: `compiledLinear` skips L when couplings exist, so stamp L + K here
+    const couplingPairs: Array<{ k1: number; k2: number; m: number }> = [];
+    if (this.compiledCouplings.length > 0) {
+      for (const e of this.inds) {
+        const k = bidx.get(e.name);
+        if (k === undefined) throw new Error(`inductor ${e.name} has no branch row`);
+        const i = this.index.get(e.nodes[0]!) ?? -1;
+        const j = this.index.get(e.nodes[1]!) ?? -1;
+        addBranch(i, j, k);
+        builder.reserve(k, k);
+        indNodes.push({ k, val: e.value });
+      }
+      for (const cp of this.compiledCouplings) {
+        const k1 = bidx.get(cp.l1Name);
+        const k2 = bidx.get(cp.l2Name);
+        if (k1 === undefined || k2 === undefined) continue;
+        builder.reserve(k1, k2);
+        builder.reserve(k2, k1);
+        couplingPairs.push({ k1, k2, m: cp.m });
+      }
+    }
+
+    // Lossless transmission lines (static transient MNA stamps; history RHS filled per step)
+    for (const tl of this.compiledTlines) {
+      const k1 = bidx.get(tl.b1Name);
+      const k2 = bidx.get(tl.b2Name);
+      if (k1 === undefined || k2 === undefined) continue;
+      if (tl.n1p >= 0) { builder.add(tl.n1p, k1, 1); builder.add(k1, tl.n1p, 1); }
+      if (tl.n1m >= 0) { builder.add(tl.n1m, k1, -1); builder.add(k1, tl.n1m, -1); }
+      builder.add(k1, k1, -tl.z0);
+      if (tl.n2p >= 0) { builder.add(tl.n2p, k2, 1); builder.add(k2, tl.n2p, 1); }
+      if (tl.n2m >= 0) { builder.add(tl.n2m, k2, -1); builder.add(k2, tl.n2m, -1); }
+      builder.add(k2, k2, -tl.z0);
+    }
+
     // Reserve nonlinear device structural slots
     for (let d = 0; d < this.compiledDiodes.length; d++) {
       const dev = this.compiledDiodes[d]!;
@@ -1308,6 +1353,49 @@ export class NativeCircuit {
       builder.reserve(s, s); builder.reserve(s, g); builder.reserve(s, d);
       builder.reserve(g, g); builder.reserve(g, s); builder.reserve(g, d);
     }
+    for (const sw of this.compiledSwitches) {
+      builder.reserve(sw.a, sw.a);
+      builder.reserve(sw.b, sw.b);
+      builder.reserve(sw.a, sw.b);
+      builder.reserve(sw.b, sw.a);
+      if (sw.kind === 'S') {
+        builder.reserve(sw.a, sw.ca);
+        builder.reserve(sw.a, sw.cb);
+        builder.reserve(sw.b, sw.ca);
+        builder.reserve(sw.b, sw.cb);
+      } else if (sw.ctrlSrc) {
+        const cb = bidx.get(sw.ctrlSrc) ?? -1;
+        builder.reserve(sw.a, cb);
+        builder.reserve(sw.b, cb);
+      }
+    }
+    const behColSets: Array<{ kind: 'i' | 'v'; k: number; cols: Set<number> }> = [];
+    for (const beh of this.compiledBehaviorals) {
+      const cols = new Set<number>();
+      for (const vr of beh.expr.vars) {
+        if (vr.kind === 'v') {
+          const ia = this.index.get(vr.pos) ?? -1;
+          const ib = vr.neg ? (this.index.get(vr.neg) ?? -1) : -1;
+          if (ia >= 0) cols.add(ia);
+          if (ib >= 0) cols.add(ib);
+        } else {
+          const kb = bidx.get(vr.source) ?? -1;
+          if (kb >= 0) cols.add(kb);
+        }
+      }
+      if (beh.kind === 'i') {
+        for (const col of cols) {
+          builder.reserve(beh.a, col);
+          builder.reserve(beh.b, col);
+        }
+        behColSets.push({ kind: 'i', k: -1, cols });
+      } else {
+        const k = bidx.get(beh.e.name)!;
+        addBranch(beh.a, beh.b, k);
+        for (const col of cols) builder.reserve(k, col);
+        behColSets.push({ kind: 'v', k, cols });
+      }
+    }
 
     const pattern = new RealFastPattern(builder);
     const diagSlots = new Int32Array(n);
@@ -1329,6 +1417,15 @@ export class NativeCircuit {
     for (let l = 0; l < indNodes.length; l++) {
       indSlots[l] = pattern.slot(indNodes[l]!.k, indNodes[l]!.k);
       indVals[l] = indNodes[l]!.val;
+    }
+
+    const couplingSlots = new Int32Array(couplingPairs.length * 2);
+    const couplingM = new Float64Array(couplingPairs.length);
+    for (let c = 0; c < couplingPairs.length; c++) {
+      const cp = couplingPairs[c]!;
+      couplingSlots[2 * c] = pattern.slot(cp.k1, cp.k2);
+      couplingSlots[2 * c + 1] = pattern.slot(cp.k2, cp.k1);
+      couplingM[c] = cp.m;
     }
 
     const diodeSlots = new Int32Array(this.compiledDiodes.length * 4);
@@ -1396,6 +1493,45 @@ export class NativeCircuit {
       jfetSlots[o + 8] = pattern.slot(g, d);
     }
 
+    const switchSlots = new Int32Array(this.compiledSwitches.length * 8);
+    switchSlots.fill(-1);
+    for (let si = 0; si < this.compiledSwitches.length; si++) {
+      const sw = this.compiledSwitches[si]!;
+      const o = 8 * si;
+      switchSlots[o] = pattern.slot(sw.a, sw.a);
+      switchSlots[o + 1] = pattern.slot(sw.b, sw.b);
+      switchSlots[o + 2] = pattern.slot(sw.a, sw.b);
+      switchSlots[o + 3] = pattern.slot(sw.b, sw.a);
+      if (sw.kind === 'S') {
+        switchSlots[o + 4] = pattern.slot(sw.a, sw.ca);
+        switchSlots[o + 5] = pattern.slot(sw.a, sw.cb);
+        switchSlots[o + 6] = pattern.slot(sw.b, sw.ca);
+        switchSlots[o + 7] = pattern.slot(sw.b, sw.cb);
+      } else if (sw.ctrlSrc) {
+        const cb = bidx.get(sw.ctrlSrc) ?? -1;
+        switchSlots[o + 4] = pattern.slot(sw.a, cb);
+        switchSlots[o + 6] = pattern.slot(sw.b, cb);
+      }
+    }
+
+    const behSlots = behColSets.map((entry, bi) => {
+      const beh = this.compiledBehaviorals[bi]!;
+      const slotA = new Map<number, number>();
+      const slotB = new Map<number, number>();
+      const slotK = new Map<number, number>();
+      if (entry.kind === 'i') {
+        for (const col of entry.cols) {
+          if (beh.a >= 0) slotA.set(col, pattern.slot(beh.a, col));
+          if (beh.b >= 0) slotB.set(col, pattern.slot(beh.b, col));
+        }
+      } else {
+        for (const col of entry.cols) {
+          slotK.set(col, pattern.slot(entry.k, col));
+        }
+      }
+      return { kind: entry.kind, k: entry.k, slotA, slotB, slotK };
+    });
+
     return {
       pattern,
       bidx,
@@ -1404,10 +1540,14 @@ export class NativeCircuit {
       capVals,
       indSlots,
       indVals,
+      couplingSlots,
+      couplingM,
       diodeSlots,
       bjtSlots,
       mosSlots,
       jfetSlots,
+      switchSlots,
+      behSlots,
       dCacheValid: new Uint8Array(this.compiledDiodes.length),
       dCacheV: new Float64Array(this.compiledDiodes.length),
       dCachePrevV: new Float64Array(this.compiledDiodes.length),
@@ -1685,6 +1825,8 @@ export class NativeCircuit {
     curX?: Float64Array,
     vj?: Float64Array,
     dtPrev = 0,
+    time = 0,
+    behState?: BehavioralTranState,
   ): void {
     const data = plan.pattern.data;
     const ic = stepIntegratorCoeffs(method, dt, dtPrev);
@@ -2494,12 +2636,366 @@ export class NativeCircuit {
       }
     }
 
+    // 5. Voltage / current controlled switches (S, W)
+    if (this.compiledSwitches.length > 0 && curX !== undefined) {
+      const sSlots = plan.switchSlots;
+      for (let si = 0; si < this.compiledSwitches.length; si++) {
+        const sw = this.compiledSwitches[si]!;
+        let ctrl = 0;
+        let ctrlBranch = -1;
+        if (sw.kind === 'S') {
+          ctrl = (sw.ca >= 0 ? curX[sw.ca]! : 0) - (sw.cb >= 0 ? curX[sw.cb]! : 0);
+        } else if (sw.ctrlSrc) {
+          ctrlBranch = plan.bidx.get(sw.ctrlSrc) ?? -1;
+          ctrl = ctrlBranch >= 0 ? curX[ctrlBranch]! : 0;
+        }
+        const { g, dg } = evalSmoothSwitch(sw, ctrl);
+        const va = sw.a >= 0 ? curX[sw.a]! : 0;
+        const vbv = sw.b >= 0 ? curX[sw.b]! : 0;
+        const gm = dg * (va - vbv);
+        const o = 8 * si;
+        if (sSlots[o]! >= 0) data[sSlots[o]!]! += g;
+        if (sSlots[o + 1]! >= 0) data[sSlots[o + 1]!]! += g;
+        if (sSlots[o + 2]! >= 0) data[sSlots[o + 2]!]! -= g;
+        if (sSlots[o + 3]! >= 0) data[sSlots[o + 3]!]! -= g;
+        if (gm !== 0) {
+          const ieq = -gm * ctrl;
+          if (sw.kind === 'S') {
+            if (sSlots[o + 4]! >= 0) data[sSlots[o + 4]!]! += gm;
+            if (sSlots[o + 5]! >= 0) data[sSlots[o + 5]!]! -= gm;
+            if (sSlots[o + 6]! >= 0) data[sSlots[o + 6]!]! -= gm;
+            if (sSlots[o + 7]! >= 0) data[sSlots[o + 7]!]! += gm;
+            if (sw.a >= 0) z[sw.a]! -= ieq;
+            if (sw.b >= 0) z[sw.b]! += ieq;
+          } else if (ctrlBranch >= 0) {
+            if (sSlots[o + 4]! >= 0) data[sSlots[o + 4]!]! += gm;
+            if (sSlots[o + 6]! >= 0) data[sSlots[o + 6]!]! -= gm;
+            if (sw.a >= 0) z[sw.a]! -= ieq;
+            if (sw.b >= 0) z[sw.b]! += ieq;
+          }
+        }
+      }
+    }
+
+    // 6. Behavioral V/I sources (B)
+    if (this.compiledBehaviorals.length > 0 && curX !== undefined) {
+      const behCtx = dt > 0 || time !== 0 ? this.behCtxScratch : undefined;
+      if (behCtx !== undefined) {
+        const ddtIc = dt > 0 ? stepIntegratorCoeffs(method === 'be' || dtPrev <= 0 ? 'be' : 'gear', dt, dtPrev) : undefined;
+        behCtx.time = time;
+        behCtx.dt = dt;
+        behCtx.a0 = alpha;
+        behCtx.a1 = a1;
+        behCtx.a2 = a2;
+        behCtx.b1 = b1;
+        behCtx.ddtA0 = ddtIc !== undefined ? ddtIc.a0 : 0;
+        behCtx.ddtA1 = ddtIc !== undefined ? ddtIc.a1 : 0;
+        behCtx.ddtA2 = ddtIc !== undefined ? ddtIc.a2 : 0;
+        behCtx.state = behState;
+      }
+      for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
+        const beh = this.compiledBehaviorals[bi]!;
+        const bs = plan.behSlots[bi]!;
+        const { val, partials } = evalBehavioralMna(beh, curX, this.index, plan.bidx, behCtx);
+        let linSum = 0;
+        for (const [col, deriv] of partials) linSum += deriv * (curX[col] ?? 0);
+        const rhsEq = val - linSum;
+        if (beh.kind === 'i') {
+          if (beh.a >= 0) {
+            for (const [col, deriv] of partials) {
+              const slot = bs.slotA.get(col);
+              if (slot !== undefined && slot >= 0) data[slot]! += deriv;
+            }
+            z[beh.a]! -= rhsEq;
+          }
+          if (beh.b >= 0) {
+            for (const [col, deriv] of partials) {
+              const slot = bs.slotB.get(col);
+              if (slot !== undefined && slot >= 0) data[slot]! -= deriv;
+            }
+            z[beh.b]! += rhsEq;
+          }
+        } else {
+          for (const [col, deriv] of partials) {
+            const slot = bs.slotK.get(col);
+            if (slot !== undefined && slot >= 0) data[slot]! -= deriv;
+          }
+          z[bs.k]! += rhsEq;
+        }
+      }
+    }
+
     if (gmin > 0) {
       const diag = plan.diagSlots;
       for (let i = 0; i < n; i++) {
         data[diag[i]!]! += gmin;
       }
     }
+  }
+
+  /**
+   * VACASK / SPICE3 DEVconvTest-style nonlinear current-residual convergence check.
+   * Called only after node voltage & junction increments pass tolerance, to prevent
+   * false convergence on high-impedance / near-threshold / exponential-kink nodes
+   * where a sub-microvolt voltage step still produces a large KCL current mismatch.
+   */
+  /** @internal */ checkNonlinearCurrentResidual(
+    prevVd: Float64Array,
+    nextVd: Float64Array,
+    prevVb: Float64Array,
+    nextVb: Float64Array,
+    prevVm: Float64Array,
+    nextVm: Float64Array,
+    prevVj: Float64Array,
+    nextVj: Float64Array,
+    prevX: Float64Array,
+    nextX: Float64Array,
+    bidx: Map<string, number>,
+  ): boolean {
+    const reltol = 1e-3;
+    const abstol = 1e-12;
+
+    // 1. Diodes (including reverse breakdown bv/ibv)
+    const diodes = this.compiledDiodes;
+    for (let d = 0; d < diodes.length; d++) {
+      const vOld = prevVd[d]!;
+      const vNew = nextVd[d]!;
+      const dv = vNew - vOld;
+      if (dv === 0) continue;
+      const dev = diodes[d]!;
+      const nvt = dev.nvt;
+      const argOld = vOld / nvt;
+      let exOld: number;
+      let dexOld: number;
+      if (argOld > 80) {
+        const e80 = Math.exp(80);
+        exOld = e80 * (1 + argOld - 80);
+        dexOld = e80;
+      } else if (argOld < -80) {
+        exOld = Math.exp(-80);
+        dexOld = exOld;
+      } else {
+        exOld = Math.exp(argOld);
+        dexOld = exOld;
+      }
+      let idOld = dev.isat * (exOld - 1) + 1e-12 * vOld;
+      let gdOld = (dev.isat / nvt) * dexOld + 1e-12;
+
+      const argNew = vNew / nvt;
+      const exNew =
+        argNew > 80
+          ? Math.exp(80) * (1 + argNew - 80)
+          : argNew < -80
+            ? Math.exp(-80)
+            : Math.exp(argNew);
+      let idNew = dev.isat * (exNew - 1) + 1e-12 * vNew;
+
+      if (dev.bv > 0) {
+        const bvArgOld = -(vOld + dev.bv) / nvt;
+        let ebvOld: number;
+        let debvOld: number;
+        if (bvArgOld > 60) {
+          const e60 = Math.exp(60);
+          ebvOld = e60 * (1 + bvArgOld - 60);
+          debvOld = e60;
+        } else if (bvArgOld < -60) {
+          ebvOld = Math.exp(-60);
+          debvOld = 0;
+        } else {
+          ebvOld = Math.exp(bvArgOld);
+          debvOld = ebvOld;
+        }
+        idOld -= dev.ibv * ebvOld;
+        gdOld += (dev.ibv / nvt) * debvOld;
+
+        const bvArgNew = -(vNew + dev.bv) / nvt;
+        const ebvNew =
+          bvArgNew > 60
+            ? Math.exp(60) * (1 + bvArgNew - 60)
+            : bvArgNew < -60
+              ? Math.exp(-60)
+              : Math.exp(bvArgNew);
+        idNew -= dev.ibv * ebvNew;
+      }
+
+      const idPred = idOld + gdOld * dv;
+      const err = Math.abs(idNew - idPred);
+      const tol = reltol * Math.max(Math.abs(idNew), Math.abs(idPred)) + abstol;
+      if (!Number.isFinite(err) || err > tol) return false;
+    }
+
+    // 2. BJTs (Gummel-Poon DC currents: ibe, ibc, iCe; copy old scalars before 2nd scratch call)
+    const bjts = this.compiledBjts;
+    for (let q = 0; q < bjts.length; q++) {
+      const vbeOld = prevVb[2 * q]!;
+      const vbcOld = prevVb[2 * q + 1]!;
+      const vbeNew = nextVb[2 * q]!;
+      const vbcNew = nextVb[2 * q + 1]!;
+      const dvbe = vbeNew - vbeOld;
+      const dvbc = vbcNew - vbcOld;
+      if (dvbe === 0 && dvbc === 0) continue;
+      const dev = bjts[q]!;
+      const gpOld = evalBjtGummelPoon(dev, vbeOld, vbcOld);
+      const oldIbe = gpOld.ibe;
+      const oldIbc = gpOld.ibc;
+      const oldICe = gpOld.iCe;
+      const oldGbe = gpOld.gbe;
+      const oldGbc = gpOld.gbc;
+      const oldGm = gpOld.gm;
+      const oldGmr = gpOld.gmr;
+      const gpNew = evalBjtGummelPoon(dev, vbeNew, vbcNew);
+
+      const ibePred = oldIbe + oldGbe * dvbe;
+      const errBe = Math.abs(gpNew.ibe - ibePred);
+      if (!Number.isFinite(errBe) || errBe > reltol * Math.max(Math.abs(gpNew.ibe), Math.abs(ibePred)) + abstol) {
+        return false;
+      }
+      const ibcPred = oldIbc + oldGbc * dvbc;
+      const errBc = Math.abs(gpNew.ibc - ibcPred);
+      if (!Number.isFinite(errBc) || errBc > reltol * Math.max(Math.abs(gpNew.ibc), Math.abs(ibcPred)) + abstol) {
+        return false;
+      }
+      const iCePred = oldICe + oldGm * dvbe - oldGmr * dvbc;
+      const errCe = Math.abs(gpNew.iCe - iCePred);
+      if (!Number.isFinite(errCe) || errCe > reltol * Math.max(Math.abs(gpNew.iCe), Math.abs(iCePred)) + abstol) {
+        return false;
+      }
+    }
+
+    // 3. MOSFETs (channel + body diodes; copy old scalars before 2nd MOS_L1_SCRATCH call)
+    const mos = this.compiledMos;
+    for (let m = 0, baseM = 0; m < mos.length; m++, baseM += 5) {
+      const dev = mos[m]!;
+      const vgsOld = prevVm[baseM]!;
+      const vdsOld = prevVm[baseM + 1]!;
+      const vsbOld = prevVm[baseM + 2]!;
+      const vgsNew = nextVm[baseM]!;
+      const vdsNew = nextVm[baseM + 1]!;
+      const vsbNew = nextVm[baseM + 2]!;
+      const dvgs = vgsNew - vgsOld;
+      const dvds = vdsNew - vdsOld;
+      const dvsb = vsbNew - vsbOld;
+      if (dvgs !== 0 || dvds !== 0 || dvsb !== 0) {
+        const resOld = evalMosLevel1(dev, vgsOld, vdsOld, vsbOld);
+        const oldIdd = resOld.idd;
+        const oldGm = resOld.gm;
+        const oldGds = resOld.gds;
+        const oldGmb = resOld.gmb;
+        const resNew = evalMosLevel1(dev, vgsNew, vdsNew, vsbNew);
+        const idPred = oldIdd + oldGm * dvgs + oldGds * dvds - oldGmb * dvsb;
+        const err = Math.abs(resNew.idd - idPred);
+        const tol = reltol * Math.max(Math.abs(resNew.idd), Math.abs(idPred)) + abstol;
+        if (!Number.isFinite(err) || err > tol) return false;
+      }
+      if (dev.isat > 0) {
+        const vtM = dev.vt;
+        if (dev.b !== dev.d) {
+          const vOld = prevVm[baseM + 3]!;
+          const vNew = nextVm[baseM + 3]!;
+          const dv = vNew - vOld;
+          if (dv !== 0) {
+            const argOld = vOld / vtM;
+            const exOld = argOld > 80 ? Math.exp(80) * (1 + argOld - 80) : argOld < -80 ? Math.exp(-80) : Math.exp(argOld);
+            const dexOld = argOld > 80 ? Math.exp(80) : exOld;
+            const iOld = dev.isat * (exOld - 1);
+            const gOld = (dev.isat / vtM) * dexOld;
+            const argNew = vNew / vtM;
+            const exNew = argNew > 80 ? Math.exp(80) * (1 + argNew - 80) : argNew < -80 ? Math.exp(-80) : Math.exp(argNew);
+            const iNew = dev.isat * (exNew - 1);
+            const iPred = iOld + gOld * dv;
+            const err = Math.abs(iNew - iPred);
+            if (!Number.isFinite(err) || err > reltol * Math.max(Math.abs(iNew), Math.abs(iPred)) + abstol) return false;
+          }
+        }
+        if (dev.b !== dev.s) {
+          const vOld = prevVm[baseM + 4]!;
+          const vNew = nextVm[baseM + 4]!;
+          const dv = vNew - vOld;
+          if (dv !== 0) {
+            const argOld = vOld / vtM;
+            const exOld = argOld > 80 ? Math.exp(80) * (1 + argOld - 80) : argOld < -80 ? Math.exp(-80) : Math.exp(argOld);
+            const dexOld = argOld > 80 ? Math.exp(80) : exOld;
+            const iOld = dev.isat * (exOld - 1);
+            const gOld = (dev.isat / vtM) * dexOld;
+            const argNew = vNew / vtM;
+            const exNew = argNew > 80 ? Math.exp(80) * (1 + argNew - 80) : argNew < -80 ? Math.exp(-80) : Math.exp(argNew);
+            const iNew = dev.isat * (exNew - 1);
+            const iPred = iOld + gOld * dv;
+            const err = Math.abs(iNew - iPred);
+            if (!Number.isFinite(err) || err > reltol * Math.max(Math.abs(iNew), Math.abs(iPred)) + abstol) return false;
+          }
+        }
+      }
+    }
+
+    // 4. JFETs / MESFETs (channel + gate junctions)
+    const jfets = this.compiledJfets;
+    for (let ji = 0; ji < jfets.length; ji++) {
+      const vgsOld = prevVj[2 * ji]!;
+      const vgdOld = prevVj[2 * ji + 1]!;
+      const vgsNew = nextVj[2 * ji]!;
+      const vgdNew = nextVj[2 * ji + 1]!;
+      const dvgs = vgsNew - vgsOld;
+      const dvgd = vgdNew - vgdOld;
+      if (dvgs === 0 && dvgd === 0) continue;
+      const dev = jfets[ji]!;
+      const vdsOld = vgsOld - vgdOld;
+      const vdsNew = vgsNew - vgdNew;
+      const dvds = vdsNew - vdsOld;
+      const jOld = evalJfetOrMesfet(dev, dev.pol * vgsOld, dev.pol * vdsOld);
+      const oldId = jOld.id;
+      const oldGm = jOld.gm;
+      const oldGds = jOld.gds;
+      const oldIgs = jOld.igs;
+      const oldGgs = jOld.ggs;
+      const oldIgd = jOld.igd;
+      const oldGgd = jOld.ggd;
+      const jNew = evalJfetOrMesfet(dev, dev.pol * vgsNew, dev.pol * vdsNew);
+
+      const idPred = oldId + oldGm * dvgs + oldGds * dvds;
+      const errId = Math.abs(jNew.id - idPred);
+      if (!Number.isFinite(errId) || errId > reltol * Math.max(Math.abs(jNew.id), Math.abs(idPred)) + abstol) return false;
+
+      const igsPred = oldIgs + oldGgs * dvgs;
+      const errGs = Math.abs(jNew.igs - igsPred);
+      if (!Number.isFinite(errGs) || errGs > reltol * Math.max(Math.abs(jNew.igs), Math.abs(igsPred)) + abstol) return false;
+
+      const igdPred = oldIgd + oldGgd * dvgd;
+      const errGd = Math.abs(jNew.igd - igdPred);
+      if (!Number.isFinite(errGd) || errGd > reltol * Math.max(Math.abs(jNew.igd), Math.abs(igdPred)) + abstol) return false;
+    }
+
+    // 5. Switches (S, W; copy old scalars before 2nd SW_EVAL_SCRATCH call)
+    const switches = this.compiledSwitches;
+    for (let si = 0; si < switches.length; si++) {
+      const sw = switches[si]!;
+      let ctrlOld = 0;
+      let ctrlNew = 0;
+      if (sw.kind === 'S') {
+        ctrlOld = (sw.ca >= 0 ? prevX[sw.ca]! : 0) - (sw.cb >= 0 ? prevX[sw.cb]! : 0);
+        ctrlNew = (sw.ca >= 0 ? nextX[sw.ca]! : 0) - (sw.cb >= 0 ? nextX[sw.cb]! : 0);
+      } else if (sw.ctrlSrc) {
+        const kb = bidx.get(sw.ctrlSrc) ?? -1;
+        if (kb >= 0) {
+          ctrlOld = prevX[kb]!;
+          ctrlNew = nextX[kb]!;
+        }
+      }
+      const vabOld = (sw.a >= 0 ? prevX[sw.a]! : 0) - (sw.b >= 0 ? prevX[sw.b]! : 0);
+      const vabNew = (sw.a >= 0 ? nextX[sw.a]! : 0) - (sw.b >= 0 ? nextX[sw.b]! : 0);
+      if (ctrlOld === ctrlNew && vabOld === vabNew) continue;
+      const sOld = evalSmoothSwitch(sw, ctrlOld);
+      const oldG = sOld.g;
+      const oldDg = sOld.dg;
+      const sNew = evalSmoothSwitch(sw, ctrlNew);
+      const iPred = oldG * vabNew + oldDg * vabOld * (ctrlNew - ctrlOld);
+      const iNew = sNew.g * vabNew;
+      const err = Math.abs(iNew - iPred);
+      const tol = reltol * Math.max(Math.abs(iNew), Math.abs(iPred)) + abstol;
+      if (!Number.isFinite(err) || err > tol) return false;
+    }
+
+    return true;
   }
 
   /** Collect sorted unique breakpoint timestamps from PULSE/PWL/FRA sources in (0, tstop). */
@@ -2672,6 +3168,40 @@ export class NativeCircuit {
         const v = sourceScale !== undefined ? raw * sourceScale : raw;
         if (i >= 0) z[i]! -= v;
         if (j >= 0) z[j]! += v;
+      }
+    }
+    if (mode === 'tran' && this.compiledCouplings.length > 0 && stateI) {
+      for (let l = 0; l < this.inds.length; l++) {
+        const e = this.inds[l]!;
+        const k = bidx.get(e.name);
+        if (k === undefined) continue;
+        const iprev = stateI[k - n] ?? 0;
+        const iprev2 = a2 !== 0 && stateIPrev2 ? (stateIPrev2[k - n] ?? 0) : 0;
+        const vprev = b1 !== 0 && stateVl ? (stateVl[l] ?? 0) : 0;
+        z[k]! += -(e.value * (a1 * iprev - a2 * iprev2) + b1 * vprev);
+      }
+      for (let c = 0; c < this.compiledCouplings.length; c++) {
+        const cp = this.compiledCouplings[c]!;
+        const k1 = bidx.get(cp.l1Name);
+        const k2 = bidx.get(cp.l2Name);
+        if (k1 === undefined || k2 === undefined) continue;
+        const i1Prev = stateI[k1 - n] ?? 0;
+        const i2Prev = stateI[k2 - n] ?? 0;
+        const i1Prev2 = a2 !== 0 && stateIPrev2 ? (stateIPrev2[k1 - n] ?? 0) : 0;
+        const i2Prev2 = a2 !== 0 && stateIPrev2 ? (stateIPrev2[k2 - n] ?? 0) : 0;
+        z[k1]! += -cp.m * (a1 * i2Prev - a2 * i2Prev2);
+        z[k2]! += -cp.m * (a1 * i1Prev - a2 * i1Prev2);
+      }
+    }
+    if (mode === 'tran' && this.compiledTlines.length > 0) {
+      for (let tli = 0; tli < this.compiledTlines.length; tli++) {
+        const tl = this.compiledTlines[tli]!;
+        const k1 = bidx.get(tl.b1Name);
+        const k2 = bidx.get(tl.b2Name);
+        if (k1 === undefined || k2 === undefined) continue;
+        const delayed = interpTlineHistory(tl, time - tl.td);
+        z[k1]! += delayed.v2 + tl.z0 * delayed.i2;
+        z[k2]! += delayed.v1 + tl.z0 * delayed.i1;
       }
     }
   }

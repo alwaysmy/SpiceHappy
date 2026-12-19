@@ -2771,7 +2771,7 @@ describe('native-hardening-v8 regressions', () => {
         runNativeAnalysis('* bad enabled\nR1 a 0 1k\n@z a 0 zm flist=1k enabled=2\n.fra\n.end', '.fra'),
       ).toThrow(/enabled/i);
 
-      // P0-1: Large behavioral circuit exceeding denseFastThreshold fails closed instead of silent fixed-step garbage
+      // P0-1 (upgraded in Phase 5A): Large behavioral circuit exceeding denseFastThreshold now runs on sparse adaptive transient cleanly
       const bigBehNet = [
         '* Large behavioral circuit',
         'R1 a 0 1k',
@@ -2781,7 +2781,10 @@ describe('native-hardening-v8 regressions', () => {
         '.fra',
         '.end',
       ].join('\n');
-      expect(() => runNativeAnalysis(bigBehNet, '.fra')).toThrow(/requires adaptive transient/i);
+      const bigBehRes = runNativeAnalysis(bigBehNet, '.fra');
+      const bigBehZ = bigBehRes.raw.plots[0]!.series[1] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(Math.abs(bigBehZ.re[0]! - 1000) / 1000).toBeLessThan(0.01);
+      expect(Math.abs(bigBehZ.re[1]! - 1000) / 1000).toBeLessThan(0.01);
     });
   });
 
@@ -3153,6 +3156,264 @@ describe('native-hardening-v8 regressions', () => {
         expect(maxDiff).toBeLessThan(1e-3);
       } finally {
         wasmSolver.dispose();
+      }
+    });
+
+    it('Phase 5A: runs sparse adaptive transient for B-source idt() + narrow PWL with K-coupling and N > 128', async () => {
+      // 1. Coupled inductors + narrow 200ns PWL + B1 idt() (previously fell back to fixed-step and returned 0)
+      const coupledNet = [
+        '* Sparse adaptive B1 idt() + K1 coupled inductors',
+        'V1 p 0 PWL(0 0 50.2u 0 50.3u 1 50.4u 0 100u 0)',
+        'R1 p 0 1k',
+        'B1 q 0 V=idt(V(p)*1e7,0)',
+        'R2 q 0 1k',
+        'V2 s 0 PULSE(0 5 10u 1u 1u 20u 50u)',
+        'Rs s a 10',
+        'L1 a 0 1m',
+        'L2 b 0 1m',
+        'K1 L1 L2 0.5',
+        'Rl b 0 100',
+        '.tran 1u 100u',
+        '.end',
+      ].join('\n');
+      const wasm1 = await createWasmSolver();
+      try {
+        const res = runNativeAnalysis(coupledNet, '.tran 1u 100u', {
+          createRealSolver: () => wasm1,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const plot = res.raw.plots[0]!;
+        const qIdx = plot.variables.findIndex((v) => v.name === 'v(q)');
+        const bIdx = plot.variables.findIndex((v) => v.name === 'v(b)');
+        const qS = plot.series[qIdx]!;
+        const bS = plot.series[bIdx]!;
+        expect(qS.kind).toBe('real');
+        expect(bS.kind).toBe('real');
+        if (qS.kind === 'real' && bS.kind === 'real') {
+          // Integral of triangular 200ns pulse of height 1 * 1e7 = 0.5 * 0.2e-6 * 1e7 = 1.0
+          expect(qS.data[qS.data.length - 1]!).toBeCloseTo(1.0, 2);
+          // Coupled secondary must show non-trivial induced pulse
+          let maxB = 0;
+          for (let i = 0; i < bS.data.length; i++) maxB = Math.max(maxB, Math.abs(bS.data[i]!));
+          expect(maxB).toBeGreaterThan(0.5);
+        }
+      } finally {
+        wasm1.dispose();
+      }
+
+      // 2. N > 128 circuit with narrow PWL + B1 idt()
+      const bigLines = [
+        '* Sparse adaptive N>128 B1 idt() + narrow PWL',
+        'V1 p 0 PWL(0 0 50.2u 0 50.3u 1 50.4u 0 100u 0)',
+        'R1 p 0 1k',
+        'B1 q 0 V=idt(V(p)*1e7,0)',
+        'R2 q 0 1k',
+        'Vdd d0 0 1',
+      ];
+      for (let i = 0; i < 130; i++) {
+        bigLines.push(`Rpad${i} d${i} d${i + 1} 1k`);
+      }
+      bigLines.push('RpadEnd d130 0 1k', '.tran 1u 100u', '.end');
+      const wasm2 = await createWasmSolver();
+      try {
+        const res = runNativeAnalysis(bigLines.join('\n'), '.tran 1u 100u', {
+          createRealSolver: () => wasm2,
+          ownsSolvers: false,
+        });
+        const plot = res.raw.plots[0]!;
+        const qIdx = plot.variables.findIndex((v) => v.name === 'v(q)');
+        const qS = plot.series[qIdx]!;
+        expect(qS.kind).toBe('real');
+        if (qS.kind === 'real') {
+          expect(qS.data[qS.data.length - 1]!).toBeCloseTo(1.0, 2);
+        }
+      } finally {
+        wasm2.dispose();
+      }
+    });
+
+    it('Phase 5A: matches dense reference on sparse adaptive S-switch and lossless T-line circuits', async () => {
+      // 1. Voltage-controlled switch S1 + RC filter
+      const swNet = [
+        '* Sparse adaptive S-switch',
+        'Vctrl c 0 PULSE(0 5 10u 100n 100n 20u 50u)',
+        'Vin in 0 10',
+        'S1 in out c 0 SWMOD',
+        'Rload out 0 1k',
+        'Cload out 0 1n',
+        '.model SWMOD SW(Vt=2.5 Vh=0.2 Ron=1 Roff=1e6)',
+        '.tran 0.5u 60u',
+        '.end',
+      ].join('\n');
+      const wasmSw = await createWasmSolver();
+      try {
+        const resSparse = runNativeAnalysis(swNet, '.tran 0.5u 60u', {
+          createRealSolver: () => wasmSw,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const resDense = runNativeAnalysis(swNet, '.tran 0.5u 60u');
+        const sP = resSparse.raw.plots[0]!;
+        const dP = resDense.raw.plots[0]!;
+        const sV = sP.series[sP.variables.findIndex((v) => v.name === 'v(out)')]!;
+        const dV = dP.series[dP.variables.findIndex((v) => v.name === 'v(out)')]!;
+        expect(sV.kind).toBe('real');
+        expect(dV.kind).toBe('real');
+        if (sV.kind === 'real' && dV.kind === 'real') {
+          let maxDiff = 0;
+          for (let i = 0; i < sV.data.length; i++) {
+            maxDiff = Math.max(maxDiff, Math.abs(sV.data[i]! - dV.data[i]!));
+          }
+          expect(maxDiff).toBeLessThan(5e-3);
+        }
+      } finally {
+        wasmSw.dispose();
+      }
+
+      // 2. Lossless transmission line T1 with matched termination + PULSE
+      const tlineNet = [
+        '* Sparse adaptive lossless T-line',
+        'V1 in 0 PULSE(0 2 1n 0.2n 0.2n 5n 20n)',
+        'Rs in p1 50',
+        'T1 p1 0 p2 0 Z0=50 TD=2n',
+        'Rl p2 0 50',
+        '.tran 0.1n 10n',
+        '.end',
+      ].join('\n');
+      const wasmTl = await createWasmSolver();
+      try {
+        const resTl = runNativeAnalysis(tlineNet, '.tran 0.1n 10n', {
+          createRealSolver: () => wasmTl,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const p = resTl.raw.plots[0]!;
+        const tS = p.series[0]!;
+        const v2S = p.series[p.variables.findIndex((v) => v.name === 'v(p2)')]!;
+        expect(tS.kind).toBe('real');
+        expect(v2S.kind).toBe('real');
+        if (tS.kind === 'real' && v2S.kind === 'real') {
+          // Matched 50-ohm line: before t=3ns (1ns delay + 2ns TD), v(p2) ~ 0; at t=5ns, v(p2) ~ 1.0V
+          const idxEarly = tS.data.findIndex((tv) => tv >= 2.5e-9);
+          const idxMid = tS.data.findIndex((tv) => tv >= 5.0e-9);
+          expect(Math.abs(v2S.data[idxEarly]!)).toBeLessThan(0.05);
+          expect(v2S.data[idxMid]!).toBeCloseTo(1.0, 2);
+        }
+      } finally {
+        wasmTl.dispose();
+      }
+    });
+
+    it('Phase 5A: supports .fra on N > 128 sparse circuit with behavioral source', async () => {
+      // RC low-pass (fc = 1/(2*pi*1k*159.155n) = 1 kHz) + B-source buffer padded to N > 128
+      const lines = [
+        '* Large N>128 FRA test with behavioral source',
+        '@1 a 0 flist=1k pp0=0.1',
+        'R1 a mid 1k',
+        'C1 mid 0 159.15494n',
+        'Bbuf out 0 V=V(mid)',
+        'Rbuf out 0 1k',
+        '&p1 out 0 a 0',
+        'Vpad p0 0 1',
+      ];
+      for (let i = 0; i < 130; i++) {
+        lines.push(`Rpad${i} p${i} p${i + 1} 1k`);
+      }
+      lines.push('RpadEnd p130 0 1k', '.fra', '.end');
+      const wasmFra = await createWasmSolver();
+      try {
+        const res = runNativeAnalysis(lines.join('\n'), '.fra', {
+          createRealSolver: () => wasmFra,
+          ownsSolvers: false,
+        });
+        const plot = res.raw.plots[0]!;
+        const pIdx = plot.variables.findIndex((v) => v.name.toLowerCase().includes('p1'));
+        expect(pIdx).toBeGreaterThanOrEqual(0);
+        const s = plot.series[pIdx]!;
+        expect(s.kind).toBe('complex');
+        if (s.kind === 'complex') {
+          // At f = fc = 1 kHz, |H(jw)| = 1/sqrt(2) ~= 0.7071, phase ~= -45 deg
+          const mag = Math.hypot(s.re[0]!, s.im[0]!);
+          const phaseDeg = (Math.atan2(s.im[0]!, s.re[0]!) * 180) / Math.PI;
+          expect(mag).toBeCloseTo(Math.SQRT1_2, 2);
+          expect(phaseDeg).toBeCloseTo(-45, 0);
+        }
+      } finally {
+        wasmFra.dispose();
+      }
+    });
+
+    it('Phase 5A audit fixes: T-line + high-freq SIN preserves hMax cap and prunes history on long runs', async () => {
+      // 1. T-line (TD=100n -> td/2=50n) with fast 10MHz SIN (1/(40*f)=2.5n) and coarse dt=20n:
+      //    hMax must honor 2.5n instead of being raised to dt=20n or td/2=50n.
+      const sinTlNet = [
+        '* T-line + fast SIN with coarse dt',
+        'V1 in 0 SIN(0 2 10Meg)',
+        'Rs in p1 50',
+        'T1 p1 0 p2 0 Z0=50 TD=100n',
+        'Rl p2 0 50',
+        'Dclamp p2 0 DMOD',
+        '.model DMOD D(IS=1e-14 N=1)',
+        '.tran 20n 300n',
+        '.end',
+      ].join('\n');
+      const wasm1 = await createWasmSolver();
+      try {
+        const res = runNativeAnalysis(sinTlNet, '.tran 20n 300n', {
+          createRealSolver: () => wasm1,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const p = res.raw.plots[0]!;
+        const v2 = p.series[p.variables.findIndex((v) => v.name === 'v(p2)')]!;
+        expect(v2.kind).toBe('real');
+        if (v2.kind === 'real') {
+          // Positive half-cycle clamped near ~0.7V by Dclamp, negative half-cycle reaches ~-1.0V
+          let minV = Infinity;
+          let maxV = -Infinity;
+          for (let i = 0; i < v2.data.length; i++) {
+            if (v2.data[i]! < minV) minV = v2.data[i]!;
+            if (v2.data[i]! > maxV) maxV = v2.data[i]!;
+          }
+          expect(minV).toBeLessThan(-0.85);
+          expect(maxV).toBeGreaterThan(0.5);
+          expect(maxV).toBeLessThan(0.85);
+        }
+      } finally {
+        wasm1.dispose();
+      }
+
+      // 2. Long T-line transient (>5000 steps) keeps accurate delayed output while pruning history
+      const longTlNet = [
+        '* Long T-line transient for history pruning',
+        'V1 in 0 PULSE(0 2 500n 1n 1n 500n 2u)',
+        'Rs in p1 50',
+        'T1 p1 0 p2 0 Z0=50 TD=5n',
+        'Rl p2 0 50',
+        '.tran 1n 6u',
+        '.end',
+      ].join('\n');
+      const wasm2 = await createWasmSolver();
+      try {
+        const res = runNativeAnalysis(longTlNet, '.tran 1n 6u', {
+          createRealSolver: () => wasm2,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const p = res.raw.plots[0]!;
+        const tS = p.series[0]!;
+        const v2 = p.series[p.variables.findIndex((v) => v.name === 'v(p2)')]!;
+        expect(tS.kind).toBe('real');
+        expect(v2.kind).toBe('real');
+        if (tS.kind === 'real' && v2.kind === 'real') {
+          const idxLateHigh = tS.data.findIndex((tv) => tv >= 4.75e-6);
+          const idxLateLow = tS.data.findIndex((tv) => tv >= 5.5e-6);
+          expect(v2.data[idxLateHigh]!).toBeCloseTo(1.0, 2);
+          expect(Math.abs(v2.data[idxLateLow]!)).toBeLessThan(0.05);
+        }
+      } finally {
+        wasm2.dispose();
       }
     });
   });

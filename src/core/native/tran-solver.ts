@@ -240,8 +240,10 @@ export function solveTranImpl(
           e.source?.kind === 'pwl' ||
           e.source?.kind === 'exp' ||
           e.source?.kind === 'fra_sweep' ||
-          e.source?.kind === 'startup_ramp'),
-    );
+          e.source?.kind === 'startup_ramp' ||
+          (e.source?.kind === 'sin' && e.source.freq > 0 && 1 / (40 * e.source.freq) < dtEff)),
+    ) ||
+    this.compiledTlines.some((tl) => tl.td > 0 && tl.td * 0.5 < dtEff);
   const sparseFastEligible =
     this.compiledSwitches.length === 0 &&
     this.compiledBehaviorals.length === 0 &&
@@ -574,16 +576,15 @@ export function solveTranImpl(
   // Unified Adaptive LTE + Breakpoint-Locking transient path:
   // - Dense (N <= tranDenseThreshold): ALL nonlinear circuits and any linear circuit
   //   with discontinuous sources (PULSE/PWL/EXP) so narrow pulses are never stepped over.
-  // - Sparse (N > tranDenseThreshold): ALL nonlinear circuits (and linear circuits with
-  //   discontinuous sources) without behavioral/switch/K/T using pre-compiled `RealFastPattern`
+  // - Sparse (N > tranDenseThreshold): ALL nonlinear circuits and linear circuits with
+  //   discontinuous sources (including S/W/B/K/T) using pre-compiled `RealFastPattern`
   //   + KLU symbolic reuse + SPICE3 device bypass.
   const useSparseFastAdaptive =
     !useDense &&
-    (nonlinear || hasDiscontinuousSrc) &&
-    sparseFastEligible;
+    (nonlinear || hasDiscontinuousSrc);
   if (opts.fraHook?.forceAdaptive && !((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive)) {
     throw new Error(
-      `native backend: .fra requires adaptive transient integration, which is not supported for this circuit configuration (matrix size=${size}, sparseFastEligible=${sparseFastEligible})`,
+      `native backend: .fra requires adaptive transient integration, which is not supported for this circuit configuration (matrix size=${size})`,
     );
   }
   if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
@@ -609,13 +610,20 @@ export function solveTranImpl(
     iBeforePrev.set(stateI);
 
     let hMax = opts.tmax !== undefined ? opts.tmax : Math.min(tstop / 50, dtEff * 8);
+    if (!opts.fraHook?.segmentHMax && opts.tmax === undefined && hMax < dtEff) {
+      hMax = dtEff;
+    }
     if (Number.isFinite(minPulsePeriod) && minPulsePeriod > 0) {
       hMax = Math.min(hMax, minPulsePeriod * 0.2);
     }
     if (maxSinFreq > 0) {
       hMax = Math.min(hMax, 1 / (40 * maxSinFreq));
     }
-    if (!opts.fraHook?.segmentHMax && hMax < dtEff) hMax = dtEff;
+    if (this.compiledTlines.length > 0) {
+      for (const tl of this.compiledTlines) {
+        if (tl.td > 0) hMax = Math.min(hMax, tl.td * 0.5);
+      }
+    }
     const hMin = Math.max(1e-15, tstop * 1e-12);
     const tTol = Math.max(tstop * 1e-13, 1e-16);
 
@@ -737,6 +745,14 @@ export function solveTranImpl(
           for (let l = 0; l < indVals.length; l++) {
             sData[indSlots[l]!]! -= scale * indVals[l]!;
           }
+          const couplingSlots = sp.couplingSlots;
+          const couplingM = sp.couplingM;
+          for (let ci = 0; ci < couplingM.length; ci++) {
+            const mScale = scale * couplingM[ci]!;
+            const o = 2 * ci;
+            sData[couplingSlots[o]!]! -= mScale;
+            sData[couplingSlots[o + 1]!]! -= mScale;
+          }
         }
 
         this.fillDenseLinearRhs('tran', adStepZ, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl, undefined, undefined, dtPrev, vBeforePrev, iBeforePrev);
@@ -794,6 +810,8 @@ export function solveTranImpl(
           !useDense &&
           nonlinear &&
           !hasBehAd &&
+          this.compiledCouplings.length === 0 &&
+          this.compiledTlines.length === 0 &&
           capState === undefined &&
           this.compiledDiodes.length === 0 &&
           this.compiledBjts.length === 0 &&
@@ -892,7 +910,8 @@ export function solveTranImpl(
             sp.pattern.resetWorkFromStep();
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX, adCurVj, dtPrev);
+              const nlDtPrev = tryMethod === 'be' ? 0 : hPrev;
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX, adCurVj, nlDtPrev, tNext, behState);
             }
             try {
               solVec = this.solveRealCscInto(sp.pattern.csc, adWorkZ, adSolVec, false, true);
@@ -955,6 +974,21 @@ export function solveTranImpl(
               const rel = absDiff / (1 + Math.abs(xNew));
               if (rel > maxRelDiff) maxRelDiff = rel;
             }
+          }
+          if (nodeConverged) {
+            nodeConverged = this.checkNonlinearCurrentResidual(
+              adCurVd,
+              adNxtVd,
+              adCurVb,
+              adNxtVb,
+              adCurVm,
+              adNxtVm,
+              adCurVj,
+              adNxtVj,
+              adPrevX,
+              solVec,
+              tranBidx,
+            );
           }
           if (hasBehAd && iter >= 8 && maxRelDiff > 1e-4) {
             const alpha = iter >= 24 ? 0.25 : 0.5;
@@ -1080,6 +1114,42 @@ export function solveTranImpl(
         }
         if (behState !== undefined) {
           this.commitBehavioralTranState(behState, tryMethod, hTry, tryMethod === 'be' ? 0 : hPrev, tNext, solVec, tranBidx);
+        }
+        if (this.compiledTlines.length > 0) {
+          for (const tl of this.compiledTlines) {
+            const k1 = tranBidx.get(tl.b1Name)!;
+            const k2 = tranBidx.get(tl.b2Name)!;
+            const v1 = (tl.n1p >= 0 ? stateV[tl.n1p]! : 0) - (tl.n1m >= 0 ? stateV[tl.n1m]! : 0);
+            const v2 = (tl.n2p >= 0 ? stateV[tl.n2p]! : 0) - (tl.n2m >= 0 ? stateV[tl.n2m]! : 0);
+            const i1 = stateI[k1 - n] ?? 0;
+            const i2 = stateI[k2 - n] ?? 0;
+            tl.histT.push(tNext);
+            tl.histV1.push(v1);
+            tl.histI1.push(i1);
+            tl.histV2.push(v2);
+            tl.histI2.push(i2);
+            // Sliding-window pruning: keep 1 bracket point <= tNext - td so long/FRA runs stay O(steps per td)
+            const hLen = tl.histT.length;
+            if (hLen > 4096) {
+              const cutoff = tNext - tl.td;
+              if (tl.histT[2048]! <= cutoff) {
+                let lo = 0;
+                let hi = hLen - 1;
+                while (hi - lo > 1) {
+                  const mid = (lo + hi) >> 1;
+                  if (tl.histT[mid]! <= cutoff) lo = mid;
+                  else hi = mid;
+                }
+                if (lo > 2048) {
+                  tl.histT.splice(0, lo);
+                  tl.histV1.splice(0, lo);
+                  tl.histI1.splice(0, lo);
+                  tl.histV2.splice(0, lo);
+                  tl.histI2.splice(0, lo);
+                }
+              }
+            }
+          }
         }
 
         for (let c = 0; c < nc; c++) {
@@ -1573,6 +1643,26 @@ export function solveTranImpl(
         tl.histI1.push(stateI[k1 - n] ?? 0);
         tl.histV2.push((tl.n2p >= 0 ? stateV[tl.n2p]! : 0) - (tl.n2m >= 0 ? stateV[tl.n2m]! : 0));
         tl.histI2.push(stateI[k2 - n] ?? 0);
+        const hLen = tl.histT.length;
+        if (hLen > 4096) {
+          const cutoff = tTarget - tl.td;
+          if (tl.histT[2048]! <= cutoff) {
+            let lo = 0;
+            let hi = hLen - 1;
+            while (hi - lo > 1) {
+              const mid = (lo + hi) >> 1;
+              if (tl.histT[mid]! <= cutoff) lo = mid;
+              else hi = mid;
+            }
+            if (lo > 2048) {
+              tl.histT.splice(0, lo);
+              tl.histV1.splice(0, lo);
+              tl.histI1.splice(0, lo);
+              tl.histV2.splice(0, lo);
+              tl.histI2.splice(0, lo);
+            }
+          }
+        }
       }
     }
 

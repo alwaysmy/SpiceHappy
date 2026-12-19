@@ -964,6 +964,60 @@ int slu_nr_mos_solve(
         if (!std::isfinite(absDiff) || !(absDiff <= tol)) { nodeConverged = false; break; }
       }
     }
+    // VACASK / SPICE3 DEVconvTest: verify MOSFET channel current KCL residual
+    if (nodeConverged) {
+      for (int m = 0; m < n_mos; ++m) {
+        const int baseM = 5 * m;
+        const double vgsNew = nxt_vm[baseM];
+        const double vdsNew = nxt_vm[baseM + 1];
+        const double vsbNew = nxt_vm[baseM + 2];
+        const double vgsOld = cur_vm[baseM];
+        const double vdsOld = cur_vm[baseM + 1];
+        const double vsbOld = cur_vm[baseM + 2];
+        if (vgsNew == vgsOld && vdsNew == vdsOld && vsbNew == vsbOld) continue;
+
+        const int mo = 8 * m;
+        const double gm = cStamp[mo];
+        const double gds = cStamp[mo + 1];
+        const double gmb = cStamp[mo + 2];
+        const double ieq = cStamp[mo + 3];
+        const double idPred = gm * vgsNew + gds * vdsNew - gmb * vsbNew + mPol[m] * ieq;
+
+        const bool rev = vdsNew < 0.0;
+        const double vds = rev ? -vdsNew : vdsNew;
+        const double vgs = rev ? vgsNew - vdsNew : vgsNew;
+        const double vsb = rev ? vsbNew + vdsNew : vsbNew;
+        double vth = mVto0[m];
+        if (has_gamma) {
+          const double gam = mGamma[m];
+          if (gam > 0.0 && vsb != 0.0) {
+            const double rawArg = mPhi[m] + vsb;
+            vth += gam * (std::sqrt(rawArg <= 0.01 ? 0.01 : rawArg) - mSqrtPhi[m]);
+          }
+        }
+        const double vov = vgs - vth;
+        double idActual = 0.0;
+        if (vov > 0.0) {
+          const double beta = mBeta[m];
+          const double lam = mLam[m];
+          const double onePlusLam = 1.0 + lam * vds;
+          if (vds < vov) {
+            idActual = beta * (vov * vds - 0.5 * vds * vds) * onePlusLam;
+          } else {
+            idActual = beta * (0.5 * vov * vov) * onePlusLam;
+          }
+        }
+        if (rev) idActual = -idActual;
+
+        const double err = std::fabs(idActual - idPred);
+        const double tol = 1e-3 * std::max(std::fabs(idActual), std::fabs(idPred)) + 1e-12;
+        if (!std::isfinite(err) || err > tol) {
+          cValid[m] = 0;
+          nodeConverged = false;
+          break;
+        }
+      }
+    }
     std::memcpy(prev_x, out_x, static_cast<size_t>(n_size) * sizeof(double));
     std::memcpy(cur_vm, nxt_vm, static_cast<size_t>(n_mos) * 5 * sizeof(double));
     if (nodeConverged) {
