@@ -212,6 +212,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private nrMosToken = 0;
   private nrMosCount = 0;
   private nrMosNodes = 0;
+  private hasResidentTrial = false;
   private _realFactorEpoch = 0;
 
   constructor(private readonly mod: EmscriptenModule) {}
@@ -307,6 +308,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.nrMosToken = 0;
     this.nrMosCount = 0;
     this.nrMosNodes = 0;
+    this.hasResidentTrial = false;
   }
 
   /** True when the loaded WASM artifact exports the complex symbolic-reuse ABI. */
@@ -370,6 +372,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (indices.length !== data.length) throw new Error('indices/data length mismatch');
 
     this.symbolicReal = undefined;
+    this.hasResidentTrial = false;
     this._realFactorEpoch++;
     const nnz = data.length;
     this.ensureN(n);
@@ -384,6 +387,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   analyzePattern(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     if (!this.supportsRealSymbolicReuse) {
       this.factorize(n, indptr, indices, data);
       return;
@@ -455,6 +459,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   setupNrMos(params: NrMosSetupParams): boolean {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (
       !sym ||
@@ -554,6 +559,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     tolRatio = 1e-8,
   ): { converged: boolean; iters: number } | null {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (!sym || !this.supportsNrMosKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return null;
     if (stepData.length !== sym.nnz || stepZ.length !== sym.n || initPrevX.length !== sym.n || outX.length < sym.n) return null;
@@ -599,6 +605,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   setNrMosVm(vm: Float64Array): boolean {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (!sym || !this.supportsNrMosStepKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return false;
     const vmLen = this.nrMosCount * 5;
@@ -610,6 +617,8 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
 
   commitNrMosVm(): boolean {
     if (this.disposed) throw new Error('solver disposed');
+    if (!this.hasResidentTrial) return false;
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (!sym || !this.supportsNrMosStepKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return false;
     return this.mod._slu_nr_mos_commit_vm!() === 0;
@@ -627,6 +636,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     tolRatio = 1e-8,
   ): { converged: boolean; iters: number } | null {
     if (this.disposed) throw new Error('solver disposed');
+    this.hasResidentTrial = false;
     const sym = this.symbolicReal;
     if (!sym || !this.supportsNrMosStepKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return null;
     if (
@@ -680,6 +690,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       this.n = sym.n;
       const xBase = this.pXRe >> 3;
       outX.set(this.mod.HEAPF64.subarray(xBase, xBase + sym.n));
+      this.hasResidentTrial = true;
       return { converged: true, iters };
     }
     return { converged: false, iters };

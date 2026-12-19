@@ -262,7 +262,7 @@ TSC 侧另有覆盖率研究报告（PWL 打包变体 117 文件、分析属性 
 3. **`.meas ac` 不支持 `vdb()`** → 用 `mag(v(out))` + 幅值阈值
 4. **PS 脚本一律用 pwsh 7**（PS 5.1 编码/引号坑太多）—— 见 `docs/DEVELOPMENT.md`
 5. **TINA 隐藏窗口会破坏库加载**（`SW_HIDE` 导致解密缓冲不完整）—— 只能隐形不隐藏（仅 Frida 兜底/tina-run；静态解密不涉及窗口）
-6. **原生引擎 Phase 0–5A 数值/工程排坑**：单例 scratch 别名污染、`hMax` 物理上限顺序、`T` 线历史滑窗裁剪、WASM `klu_rcond`/epoch 隔离、FRA 抗纹波 OLS、跨平台 `ngspice` 测试守卫 —— 详见 `docs/native-engine.md` §9.4。
+6. **原生引擎 Phase 0–5B 数值/工程排坑**：单例 scratch 别名污染、`B` 源与体二极管 KCL 残差、`hMax` 物理上限与 `T` 线延迟断点传播/`maxAdaptiveSteps` 动态预算、`T` 线历史滑窗裁剪、WASM `klu_rcond`/epoch 隔离与 Phase 5B-2A 常驻试算事务契约（`hasResidentTrial`/`has_trial_vm`）、FRA 抗纹波 OLS、跨平台 `ngspice` 测试守卫 —— 详见 `docs/native-engine.md` §9.4。
 
 完整清单见 `docs/patches-and-convergence.md` 与 `docs/measurement-playbook.md`。
 

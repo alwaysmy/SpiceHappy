@@ -640,7 +640,12 @@ export function solveTranImpl(
     let gminFallbackSteps = 0;
     let maxCminUsed = 0;
     let cminFallbackSteps = 0;
-    const maxAdaptiveSteps = Math.max(steps * 12, 200_000, opts.fraHook?.maxAdaptiveSteps ?? 0);
+    const minStepsFromHMax = hMax > 0 && Number.isFinite(hMax) ? Math.ceil(tstop / hMax) : 0;
+    const estimatedAdaptiveBudget = Math.max(steps * 12, minStepsFromHMax * 4 + bps.length * 4, 200_000);
+    const maxAdaptiveSteps = Math.max(
+      Math.min(5_000_000, estimatedAdaptiveBudget),
+      opts.fraHook?.maxAdaptiveSteps ?? 0,
+    );
 
     // Exact LU factor cache for linear adaptive dense steps (e.g. PULSE/PWL plateaus at hMax)
     const adLinearLu = useDense && !nonlinear ? new Float64Array(size * size) : undefined;
@@ -1194,6 +1199,11 @@ export function solveTranImpl(
               adPrevX,
               solVec,
               tranBidx,
+              hTry,
+              tryMethod === 'be' ? 0 : hPrev,
+              tryMethod,
+              tNext,
+              behState,
             );
           }
           if (hasBehAd && iter >= 8 && maxRelDiff > 1e-4) {

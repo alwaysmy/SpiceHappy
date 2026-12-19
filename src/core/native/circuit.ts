@@ -2751,6 +2751,11 @@ export class NativeCircuit {
     prevX: Float64Array,
     nextX: Float64Array,
     bidx: Map<string, number>,
+    dt = 0,
+    dtPrev = 0,
+    method: StepIntegrator = 'be',
+    time = 0,
+    behState?: BehavioralTranState,
   ): boolean {
     const reltol = 1e-3;
     const abstol = 1e-12;
@@ -2995,6 +3000,42 @@ export class NativeCircuit {
       if (!Number.isFinite(err) || err > tol) return false;
     }
 
+    // 6. Behavioral V/I sources (B): verify expression value vs linearized stamp
+    const behaviorals = this.compiledBehaviorals;
+    if (behaviorals.length > 0) {
+      const behCtx = dt > 0 || time !== 0 ? this.behCtxScratch : undefined;
+      if (behCtx !== undefined) {
+        const ic = dt > 0 ? stepIntegratorCoeffs(method, dt, dtPrev) : undefined;
+        const ddtIc = dt > 0 ? stepIntegratorCoeffs(method === 'be' || dtPrev <= 0 ? 'be' : 'gear', dt, dtPrev) : undefined;
+        behCtx.time = time;
+        behCtx.dt = dt;
+        behCtx.a0 = ic !== undefined ? ic.a0 : 0;
+        behCtx.a1 = ic !== undefined ? ic.a1 : 0;
+        behCtx.a2 = ic !== undefined ? ic.a2 : 0;
+        behCtx.b1 = ic !== undefined ? ic.b1 : 0;
+        behCtx.ddtA0 = ddtIc !== undefined ? ddtIc.a0 : 0;
+        behCtx.ddtA1 = ddtIc !== undefined ? ddtIc.a1 : 0;
+        behCtx.ddtA2 = ddtIc !== undefined ? ddtIc.a2 : 0;
+        behCtx.state = behState;
+      }
+      const vAbstol = 1e-6;
+      for (let bi = 0; bi < behaviorals.length; bi++) {
+        const beh = behaviorals[bi]!;
+        const oldRes = evalBehavioralMna(beh, prevX, this.index, bidx, behCtx);
+        const oldVal = oldRes.val;
+        let linDelta = 0;
+        for (const [col, deriv] of oldRes.partials) {
+          linDelta += deriv * ((nextX[col] ?? 0) - (prevX[col] ?? 0));
+        }
+        const newVal = evalBehavioralMna(beh, nextX, this.index, bidx, behCtx).val;
+        const predVal = oldVal + linDelta;
+        const err = Math.abs(newVal - predVal);
+        const bAbstol = beh.kind === 'v' ? vAbstol : abstol;
+        const tol = reltol * Math.max(Math.abs(newVal), Math.abs(predVal)) + bAbstol;
+        if (!Number.isFinite(err) || err > tol) return false;
+      }
+    }
+
     return true;
   }
 
@@ -3073,6 +3114,50 @@ export class NativeCircuit {
     for (let i = 0; i < raw.length; i++) {
       const t = raw[i]!;
       if (dedup.length === 0 || t - dedup[dedup.length - 1]! > eps) dedup.push(t);
+    }
+    // Propagate source edge breakpoints through transmission-line delays (cascades & reflections, bounded)
+    if (this.compiledTlines.length > 0 && dedup.length > 0) {
+      const uniqueDelays: number[] = [];
+      for (let ti = 0; ti < this.compiledTlines.length; ti++) {
+        const td = this.compiledTlines[ti]!.td;
+        if (td > 0 && Number.isFinite(td)) uniqueDelays.push(td);
+      }
+      uniqueDelays.sort((a, b) => a - b);
+      const delays: number[] = [];
+      for (let i = 0; i < uniqueDelays.length; i++) {
+        const td = uniqueDelays[i]!;
+        if (delays.length === 0 || td - delays[delays.length - 1]! > eps) delays.push(td);
+      }
+      if (delays.length > 0) {
+        const MAX_TLINE_BPS = 20_000;
+        const MAX_WAVES = 64;
+        let frontier: number[] = [0, ...dedup];
+        for (let wave = 0; wave < MAX_WAVES && frontier.length > 0 && dedup.length < MAX_TLINE_BPS; wave++) {
+          const nextRaw: number[] = [];
+          for (let fi = 0; fi < frontier.length; fi++) {
+            const base = frontier[fi]!;
+            for (let di = 0; di < delays.length; di++) {
+              const shifted = base + delays[di]!;
+              if (shifted > eps && shifted < tstop - eps) nextRaw.push(shifted);
+            }
+          }
+          if (nextRaw.length === 0) break;
+          nextRaw.sort((a, b) => a - b);
+          const nextFrontier: number[] = [];
+          let existingIdx = 0;
+          for (let i = 0; i < nextRaw.length && dedup.length + nextFrontier.length < MAX_TLINE_BPS; i++) {
+            const t = nextRaw[i]!;
+            if (nextFrontier.length > 0 && t - nextFrontier[nextFrontier.length - 1]! <= eps) continue;
+            while (existingIdx < dedup.length && dedup[existingIdx]! < t - eps) existingIdx++;
+            if (existingIdx < dedup.length && Math.abs(dedup[existingIdx]! - t) <= eps) continue;
+            nextFrontier.push(t);
+          }
+          if (nextFrontier.length === 0) break;
+          for (let i = 0; i < nextFrontier.length; i++) dedup.push(nextFrontier[i]!);
+          dedup.sort((a, b) => a - b);
+          frontier = nextFrontier;
+        }
+      }
     }
     return { points: Float64Array.from(dedup), minPulsePeriod, maxSinFreq };
   }

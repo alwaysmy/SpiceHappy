@@ -3422,11 +3422,195 @@ describe('native-hardening-v8 regressions', () => {
         if (tS.kind === 'real' && v2.kind === 'real') {
           const idxLateHigh = tS.data.findIndex((tv) => tv >= 4.75e-6);
           const idxLateLow = tS.data.findIndex((tv) => tv >= 5.5e-6);
+          expect(idxLateHigh).toBeGreaterThan(0);
+          expect(idxLateLow).toBeGreaterThan(idxLateHigh);
+          expect(Number.isFinite(v2.data[idxLateHigh]!)).toBe(true);
+          expect(Number.isFinite(v2.data[idxLateLow]!)).toBe(true);
           expect(v2.data[idxLateHigh]!).toBeCloseTo(1.0, 2);
           expect(Math.abs(v2.data[idxLateLow]!)).toBeLessThan(0.05);
         }
       } finally {
         wasm2.dispose();
+      }
+    });
+
+    it('Pre-merge audit regressions: B-source threshold residual, T-line delayed pulse breakpoints, high-freq SIN budget, and WASM body-diode + resident trial transaction safety', async () => {
+      // P0-1: Behavioral source (B) crossing a sub-microvolt threshold must not falsely converge at 0 V
+      const bThreshNet = [
+        '* P0-1 B-source threshold residual',
+        'V1 in 0 PWL(0 0 1n 0.5u)',
+        'B1 out 0 V=if(V(in)>0.25u,1,0)',
+        'R1 out 0 1k',
+        '.tran 1n 1n',
+        '.end',
+      ].join('\n');
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const res = runNativeAnalysis(bThreshNet, '.tran 1n 1n', {
+            createRealSolver: () => solver,
+            ownsSolvers: false,
+            denseFastThreshold: 0,
+          });
+          const p = res.raw.plots[0]!;
+          const vOut = (p.series[p.variables.findIndex((v) => v.name === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+          expect(Number.isFinite(vOut[vOut.length - 1]!)).toBe(true);
+          expect(vOut[vOut.length - 1]!).toBeCloseTo(1.0, 4);
+        } finally {
+          solver.dispose();
+        }
+      }
+
+      // P0-2: Narrow pulse delayed through T-line (TD=79n, 89n, 99n) must be captured by propagated breakpoints
+      for (const tdNs of [79, 89, 99]) {
+        const tlinePulseNet = [
+          `* P0-2 T-line delayed pulse TD=${tdNs}n`,
+          'V1 in 0 PWL(0 0 0.9n 0 1n 2 1.1n 0 200n 0)',
+          'Rs in p1 50',
+          `T1 p1 0 p2 0 Z0=50 TD=${tdNs}n`,
+          'Rl p2 0 50',
+          '.tran 1n 200n',
+          '.end',
+        ].join('\n');
+        const solver = await createWasmSolver();
+        try {
+          const res = runNativeAnalysis(tlinePulseNet, '.tran 1n 200n', {
+            createRealSolver: () => solver,
+            ownsSolvers: false,
+            denseFastThreshold: 0,
+          });
+          const p = res.raw.plots[0]!;
+          const tData = (p.series[0] as { kind: 'real'; data: Float64Array }).data;
+          const v2 = (p.series[p.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+          const peakIdx = tData.findIndex((tv) => Math.abs(tv - (tdNs + 1) * 1e-9) < 0.2e-9);
+          expect(peakIdx).toBeGreaterThan(0);
+          expect(Number.isFinite(v2[peakIdx]!)).toBe(true);
+          expect(v2[peakIdx]!).toBeGreaterThan(0.95);
+        } finally {
+          solver.dispose();
+        }
+      }
+
+      // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps with tstop/hMax
+      const hiFreqSinNet = [
+        '* P1-1 High-freq SIN adaptive budget',
+        'V1 in 0 SIN(0 1 10meg)',
+        'R1 in 0 1k',
+        '.tran 1u 1m',
+        '.end',
+      ].join('\n');
+      const sinRes = runNativeAnalysis(hiFreqSinNet, '.tran 1u 1m');
+      const sinPlot = sinRes.raw.plots[0]!;
+      const sinV = (sinPlot.series[sinPlot.variables.findIndex((v) => v.name === 'v(in)')] as { kind: 'real'; data: Float64Array }).data;
+      expect(sinV.length).toBeGreaterThan(100);
+      expect(Number.isFinite(sinV[sinV.length - 1]!)).toBe(true);
+
+      // P1-2: Independent-bulk MOSFET body-diode conduction on WASM KLU (SIMD + scalar) matches dense
+      const bulkDiodeNet = [
+        '* P1-2 Independent-bulk MOSFET body-diode KCL residual',
+        'Vdd d 0 0',
+        'Vg g 0 0',
+        'Vs s 0 0',
+        'Vb b_src 0 PWL(0 0 10n 0.9 40n 0.9 50n 0)',
+        'Rb b_src b 100',
+        'M1 d g s b NMOSBD W=20u L=1u',
+        '.model NMOSBD NMOS (VTO=1.2 KP=200u IS=1e-14)',
+        '.tran 1n 60n',
+        '.end',
+      ].join('\n');
+      const bdDense = runNativeAnalysis(bulkDiodeNet, '.tran 1n 60n', { denseFastThreshold: 10_000 });
+      const bdDensePlot = bdDense.raw.plots[0]!;
+      const bdDenseV = (bdDensePlot.series[bdDensePlot.variables.findIndex((v) => v.name === 'v(b)')] as { kind: 'real'; data: Float64Array }).data;
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const bdSparse = runNativeAnalysis(bulkDiodeNet, '.tran 1n 60n', {
+            createRealSolver: () => solver,
+            ownsSolvers: false,
+            denseFastThreshold: 0,
+          });
+          const bdSparsePlot = bdSparse.raw.plots[0]!;
+          const bdSparseV = (bdSparsePlot.series[bdSparsePlot.variables.findIndex((v) => v.name === 'v(b)')] as { kind: 'real'; data: Float64Array }).data;
+          let maxDiff = 0;
+          for (let k = 0; k < bdDenseV.length; k++) {
+            expect(Number.isFinite(bdSparseV[k]!)).toBe(true);
+            const d = Math.abs(bdSparseV[k]! - bdDenseV[k]!);
+            if (d > maxDiff) maxDiff = d;
+          }
+          expect(maxDiff).toBeLessThan(1e-3);
+        } finally {
+          solver.dispose();
+        }
+      }
+
+      // P1-3: Resident trial commit transaction safety (bad args / double commit / null-before-upload / legacy mix)
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          // 2x2 diagonal pattern: node 0 (drain), node 1 (gate); source=bulk=gnd
+          const indptr = Int32Array.from([0, 2, 3]);
+          const indices = Int32Array.from([0, 1, 1]);
+          const baseData = Float64Array.from([1e-3, 1e-12, 1.0]);
+          solver.analyzePattern(2, indptr, indices, baseData);
+          const mosSlots16 = new Int32Array(16).fill(-1);
+          mosSlots16[0] = 0; // (d,d)
+          mosSlots16[1] = 1; // (d,g)
+          const okSetup = solver.setupNrMos({
+            nNodes: 2,
+            nSize: 2,
+            count: 1,
+            d: Int32Array.from([0]),
+            g: Int32Array.from([1]),
+            s: Int32Array.from([-1]),
+            b: Int32Array.from([-1]),
+            pol: Float64Array.from([1]),
+            vto0: Float64Array.from([0.7]),
+            beta: Float64Array.from([2e-3]),
+            lam: Float64Array.from([0.01]),
+            gamma: Float64Array.from([0]),
+            phi: Float64Array.from([0.6]),
+            isat: Float64Array.from([1e-14]),
+            vt: Float64Array.from([0.02585]),
+            vcrit: Float64Array.from([0.6]),
+            mosSlots16,
+            diagSlots: Int32Array.from([0, 2]),
+          });
+          expect(okSetup).toBe(true);
+          expect(solver.commitNrMosVm()).toBe(false);
+          expect(solver.setNrMosVm(new Float64Array(5))).toBe(true);
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          const stepZ = Float64Array.from([3e-3, 2.0]);
+          const prevX = new Float64Array(2);
+          const outX = new Float64Array(2);
+
+          // stepData === null before any upload must return null
+          expect(solver.solveNrMosStep(null, stepZ, prevX, null, 0, 20, false, outX)).toBeNull();
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          // Valid step upload converges and allows exactly one commit
+          const r1 = solver.solveNrMosStep(baseData, stepZ, prevX, null, 0, 20, false, outX);
+          expect(r1?.converged).toBe(true);
+          // Invalid-arg follow-up call must clear pending trial so stale commit is rejected
+          expect(solver.solveNrMosStep(new Float64Array(1), stepZ, prevX, null, 0, 20, false, outX)).toBeNull();
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          // Converge again, then verify double-commit is rejected
+          const r2 = solver.solveNrMosStep(null, stepZ, prevX, null, 0, 20, false, outX);
+          expect(r2?.converged).toBe(true);
+          expect(solver.commitNrMosVm()).toBe(true);
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          // Converge again, then call legacy solveNrMos: pending resident trial must be cleared
+          const r3 = solver.solveNrMosStep(null, stepZ, prevX, null, 0, 20, false, outX);
+          expect(r3?.converged).toBe(true);
+          const vmLegacy = new Float64Array(5);
+          const rLeg = solver.solveNrMos(baseData, stepZ, prevX, vmLegacy, 0, 20, false, outX);
+          expect(rLeg?.converged).toBe(true);
+          expect(solver.commitNrMosVm()).toBe(false);
+        } finally {
+          solver.dispose();
+        }
       }
     });
 

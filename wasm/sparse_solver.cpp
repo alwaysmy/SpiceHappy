@@ -578,6 +578,7 @@ static int nr_mos_load_step_ax(const double* step_data) {
   if (g_nr_mos.step_ax.size() != ax_len) g_nr_mos.step_ax.resize(ax_len);
   double* step_ax = g_nr_mos.step_ax.data();
   if (g_kr.is_identity_map) {
+    if (ax_len < static_cast<size_t>(g_nnz_r)) return -2;
     std::memcpy(step_ax, step_data, static_cast<size_t>(g_nnz_r) * sizeof(double));
   } else {
     for (int k = 0; k < g_nnz_r; ++k) {
@@ -1016,57 +1017,114 @@ static int nr_mos_solve_core(
         if (!std::isfinite(absDiff) || !(absDiff <= tol)) { nodeConverged = false; break; }
       }
     }
-    // VACASK / SPICE3 DEVconvTest: verify MOSFET channel current KCL residual
+    // VACASK / SPICE3 DEVconvTest: verify MOSFET channel & body-diode current KCL residuals
     if (nodeConverged) {
       for (int m = 0; m < n_mos; ++m) {
         const int baseM = 5 * m;
         const double vgsNew = nxt_vm[baseM];
         const double vdsNew = nxt_vm[baseM + 1];
         const double vsbNew = nxt_vm[baseM + 2];
+        const double vbdNew = nxt_vm[baseM + 3];
+        const double vbsNew = nxt_vm[baseM + 4];
         const double vgsOld = cur_vm[baseM];
         const double vdsOld = cur_vm[baseM + 1];
         const double vsbOld = cur_vm[baseM + 2];
-        if (vgsNew == vgsOld && vdsNew == vdsOld && vsbNew == vsbOld) continue;
+        const double vbdOld = cur_vm[baseM + 3];
+        const double vbsOld = cur_vm[baseM + 4];
+        const bool chChanged = (vgsNew != vgsOld || vdsNew != vdsOld || vsbNew != vsbOld);
+        const bool bdChanged = (mHasBd[m] != 0) && (vbdNew != vbdOld);
+        const bool bsChanged = (mHasBs[m] != 0) && (vbsNew != vbsOld);
+        if (!chChanged && !bdChanged && !bsChanged) continue;
 
         const int mo = 8 * m;
-        const double gm = cStamp[mo];
-        const double gds = cStamp[mo + 1];
-        const double gmb = cStamp[mo + 2];
-        const double ieq = cStamp[mo + 3];
-        const double idPred = gm * vgsNew + gds * vdsNew - gmb * vsbNew + mPol[m] * ieq;
+        if (chChanged) {
+          const double gm = cStamp[mo];
+          const double gds = cStamp[mo + 1];
+          const double gmb = cStamp[mo + 2];
+          const double ieq = cStamp[mo + 3];
+          const double idPred = gm * vgsNew + gds * vdsNew - gmb * vsbNew + mPol[m] * ieq;
 
-        const bool rev = vdsNew < 0.0;
-        const double vds = rev ? -vdsNew : vdsNew;
-        const double vgs = rev ? vgsNew - vdsNew : vgsNew;
-        const double vsb = rev ? vsbNew + vdsNew : vsbNew;
-        double vth = mVto0[m];
-        if (has_gamma) {
-          const double gam = mGamma[m];
-          if (gam > 0.0 && vsb != 0.0) {
-            const double rawArg = mPhi[m] + vsb;
-            vth += gam * (std::sqrt(rawArg <= 0.01 ? 0.01 : rawArg) - mSqrtPhi[m]);
+          const bool rev = vdsNew < 0.0;
+          const double vds = rev ? -vdsNew : vdsNew;
+          const double vgs = rev ? vgsNew - vdsNew : vgsNew;
+          const double vsb = rev ? vsbNew + vdsNew : vsbNew;
+          double vth = mVto0[m];
+          if (has_gamma) {
+            const double gam = mGamma[m];
+            if (gam > 0.0 && vsb != 0.0) {
+              const double rawArg = mPhi[m] + vsb;
+              vth += gam * (std::sqrt(rawArg <= 0.01 ? 0.01 : rawArg) - mSqrtPhi[m]);
+            }
+          }
+          const double vov = vgs - vth;
+          double idActual = 0.0;
+          if (vov > 0.0) {
+            const double beta = mBeta[m];
+            const double lam = mLam[m];
+            const double onePlusLam = 1.0 + lam * vds;
+            if (vds < vov) {
+              idActual = beta * (vov * vds - 0.5 * vds * vds) * onePlusLam;
+            } else {
+              idActual = beta * (0.5 * vov * vov) * onePlusLam;
+            }
+          }
+          if (rev) idActual = -idActual;
+
+          const double err = std::fabs(idActual - idPred);
+          const double tol = 1e-3 * std::max(std::fabs(idActual), std::fabs(idPred)) + 1e-12;
+          if (!std::isfinite(err) || err > tol) {
+            cValid[m] = 0;
+            nodeConverged = false;
+            break;
           }
         }
-        const double vov = vgs - vth;
-        double idActual = 0.0;
-        if (vov > 0.0) {
-          const double beta = mBeta[m];
-          const double lam = mLam[m];
-          const double onePlusLam = 1.0 + lam * vds;
-          if (vds < vov) {
-            idActual = beta * (vov * vds - 0.5 * vds * vds) * onePlusLam;
+        if (bdChanged) {
+          const double gbd = cStamp[mo + 4];
+          const double ieqBd = cStamp[mo + 5];
+          const double ibdPred = gbd * vbdNew + mPol[m] * ieqBd;
+          const double isat = mIsat[m];
+          const double vtM = mVt[m];
+          const double argBd = vbdNew / vtM;
+          double exBd;
+          if (argBd < -40.0) {
+            exBd = 0.0;
+          } else if (argBd > 80.0) {
+            exBd = EXP_P80 * (1.0 + argBd - 80.0);
           } else {
-            idActual = beta * (0.5 * vov * vov) * onePlusLam;
+            exBd = std::exp(argBd);
+          }
+          const double ibdActual = isat * (exBd - 1.0) + 1e-12 * vbdNew;
+          const double errBd = std::fabs(ibdActual - ibdPred);
+          const double tolBd = 1e-3 * std::max(std::fabs(ibdActual), std::fabs(ibdPred)) + 1e-12;
+          if (!std::isfinite(errBd) || errBd > tolBd) {
+            cValid[m] = 0;
+            nodeConverged = false;
+            break;
           }
         }
-        if (rev) idActual = -idActual;
-
-        const double err = std::fabs(idActual - idPred);
-        const double tol = 1e-3 * std::max(std::fabs(idActual), std::fabs(idPred)) + 1e-12;
-        if (!std::isfinite(err) || err > tol) {
-          cValid[m] = 0;
-          nodeConverged = false;
-          break;
+        if (bsChanged) {
+          const double gbs = cStamp[mo + 6];
+          const double ieqBs = cStamp[mo + 7];
+          const double ibsPred = gbs * vbsNew + mPol[m] * ieqBs;
+          const double isat = mIsat[m];
+          const double vtM = mVt[m];
+          const double argBs = vbsNew / vtM;
+          double exBs;
+          if (argBs < -40.0) {
+            exBs = 0.0;
+          } else if (argBs > 80.0) {
+            exBs = EXP_P80 * (1.0 + argBs - 80.0);
+          } else {
+            exBs = std::exp(argBs);
+          }
+          const double ibsActual = isat * (exBs - 1.0) + 1e-12 * vbsNew;
+          const double errBs = std::fabs(ibsActual - ibsPred);
+          const double tolBs = 1e-3 * std::max(std::fabs(ibsActual), std::fabs(ibsPred)) + 1e-12;
+          if (!std::isfinite(errBs) || errBs > tolBs) {
+            cValid[m] = 0;
+            nodeConverged = false;
+            break;
+          }
         }
       }
     }
@@ -1087,6 +1145,7 @@ int slu_nr_mos_solve(
     const double* step_data, const double* step_z, const double* init_prev_x,
     double* vm_io, double gmin, int max_iters, int conservative, double tol_ratio,
     double* out_x, int* out_iters) {
+  g_nr_mos.has_trial_vm = false;
   if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !step_data || !step_z || !init_prev_x || !vm_io || !out_x || !out_iters) return -1;
   if (g_nr_mos.n_size != g_n || !g_sym_r || g_nnz_r <= 0 || !(tol_ratio > 0.0) || max_iters <= 0) return -1;
   const int load_rc = nr_mos_load_step_ax(step_data);
