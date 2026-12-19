@@ -5,11 +5,12 @@
  * Supported syntax:
  *   - Node voltages: V(a), V(a, b)
  *   - Branch currents: I(Vname)
- *   - Constants: SPICE numbers (1k, 2.2u, 1e-3, ...), TEMP (= 27)
+ *   - Constants & runtime variables: SPICE numbers (1k, 2.2u, 1e-3, ...), TEMP (= 27), PI, TIME
  *   - Operators: +, -, *, /, ^, **, unary +/-, comparisons < <= > >= == !=
  *   - Functions: LIMIT(x, lo, hi), IF(cond, a, b), MIN(a, b), MAX(a, b),
  *                ABS(x), EXP(x), LOG(x), LN(x), LOG10(x), SQRT(x),
- *                PWR(x, y), PWRS(x, y), SIN(x), COS(x), TANH(x)
+ *                PWR(x, y), PWRS(x, y), SIN(x), COS(x), TANH(x),
+ *                DDT(x), IDT(x [, ic [, reset]]), SDT(x [, ic [, reset]])
  *   - Piecewise-linear TABLE: TABLE {expr} = (x0,y0) (x1,y1) ... (clamped endpoints)
  */
 
@@ -21,16 +22,51 @@ export type BehVarRef =
 
 export type BehNode =
   | { op: 'const'; value: number }
+  | { op: 'time' }
   | { op: 'var'; index: number }
   | { op: 'neg'; arg: BehNode }
   | { op: 'bin'; sym: '+' | '-' | '*' | '/' | '^' | '<' | '<=' | '>' | '>=' | '==' | '!='; left: BehNode; right: BehNode }
   | { op: 'call'; fn: string; args: BehNode[] }
+  | { op: 'ddt'; slot: number; arg: BehNode }
+  | { op: 'idt'; slot: number; arg: BehNode; ic?: BehNode; reset?: BehNode }
   | { op: 'table'; arg: BehNode; xs: Float64Array; ys: Float64Array };
 
 export interface CompiledBehavioralExpr {
   root: BehNode;
   vars: BehVarRef[];
   raw: string;
+  ddtCount: number;
+  idtCount: number;
+  usesTime: boolean;
+}
+
+/** Persistent per-transient history for behavioral `ddt()` and `idt()`/`sdt()` slots. */
+export interface BehavioralTranState {
+  ddtXPrev: Float64Array;
+  ddtXPrev2: Float64Array;
+  idtXPrev: Float64Array;
+  idtYPrev: Float64Array;
+  idtYPrev2: Float64Array;
+  /** 1 if the slot was held in reset on the previous accepted step (forces 1st-order BE restart on release). */
+  idtWasReset: Uint8Array;
+}
+
+/** Transient evaluation context for `time`, `ddt()`, and `idt()`/`sdt()`. */
+export interface BehEvalContext {
+  time: number;
+  dt: number;
+  /** Integrator coefficients for `idt()`/`sdt()` (BE / Trap / Gear2). */
+  a0: number;
+  a1: number;
+  a2: number;
+  b1: number;
+  /** L-stable BDF differentiator coefficients for `ddt()` (BE on 1st step, variable-step BDF2 thereafter). */
+  ddtA0: number;
+  ddtA1: number;
+  ddtA2: number;
+  state?: BehavioralTranState | undefined;
+  ddtOffset?: number;
+  idtOffset?: number;
 }
 
 type Tok =
@@ -191,6 +227,9 @@ export function compileBehavioralExpr(rawExpr: string, tempC = 27): CompiledBeha
   const { normalized, vars } = extractVarPlaceholders(trimmed);
   const toks = tokenizeBehavioral(normalized);
   let pos = 0;
+  let ddtCount = 0;
+  let idtCount = 0;
+  let usesTime = false;
 
   const peek = (): Tok | undefined => toks[pos];
   const next = (): Tok => {
@@ -279,10 +318,32 @@ export function compileBehavioralExpr(rawExpr: string, tempC = 27): CompiledBeha
         }
         const close = next();
         if (close.kind !== 'rparen') throw new Error(`missing ')' in call ${t.text}(...) of '${rawExpr}'`);
+        if (lower === 'ddt') {
+          if (args.length !== 1) {
+            throw new Error(`ddt() requires exactly 1 argument in '${rawExpr}'`);
+          }
+          return { op: 'ddt', slot: ddtCount++, arg: args[0]! };
+        }
+        if (lower === 'idt' || lower === 'sdt') {
+          if (args.length < 1 || args.length > 3) {
+            throw new Error(`${lower}() requires 1 to 3 arguments in '${rawExpr}'`);
+          }
+          return {
+            op: 'idt',
+            slot: idtCount++,
+            arg: args[0]!,
+            ...(args[1] !== undefined ? { ic: args[1] } : {}),
+            ...(args[2] !== undefined ? { reset: args[2] } : {}),
+          };
+        }
         return { op: 'call', fn: lower, args };
       }
       if (lower === 'temp') return { op: 'const', value: tempC };
       if (lower === 'pi') return { op: 'const', value: Math.PI };
+      if (lower === 'time') {
+        usesTime = true;
+        return { op: 'time' };
+      }
       throw new Error(`unknown identifier '${t.text}' in behavioral expression '${rawExpr}'`);
     }
     throw new Error(`unexpected token in behavioral expression '${rawExpr}'`);
@@ -292,7 +353,7 @@ export function compileBehavioralExpr(rawExpr: string, tempC = 27): CompiledBeha
   if (pos !== toks.length) {
     throw new Error(`trailing tokens in behavioral expression '${rawExpr}'`);
   }
-  return { root, vars, raw: rawExpr };
+  return { root, vars, raw: rawExpr, ddtCount, idtCount, usesTime };
 }
 
 /**
@@ -321,6 +382,9 @@ export function compileBehavioralTable(argExpr: string, pairsText: string, rawCa
     root: { op: 'table', arg: inner.root, xs, ys },
     vars: inner.vars,
     raw: rawCard,
+    ddtCount: inner.ddtCount,
+    idtCount: inner.idtCount,
+    usesTime: inner.usesTime,
   };
 }
 
@@ -343,17 +407,40 @@ function ensureBehGradPool(needed: number): Float64Array {
 }
 
 /** Pure scalar evaluator for sub-expressions whose derivatives are discarded (e.g. IF condition, comparisons). */
-function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: string): number {
+function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: string, ctx?: BehEvalContext): number {
   switch (node.op) {
     case 'const':
       return node.value;
+    case 'time':
+      return ctx !== undefined ? ctx.time : 0;
     case 'var':
       return varValues[node.index]!;
     case 'neg':
-      return -evalBehavioralVal(node.arg, varValues, rawExpr);
+      return -evalBehavioralVal(node.arg, varValues, rawExpr, ctx);
+    case 'ddt': {
+      if (ctx === undefined || ctx.dt <= 0 || ctx.state === undefined) return 0;
+      const x = evalBehavioralVal(node.arg, varValues, rawExpr, ctx);
+      const s = (ctx.ddtOffset ?? 0) + node.slot;
+      const xPrev = ctx.state.ddtXPrev[s]!;
+      return ctx.ddtA0 * (x - xPrev) - ctx.ddtA2 * (xPrev - ctx.state.ddtXPrev2[s]!);
+    }
+    case 'idt': {
+      if (ctx === undefined || ctx.dt <= 0 || ctx.state === undefined) {
+        return node.ic !== undefined ? evalBehavioralVal(node.ic, varValues, rawExpr, ctx) : 0;
+      }
+      if (node.reset !== undefined && evalBehavioralVal(node.reset, varValues, rawExpr, ctx) > 0.5) {
+        return node.ic !== undefined ? evalBehavioralVal(node.ic, varValues, rawExpr, ctx) : 0;
+      }
+      const x = evalBehavioralVal(node.arg, varValues, rawExpr, ctx);
+      const s = (ctx.idtOffset ?? 0) + node.slot;
+      if (ctx.state.idtWasReset[s] === 1) {
+        return ctx.state.idtYPrev[s]! + ctx.dt * x;
+      }
+      return (x + ctx.a1 * ctx.state.idtYPrev[s]! - ctx.a2 * ctx.state.idtYPrev2[s]! + ctx.b1 * ctx.state.idtXPrev[s]!) / ctx.a0;
+    }
     case 'bin': {
-      const l = evalBehavioralVal(node.left, varValues, rawExpr);
-      const r = evalBehavioralVal(node.right, varValues, rawExpr);
+      const l = evalBehavioralVal(node.left, varValues, rawExpr, ctx);
+      const r = evalBehavioralVal(node.right, varValues, rawExpr, ctx);
       switch (node.sym) {
         case '+': return l + r;
         case '-': return l - r;
@@ -372,7 +459,7 @@ function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: stri
       }
     }
     case 'table': {
-      const x = evalBehavioralVal(node.arg, varValues, rawExpr);
+      const x = evalBehavioralVal(node.arg, varValues, rawExpr, ctx);
       const xs = node.xs;
       const ys = node.ys;
       const len = xs.length;
@@ -392,33 +479,33 @@ function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: stri
     case 'call': {
       const fn = node.fn;
       if (fn === 'if') {
-        const cond = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        const cond = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
         return cond > 0.5
-          ? evalBehavioralVal(node.args[1]!, varValues, rawExpr)
-          : evalBehavioralVal(node.args[2]!, varValues, rawExpr);
+          ? evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx)
+          : evalBehavioralVal(node.args[2]!, varValues, rawExpr, ctx);
       }
       if (fn === 'limit') {
-        const x = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
-        const a = evalBehavioralVal(node.args[1]!, varValues, rawExpr);
-        const b = evalBehavioralVal(node.args[2]!, varValues, rawExpr);
+        const x = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
+        const a = evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx);
+        const b = evalBehavioralVal(node.args[2]!, varValues, rawExpr, ctx);
         const lo = a <= b ? a : b;
         const hi = a <= b ? b : a;
         return x <= lo ? lo : x >= hi ? hi : x;
       }
       if (fn === 'min' || fn === 'max') {
-        const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
-        const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr);
+        const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
+        const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx);
         return fn === 'min' ? (a <= b ? a : b) : (a >= b ? a : b);
       }
       if (fn === 'pwr' || fn === 'pwrs') {
-        const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
-        const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr);
+        const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
+        const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx);
         const absA = Math.max(Math.abs(a), 1e-30);
         const mag = Math.pow(absA, b);
         const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
         return sign * mag;
       }
-      const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+      const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
       switch (fn) {
         case 'abs': return Math.abs(a);
         case 'exp': return Math.exp(Math.max(-80, Math.min(80, a)));
@@ -443,26 +530,70 @@ function evalBehavioralNodePool(
   outOff: number,
   sp: number,
   rawExpr: string,
+  ctx?: BehEvalContext,
 ): number {
   switch (node.op) {
     case 'const':
       behGradPool.fill(0, outOff, outOff + k);
       return node.value;
+    case 'time':
+      behGradPool.fill(0, outOff, outOff + k);
+      return ctx !== undefined ? ctx.time : 0;
     case 'var':
       behGradPool.fill(0, outOff, outOff + k);
       behGradPool[outOff + node.index] = 1;
       return varValues[node.index]!;
     case 'neg': {
-      const v = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr);
+      const v = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr, ctx);
       const pool = behGradPool;
       for (let i = 0; i < k; i++) pool[outOff + i] = -pool[outOff + i]!;
       return -v;
     }
+    case 'ddt': {
+      if (ctx === undefined || ctx.dt <= 0 || ctx.state === undefined) {
+        behGradPool.fill(0, outOff, outOff + k);
+        return 0;
+      }
+      const x = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr, ctx);
+      const s = (ctx.ddtOffset ?? 0) + node.slot;
+      const ddtA0 = ctx.ddtA0;
+      const pool = behGradPool;
+      for (let i = 0; i < k; i++) pool[outOff + i] = ddtA0 * pool[outOff + i]!;
+      const xPrev = ctx.state.ddtXPrev[s]!;
+      return ddtA0 * (x - xPrev) - ctx.ddtA2 * (xPrev - ctx.state.ddtXPrev2[s]!);
+    }
+    case 'idt': {
+      if (ctx === undefined || ctx.dt <= 0 || ctx.state === undefined) {
+        if (node.ic !== undefined) {
+          return evalBehavioralNodePool(node.ic, varValues, k, outOff, sp, rawExpr, ctx);
+        }
+        behGradPool.fill(0, outOff, outOff + k);
+        return 0;
+      }
+      if (node.reset !== undefined && evalBehavioralVal(node.reset, varValues, rawExpr, ctx) > 0.5) {
+        if (node.ic !== undefined) {
+          return evalBehavioralNodePool(node.ic, varValues, k, outOff, sp, rawExpr, ctx);
+        }
+        behGradPool.fill(0, outOff, outOff + k);
+        return 0;
+      }
+      const x = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr, ctx);
+      const s = (ctx.idtOffset ?? 0) + node.slot;
+      const pool = behGradPool;
+      if (ctx.state.idtWasReset[s] === 1) {
+        const dt = ctx.dt;
+        for (let i = 0; i < k; i++) pool[outOff + i] = dt * pool[outOff + i]!;
+        return ctx.state.idtYPrev[s]! + dt * x;
+      }
+      const invA0 = 1 / ctx.a0;
+      for (let i = 0; i < k; i++) pool[outOff + i] = invA0 * pool[outOff + i]!;
+      return (x + ctx.a1 * ctx.state.idtYPrev[s]! - ctx.a2 * ctx.state.idtYPrev2[s]! + ctx.b1 * ctx.state.idtXPrev[s]!) * invA0;
+    }
     case 'bin': {
       const sym = node.sym;
       if (sym === '<' || sym === '<=' || sym === '>' || sym === '>=' || sym === '==' || sym === '!=') {
-        const l = evalBehavioralVal(node.left, varValues, rawExpr);
-        const r = evalBehavioralVal(node.right, varValues, rawExpr);
+        const l = evalBehavioralVal(node.left, varValues, rawExpr, ctx);
+        const r = evalBehavioralVal(node.right, varValues, rawExpr, ctx);
         behGradPool.fill(0, outOff, outOff + k);
         switch (sym) {
           case '<': return l < r ? 1 : 0;
@@ -477,8 +608,8 @@ function evalBehavioralNodePool(
       const rOff = sp + k;
       const nextSp = sp + 2 * k;
       ensureBehGradPool(nextSp);
-      const l = evalBehavioralNodePool(node.left, varValues, k, lOff, nextSp, rawExpr);
-      const r = evalBehavioralNodePool(node.right, varValues, k, rOff, nextSp, rawExpr);
+      const l = evalBehavioralNodePool(node.left, varValues, k, lOff, nextSp, rawExpr, ctx);
+      const r = evalBehavioralNodePool(node.right, varValues, k, rOff, nextSp, rawExpr, ctx);
       const pool = behGradPool;
       switch (sym) {
         case '+':
@@ -507,7 +638,7 @@ function evalBehavioralNodePool(
       }
     }
     case 'table': {
-      const x = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr);
+      const x = evalBehavioralNodePool(node.arg, varValues, k, outOff, sp, rawExpr, ctx);
       const xs = node.xs;
       const ys = node.ys;
       const len = xs.length;
@@ -537,10 +668,10 @@ function evalBehavioralNodePool(
     case 'call': {
       const fn = node.fn;
       if (fn === 'if') {
-        const cond = evalBehavioralVal(node.args[0]!, varValues, rawExpr);
+        const cond = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
         return cond > 0.5
-          ? evalBehavioralNodePool(node.args[1]!, varValues, k, outOff, sp, rawExpr)
-          : evalBehavioralNodePool(node.args[2]!, varValues, k, outOff, sp, rawExpr);
+          ? evalBehavioralNodePool(node.args[1]!, varValues, k, outOff, sp, rawExpr, ctx)
+          : evalBehavioralNodePool(node.args[2]!, varValues, k, outOff, sp, rawExpr, ctx);
       }
       if (fn === 'limit') {
         const xOff = sp;
@@ -548,9 +679,9 @@ function evalBehavioralNodePool(
         const bOff = sp + 2 * k;
         const nextSp = sp + 3 * k;
         ensureBehGradPool(nextSp);
-        const x = evalBehavioralNodePool(node.args[0]!, varValues, k, xOff, nextSp, rawExpr);
-        const a = evalBehavioralNodePool(node.args[1]!, varValues, k, aOff, nextSp, rawExpr);
-        const b = evalBehavioralNodePool(node.args[2]!, varValues, k, bOff, nextSp, rawExpr);
+        const x = evalBehavioralNodePool(node.args[0]!, varValues, k, xOff, nextSp, rawExpr, ctx);
+        const a = evalBehavioralNodePool(node.args[1]!, varValues, k, aOff, nextSp, rawExpr, ctx);
+        const b = evalBehavioralNodePool(node.args[2]!, varValues, k, bOff, nextSp, rawExpr, ctx);
         const pool = behGradPool;
         // PSpice/LTspice LIMIT(x, a, b) works even if a > b (returns middle of {x, a, b})
         const lo = a <= b ? a : b;
@@ -577,8 +708,8 @@ function evalBehavioralNodePool(
         const bOff = sp + k;
         const nextSp = sp + 2 * k;
         ensureBehGradPool(nextSp);
-        const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr);
-        const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr);
+        const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr, ctx);
+        const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr, ctx);
         const pool = behGradPool;
         const pickA = fn === 'min' ? a <= b : a >= b;
         const srcOff = pickA ? aOff : bOff;
@@ -590,8 +721,8 @@ function evalBehavioralNodePool(
         const bOff = sp + k;
         const nextSp = sp + 2 * k;
         ensureBehGradPool(nextSp);
-        const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr);
-        const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr);
+        const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr, ctx);
+        const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr, ctx);
         const pool = behGradPool;
         const absA = Math.max(Math.abs(a), 1e-30);
         const mag = Math.pow(absA, b);
@@ -602,7 +733,7 @@ function evalBehavioralNodePool(
         for (let i = 0; i < k; i++) pool[outOff + i] = da * pool[aOff + i]! + db * pool[bOff + i]!;
         return val;
       }
-      const a = evalBehavioralNodePool(node.args[0]!, varValues, k, outOff, sp, rawExpr);
+      const a = evalBehavioralNodePool(node.args[0]!, varValues, k, outOff, sp, rawExpr, ctx);
       let val: number;
       let da: number;
       switch (fn) {
@@ -667,14 +798,322 @@ export function evalBehavioralDual(
   expr: CompiledBehavioralExpr,
   varValues: Float64Array,
   outGrad: Float64Array,
+  ctx?: BehEvalContext,
 ): number {
   const k = expr.vars.length;
   if (k === 0) {
-    return evalBehavioralVal(expr.root, varValues, expr.raw);
+    return evalBehavioralVal(expr.root, varValues, expr.raw, ctx);
   }
   ensureBehGradPool(k);
-  const val = evalBehavioralNodePool(expr.root, varValues, k, 0, k, expr.raw);
+  const val = evalBehavioralNodePool(expr.root, varValues, k, 0, k, expr.raw, ctx);
   const pool = behGradPool;
   for (let i = 0; i < k; i++) outGrad[i] = pool[i]!;
   return val;
+}
+
+/**
+ * Bottom-up AST walk used by `initBehavioralExprState` and `commitBehavioralExprState`
+ * so nested `ddt(idt(...))` and inactive `IF(cond, a, b)` branches stay synchronized.
+ */
+function walkBehavioralStateNode(
+  node: BehNode,
+  varValues: Float64Array,
+  rawExpr: string,
+  mode: 'init' | 'commit',
+  state: BehavioralTranState,
+  ddtOffset: number,
+  idtOffset: number,
+  time: number,
+  dt: number,
+  a0: number,
+  a1: number,
+  a2: number,
+  b1: number,
+  ddtA0: number,
+  ddtA1: number,
+  ddtA2: number,
+): number {
+  switch (node.op) {
+    case 'const':
+      return node.value;
+    case 'time':
+      return time;
+    case 'var':
+      return varValues[node.index]!;
+    case 'neg':
+      return -walkBehavioralStateNode(node.arg, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+    case 'ddt': {
+      const xNow = walkBehavioralStateNode(node.arg, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+      const s = ddtOffset + node.slot;
+      if (mode === 'init') {
+        state.ddtXPrev[s] = xNow;
+        state.ddtXPrev2[s] = xNow;
+        return 0;
+      }
+      const xPrev = state.ddtXPrev[s]!;
+      const yNow = ddtA0 * (xNow - xPrev) - ddtA2 * (xPrev - state.ddtXPrev2[s]!);
+      state.ddtXPrev2[s] = xPrev;
+      state.ddtXPrev[s] = xNow;
+      return yNow;
+    }
+    case 'idt': {
+      const xNow = walkBehavioralStateNode(node.arg, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+      const icNow = node.ic !== undefined
+        ? walkBehavioralStateNode(node.ic, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2)
+        : 0;
+      const rstNow = node.reset !== undefined
+        ? walkBehavioralStateNode(node.reset, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2)
+        : 0;
+      const s = idtOffset + node.slot;
+      if (mode === 'init') {
+        state.idtXPrev[s] = xNow;
+        state.idtYPrev[s] = icNow;
+        state.idtYPrev2[s] = icNow;
+        state.idtWasReset[s] = 0;
+        return icNow;
+      }
+      let yNow: number;
+      if (node.reset !== undefined && rstNow > 0.5) {
+        yNow = icNow;
+        state.idtYPrev2[s] = yNow;
+        state.idtYPrev[s] = yNow;
+        state.idtXPrev[s] = xNow;
+        state.idtWasReset[s] = 1;
+      } else {
+        if (state.idtWasReset[s] === 1) {
+          yNow = state.idtYPrev[s]! + dt * xNow;
+          state.idtWasReset[s] = 0;
+        } else {
+          yNow = (xNow + a1 * state.idtYPrev[s]! - a2 * state.idtYPrev2[s]! + b1 * state.idtXPrev[s]!) / a0;
+        }
+        state.idtYPrev2[s] = state.idtYPrev[s]!;
+        state.idtYPrev[s] = yNow;
+        state.idtXPrev[s] = xNow;
+      }
+      return yNow;
+    }
+    case 'bin': {
+      const l = walkBehavioralStateNode(node.left, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+      const r = walkBehavioralStateNode(node.right, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+      switch (node.sym) {
+        case '+': return l + r;
+        case '-': return l - r;
+        case '*': return l * r;
+        case '/': {
+          const denom = Math.abs(r) < 1e-30 ? (r >= 0 ? 1e-30 : -1e-30) : r;
+          return l / denom;
+        }
+        case '^': return Math.pow(l, r);
+        case '<': return l < r ? 1 : 0;
+        case '<=': return l <= r ? 1 : 0;
+        case '>': return l > r ? 1 : 0;
+        case '>=': return l >= r ? 1 : 0;
+        case '==': return l === r ? 1 : 0;
+        case '!=': return l !== r ? 1 : 0;
+      }
+    }
+    case 'table': {
+      const x = walkBehavioralStateNode(node.arg, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+      const xs = node.xs;
+      const ys = node.ys;
+      const len = xs.length;
+      if (x <= xs[0]!) return ys[0]!;
+      if (x >= xs[len - 1]!) return ys[len - 1]!;
+      let lo = 0;
+      let hi = len - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (xs[mid]! <= x) lo = mid;
+        else hi = mid;
+      }
+      const dx = xs[lo + 1]! - xs[lo]!;
+      const slope = dx > 0 ? (ys[lo + 1]! - ys[lo]!) / dx : 0;
+      return ys[lo]! + slope * (x - xs[lo]!);
+    }
+    case 'call': {
+      const fn = node.fn;
+      if (fn === 'if') {
+        const cond = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const va = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const vb = walkBehavioralStateNode(node.args[2]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        return cond > 0.5 ? va : vb;
+      }
+      if (fn === 'limit') {
+        const x = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const a = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const b = walkBehavioralStateNode(node.args[2]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const lo = a <= b ? a : b;
+        const hi = a <= b ? b : a;
+        return x <= lo ? lo : x >= hi ? hi : x;
+      }
+      if (fn === 'min' || fn === 'max') {
+        const a = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const b = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        return fn === 'min' ? (a <= b ? a : b) : (a >= b ? a : b);
+      }
+      if (fn === 'pwr' || fn === 'pwrs') {
+        const a = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const b = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const absA = Math.max(Math.abs(a), 1e-30);
+        const mag = Math.pow(absA, b);
+        const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
+        return sign * mag;
+      }
+      const a = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+      switch (fn) {
+        case 'abs': return Math.abs(a);
+        case 'exp': return Math.exp(Math.max(-80, Math.min(80, a)));
+        case 'log':
+        case 'ln': return Math.log(Math.max(a, 1e-30));
+        case 'log10': return Math.log10(Math.max(a, 1e-30));
+        case 'sqrt': return Math.sqrt(Math.max(a, 1e-30));
+        case 'sin': return Math.sin(a);
+        case 'cos': return Math.cos(a);
+        case 'tanh': return Math.tanh(a);
+        default:
+          throw new Error(`unsupported behavioral function '${fn}' in '${rawExpr}'`);
+      }
+    }
+  }
+}
+
+/** Initialize `ddt()` / `idt()` slots for a behavioral expression from t=0 operating point. */
+export function initBehavioralExprState(
+  expr: CompiledBehavioralExpr,
+  varValues: Float64Array,
+  state: BehavioralTranState,
+  ddtOffset: number,
+  idtOffset: number,
+  time = 0,
+): void {
+  if (expr.ddtCount === 0 && expr.idtCount === 0) return;
+  walkBehavioralStateNode(expr.root, varValues, expr.raw, 'init', state, ddtOffset, idtOffset, time, 0, 1, 1, 0, 0, 1, 1, 0);
+}
+
+/** Commit `ddt()` / `idt()` history slots for a behavioral expression after an accepted transient step. */
+export function commitBehavioralExprState(
+  expr: CompiledBehavioralExpr,
+  varValues: Float64Array,
+  ctx: BehEvalContext,
+): void {
+  if ((expr.ddtCount === 0 && expr.idtCount === 0) || ctx.state === undefined || ctx.dt <= 0) return;
+  walkBehavioralStateNode(
+    expr.root,
+    varValues,
+    expr.raw,
+    'commit',
+    ctx.state,
+    ctx.ddtOffset ?? 0,
+    ctx.idtOffset ?? 0,
+    ctx.time,
+    ctx.dt,
+    ctx.a0,
+    ctx.a1,
+    ctx.a2,
+    ctx.b1,
+    ctx.ddtA0,
+    ctx.ddtA1,
+    ctx.ddtA2,
+  );
+}
+
+interface AffineTime {
+  a: number;
+  b: number;
+}
+
+/** Evaluate a behavioral AST subtree if it is affine in `time` (`a * time + b`). */
+function evalAffineTimeNode(node: BehNode): AffineTime | undefined {
+  switch (node.op) {
+    case 'const':
+      return { a: 0, b: node.value };
+    case 'time':
+      return { a: 1, b: 0 };
+    case 'neg': {
+      const v = evalAffineTimeNode(node.arg);
+      return v !== undefined ? { a: -v.a, b: -v.b } : undefined;
+    }
+    case 'bin': {
+      const l = evalAffineTimeNode(node.left);
+      const r = evalAffineTimeNode(node.right);
+      if (l === undefined || r === undefined) return undefined;
+      switch (node.sym) {
+        case '+':
+          return { a: l.a + r.a, b: l.b + r.b };
+        case '-':
+          return { a: l.a - r.a, b: l.b - r.b };
+        case '*':
+          if (l.a === 0) return { a: l.b * r.a, b: l.b * r.b };
+          if (r.a === 0) return { a: l.a * r.b, b: l.b * r.b };
+          return undefined;
+        case '/':
+          if (r.a === 0 && Math.abs(r.b) > 1e-30) return { a: l.a / r.b, b: l.b / r.b };
+          return undefined;
+        case '^':
+          if (l.a === 0 && r.a === 0) return { a: 0, b: Math.pow(l.b, r.b) };
+          return undefined;
+        default:
+          return undefined;
+      }
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Extract static `time` comparison thresholds (including affine forms like
+ * `time - 0.050 >= 0`, `time * 1000 > 50`, `-time < -0.05`) and sinusoidal
+ * frequency bounds (`sin(2*pi*f*time)`, `cos(...)`) from a behavioral AST so
+ * the adaptive transient solver places exact breakpoints and bounds `hMax`.
+ */
+export function collectBehavioralTimeBreakpoints(
+  node: BehNode,
+  tstop: number,
+  out: number[],
+  freqOut?: { maxSinFreq: number },
+): void {
+  switch (node.op) {
+    case 'bin': {
+      const sym = node.sym;
+      if (sym === '<' || sym === '<=' || sym === '>' || sym === '>=' || sym === '==' || sym === '!=') {
+        const l = evalAffineTimeNode(node.left);
+        const r = evalAffineTimeNode(node.right);
+        if (l !== undefined && r !== undefined) {
+          const da = l.a - r.a;
+          if (Math.abs(da) > 1e-30) {
+            const t = (r.b - l.b) / da;
+            if (Number.isFinite(t) && t > 0 && t < tstop) out.push(t);
+          }
+        }
+      }
+      collectBehavioralTimeBreakpoints(node.left, tstop, out, freqOut);
+      collectBehavioralTimeBreakpoints(node.right, tstop, out, freqOut);
+      return;
+    }
+    case 'neg':
+    case 'ddt':
+    case 'table':
+      collectBehavioralTimeBreakpoints(node.arg, tstop, out, freqOut);
+      return;
+    case 'idt':
+      collectBehavioralTimeBreakpoints(node.arg, tstop, out, freqOut);
+      if (node.ic !== undefined) collectBehavioralTimeBreakpoints(node.ic, tstop, out, freqOut);
+      if (node.reset !== undefined) collectBehavioralTimeBreakpoints(node.reset, tstop, out, freqOut);
+      return;
+    case 'call':
+      if (freqOut !== undefined && (node.fn === 'sin' || node.fn === 'cos') && node.args.length === 1) {
+        const aff = evalAffineTimeNode(node.args[0]!);
+        if (aff !== undefined && Math.abs(aff.a) > 0) {
+          const f = Math.abs(aff.a) / (2 * Math.PI);
+          if (Number.isFinite(f) && f > freqOut.maxSinFreq) freqOut.maxSinFreq = f;
+        }
+      }
+      for (let i = 0; i < node.args.length; i++) {
+        collectBehavioralTimeBreakpoints(node.args[i]!, tstop, out, freqOut);
+      }
+      return;
+    default:
+      return;
+  }
 }

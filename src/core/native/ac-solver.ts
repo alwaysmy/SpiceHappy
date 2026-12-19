@@ -244,6 +244,11 @@ export function acSmallSignalStamps(this: NativeCircuit, precomputedOp?: DcResul
         }
       }
     }
+    if (this.totalBehDdt > 0 || this.totalBehIdt > 0) {
+      throw new Error(
+        'behavioral ddt()/idt()/sdt() are time-domain operators and are not supported in .ac/.noise analysis',
+      );
+    }
     for (const beh of this.compiledBehaviorals) {
       const { partials } = evalBehavioralMna(beh, dcX, this.index, dcBidx);
       if (beh.kind === 'i') {

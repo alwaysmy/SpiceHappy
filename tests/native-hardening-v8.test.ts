@@ -2263,4 +2263,232 @@ describe('native-hardening-v8 regressions', () => {
       expect(Number.isFinite(extreme.a2)).toBe(true);
     });
   });
+
+  describe('Phase 2: behavioral time, ddt(), idt(), sdt()', () => {
+    it('evaluates time-dependent behavioral sources accurately in adaptive and fixed sparse paths', () => {
+      const net = [
+        '* Behavioral time sine & ramp',
+        'B1 ramp 0 V=1000*time',
+        'B2 wave 0 V=sin(2*pi*1k*time)',
+        'R1 ramp 0 1k',
+        'R2 wave 0 1k',
+        '.tran 10u 1m 0 10u',
+        '.end',
+      ].join('\n');
+      const plot = runNativeAnalysis(net, '.tran 10u 1m 0 10u').raw.plots[0]!;
+      const t = (plot.series[plot.variables.findIndex((v) => v.name === 'time')] as { kind: 'real'; data: Float64Array }).data;
+      const ramp = (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(ramp)')] as { kind: 'real'; data: Float64Array }).data;
+      const wave = (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(wave)')] as { kind: 'real'; data: Float64Array }).data;
+      for (let k = 0; k < t.length; k++) {
+        expect(Math.abs(ramp[k]! - 1000 * t[k]!)).toBeLessThan(1e-9);
+        expect(Math.abs(wave[k]! - Math.sin(2 * Math.PI * 1000 * t[k]!))).toBeLessThan(1e-3);
+      }
+      // Also verify fixed-step sparse assembleReal path (denseFastThreshold: 0)
+      const cSparse = new NativeCircuit(parseNativeNetlist(net), { denseFastThreshold: 0 });
+      const trSparse = cSparse.solveTran(1e-3, 10e-6);
+      expect(trSparse.times.length).toBe(101);
+      const waveSparse = trSparse.voltages['wave']!;
+      let peakSparse = 0;
+      for (let k = 0; k < trSparse.times.length; k++) {
+        const expected = Math.sin(2 * Math.PI * 1000 * trSparse.times[k]!);
+        expect(Math.abs(waveSparse[k]! - expected)).toBeLessThan(1e-12);
+        if (Math.abs(waveSparse[k]!) > peakSparse) peakSparse = Math.abs(waveSparse[k]!);
+      }
+      expect(peakSparse).toBeGreaterThan(0.99);
+    });
+
+    it('matches physical capacitor RC response when modeled as I=C*ddt(V(out)) across be/trap/gear/modtrap', () => {
+      for (const method of ['be', 'trap', 'gear', 'modtrap'] as const) {
+        const netPhys = [
+          `* Physical RC (${method})`,
+          `.options method=${method}`,
+          'V1 in 0 PULSE(0 1 0 1n 1n 10m 20m)',
+          'R1 in out 1k',
+          'C1 out 0 1u',
+          '.tran 20u 3m',
+          '.end',
+        ].join('\n');
+        const netBeh = [
+          `* Behavioral ddt RC (${method})`,
+          `.options method=${method}`,
+          'V1 in 0 PULSE(0 1 0 1n 1n 10m 20m)',
+          'R1 in out 1k',
+          'B1 out 0 I=1u*ddt(V(out))',
+          '.tran 20u 3m',
+          '.end',
+        ].join('\n');
+        const pPhys = runNativeAnalysis(netPhys, '.tran 20u 3m').raw.plots[0]!;
+        const pBeh = runNativeAnalysis(netBeh, '.tran 20u 3m').raw.plots[0]!;
+        const vPhys = (pPhys.series[pPhys.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+        const vBeh = (pBeh.series[pBeh.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+        let maxDiff = 0;
+        for (let k = 0; k < vPhys.length; k++) {
+          const d = Math.abs(vPhys[k]! - vBeh[k]!);
+          if (d > maxDiff) maxDiff = d;
+        }
+        expect(maxDiff).toBeLessThan(5e-3);
+      }
+    });
+
+    it('integrates idt()/sdt() with analytical accuracy, initial condition, reset, and coupled feedback oscillator', () => {
+      // 1) Coupled harmonic oscillator via idt(): x'' = -w^2 * x, x(0)=1, v(0)=0 => x(t)=cos(w*t)
+      const w = 2 * Math.PI * 1000;
+      const netOsc = [
+        '* Harmonic oscillator via coupled idt()/sdt()',
+        '.options method=trap',
+        `B1 v 0 V=idt(-${w * w}*V(x), 0)`,
+        'B2 x 0 V=sdt(V(v), 1)',
+        'R1 v 0 1k',
+        'R2 x 0 1k',
+        '.tran 5u 1m 0 5u',
+        '.end',
+      ].join('\n');
+      const pOsc = runNativeAnalysis(netOsc, '.tran 5u 1m 0 5u').raw.plots[0]!;
+      const tOsc = (pOsc.series[pOsc.variables.findIndex((v) => v.name === 'time')] as { kind: 'real'; data: Float64Array }).data;
+      const xOsc = (pOsc.series[pOsc.variables.findIndex((v) => v.name.toLowerCase() === 'v(x)')] as { kind: 'real'; data: Float64Array }).data;
+      expect(xOsc[0]).toBeCloseTo(1.0, 6);
+      let maxOscErr = 0;
+      for (let k = 0; k < tOsc.length; k++) {
+        const err = Math.abs(xOsc[k]! - Math.cos(w * tOsc[k]!));
+        if (err > maxOscErr) maxOscErr = err;
+      }
+      expect(maxOscErr).toBeLessThan(5e-3);
+
+      // 2) idt() with reset pulse: integrates 1000 V/s from ic=0.5, resets back to 0.5 at t=0.5ms..0.6ms
+      const netRst = [
+        '* idt reset test',
+        'V1 in 0 1000',
+        'Vrst rst 0 PULSE(0 1 0.5m 1u 1u 0.1m 2m)',
+        'B1 q 0 V=idt(V(in), 0.5, V(rst))',
+        'R1 q 0 1k',
+        '.tran 10u 1m',
+        '.end',
+      ].join('\n');
+      const pRst = runNativeAnalysis(netRst, '.tran 10u 1m').raw.plots[0]!;
+      const tRst = (pRst.series[pRst.variables.findIndex((v) => v.name === 'time')] as { kind: 'real'; data: Float64Array }).data;
+      const qRst = (pRst.series[pRst.variables.findIndex((v) => v.name.toLowerCase() === 'v(q)')] as { kind: 'real'; data: Float64Array }).data;
+      expect(qRst[0]).toBeCloseTo(0.5, 6);
+      // At t=0.4ms (before reset): 0.5 + 1000 * 0.4m = 0.9
+      const idx04 = tRst.findIndex((tv) => tv >= 0.4e-3 - 1e-9);
+      expect(qRst[idx04]!).toBeCloseTo(0.9, 2);
+      // At t=0.55ms (during reset): held at ic = 0.5
+      const idx055 = tRst.findIndex((tv) => tv >= 0.55e-3 - 1e-9);
+      expect(qRst[idx055]!).toBeCloseTo(0.5, 3);
+      // At t=1.0ms (0.4ms after reset ends at ~0.601ms): ~0.5 + 0.4 = 0.9
+      expect(qRst[qRst.length - 1]!).toBeCloseTo(0.9, 2);
+    });
+
+    it('handles nested ddt(idt(x)), IF-branch idt, and fails closed on invalid ddt/idt arity', () => {
+      const netNested = [
+        '* Nested ddt(idt(x)) recovers x',
+        'V1 in 0 SIN(0 1 1k)',
+        'B1 out 0 V=ddt(idt(V(in)))',
+        'R1 out 0 1k',
+        '.tran 10u 1m',
+        '.end',
+      ].join('\n');
+      const pNested = runNativeAnalysis(netNested, '.tran 10u 1m').raw.plots[0]!;
+      const tN = (pNested.series[pNested.variables.findIndex((v) => v.name === 'time')] as { kind: 'real'; data: Float64Array }).data;
+      const outN = (pNested.series[pNested.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+      // After initial step, ddt(idt(sin(wt))) == sin(wt)
+      for (let k = 2; k < tN.length; k++) {
+        expect(Math.abs(outN[k]! - Math.sin(2 * Math.PI * 1000 * tN[k]!))).toBeLessThan(2e-2);
+      }
+
+      // Zero-var ddt(sin(2*pi*1k*time)) & idt(1000) + IF-branch idt synchronization
+      const netIfZero = [
+        '* Zero-var ddt/idt + IF branch idt',
+        'B1 q0 0 V=idt(1000)',
+        'B2 d0 0 V=ddt(sin(2*pi*1k*time))',
+        'Vsel sel 0 PULSE(0 1 0.5m 1u 1u 1m 2m)',
+        'B3 sw 0 V=if(V(sel)>0.5, idt(2000), idt(1000))',
+        'R1 q0 0 1k',
+        'R2 d0 0 1k',
+        'R3 sw 0 1k',
+        '.tran 10u 1m 0 10u',
+        '.end',
+      ].join('\n');
+      const pIZ = runNativeAnalysis(netIfZero, '.tran 10u 1m 0 10u').raw.plots[0]!;
+      const q0 = (pIZ.series[pIZ.variables.findIndex((v) => v.name.toLowerCase() === 'v(q0)')] as { kind: 'real'; data: Float64Array }).data;
+      const d0 = (pIZ.series[pIZ.variables.findIndex((v) => v.name.toLowerCase() === 'v(d0)')] as { kind: 'real'; data: Float64Array }).data;
+      const sw = (pIZ.series[pIZ.variables.findIndex((v) => v.name.toLowerCase() === 'v(sw)')] as { kind: 'real'; data: Float64Array }).data;
+      // q0(1ms) = 1.0, d0(1ms) = 2*pi*1000*cos(2*pi) = 2000*pi, sw(1ms) = idt(2000) at 1ms = 2.0 (inactive branch kept in sync)
+      expect(q0[q0.length - 1]!).toBeCloseTo(1.0, 4);
+      expect(Math.abs(d0[d0.length - 1]! - 2 * Math.PI * 1000) / (2 * Math.PI * 1000)).toBeLessThan(2e-2);
+      expect(sw[sw.length - 1]!).toBeCloseTo(2.0, 2);
+
+      // Arity validation
+      expect(() => parseNativeNetlist('* bad ddt\nB1 a 0 V=ddt()\n.end')).not.toThrow(); // netlist parses, compileBehavioralExpr throws
+      expect(() => runNativeAnalysis('* bad ddt\nB1 a 0 V=ddt()\nR1 a 0 1k\n.end', '.op')).toThrow(/ddt\(\) requires exactly 1 argument/i);
+      expect(() => runNativeAnalysis('* bad idt\nB1 a 0 V=idt(1,2,3,4)\nR1 a 0 1k\n.end', '.op')).toThrow(/idt\(\) requires 1 to 3 arguments/i);
+    });
+
+    it('enforces Phase 2 audit hardening: ddt cancellation, Gear2 reset restart, time breakpoints, UIC I(L), and AC/NOISE rejection', () => {
+      // 1) P1-4: ddt(1) and ddt(ddt(1)) at h=1ns must be exact zero (no catastrophic cancellation or step-limit blowup)
+      for (const expr of ['ddt(1)', 'ddt(ddt(1))']) {
+        const c = new NativeCircuit(parseNativeNetlist(`* ${expr}\nB1 q 0 V=${expr}\nR1 q 0 1k\n.end`));
+        const tr = c.solveTran(1e-6, 1e-9, 'trap');
+        const q = tr.voltages['q']!;
+        let maxAbs = 0;
+        for (let k = 0; k < q.length; k++) {
+          if (Math.abs(q[k]!) > maxAbs) maxAbs = Math.abs(q[k]!);
+        }
+        expect(maxAbs).toBe(0);
+      }
+
+      // 2) P1-2: Gear2 idt() reset release restarts cleanly with BE (exact ramp 0.001, 0.002, 0.003, 0.004)
+      const cGearRst = new NativeCircuit(
+        parseNativeNetlist('* Gear2 idt reset\nB1 q 0 V=idt(1,0,time<=0.002)\nR1 q 0 1k\n.end'),
+        { denseFastThreshold: 0 },
+      );
+      const trGearRst = cGearRst.solveTran(0.006, 0.001, 'gear');
+      const qGear = trGearRst.voltages['q']!;
+      expect(qGear[2]!).toBeCloseTo(0, 12);
+      expect(qGear[3]!).toBeCloseTo(0.001, 12);
+      expect(qGear[4]!).toBeCloseTo(0.002, 12);
+      expect(qGear[5]!).toBeCloseTo(0.003, 12);
+      expect(qGear[6]!).toBeCloseTo(0.004, 12);
+
+      // 3) P1-3: Adaptive solver does not skip narrow time-comparison reset window (direct & affine)
+      const cTimeBp = new NativeCircuit(
+        parseNativeNetlist('* time breakpoint reset\nB1 q 0 V=idt(1,0,(time-0.050>=0)*(time<=0.052))\nR1 q 0 1k\n.end'),
+      );
+      const trTimeBp = cTimeBp.solveTran(1.0, 1e-3, 'trap');
+      const qBp = trTimeBp.voltages['q']!;
+      expect(qBp[51]!).toBeCloseTo(0, 6);
+      expect(qBp[qBp.length - 1]!).toBeCloseTo(0.948, 3);
+
+      // 3b) Behavioral sin(2*pi*f*time) feeds maxSinFreq so adaptive hMax resolves high-frequency sine
+      const cBehSin = new NativeCircuit(
+        parseNativeNetlist('* beh sin freq bound\nB1 in 0 V=sin(2*pi*1.3e6*time)\nR1 in out 1k\nC1 out 0 100p\n.end'),
+      );
+      const cPhysSin = new NativeCircuit(
+        parseNativeNetlist('* phys sin freq bound\nV1 in 0 SIN(0 1 1.3e6)\nR1 in out 1k\nC1 out 0 100p\n.end'),
+      );
+      const trBehSin = cBehSin.solveTran(1e-3, 10e-6, 'trap');
+      const trPhysSin = cPhysSin.solveTran(1e-3, 10e-6, 'trap');
+      let maxSinDiff = 0;
+      for (let k = 0; k < trBehSin.times.length; k++) {
+        const d = Math.abs(trBehSin.voltages['out']![k]! - trPhysSin.voltages['out']![k]!);
+        if (d > maxSinDiff) maxSinDiff = d;
+      }
+      expect(maxSinDiff).toBeLessThan(1e-2);
+
+      // 4) P1-5: UIC initial state supplies inductor IC to behavioral I(L1) so t=0 has no artificial jump
+      const cUicL = new NativeCircuit(
+        parseNativeNetlist('* UIC I(L1)\nL1 a 0 1m IC=2\nR1 a 0 1\nB1 q 0 V=idt(0,I(L1))\nR2 q 0 1k\n.end'),
+      );
+      const trUicL = cUicL.solveTran(0.006, 0.001, 'be', { uic: true });
+      const qUic = trUicL.voltages['q']!;
+      for (let k = 0; k < qUic.length; k++) {
+        expect(qUic[k]!).toBeCloseTo(2.0, 9);
+      }
+
+      // 5) P1-1: .ac and .noise fail closed when circuit contains behavioral ddt()/idt()/sdt()
+      const netAcDdt = '* AC ddt\nV1 in 0 AC 1\nB1 out 0 V=ddt(V(in))\nR1 out 0 1k\n.ac dec 5 100 10k\n.end';
+      expect(() => runNativeAnalysis(netAcDdt, '.ac dec 5 100 10k')).toThrow(/not supported in \.ac\/\.noise/i);
+      const netNoiseIdt = '* Noise idt\nV1 in 0 AC 1\nR1 in mid 1k\nB1 out 0 V=idt(V(mid))\nR2 out 0 1k\n.noise V(out) V1 dec 5 100 10k\n.end';
+      expect(() => runNativeAnalysis(netNoiseIdt, '.noise V(out) V1 dec 5 100 10k')).toThrow(/not supported in \.ac\/\.noise/i);
+    });
+  });
 });

@@ -27,8 +27,13 @@ import {
 } from './dense-fast.js';
 import type { NativeElement, NativeInitialConditions, NativeModel, NativeNetlist } from './netlist.js';
 import {
+  collectBehavioralTimeBreakpoints,
+  commitBehavioralExprState,
   compileBehavioralExpr,
   compileBehavioralTable,
+  initBehavioralExprState,
+  type BehEvalContext,
+  type BehavioralTranState,
   type CompiledBehavioralExpr,
 } from './behavioral.js';
 
@@ -69,6 +74,7 @@ import {
   CompiledSwitch,
   CompiledBehavioral,
   evalBehavioralMna,
+  fillBehavioralVarValues,
   evalSmoothSwitch,
   CompiledLinear,
   CompiledJfet,
@@ -156,6 +162,9 @@ export class NativeCircuit {
   /** @internal */ readonly compiledMos: CompiledMos[];
   /** @internal */ readonly compiledSwitches: CompiledSwitch[];
   /** @internal */ readonly compiledBehaviorals: CompiledBehavioral[];
+  /** @internal */ readonly totalBehDdt: number;
+  /** @internal */ readonly totalBehIdt: number;
+  /** @internal */ readonly behCtxScratch: BehEvalContext = { time: 0, dt: 0, a0: 0, a1: 0, a2: 0, b1: 0, ddtA0: 0, ddtA1: 0, ddtA2: 0 };
   /** @internal */ readonly compiledJfets: CompiledJfet[];
   /** @internal */ readonly compiledCouplings: CompiledCoupling[];
   /** @internal */ readonly compiledTlines: CompiledTline[];
@@ -492,22 +501,32 @@ export class NativeCircuit {
       };
     });
 
+    let ddtOff = 0;
+    let idtOff = 0;
     this.compiledBehaviorals = this.behaviorals.map((e) => {
       const b = e.behavioral!;
       const expr =
         b.mode === 'table' && b.tablePairs
           ? compileBehavioralTable(b.expr, b.tablePairs.map(([x, y]) => `(${x},${y})`).join(' '), `${e.name} TABLE`, this.temperatureC)
           : compileBehavioralExpr(b.expr, this.temperatureC);
+      const ddtOffset = ddtOff;
+      const idtOffset = idtOff;
+      ddtOff += expr.ddtCount;
+      idtOff += expr.idtCount;
       return {
         e,
         kind: b.kind,
         a: resolveIdx(e.nodes[0]),
         b: resolveIdx(e.nodes[1]),
         expr,
+        ddtOffset,
+        idtOffset,
         varValues: new Float64Array(expr.vars.length),
         grad: new Float64Array(expr.vars.length),
       };
     });
+    this.totalBehDdt = ddtOff;
+    this.totalBehIdt = idtOff;
 
     this.compiledJfets = this.elements
       .filter((e) => e.kind === 'J' || e.kind === 'Z')
@@ -2232,6 +2251,14 @@ export class NativeCircuit {
         if (fBound > maxSinFreq) maxSinFreq = fBound;
       }
     }
+    const behFreq = { maxSinFreq };
+    for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
+      const beh = this.compiledBehaviorals[bi]!;
+      if (beh.expr.usesTime) {
+        collectBehavioralTimeBreakpoints(beh.expr.root, tstop, raw, behFreq);
+      }
+    }
+    if (behFreq.maxSinFreq > maxSinFreq) maxSinFreq = behFreq.maxSinFreq;
     raw.sort((a, b) => a - b);
     const dedup: number[] = [];
     const eps = Math.max(tstop * 1e-13, 1e-16);
@@ -2345,6 +2372,76 @@ export class NativeCircuit {
     return this.diodes.length + this.bjts.length + this.mosfets.length + this.compiledSwitches.length + this.compiledBehaviorals.length + this.compiledJfets.length > 0;
   }
 
+  /** @internal */ initBehavioralTranState(
+    curX: Float64Array,
+    bidx: Map<string, number>,
+    time = 0,
+  ): BehavioralTranState | undefined {
+    if (this.totalBehDdt === 0 && this.totalBehIdt === 0) return undefined;
+    const state: BehavioralTranState = {
+      ddtXPrev: new Float64Array(this.totalBehDdt),
+      ddtXPrev2: new Float64Array(this.totalBehDdt),
+      idtXPrev: new Float64Array(this.totalBehIdt),
+      idtYPrev: new Float64Array(this.totalBehIdt),
+      idtYPrev2: new Float64Array(this.totalBehIdt),
+      idtWasReset: new Uint8Array(this.totalBehIdt),
+    };
+    for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
+      const beh = this.compiledBehaviorals[bi]!;
+      if (beh.expr.ddtCount === 0 && beh.expr.idtCount === 0) continue;
+      const vv = fillBehavioralVarValues(beh, curX, this.index, bidx);
+      initBehavioralExprState(beh.expr, vv, state, beh.ddtOffset, beh.idtOffset, time);
+    }
+    return state;
+  }
+
+  private initInductorCurrentsCache: Map<string, number> | undefined;
+
+  /** Known inductor IC currents for UIC `init` mode (where inductors have no MNA branch row). */
+  private getInitInductorCurrents(): Map<string, number> {
+    if (this.initInductorCurrentsCache === undefined) {
+      const m = new Map<string, number>();
+      for (const e of this.inds) {
+        m.set(e.name, this.ic.inductorCurrents.get(e.name) ?? e.params['ic'] ?? 0);
+      }
+      this.initInductorCurrentsCache = m;
+    }
+    return this.initInductorCurrentsCache;
+  }
+
+  /** @internal */ commitBehavioralTranState(
+    state: BehavioralTranState,
+    method: StepIntegrator,
+    dt: number,
+    dtPrev: number,
+    time: number,
+    curX: Float64Array,
+    bidx: Map<string, number>,
+  ): void {
+    if (dt <= 0 || (this.totalBehDdt === 0 && this.totalBehIdt === 0)) return;
+    const ic = stepIntegratorCoeffs(method, dt, dtPrev);
+    const ddtIc = stepIntegratorCoeffs(method === 'be' || dtPrev <= 0 ? 'be' : 'gear', dt, dtPrev);
+    const ctx = this.behCtxScratch;
+    ctx.time = time;
+    ctx.dt = dt;
+    ctx.a0 = ic.a0;
+    ctx.a1 = ic.a1;
+    ctx.a2 = ic.a2;
+    ctx.b1 = ic.b1;
+    ctx.ddtA0 = ddtIc.a0;
+    ctx.ddtA1 = ddtIc.a1;
+    ctx.ddtA2 = ddtIc.a2;
+    ctx.state = state;
+    for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
+      const beh = this.compiledBehaviorals[bi]!;
+      if (beh.expr.ddtCount === 0 && beh.expr.idtCount === 0) continue;
+      const vv = fillBehavioralVarValues(beh, curX, this.index, bidx);
+      ctx.ddtOffset = beh.ddtOffset;
+      ctx.idtOffset = beh.idtOffset;
+      commitBehavioralExprState(beh.expr, vv, ctx);
+    }
+  }
+
   /** @internal */ stampNonlinearDense(
     A: Float64Array,
     z: Float64Array,
@@ -2364,6 +2461,8 @@ export class NativeCircuit {
     capState?: NonlinearCapState,
     vj?: Float64Array,
     dtPrev = 0,
+    time = 0,
+    behState?: BehavioralTranState,
   ): void {
     const ic = stepIntegratorCoeffs(method, dt, dtPrev);
     const { a0: alpha, a1, a2, b1 } = ic;
@@ -2802,9 +2901,25 @@ export class NativeCircuit {
     }
 
     if (this.compiledBehaviorals.length > 0 && curX && bidx) {
+      const behCtx = dt > 0 || time !== 0 ? this.behCtxScratch : undefined;
+      if (behCtx !== undefined) {
+        const ddtIc = dt > 0 ? stepIntegratorCoeffs(method === 'be' || dtPrev <= 0 ? 'be' : 'gear', dt, dtPrev) : undefined;
+        behCtx.time = time;
+        behCtx.dt = dt;
+        behCtx.a0 = alpha;
+        behCtx.a1 = a1;
+        behCtx.a2 = a2;
+        behCtx.b1 = b1;
+        behCtx.ddtA0 = ddtIc !== undefined ? ddtIc.a0 : 0;
+        behCtx.ddtA1 = ddtIc !== undefined ? ddtIc.a1 : 0;
+        behCtx.ddtA2 = ddtIc !== undefined ? ddtIc.a2 : 0;
+        behCtx.state = behState;
+      }
+      const initIndFallback =
+        this.inds.length > 0 && bidx === this.bidxCache.get('init') ? this.getInitInductorCurrents() : undefined;
       for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
         const beh = this.compiledBehaviorals[bi]!;
-        const { val, partials } = evalBehavioralMna(beh, curX, this.index, bidx);
+        const { val, partials } = evalBehavioralMna(beh, curX, this.index, bidx, behCtx, initIndFallback);
         let linSum = 0;
         for (const [col, deriv] of partials) linSum += deriv * (curX[col] ?? 0);
         const rhsEq = val - linSum;
@@ -3011,6 +3126,8 @@ export class NativeCircuit {
       curX?: Float64Array;
       /** Optional persistent nonlinear cap state for TRAP/BE integration. */
       capState?: NonlinearCapState;
+      /** Optional persistent behavioral ddt/idt state for transient integration. */
+      behState?: BehavioralTranState;
     } = {},
   ): { A: RealCscBuilder; z: Float64Array } {
     const n = this.nodes.length;
@@ -3559,9 +3676,30 @@ export class NativeCircuit {
           }
         }
       }
+      const behCtx =
+        this.compiledBehaviorals.length > 0 && (mode === 'tran' || (o.time ?? 0) !== 0)
+          ? this.behCtxScratch
+          : undefined;
+      if (behCtx !== undefined) {
+        const ddtIc =
+          mode === 'tran' && dt > 0
+            ? stepIntegratorCoeffs(method === 'be' || (o.dtPrev ?? 0) <= 0 ? 'be' : 'gear', dt, o.dtPrev ?? 0)
+            : undefined;
+        behCtx.time = o.time ?? 0;
+        behCtx.dt = mode === 'tran' ? dt : 0;
+        behCtx.a0 = tranIc !== undefined ? tranIc.a0 : 0;
+        behCtx.a1 = tranIc !== undefined ? tranIc.a1 : 0;
+        behCtx.a2 = tranIc !== undefined ? tranIc.a2 : 0;
+        behCtx.b1 = tranIc !== undefined ? tranIc.b1 : 0;
+        behCtx.ddtA0 = ddtIc !== undefined ? ddtIc.a0 : 0;
+        behCtx.ddtA1 = ddtIc !== undefined ? ddtIc.a1 : 0;
+        behCtx.ddtA2 = ddtIc !== undefined ? ddtIc.a2 : 0;
+        behCtx.state = o.behState;
+      }
+      const initIndFallback = mode === 'init' && this.inds.length > 0 ? this.getInitInductorCurrents() : undefined;
       for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
         const beh = this.compiledBehaviorals[bi]!;
-        const { val, partials } = evalBehavioralMna(beh, curX, this.index, bidx);
+        const { val, partials } = evalBehavioralMna(beh, curX, this.index, bidx, behCtx, initIndFallback);
         let linSum = 0;
         for (const [col, deriv] of partials) linSum += deriv * (curX[col] ?? 0);
         const rhsEq = val - linSum;

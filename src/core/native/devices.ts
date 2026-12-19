@@ -4,7 +4,7 @@
  */
 
 import type { NativeElement } from './netlist.js';
-import { evalBehavioralDual, type CompiledBehavioralExpr } from './behavioral.js';
+import { evalBehavioralDual, type BehEvalContext, type CompiledBehavioralExpr } from './behavioral.js';
 
 /** Exact CODATA 2018 Boltzmann constant / elementary charge (V/K). */
 export const K_OVER_Q = 1.380649e-23 / 1.602176634e-19;
@@ -1171,6 +1171,8 @@ export interface CompiledBehavioral {
   a: number;
   b: number;
   expr: CompiledBehavioralExpr;
+  ddtOffset: number;
+  idtOffset: number;
   varValues: Float64Array;
   grad: Float64Array;
   /** Lazily cached node indices for voltage variables (`vr.kind === 'v'`). */
@@ -1181,12 +1183,13 @@ export interface CompiledBehavioral {
   resultScratch?: { val: number; partials: Map<number, number> };
 }
 
-export function evalBehavioralMna(
+export function fillBehavioralVarValues(
   beh: CompiledBehavioral,
   curX: Float64Array,
   nodeIndex: Map<string, number>,
   bidx: Map<string, number>,
-): { val: number; partials: Map<number, number> } {
+  fallbackCurrents?: ReadonlyMap<string, number>,
+): Float64Array {
   const vars = beh.expr.vars;
   const nVars = vars.length;
   let posIdx = beh.varPosIdx;
@@ -1216,11 +1219,31 @@ export function evalBehavioralMna(
       vv[i] = (ia >= 0 ? curX[ia]! : 0) - (ib >= 0 ? curX[ib]! : 0);
     } else {
       const kb = bidx.get(vr.source) ?? -1;
-      vv[i] = kb >= 0 ? curX[kb]! : 0;
+      vv[i] = kb >= 0 ? curX[kb]! : (fallbackCurrents?.get(vr.source) ?? 0);
     }
   }
+  return vv;
+}
+
+export function evalBehavioralMna(
+  beh: CompiledBehavioral,
+  curX: Float64Array,
+  nodeIndex: Map<string, number>,
+  bidx: Map<string, number>,
+  ctx?: BehEvalContext,
+  fallbackCurrents?: ReadonlyMap<string, number>,
+): { val: number; partials: Map<number, number> } {
+  const vars = beh.expr.vars;
+  const nVars = vars.length;
+  const vv = fillBehavioralVarValues(beh, curX, nodeIndex, bidx, fallbackCurrents);
+  const posIdx = beh.varPosIdx!;
+  const negIdx = beh.varNegIdx!;
+  if (ctx !== undefined) {
+    ctx.ddtOffset = beh.ddtOffset;
+    ctx.idtOffset = beh.idtOffset;
+  }
   const grad = beh.grad;
-  const val = evalBehavioralDual(beh.expr, vv, grad);
+  const val = evalBehavioralDual(beh.expr, vv, grad, ctx);
   if (!Number.isFinite(val)) {
     throw new Error(`behavioral source ${beh.e.name} evaluated to non-finite value (${val})`);
   }

@@ -6,6 +6,7 @@
  */
 
 import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
+import type { BehavioralTranState } from './behavioral.js';
 import type { NativeElement } from './netlist.js';
 import {
   stepIntegratorCoeffs,
@@ -345,6 +346,7 @@ export function solveTranImpl(
     subDtPrev = 0,
     baseVPrev2?: Float64Array,
     baseIPrev2?: Float64Array,
+    stepBehState?: BehavioralTranState,
   ): { ok: boolean; x: Float64Array; vd: Float64Array; vb: Float64Array; vm: Float64Array } => {
     let curVd: Float64Array = tmpVdA;
     let curVb: Float64Array = tmpVbA;
@@ -383,7 +385,7 @@ export function solveTranImpl(
             denseWorkZ![ni]! += gC * baseV[ni]!;
           }
         }
-        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState, curVj, subDtPrev);
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState, curVj, subDtPrev, subTime, stepBehState);
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
           return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
         }
@@ -409,6 +411,7 @@ export function solveTranImpl(
           curX: stepPrevX,
           time: subTime,
           ...(stepCapState !== undefined ? { capState: stepCapState } : {}),
+          ...(stepBehState !== undefined ? { behState: stepBehState } : {}),
           ...(gmin > 0 ? { gmin } : {}),
         });
         try {
@@ -502,6 +505,28 @@ export function solveTranImpl(
       }
     : undefined;
   const subPrevVm = capState ? new Float64Array(stateVm.length) : undefined;
+  const initFullX = new Float64Array(size);
+  initFullX.set(stateV, 0);
+  initFullX.set(stateI, n);
+  const behState = this.initBehavioralTranState(initFullX, tranBidx, 0);
+  const copyBehState = (dst: BehavioralTranState, src: BehavioralTranState): void => {
+    dst.ddtXPrev.set(src.ddtXPrev);
+    dst.ddtXPrev2.set(src.ddtXPrev2);
+    dst.idtXPrev.set(src.idtXPrev);
+    dst.idtYPrev.set(src.idtYPrev);
+    dst.idtYPrev2.set(src.idtYPrev2);
+    dst.idtWasReset.set(src.idtWasReset);
+  };
+  const subBehState: BehavioralTranState | undefined = behState
+    ? {
+        ddtXPrev: new Float64Array(behState.ddtXPrev.length),
+        ddtXPrev2: new Float64Array(behState.ddtXPrev2.length),
+        idtXPrev: new Float64Array(behState.idtXPrev.length),
+        idtYPrev: new Float64Array(behState.idtYPrev.length),
+        idtYPrev2: new Float64Array(behState.idtYPrev2.length),
+        idtWasReset: new Uint8Array(behState.idtWasReset.length),
+      }
+    : undefined;
   const nlPrevDI = capState ? new Float64Array(ndNl) : undefined;
   const nlPrevBIbe = capState ? new Float64Array(nqNl) : undefined;
   const nlPrevBIbc = capState ? new Float64Array(nqNl) : undefined;
@@ -737,7 +762,8 @@ export function solveTranImpl(
             } else {
               denseWorkA!.set(stepBaseA!);
               if (nonlinear) {
-                this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj, dtPrev);
+                const nlDtPrev = tryMethod === 'be' ? 0 : hPrev;
+                this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj, nlDtPrev, tNext, behState);
               }
               if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             }
@@ -902,6 +928,9 @@ export function solveTranImpl(
           nlPrevJIgs!.set(capState.jIgsPrev);
           nlPrevJIgd!.set(capState.jIgdPrev);
           this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!, stateV, dtPrev);
+        }
+        if (behState !== undefined) {
+          this.commitBehavioralTranState(behState, tryMethod, hTry, tryMethod === 'be' ? 0 : hPrev, tNext, solVec, tranBidx);
         }
 
         for (let c = 0; c < nc; c++) {
@@ -1092,7 +1121,7 @@ export function solveTranImpl(
     }
     const useBeStep = baseIntegrator === 'be' || step === 0 || isTransition || dampNextStep;
     const stepMethod: StepIntegrator = useBeStep ? 'be' : baseIntegrator;
-    const stepDtPrev = stepMethod === 'gear' ? dtEff : 0;
+    const stepDtPrev = stepMethod === 'be' ? 0 : dtEff;
     dampNextStep = isTransition;
     prevV2.set(prevV);
     prevV.set(stateV);
@@ -1173,6 +1202,7 @@ export function solveTranImpl(
         stepDtPrev,
         prevV2,
         prevI2,
+        behState,
       );
       if (primary.ok) {
         x = primary.x;
@@ -1182,6 +1212,9 @@ export function solveTranImpl(
         stateVm.set(primary.vm);
         if (capState !== undefined) {
           this.commitNonlinearCapState(capState, stepMethod, dtEff, stateVd, stateVb, stateVm, fixedPrevVm!, x, stepDtPrev);
+        }
+        if (behState !== undefined) {
+          this.commitBehavioralTranState(behState, stepMethod, dtEff, stepDtPrev, tTarget, x, tranBidx);
         }
       } else {
         // Adaptive step-halving retry (up to 64 substeps with Backward Euler damping)
@@ -1206,6 +1239,7 @@ export function solveTranImpl(
           subCurVb.set(stateVb);
           subCurVm.set(stateVm);
           if (capState !== undefined && subCapState !== undefined) copyCapState(subCapState, capState);
+          if (behState !== undefined && subBehState !== undefined) copyBehState(subBehState, behState);
           let allOk = true;
           for (let sub = 0; sub < subCount; sub++) {
             const subTime = step * dtEff + (sub + 1) * subDt;
@@ -1225,6 +1259,10 @@ export function solveTranImpl(
               subBaseA,
               0,
               subCapState,
+              0,
+              undefined,
+              undefined,
+              subBehState,
             );
             if (!res.ok) {
               allOk = false;
@@ -1248,6 +1286,9 @@ export function solveTranImpl(
             if (subCapState !== undefined && subPrevVm !== undefined) {
               subPrevVm.set(subCurVm);
               this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm, subCurV);
+            }
+            if (subBehState !== undefined) {
+              this.commitBehavioralTranState(subBehState, 'be', subDt, 0, subTime, subLastX, tranBidx);
             }
             subCurVd.set(res.vd);
             subCurVb.set(res.vb);
@@ -1282,6 +1323,7 @@ export function solveTranImpl(
             subCurVb.set(stateVb);
             subCurVm.set(stateVm);
             if (capState !== undefined && subCapState !== undefined) copyCapState(subCapState, capState);
+            if (behState !== undefined && subBehState !== undefined) copyBehState(subBehState, behState);
             let allOk = true;
             for (let sub = 0; sub < cfg.subCount; sub++) {
               const subTime = step * dtEff + (sub + 1) * subDt;
@@ -1289,6 +1331,7 @@ export function solveTranImpl(
                 subDt, subTime, 'be',
                 subCurV, subCurI, subCurIc, subCurVl, subCurVd, subCurVb, subCurVm,
                 cfg.gmin, 120, subBaseA, cfg.cmin, subCapState,
+                0, undefined, undefined, subBehState,
               );
               if (!res.ok) { allOk = false; break; }
               subLastX.set(res.x);
@@ -1307,6 +1350,9 @@ export function solveTranImpl(
               if (subCapState !== undefined && subPrevVm !== undefined) {
                 subPrevVm.set(subCurVm);
                 this.commitNonlinearCapState(subCapState, 'be', subDt, res.vd, res.vb, res.vm, subPrevVm, subCurV);
+              }
+              if (subBehState !== undefined) {
+                this.commitBehavioralTranState(subBehState, 'be', subDt, 0, subTime, subLastX, tranBidx);
               }
               subCurVd.set(res.vd); subCurVb.set(res.vb); subCurVm.set(res.vm);
             }
@@ -1331,6 +1377,9 @@ export function solveTranImpl(
     for (let b = 0; b < nb; b++) stateI[b] = x[n + b]!;
     if (usedStepHalving && capState !== undefined && subCapState !== undefined) {
       copyCapState(capState, subCapState);
+    }
+    if (usedStepHalving && behState !== undefined && subBehState !== undefined) {
+      copyBehState(behState, subBehState);
     }
     if (usedStepHalving) {
       stateIc.set(subCurIc);
