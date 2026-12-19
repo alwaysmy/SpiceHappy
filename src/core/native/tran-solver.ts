@@ -590,7 +590,10 @@ export function solveTranImpl(
   if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
     const denseStatic = useDense ? this.buildDenseStaticTranBase(size) : undefined;
     const sparsePlan = useSparseFastAdaptive ? this.buildSparseTranPattern(size) : undefined;
-    const { points: bps, minPulsePeriod, maxSinFreq } = this.collectBreakpoints(tstop, opts.fraHook?.extraBreakpoints);
+    const { points: bps, minPulsePeriod, maxSinFreq, tlineSrcBps } = this.collectBreakpoints(
+      tstop,
+      opts.fraHook?.extraBreakpoints,
+    );
     const stepBaseA = useDense ? new Float64Array(size * size) : undefined;
     const adStepZ = useDense ? denseStepZ! : new Float64Array(size);
     const adWorkZ = useDense ? denseWorkZ! : new Float64Array(size);
@@ -752,10 +755,13 @@ export function solveTranImpl(
     const tlinePendW2 = new Float64Array(nTlines);
     const tlinePendSlope1 = new Float64Array(nTlines);
     const tlinePendSlope2 = new Float64Array(nTlines);
+    const tlineSrcBpIdx = new Int32Array(nTlines);
+    const tlinePendCheck = new Uint8Array(nTlines);
     let pendingTlineBpT = nTlines > 0 ? 0 : -1;
     let pendingTlineSmooth = false;
     if (nTlines > 0) {
       tlineLastSched.fill(-1);
+      tlinePendCheck.fill(1);
       for (let ti = 0; ti < nTlines; ti++) {
         const tl = this.compiledTlines[ti]!;
         tlinePendW1[ti] = tl.histV1[0]! + tl.z0 * tl.histI1[0]!;
@@ -1420,7 +1426,7 @@ export function solveTranImpl(
             const v2 = (tl.n2p >= 0 ? stateV[tl.n2p]! : 0) - (tl.n2m >= 0 ? stateV[tl.n2m]! : 0);
             const i1 = stateI[k1 - n] ?? 0;
             const i2 = stateI[k2 - n] ?? 0;
-            if (pendingTlineBpT >= 0 && dtPend > 0) {
+            if (pendingTlineBpT >= 0 && dtPend > 0 && tlinePendCheck[ti] === 1) {
               const w1Now = v1 + tl.z0 * i1;
               const w2Now = v2 + tl.z0 * i2;
               const s1Old = tlinePendSlope1[ti]!;
@@ -1451,15 +1457,17 @@ export function solveTranImpl(
               const dSlope1 = Math.abs(s1New - s1Pred);
               const dSlope2 = Math.abs(s2New - s2Pred);
               // Pure slope-discontinuity check (SPICE3f5 TRAaccept): invariant to DC bias and dtPend.
-              // Roundoff floor guards IEEE-754/LU cancellation on flat DC levels; physFloor stops <1nV tails.
+              // 5e-4 (0.05%) stays >10x above quadratic SIN curvature error (~4e-5) while catching
+              // reflections of tiny pulses on steep ramps; explicit own-component source corners
+              // bypass this check altogether via tlineSrcBps.
               const dtMin = hPrev > 0 && hPrev < dtPend ? hPrev : dtPend;
               const physFloor = 1e-9 / tl.td;
               const tol1 =
-                0.02 * Math.max(Math.abs(s1New), Math.abs(s1Pred), Math.abs(s1Old)) +
+                5e-4 * Math.max(Math.abs(s1New), Math.abs(s1Pred), Math.abs(s1Old)) +
                 (1e-11 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               const tol2 =
-                0.02 * Math.max(Math.abs(s2New), Math.abs(s2Pred), Math.abs(s2Old)) +
+                5e-4 * Math.max(Math.abs(s2New), Math.abs(s2Pred), Math.abs(s2Old)) +
                 (1e-11 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               if (dSlope1 > tol1 || dSlope2 > tol2) {
@@ -1498,6 +1506,7 @@ export function solveTranImpl(
             }
           }
           pendingTlineBpT = -1;
+          tlinePendCheck.fill(0);
         }
 
         for (let c = 0; c < nc; c++) {
@@ -1579,25 +1588,52 @@ export function solveTranImpl(
             consumedTlineBps++;
           }
           if (nTlines > 0 && (hitSrcBp || hitTlineBp)) {
-            pendingTlineBpT = t;
-            pendingTlineSmooth = ltePrevHPrev2 > 0;
+            let anyPendingCheck = false;
+            tlinePendCheck.fill(0);
             for (let ti = 0; ti < nTlines; ti++) {
               const tl = this.compiledTlines[ti]!;
-              const hLen = tl.histT.length;
-              const w1Cur = tl.histV1[hLen - 1]! + tl.z0 * tl.histI1[hLen - 1]!;
-              const w2Cur = tl.histV2[hLen - 1]! + tl.z0 * tl.histI2[hLen - 1]!;
-              tlinePendW1[ti] = w1Cur;
-              tlinePendW2[ti] = w2Cur;
-              if (hLen >= 2) {
-                const dtPrev = tl.histT[hLen - 1]! - tl.histT[hLen - 2]!;
-                const w1Prev = tl.histV1[hLen - 2]! + tl.z0 * tl.histI1[hLen - 2]!;
-                const w2Prev = tl.histV2[hLen - 2]! + tl.z0 * tl.histI2[hLen - 2]!;
-                tlinePendSlope1[ti] = dtPrev > 0 ? (w1Cur - w1Prev) / dtPrev : 0;
-                tlinePendSlope2[ti] = dtPrev > 0 ? (w2Cur - w2Prev) / dtPrev : 0;
-              } else {
-                tlinePendSlope1[ti] = 0;
-                tlinePendSlope2[ti] = 0;
+              let hitOwnSrcBp = false;
+              if (hitSrcBp) {
+                const ownBps = tlineSrcBps[ti]!;
+                let sIdx = tlineSrcBpIdx[ti]!;
+                while (sIdx < ownBps.length && ownBps[sIdx]! <= t + tTol) {
+                  hitOwnSrcBp = true;
+                  sIdx++;
+                }
+                tlineSrcBpIdx[ti] = sIdx;
               }
+              if (hitOwnSrcBp) {
+                // Explicit PWL/PULSE/EXP/B(time) corner in this T-line's own connected component:
+                // propagate t + td unconditionally (invariant to pulse amplitude, ramp slope, or DC bias).
+                const tb = t + tl.td;
+                if (tb - tlineLastSched[ti]! > tTol) {
+                  tlineLastSched[ti] = tb;
+                  pushTlineBp(tb);
+                }
+              } else if (hitTlineBp) {
+                // Delayed T-line arrival: arm TRAaccept reflection corner detector for next step.
+                tlinePendCheck[ti] = 1;
+                anyPendingCheck = true;
+                const hLen = tl.histT.length;
+                const w1Cur = tl.histV1[hLen - 1]! + tl.z0 * tl.histI1[hLen - 1]!;
+                const w2Cur = tl.histV2[hLen - 1]! + tl.z0 * tl.histI2[hLen - 1]!;
+                tlinePendW1[ti] = w1Cur;
+                tlinePendW2[ti] = w2Cur;
+                if (hLen >= 2) {
+                  const dtPrev = tl.histT[hLen - 1]! - tl.histT[hLen - 2]!;
+                  const w1Prev = tl.histV1[hLen - 2]! + tl.z0 * tl.histI1[hLen - 2]!;
+                  const w2Prev = tl.histV2[hLen - 2]! + tl.z0 * tl.histI2[hLen - 2]!;
+                  tlinePendSlope1[ti] = dtPrev > 0 ? (w1Cur - w1Prev) / dtPrev : 0;
+                  tlinePendSlope2[ti] = dtPrev > 0 ? (w2Cur - w2Prev) / dtPrev : 0;
+                } else {
+                  tlinePendSlope1[ti] = 0;
+                  tlinePendSlope2[ti] = 0;
+                }
+              }
+            }
+            if (anyPendingCheck) {
+              pendingTlineBpT = t;
+              pendingTlineSmooth = ltePrevHPrev2 > 0;
             }
           }
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses

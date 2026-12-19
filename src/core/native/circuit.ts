@@ -3047,12 +3047,111 @@ export class NativeCircuit {
     points: Float64Array;
     minPulsePeriod: number;
     maxSinFreq: number;
+    tlineSrcBps: Float64Array[];
   } {
     const raw: number[] = [];
+    const nTlines = this.compiledTlines.length;
+    const tlineRawBps: number[][] = Array.from({ length: nTlines }, () => []);
+    const tlineComp = new Int32Array(nTlines);
+    let ufParent: Int32Array | undefined;
+    const nodeIdxOf = (rawNode?: string): number => {
+      if (!rawNode) return -1;
+      const low = rawNode.toLowerCase();
+      if (low === '0' || low === 'gnd' || low === 'ground') return -1;
+      return this.index.get(low) ?? -1;
+    };
+    const ufFind = (x: number): number => {
+      if (x < 0 || !ufParent) return -1;
+      let r = x;
+      while (ufParent[r]! !== r) r = ufParent[r]!;
+      let cur = x;
+      while (ufParent[cur]! !== r) {
+        const nxt = ufParent[cur]!;
+        ufParent[cur] = r;
+        cur = nxt;
+      }
+      return r;
+    };
+    const ufUnion = (a: number, b: number): void => {
+      if (a < 0 || b < 0 || !ufParent) return;
+      const ra = ufFind(a);
+      const rb = ufFind(b);
+      if (ra !== rb) ufParent[rb] = ra;
+    };
+    const ufUnionNodes = (nodes: readonly string[], anchor: number): number => {
+      let rep = anchor;
+      for (let i = 0; i < nodes.length; i++) {
+        const idx = nodeIdxOf(nodes[i]);
+        if (idx >= 0) {
+          if (rep < 0) rep = idx;
+          else ufUnion(rep, idx);
+        }
+      }
+      return rep;
+    };
+    if (nTlines > 0) {
+      ufParent = new Int32Array(this.nodes.length);
+      for (let i = 0; i < ufParent.length; i++) ufParent[i] = i;
+      const elemByName = new Map<string, NativeElement>();
+      for (const e of this.elements) elemByName.set(e.name.toUpperCase(), e);
+      for (const e of this.elements) {
+        if (e.kind === 'K') continue;
+        let rep = ufUnionNodes(e.nodes, -1);
+        if ((e.kind === 'F' || e.kind === 'H' || e.kind === 'W') && e.ctrlSrc) {
+          const ctrl = elemByName.get(e.ctrlSrc.toUpperCase());
+          if (ctrl) rep = ufUnionNodes(ctrl.nodes, rep);
+        }
+      }
+      for (const k of this.compiledCouplings) {
+        const l1 = elemByName.get(k.l1Name.toUpperCase());
+        const l2 = elemByName.get(k.l2Name.toUpperCase());
+        let rep = l1 ? ufUnionNodes(l1.nodes, -1) : -1;
+        if (l2) ufUnionNodes(l2.nodes, rep);
+      }
+      for (const cb of this.compiledBehaviorals) {
+        let rep = cb.a >= 0 ? cb.a : cb.b;
+        if (cb.a >= 0 && cb.b >= 0) ufUnion(cb.a, cb.b);
+        for (const ref of cb.expr.vars) {
+          if (ref.kind === 'v') {
+            const p = nodeIdxOf(ref.pos);
+            const m = ref.neg !== null ? nodeIdxOf(ref.neg) : -1;
+            if (p >= 0) {
+              if (rep < 0) rep = p;
+              else ufUnion(rep, p);
+            }
+            if (m >= 0) {
+              if (rep < 0) rep = m;
+              else ufUnion(rep, m);
+            }
+          } else {
+            const srcElem = elemByName.get(ref.source.toUpperCase());
+            if (srcElem) rep = ufUnionNodes(srcElem.nodes, rep);
+          }
+        }
+      }
+      for (let ti = 0; ti < nTlines; ti++) {
+        const tl = this.compiledTlines[ti]!;
+        const anchor = tl.n1p >= 0 ? tl.n1p : tl.n1m >= 0 ? tl.n1m : tl.n2p >= 0 ? tl.n2p : tl.n2m;
+        tlineComp[ti] = ufFind(anchor);
+      }
+    }
+    const pushBp = (tp: number, comp: number): void => {
+      if (!(tp > 0 && tp < tstop)) return;
+      raw.push(tp);
+      if (nTlines > 0 && comp >= 0) {
+        for (let ti = 0; ti < nTlines; ti++) {
+          if (tlineComp[ti] === comp) tlineRawBps[ti]!.push(tp);
+        }
+      }
+    };
+
     if (extraBreakpoints) {
       for (let i = 0; i < extraBreakpoints.length; i++) {
         const bp = extraBreakpoints[i]!;
-        if (bp > 0 && bp < tstop) raw.push(bp);
+        if (bp > 0 && bp < tstop) {
+          raw.push(bp);
+          for (let ti = 0; ti < nTlines; ti++) tlineRawBps[ti]!.push(bp);
+        }
       }
     }
     let minPulsePeriod = Infinity;
@@ -3061,6 +3160,8 @@ export class NativeCircuit {
       if (e.kind !== 'V' && e.kind !== 'I') continue;
       const src = e.source;
       if (!src) continue;
+      const srcAnchor = nTlines > 0 ? (nodeIdxOf(e.nodes[0]) >= 0 ? nodeIdxOf(e.nodes[0]) : nodeIdxOf(e.nodes[1])) : -1;
+      const srcComp = nTlines > 0 ? ufFind(srcAnchor) : -1;
       if (src.kind === 'pulse') {
         const per = Number.isFinite(src.per) && src.per > 0 ? src.per : tstop * 2;
         if (per < minPulsePeriod) minPulsePeriod = per;
@@ -3073,18 +3174,18 @@ export class NativeCircuit {
           const t1 = t0 + trEff;
           const t2 = t1 + src.pw;
           const t3 = t2 + tfEff;
-          if (t0 > 0 && t0 < tstop) raw.push(t0);
-          if (t1 > 0 && t1 < tstop) raw.push(t1);
-          if (t2 > 0 && t2 < tstop) raw.push(t2);
-          if (t3 > 0 && t3 < tstop) raw.push(t3);
+          pushBp(t0, srcComp);
+          pushBp(t1, srcComp);
+          pushBp(t2, srcComp);
+          pushBp(t3, srcComp);
         }
       } else if (src.kind === 'pwl') {
         for (const [tp] of src.points) {
-          if (tp > 0 && tp < tstop) raw.push(tp);
+          pushBp(tp, srcComp);
         }
       } else if (src.kind === 'exp') {
-        if (src.td1 > 0 && src.td1 < tstop) raw.push(src.td1);
-        if (src.td2 > 0 && src.td2 < tstop) raw.push(src.td2);
+        pushBp(src.td1, srcComp);
+        pushBp(src.td2, srcComp);
       } else if (src.kind === 'sin') {
         if (src.freq > maxSinFreq) maxSinFreq = src.freq;
       } else if (src.kind === 'sffm') {
@@ -3093,29 +3194,40 @@ export class NativeCircuit {
       } else if (src.kind === 'fra_sweep') {
         for (let k = 0; k < src.segments.length; k++) {
           const seg = src.segments[k]!;
-          if (seg.tStart > 0 && seg.tStart < tstop) raw.push(seg.tStart);
-          if (seg.tEnd > 0 && seg.tEnd < tstop) raw.push(seg.tEnd);
+          pushBp(seg.tStart, srcComp);
+          pushBp(seg.tEnd, srcComp);
         }
       } else if (src.kind === 'startup_ramp') {
-        if (src.rampTime > 0 && src.rampTime < tstop) raw.push(src.rampTime);
+        pushBp(src.rampTime, srcComp);
       }
     }
     const behFreq = { maxSinFreq };
     for (let bi = 0; bi < this.compiledBehaviorals.length; bi++) {
       const beh = this.compiledBehaviorals[bi]!;
       if (beh.expr.usesTime) {
-        collectBehavioralTimeBreakpoints(beh.expr.root, tstop, raw, behFreq);
+        if (nTlines > 0) {
+          const bRaw: number[] = [];
+          collectBehavioralTimeBreakpoints(beh.expr.root, tstop, bRaw, behFreq);
+          const behComp = ufFind(beh.a >= 0 ? beh.a : beh.b);
+          for (let i = 0; i < bRaw.length; i++) pushBp(bRaw[i]!, behComp);
+        } else {
+          collectBehavioralTimeBreakpoints(beh.expr.root, tstop, raw, behFreq);
+        }
       }
     }
     if (behFreq.maxSinFreq > maxSinFreq) maxSinFreq = behFreq.maxSinFreq;
-    raw.sort((a, b) => a - b);
-    const dedup: number[] = [];
     const eps = Math.max(tstop * 1e-13, 1e-16);
-    for (let i = 0; i < raw.length; i++) {
-      const t = raw[i]!;
-      if (dedup.length === 0 || t - dedup[dedup.length - 1]! > eps) dedup.push(t);
-    }
-    return { points: Float64Array.from(dedup), minPulsePeriod, maxSinFreq };
+    const dedupSorted = (arr: number[]): Float64Array => {
+      arr.sort((a, b) => a - b);
+      const out: number[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        const t = arr[i]!;
+        if (out.length === 0 || t - out[out.length - 1]! > eps) out.push(t);
+      }
+      return Float64Array.from(out);
+    };
+    const tlineSrcBps = nTlines > 0 ? tlineRawBps.map((arr) => dedupSorted(arr)) : [];
+    return { points: dedupSorted(raw), minPulsePeriod, maxSinFreq, tlineSrcBps };
   }
 
   /** @internal */ getRhsPlan(mode: 'dc' | 'tran' | 'init', bidx: Map<string, number>, n: number) {
