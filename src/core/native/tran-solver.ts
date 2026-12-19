@@ -1422,13 +1422,25 @@ export function solveTranImpl(
             if (pendingTlineBpT >= 0 && dtPend > 0) {
               const w1Now = v1 + tl.z0 * i1;
               const w2Now = v2 + tl.z0 * i2;
+              const s1Old = tlinePendSlope1[ti]!;
+              const s2Old = tlinePendSlope2[ti]!;
               const s1New = (w1Now - tlinePendW1[ti]!) / dtPend;
               const s2New = (w2Now - tlinePendW2[ti]!) / dtPend;
-              const err1 = Math.abs(s1New - tlinePendSlope1[ti]!) * dtPend;
-              const err2 = Math.abs(s2New - tlinePendSlope2[ti]!) * dtPend;
-              const tol1 = 1e-4 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-7;
-              const tol2 = 1e-4 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-7;
-              if (err1 > tol1 || err2 > tol2) {
+              const dSlope1 = Math.abs(s1New - s1Old);
+              const dSlope2 = Math.abs(s2New - s2Old);
+              // Pure slope-discontinuity check (SPICE3f5 TRAaccept): invariant to DC bias and dtPend.
+              // Roundoff floor guards IEEE-754/LU cancellation on flat DC levels; physFloor stops <1nV tails.
+              const dtMin = hPrev > 0 && hPrev < dtPend ? hPrev : dtPend;
+              const physFloor = 1e-9 / tl.td;
+              const tol1 =
+                0.25 * Math.max(Math.abs(s1New), Math.abs(s1Old)) +
+                (1e-11 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-14) / dtMin +
+                physFloor;
+              const tol2 =
+                0.25 * Math.max(Math.abs(s2New), Math.abs(s2Old)) +
+                (1e-11 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-14) / dtMin +
+                physFloor;
+              if (dSlope1 > tol1 || dSlope2 > tol2) {
                 const tb = pendingTlineBpT + tl.td;
                 if (tb - tlineLastSched[ti]! > tTol) {
                   tlineLastSched[ti] = tb;

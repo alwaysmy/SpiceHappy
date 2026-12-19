@@ -3546,6 +3546,32 @@ describe('native-hardening-v8 regressions', () => {
         expect(Math.abs(vClock6u[idx]! - expected)).toBeLessThan(1e-3);
       }
 
+      // P0-2d: Small narrow pulse on large DC bias + adjacent unrelated clock must not be dropped
+      for (const [amp, expectedOut] of [
+        [0.005, 1.0],
+        [0.01, 2.0],
+      ] as const) {
+        for (const clkDelay of [null, '1.001n', '1.00001n', '80n'] as const) {
+          const biasedNet = [
+            '* P0-2d Matched T-line DC-biased narrow pulse + close auxiliary clock',
+            `V1 in 0 PWL(0 12 0.9n 12 1n ${12 + amp} 1.1n 12 200n 12)`,
+            'Rs in p1 50',
+            'T1 p1 0 rx 0 Z0=50 TD=79n',
+            'Rterm rx 0 50',
+            'Vref ref 0 6',
+            'Eout p2 0 rx ref 400',
+            'Rl p2 0 50',
+            clkDelay ? `V2 aux 0 PULSE(0 1 ${clkDelay} 1n 1n 3n 300n)` : 'V2 aux 0 0',
+            'R2 aux 0 1k',
+            '.tran 1n 200n',
+            '.end',
+          ].join('\n');
+          const bpPlot = runNativeAnalysis(biasedNet, '.tran 1n 200n').raw.plots[0]!;
+          const vOut = (bpPlot.series[bpPlot.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+          expect(Math.abs(vOut[80]! - expectedOut)).toBeLessThan(1e-3);
+        }
+      }
+
       // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps without regressing steps*12
       const hiFreqSinNet = [
         '* P1-1 High-freq SIN adaptive budget',
