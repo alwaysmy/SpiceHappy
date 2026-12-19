@@ -2784,4 +2784,282 @@ describe('native-hardening-v8 regressions', () => {
       expect(() => runNativeAnalysis(bigBehNet, '.fra')).toThrow(/requires adaptive transient/i);
     });
   });
+
+  describe('Phase 4: WASM fused factor+solve & zero-copy NR MOSFET kernel', () => {
+    it('exports slu_factor_solve_r and slu_nr_mos_* on both SIMD and scalar WASM artifacts and matches reference solve', async () => {
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, forceScalar);
+        try {
+          expect(solver.supportsRealSymbolicReuse).toBe(true);
+          expect(solver.supportsFusedRealSolve).toBe(true);
+          expect(solver.supportsNrMosKernel).toBe(true);
+
+          // 3x3 diagonally dominant sparse CSC matrix
+          const indptr = new Int32Array([0, 2, 5, 7]);
+          const indices = new Int32Array([0, 1, 0, 1, 2, 1, 2]);
+          const data1 = new Float64Array([4, -1, -1, 4, -1, -1, 4]);
+          const b1 = new Float64Array([3, 2, 3]);
+          solver.analyzePattern(3, indptr, indices, data1);
+
+          const outX = new Float64Array(3);
+          const ok1 = solver.factorizeAndSolveNumeric(data1, b1, outX, 1e-8);
+          expect(ok1).toBe(true);
+          expect(outX[0]!).toBeCloseTo(1, 10);
+          expect(outX[1]!).toBeCloseTo(1, 10);
+          expect(outX[2]!).toBeCloseTo(1, 10);
+
+          // Updated numeric values with same pattern
+          const data2 = new Float64Array([10, -2, -2, 10, -2, -2, 10]);
+          const b2 = new Float64Array([6, 12, 18]);
+          const ok2 = solver.factorizeAndSolveNumeric(data2, b2, outX, 1e-8);
+          expect(ok2).toBe(true);
+          // Verify A * outX == b2
+          expect(10 * outX[0]! - 2 * outX[1]!).toBeCloseTo(6, 9);
+          expect(-2 * outX[0]! + 10 * outX[1]! - 2 * outX[2]!).toBeCloseTo(12, 9);
+          expect(-2 * outX[1]! + 10 * outX[2]!).toBeCloseTo(18, 9);
+        } finally {
+          solver.dispose();
+        }
+      }
+    });
+
+    it('matches dense reference on a 72-stage CMOS inverter chain (WASM NR kernel) and isolates pooled solver epochs', async () => {
+      const buildChain = (stages: number, vdd: number) => {
+        const lines = [
+          `* ${stages}-stage CMOS chain`,
+          `Vdd vdd 0 ${vdd}`,
+          `Vin n0 0 PULSE(0 ${vdd} 5n 2n 2n 25n 60n)`,
+          '.model NMOS1 NMOS (VTO=0.7 KP=200u LAMBDA=0.02)',
+          '.model PMOS1 PMOS (VTO=-0.7 KP=100u LAMBDA=0.02)',
+        ];
+        for (let i = 0; i < stages; i++) {
+          lines.push(`Mn${i} n${i + 1} n${i} 0 0 NMOS1 W=10u L=1u`);
+          lines.push(`Mp${i} n${i + 1} n${i} vdd vdd PMOS1 W=20u L=1u`);
+          lines.push(`C${i} n${i + 1} 0 50f`);
+        }
+        lines.push('.end');
+        return lines.join('\n');
+      };
+
+      const netA = buildChain(72, 3.3);
+      const netB = buildChain(80, 2.5);
+
+      const wasmSolver = await createWasmSolver();
+      try {
+        // Run with shared pooled WASM solver (forces sparse WASM NR kernel since N=74 > 64)
+        const cktWasmA1 = new NativeCircuit(parseNativeNetlist(netA), {
+          realSolverFactory: () => wasmSolver,
+          denseFastThreshold: 64,
+        });
+        const trWasmA1 = cktWasmA1.solveTran(100e-9, 0.5e-9, 'trap');
+
+        // Interleave a DIFFERENT topology (N=82) on the EXACT SAME pooled WASM solver to verify epoch isolation
+        const cktWasmB = new NativeCircuit(parseNativeNetlist(netB), {
+          realSolverFactory: () => wasmSolver,
+          denseFastThreshold: 64,
+        });
+        const trWasmB = cktWasmB.solveTran(100e-9, 0.5e-9, 'trap');
+        expect(trWasmB.voltages['n80']!.length).toBeGreaterThan(100);
+
+        // Re-run the ORIGINAL Circuit A1 instance after B interleaved on the SAME pooled WASM solver
+        const trWasmA1Again = cktWasmA1.solveTran(100e-9, 0.5e-9, 'trap');
+
+        // Re-run a fresh Circuit A2 on the SAME pooled WASM solver — must match A1 bit-for-bit
+        const cktWasmA2 = new NativeCircuit(parseNativeNetlist(netA), {
+          realSolverFactory: () => wasmSolver,
+          denseFastThreshold: 64,
+        });
+        const trWasmA2 = cktWasmA2.solveTran(100e-9, 0.5e-9, 'trap');
+
+        // Run Circuit A with dense JS reference (denseFastThreshold=256)
+        const cktDenseA = new NativeCircuit(parseNativeNetlist(netA), {
+          realSolverFactory: () => new DenseSolver(),
+          denseFastThreshold: 256,
+        });
+        const trDenseA = cktDenseA.solveTran(100e-9, 0.5e-9, 'trap');
+
+        const vW1 = trWasmA1.voltages['n72']!;
+        const vW1Again = trWasmA1Again.voltages['n72']!;
+        const vW2 = trWasmA2.voltages['n72']!;
+        const vD = trDenseA.voltages['n72']!;
+        let maxDiffEpoch = 0;
+        let maxDiffReusedInst = 0;
+        let maxDiffDense = 0;
+        for (let i = 0; i < vW1.length; i++) {
+          maxDiffEpoch = Math.max(maxDiffEpoch, Math.abs(vW1[i]! - vW2[i]!));
+          maxDiffReusedInst = Math.max(maxDiffReusedInst, Math.abs(vW1[i]! - vW1Again[i]!));
+          maxDiffDense = Math.max(maxDiffDense, Math.abs(vW1[i]! - vD[i]!));
+        }
+        expect(maxDiffEpoch).toBeLessThan(1e-12);
+        expect(maxDiffReusedInst).toBeLessThan(1e-12);
+        expect(maxDiffDense).toBeLessThan(1e-3);
+      } finally {
+        wasmSolver.dispose();
+      }
+    });
+
+    it('enforces klu_rcond guard, safe threshold bypass, non-finite rejection, and bounds validation in WASM kernels (SIMD & scalar)', async () => {
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, forceScalar);
+        try {
+          // 1. Ill-conditioned pivot-growth matrix after refactor: must trigger full-pivot klu_factor via klu_rcond
+          const ap2 = new Int32Array([0, 2, 4]);
+          const ai2 = new Int32Array([0, 1, 0, 1]);
+          solver.analyzePattern(2, ap2, ai2, new Float64Array([2, 1, 1, 2]));
+          const illX = new Float64Array(2);
+          const okIll = solver.factorizeAndSolveNumeric(
+            new Float64Array([1e-20, 1e-9, 1, 1e-9]),
+            new Float64Array([1, 2e-9]),
+            illX,
+            1e-8,
+          );
+          expect(okIll).toBe(true);
+          expect(illX[0]!).toBeCloseTo(1, 6);
+          expect(illX[1]!).toBeCloseTo(1, 6);
+
+          // 2. Direct WASM NR MOSFET kernel: bounds validation, failed-iter cache invalidation,
+          //    threshold-crossing bypass safety, and NaN initPrevX non-convergence.
+          const apM = new Int32Array([0, 1, 3]);
+          const aiM = new Int32Array([0, 0, 1]);
+          const stepData = new Float64Array([1e-9, 0, 1]);
+          solver.analyzePattern(2, apM, aiM, stepData);
+
+          const baseParams = {
+            nNodes: 2,
+            nSize: 2,
+            count: 1,
+            d: new Int32Array([0]),
+            g: new Int32Array([1]),
+            s: new Int32Array([-1]),
+            b: new Int32Array([-1]),
+            pol: new Float64Array([1]),
+            vto0: new Float64Array([1]),
+            beta: new Float64Array([1]),
+            lam: new Float64Array([0]),
+            gamma: new Float64Array([0]),
+            phi: new Float64Array([0.6]),
+            isat: new Float64Array([0]),
+            vt: new Float64Array([0.026]),
+            vcrit: new Float64Array([0.7]),
+            mosSlots16: new Int32Array([0, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]),
+            diagSlots: new Int32Array([0, 2]),
+          };
+
+          // Reject mismatched array lengths & out-of-range node indices safely
+          expect(solver.setupNrMos({ ...baseParams, count: 2 })).toBe(false);
+          expect(solver.setupNrMos({ ...baseParams, nNodes: 3 })).toBe(false);
+          expect(solver.setupNrMos({ ...baseParams, d: new Int32Array([2]) })).toBe(false);
+          expect(solver.setupNrMos({ ...baseParams, d: new Int32Array([-2]) })).toBe(false);
+
+          // Valid setup
+          expect(solver.setupNrMos(baseParams)).toBe(true);
+          const outX = new Float64Array(2);
+
+          // Force a failed attempt right at VGS = VTO = 1.0 V (cutoff boundary), then step to VGS = 1.000009 V
+          const vmFail = new Float64Array([1, 1, 0, 0, 0]);
+          const rFail = solver.solveNrMos(
+            stepData,
+            new Float64Array([1e-9, 1]),
+            new Float64Array([1, 0]),
+            vmFail,
+            0,
+            1,
+            false,
+            outX,
+            1e-8,
+          );
+          expect(rFail).not.toBeNull();
+          expect(rFail!.converged).toBe(false);
+
+          const vmRetry = new Float64Array([1, 1, 0, 0, 0]);
+          const rRetry = solver.solveNrMos(
+            stepData,
+            new Float64Array([1e-9, 1.000009]),
+            new Float64Array([1, 1]),
+            vmRetry,
+            0,
+            20,
+            false,
+            outX,
+            1e-8,
+          );
+          expect(rRetry).not.toBeNull();
+          expect(rRetry!.converged).toBe(true);
+          expect(rRetry!.iters).toBeGreaterThanOrEqual(2);
+          // Must turn on and pull drain down to ~0.9595 V (NOT stay stuck at 1.0 V from stale cutoff cache)
+          expect(outX[0]!).toBeCloseTo(0.9595, 3);
+
+          // NaN in initPrevX must NEVER be reported as converged on iter 1
+          const vmNan = new Float64Array([1, 1, 0, 0, 0]);
+          const rNan = solver.solveNrMos(
+            stepData,
+            new Float64Array([1e-9, 1]),
+            new Float64Array([1, Number.NaN]),
+            vmNan,
+            0,
+            1,
+            false,
+            outX,
+            1e-8,
+          );
+          expect(rNan).not.toBeNull();
+          expect(rNan!.converged).toBe(false);
+        } finally {
+          solver.dispose();
+        }
+      }
+    });
+
+    it('matches dense reference on sparse MOSFET circuit with body effect (gamma > 0), independent bulk, and reverse Vds', async () => {
+      const stages = 68;
+      const lines = [
+        '* Sparse MOSFET pass-transistor + inverter chain with body effect & bidirectional Vds',
+        'Vdd vdd 0 3.3',
+        'Vbulk vsub 0 -0.5',
+        'Vgate vg 0 3.3',
+        'Vin n0 0 PULSE(0 3.3 5n 2n 2n 25n 60n)',
+        '.model NMOSB NMOS (VTO=0.6 KP=200u LAMBDA=0.02 GAMMA=0.4 PHI=0.65 IS=1e-14)',
+        '.model PMOSB PMOS (VTO=-0.6 KP=100u LAMBDA=0.02 GAMMA=0.35 PHI=0.65 IS=1e-14)',
+      ];
+      for (let i = 0; i < stages; i++) {
+        if (i % 2 === 0) {
+          // Pass transistor exercises bidirectional Vds (< 0 on falling edge) + body effect (Vs > Vsub)
+          lines.push(`Mpass${i} n${i + 1} vg n${i} vsub NMOSB W=15u L=1u`);
+          lines.push(`C${i} n${i + 1} 0 40f`);
+        } else {
+          lines.push(`Mn${i} n${i + 1} n${i} 0 vsub NMOSB W=10u L=1u`);
+          lines.push(`Mp${i} n${i + 1} n${i} vdd vdd PMOSB W=20u L=1u`);
+          lines.push(`C${i} n${i + 1} 0 40f`);
+        }
+      }
+      lines.push('.end');
+      const net = lines.join('\n');
+
+      const wasmSolver = await createWasmSolver();
+      try {
+        const cktWasm = new NativeCircuit(parseNativeNetlist(net), {
+          realSolverFactory: () => wasmSolver,
+          denseFastThreshold: 64,
+        });
+        const trWasm = cktWasm.solveTran(80e-9, 0.5e-9, 'trap');
+
+        const cktDense = new NativeCircuit(parseNativeNetlist(net), {
+          realSolverFactory: () => new DenseSolver(),
+          denseFastThreshold: 256,
+        });
+        const trDense = cktDense.solveTran(80e-9, 0.5e-9, 'trap');
+
+        const vW = trWasm.voltages[`n${stages}`]!;
+        const vD = trDense.voltages[`n${stages}`]!;
+        expect(vW.length).toBe(vD.length);
+        let maxDiff = 0;
+        for (let i = 0; i < vW.length; i++) {
+          maxDiff = Math.max(maxDiff, Math.abs(vW[i]! - vD[i]!));
+        }
+        expect(maxDiff).toBeLessThan(1e-3);
+      } finally {
+        wasmSolver.dispose();
+      }
+    });
+  });
 });

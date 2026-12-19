@@ -160,6 +160,28 @@ export class NativeCircuit {
   /** @internal */ readonly compiledDiodes: CompiledDiode[];
   /** @internal */ readonly compiledBjts: CompiledBjt[];
   /** @internal */ readonly compiledMos: CompiledMos[];
+  /** @internal */ readonly mosSoa: {
+    readonly count: number;
+    readonly d: Int32Array;
+    readonly g: Int32Array;
+    readonly s: Int32Array;
+    readonly b: Int32Array;
+    readonly pol: Float64Array;
+    readonly vto0: Float64Array;
+    readonly beta: Float64Array;
+    readonly lam: Float64Array;
+    readonly gamma: Float64Array;
+    readonly phi: Float64Array;
+    readonly sqrtPhi: Float64Array;
+    readonly isat: Float64Array;
+    readonly vt: Float64Array;
+    readonly vcrit: Float64Array;
+    readonly hasBdDiode: Uint8Array;
+    readonly hasBsDiode: Uint8Array;
+    readonly hasAnyGamma: boolean;
+    readonly hasAnyCap: boolean;
+    readonly allSimpleLevel1: boolean;
+  };
   /** @internal */ readonly compiledSwitches: CompiledSwitch[];
   /** @internal */ readonly compiledBehaviorals: CompiledBehavioral[];
   /** @internal */ readonly totalBehDdt: number;
@@ -456,6 +478,56 @@ export class NativeCircuit {
         hasCap,
       };
     });
+
+    {
+      const nm = this.compiledMos.length;
+      const d = new Int32Array(nm);
+      const g = new Int32Array(nm);
+      const s = new Int32Array(nm);
+      const b = new Int32Array(nm);
+      const pol = new Float64Array(nm);
+      const vto0 = new Float64Array(nm);
+      const beta = new Float64Array(nm);
+      const lam = new Float64Array(nm);
+      const gamma = new Float64Array(nm);
+      const phi = new Float64Array(nm);
+      const sqrtPhi = new Float64Array(nm);
+      const isat = new Float64Array(nm);
+      const vt = new Float64Array(nm);
+      const vcrit = new Float64Array(nm);
+      const hasBdDiode = new Uint8Array(nm);
+      const hasBsDiode = new Uint8Array(nm);
+      let hasAnyGamma = false;
+      let hasAnyCap = false;
+      let allSimpleLevel1 = true;
+      for (let m = 0; m < nm; m++) {
+        const dev = this.compiledMos[m]!;
+        d[m] = dev.d;
+        g[m] = dev.g;
+        s[m] = dev.s;
+        b[m] = dev.b;
+        pol[m] = dev.pol;
+        vto0[m] = dev.vto0;
+        beta[m] = dev.beta;
+        lam[m] = dev.lam;
+        gamma[m] = dev.gamma;
+        phi[m] = dev.phi;
+        sqrtPhi[m] = Math.sqrt(dev.phi);
+        isat[m] = dev.isat;
+        vt[m] = dev.vt;
+        vcrit[m] = dev.vcrit;
+        hasBdDiode[m] = dev.isat > 0 && dev.b !== dev.d ? 1 : 0;
+        hasBsDiode[m] = dev.isat > 0 && dev.b !== dev.s ? 1 : 0;
+        if (dev.gamma > 0) hasAnyGamma = true;
+        if (dev.hasCap) hasAnyCap = true;
+        if (dev.hasCap || dev.isVdmos || dev.mtriode !== 1) allSimpleLevel1 = false;
+      }
+      this.mosSoa = {
+        count: nm,
+        d, g, s, b, pol, vto0, beta, lam, gamma, phi, sqrtPhi, isat, vt, vcrit,
+        hasBdDiode, hasBsDiode, hasAnyGamma, hasAnyCap, allSimpleLevel1,
+      };
+    }
 
     this.compiledSwitches = this.switches.map((e) => {
       const params = this.paramsOf(e);
@@ -1825,7 +1897,211 @@ export class NativeCircuit {
     // 3. MOSFETs (with bypass + intrinsic body diodes + Meyer/junction dynamic caps)
     const mos = this.compiledMos;
     const mSlots = plan.mosSlots;
-    if (!plan.hasAnyMosCap) {
+    if (!plan.hasAnyMosCap && this.mosSoa.allSimpleLevel1) {
+      const ms = this.mosSoa;
+      const nm = ms.count;
+      const mD = ms.d;
+      const mS = ms.s;
+      const mB = ms.b;
+      const mPol = ms.pol;
+      const mVto0 = ms.vto0;
+      const mBeta = ms.beta;
+      const mLam = ms.lam;
+      const mGamma = ms.gamma;
+      const mPhi = ms.phi;
+      const mSqrtPhi = ms.sqrtPhi;
+      const mIsat = ms.isat;
+      const mVt = ms.vt;
+      const mHasBd = ms.hasBdDiode;
+      const mHasBs = ms.hasBsDiode;
+      const hasAnyGamma = ms.hasAnyGamma;
+      const mCacheValid = plan.mCacheValid;
+      const mCacheV = plan.mCacheV;
+      const mCacheStamp = plan.mCacheStamp;
+      const EXP_P80 = Math.exp(80);
+      const EXP_M80 = Math.exp(-80);
+      for (let m = 0, baseM = 0, mo = 0, o = 0; m < nm; m++, baseM += 5, mo += 14, o += 16) {
+        const vgsIn = vm[baseM]!;
+        const vdsIn = vm[baseM + 1]!;
+        const vsbIn = hasAnyGamma ? vm[baseM + 2]! : 0;
+        const hasBd = mHasBd[m] === 1;
+        const hasBs = mHasBs[m] === 1;
+        const vbd = hasBd ? vm[baseM + 3]! : 0;
+        const vbs = hasBs ? vm[baseM + 4]! : 0;
+        let gm: number;
+        let gds: number;
+        let gmb: number;
+        let ieq: number;
+        let gbd: number;
+        let ieqBd: number;
+        let gbs: number;
+        let ieqBs: number;
+        let canBypass = false;
+        if (mCacheValid[m] === 1) {
+          const dvgs = vgsIn - mCacheV[baseM]!;
+          const dvds = vdsIn - mCacheV[baseM + 1]!;
+          const dvsb = hasAnyGamma ? vsbIn - mCacheV[baseM + 2]! : 0;
+          const dvbd = hasBd ? vbd - mCacheV[baseM + 3]! : 0;
+          const dvbs = hasBs ? vbs - mCacheV[baseM + 4]! : 0;
+          if (
+            Math.abs(dvgs) <= 1e-5 * Math.max(Math.abs(vgsIn), Math.abs(mCacheV[baseM]!)) + 1e-7 &&
+            Math.abs(dvds) <= 1e-5 * Math.max(Math.abs(vdsIn), Math.abs(mCacheV[baseM + 1]!)) + 1e-7 &&
+            (!hasAnyGamma || Math.abs(dvsb) <= 1e-5 * Math.max(Math.abs(vsbIn), Math.abs(mCacheV[baseM + 2]!)) + 1e-7) &&
+            (!hasBd || Math.abs(dvbd) <= 1e-5 * Math.max(Math.abs(vbd), Math.abs(mCacheV[baseM + 3]!)) + 1e-7) &&
+            (!hasBs || Math.abs(dvbs) <= 1e-5 * Math.max(Math.abs(vbs), Math.abs(mCacheV[baseM + 4]!)) + 1e-7) &&
+            (vdsIn < 0) === (mCacheV[baseM + 1]! < 0)
+          ) {
+            const cVov = mCacheStamp[mo + 8]!;
+            const vStep = Math.abs(dvgs) + Math.abs(dvds) + Math.abs(dvsb);
+            const safeVov = Math.abs(cVov) > 1e-3 && vStep < 0.25 * Math.abs(cVov);
+            const cVdsAbs = Math.abs(mCacheV[baseM + 1]!);
+            const safeSat = cVov <= 0 || (Math.abs(cVdsAbs - cVov) > 1e-3 && vStep < 0.25 * Math.abs(cVdsAbs - cVov));
+            if (safeVov && safeSat) {
+              const dIdEst = Math.abs(mCacheStamp[mo]! * dvgs + mCacheStamp[mo + 1]! * dvds - mCacheStamp[mo + 2]! * dvsb);
+              const idTol = 1e-5 * Math.abs(mCacheStamp[mo + 9]!) + 1e-12;
+              const safeBd = !hasBd || Math.abs(mCacheStamp[mo + 4]! * dvbd) <= 1e-12;
+              const safeBs = !hasBs || Math.abs(mCacheStamp[mo + 6]! * dvbs) <= 1e-12;
+              if (dIdEst <= idTol && safeBd && safeBs) {
+                canBypass = true;
+              }
+            }
+          }
+        }
+        if (canBypass) {
+          gm = mCacheStamp[mo]!;
+          gds = mCacheStamp[mo + 1]!;
+          gmb = mCacheStamp[mo + 2]!;
+          ieq = mCacheStamp[mo + 3]!;
+          gbd = mCacheStamp[mo + 4]!;
+          ieqBd = mCacheStamp[mo + 5]!;
+          gbs = mCacheStamp[mo + 6]!;
+          ieqBs = mCacheStamp[mo + 7]!;
+        } else {
+          const rev = vdsIn < 0;
+          const vds = rev ? -vdsIn : vdsIn;
+          const vgs = rev ? vgsIn - vdsIn : vgsIn;
+          const vsb = rev ? vsbIn + vdsIn : vsbIn;
+          let vth = mVto0[m]!;
+          let dvthDvsb = 0;
+          if (hasAnyGamma) {
+            const gam = mGamma[m]!;
+            if (gam > 0) {
+              const rawArg = mPhi[m]! + vsb;
+              const clamped = rawArg <= 0.01;
+              const sArg = Math.sqrt(clamped ? 0.01 : rawArg);
+              if (vsb !== 0) vth += gam * (sArg - mSqrtPhi[m]!);
+              dvthDvsb = clamped ? 0 : gam / (2 * sArg);
+            }
+          }
+          const vov = vgs - vth;
+          let idd = 0;
+          gm = 0;
+          gds = 0;
+          if (vov > 0) {
+            const beta = mBeta[m]!;
+            const lam = mLam[m]!;
+            const onePlusLam = 1 + lam * vds;
+            if (vds < vov) {
+              const quad = vov * vds - 0.5 * vds * vds;
+              idd = beta * quad * onePlusLam;
+              gm = beta * vds * onePlusLam;
+              gds = beta * (vov - vds) * onePlusLam + beta * quad * lam;
+            } else {
+              const halfVov2 = 0.5 * vov * vov;
+              idd = beta * halfVov2 * onePlusLam;
+              gm = beta * vov * onePlusLam;
+              gds = beta * halfVov2 * lam;
+            }
+          }
+          gmb = gm * dvthDvsb;
+          if (rev) {
+            const gmOrig = gm;
+            idd = -idd;
+            gm = -gmOrig;
+            gds = gds + gmOrig + gmb;
+            gmb = -gmb;
+          }
+          const pol = mPol[m]!;
+          ieq = pol * (idd - gm * vgsIn - gds * vdsIn + gmb * vsbIn);
+          gbd = 0;
+          ieqBd = 0;
+          gbs = 0;
+          ieqBs = 0;
+          if (hasBd) {
+            const isat = mIsat[m]!;
+            const vtM = mVt[m]!;
+            const argBd = vbd / vtM;
+            let exBd: number;
+            if (argBd > 80) {
+              exBd = EXP_P80 * (1 + argBd - 80);
+              gbd = (isat / vtM) * EXP_P80 + 1e-12;
+            } else if (argBd < -80) {
+              exBd = EXP_M80;
+              gbd = 1e-12;
+            } else {
+              exBd = Math.exp(argBd);
+              gbd = (isat / vtM) * exBd + 1e-12;
+            }
+            const ibd = isat * (exBd - 1) + 1e-12 * vbd;
+            ieqBd = pol * (ibd - gbd * vbd);
+          }
+          if (hasBs) {
+            const isat = mIsat[m]!;
+            const vtM = mVt[m]!;
+            const argBs = vbs / vtM;
+            let exBs: number;
+            if (argBs > 80) {
+              exBs = EXP_P80 * (1 + argBs - 80);
+              gbs = (isat / vtM) * EXP_P80 + 1e-12;
+            } else if (argBs < -80) {
+              exBs = EXP_M80;
+              gbs = 1e-12;
+            } else {
+              exBs = Math.exp(argBs);
+              gbs = (isat / vtM) * exBs + 1e-12;
+            }
+            const ibs = isat * (exBs - 1) + 1e-12 * vbs;
+            ieqBs = pol * (ibs - gbs * vbs);
+          }
+          mCacheValid[m] = 1;
+          mCacheV[baseM] = vgsIn;
+          mCacheV[baseM + 1] = vdsIn;
+          mCacheV[baseM + 2] = vsbIn;
+          mCacheV[baseM + 3] = vbd;
+          mCacheV[baseM + 4] = vbs;
+          mCacheStamp[mo] = gm;
+          mCacheStamp[mo + 1] = gds;
+          mCacheStamp[mo + 2] = gmb;
+          mCacheStamp[mo + 3] = ieq;
+          mCacheStamp[mo + 4] = gbd;
+          mCacheStamp[mo + 5] = ieqBd;
+          mCacheStamp[mo + 6] = gbs;
+          mCacheStamp[mo + 7] = ieqBs;
+          mCacheStamp[mo + 8] = vov;
+          mCacheStamp[mo + 9] = idd;
+        }
+        const gSum = gm + gds + gmb;
+        if (mSlots[o]! >= 0) data[mSlots[o]!]! += gds + gbd;
+        if (mSlots[o + 1]! >= 0) data[mSlots[o + 1]!]! += gm;
+        if (mSlots[o + 3]! >= 0) data[mSlots[o + 3]!]! -= gSum;
+        if (mSlots[o + 4]! >= 0) data[mSlots[o + 4]!]! += gSum + gbs;
+        if (mSlots[o + 5]! >= 0) data[mSlots[o + 5]!]! -= gm;
+        if (mSlots[o + 7]! >= 0) data[mSlots[o + 7]!]! -= gds;
+        if (gmb !== 0 || gbd !== 0 || gbs !== 0) {
+          if (mSlots[o + 2]! >= 0) data[mSlots[o + 2]!]! += gmb - gbd;
+          if (mSlots[o + 6]! >= 0) data[mSlots[o + 6]!]! -= gmb + gbs;
+          if (mSlots[o + 8]! >= 0) data[mSlots[o + 8]!]! += gbd + gbs;
+          if (mSlots[o + 9]! >= 0) data[mSlots[o + 9]!]! -= gbd;
+          if (mSlots[o + 10]! >= 0) data[mSlots[o + 10]!]! -= gbs;
+        }
+        const dIdx = mD[m]!;
+        const sIdx = mS[m]!;
+        const bIdx = mB[m]!;
+        if (dIdx >= 0) z[dIdx]! += ieqBd - ieq;
+        if (sIdx >= 0) z[sIdx]! += ieq + ieqBs;
+        if (bIdx >= 0 && (ieqBd !== 0 || ieqBs !== 0)) z[bIdx]! -= ieqBd + ieqBs;
+      }
+    } else if (!plan.hasAnyMosCap) {
       for (let m = 0; m < mos.length; m++) {
         const dev = mos[m]!;
         const baseM = 5 * m;
@@ -3035,49 +3311,89 @@ export class NativeCircuit {
       if (d1 > delta) delta = d1;
       if (d2 > delta) delta = d2;
     }
-    const mos = this.compiledMos;
-    for (let m = 0; m < mos.length; m++) {
-      const dev = mos[m]!;
-      const baseM = 5 * m;
-      const vsVal = dev.s >= 0 ? v[dev.s]! : 0;
-      const vdVal = dev.d >= 0 ? v[dev.d]! : 0;
-      const vbVal = dev.b >= 0 ? v[dev.b]! : 0;
-      const rawGs = dev.pol * ((dev.g >= 0 ? v[dev.g]! : 0) - vsVal);
-      const rawDs = dev.pol * (vdVal - vsVal);
-      const rawSb = dev.pol * (vsVal - vbVal);
-      const rawBd = dev.pol * (vbVal - vdVal);
-      const rawBs = dev.pol * (vbVal - vsVal);
-      const prevGs = curVm[baseM]!;
-      const prevDs = curVm[baseM + 1]!;
-      const prevSb = curVm[baseM + 2]!;
-      const prevBd = curVm[baseM + 3]!;
-      const prevBs = curVm[baseM + 4]!;
-      let limGs = fetlim(rawGs, prevGs, dev.vto0);
-      let limDs = limitVds(rawDs, prevDs);
-      const limSb = NativeCircuit.limit(rawSb, prevSb, 1.0);
-      let limBd = dev.isat > 0 && dev.b !== dev.d ? pnjlim(rawBd, prevBd, dev.vt, dev.vcrit) : rawBd;
-      let limBs = dev.isat > 0 && dev.b !== dev.s ? pnjlim(rawBs, prevBs, dev.vt, dev.vcrit) : rawBs;
-      if (conservativeBjt) {
-        limGs = NativeCircuit.limit(limGs, prevGs, 0.25);
-        limDs = NativeCircuit.limit(limDs, prevDs, 0.35);
-        limBd = NativeCircuit.limit(limBd, prevBd, 0.2);
-        limBs = NativeCircuit.limit(limBs, prevBs, 0.2);
+    const ms = this.mosSoa;
+    const nm = ms.count;
+    if (nm > 0) {
+      const mD = ms.d;
+      const mG = ms.g;
+      const mS = ms.s;
+      const mB = ms.b;
+      const mPol = ms.pol;
+      const mVto0 = ms.vto0;
+      const mGamma = ms.gamma;
+      const mVt = ms.vt;
+      const mVcrit = ms.vcrit;
+      const mHasBd = ms.hasBdDiode;
+      const mHasBs = ms.hasBsDiode;
+      const needSb = ms.hasAnyGamma || ms.hasAnyCap;
+      const needCap = ms.hasAnyCap;
+      for (let m = 0, baseM = 0; m < nm; m++, baseM += 5) {
+        const sIdx = mS[m]!;
+        const dIdx = mD[m]!;
+        const gIdx = mG[m]!;
+        const pol = mPol[m]!;
+        const vsVal = sIdx >= 0 ? v[sIdx]! : 0;
+        const vdVal = dIdx >= 0 ? v[dIdx]! : 0;
+        const rawGs = pol * ((gIdx >= 0 ? v[gIdx]! : 0) - vsVal);
+        const rawDs = pol * (vdVal - vsVal);
+        const prevGs = curVm[baseM]!;
+        const prevDs = curVm[baseM + 1]!;
+        let limGs = Math.abs(rawGs - prevGs) <= 0.5 ? rawGs : fetlim(rawGs, prevGs, mVto0[m]!);
+        let limDs = Math.abs(rawDs - prevDs) <= 2.0 ? rawDs : limitVds(rawDs, prevDs);
+        if (conservativeBjt) {
+          limGs = NativeCircuit.limit(limGs, prevGs, 0.25);
+          limDs = NativeCircuit.limit(limDs, prevDs, 0.35);
+        }
+        nextVm[baseM] = limGs;
+        nextVm[baseM + 1] = limDs;
+        const d1 = Math.abs(limGs - prevGs);
+        if (d1 > delta) delta = d1;
+        const d2 = Math.abs(limDs - prevDs);
+        if (d2 > delta) delta = d2;
+
+        const hasBd = mHasBd[m] === 1;
+        const hasBs = mHasBs[m] === 1;
+        if (needSb || hasBd || hasBs) {
+          const bIdx = mB[m]!;
+          const vbVal = bIdx >= 0 ? v[bIdx]! : 0;
+          if (needSb) {
+            const rawSb = pol * (vsVal - vbVal);
+            const prevSb = curVm[baseM + 2]!;
+            const limSb = Math.abs(rawSb - prevSb) <= 1.0 ? rawSb : NativeCircuit.limit(rawSb, prevSb, 1.0);
+            nextVm[baseM + 2] = limSb;
+            if (mGamma[m]! > 0) {
+              const d3 = Math.abs(limSb - prevSb);
+              if (d3 > delta) delta = d3;
+            }
+          }
+          if (hasBd || needCap) {
+            const rawBd = pol * (vbVal - vdVal);
+            const prevBd = curVm[baseM + 3]!;
+            let limBd = hasBd
+              ? (rawBd <= mVcrit[m]! || Math.abs(rawBd - prevBd) <= 2 * mVt[m]! ? rawBd : pnjlim(rawBd, prevBd, mVt[m]!, mVcrit[m]!))
+              : rawBd;
+            if (conservativeBjt) limBd = NativeCircuit.limit(limBd, prevBd, 0.2);
+            nextVm[baseM + 3] = limBd;
+            if (hasBd) {
+              const d4 = Math.abs(limBd - prevBd);
+              if (d4 > delta) delta = d4;
+            }
+          }
+          if (hasBs || needCap) {
+            const rawBs = pol * (vbVal - vsVal);
+            const prevBs = curVm[baseM + 4]!;
+            let limBs = hasBs
+              ? (rawBs <= mVcrit[m]! || Math.abs(rawBs - prevBs) <= 2 * mVt[m]! ? rawBs : pnjlim(rawBs, prevBs, mVt[m]!, mVcrit[m]!))
+              : rawBs;
+            if (conservativeBjt) limBs = NativeCircuit.limit(limBs, prevBs, 0.2);
+            nextVm[baseM + 4] = limBs;
+            if (hasBs) {
+              const d5 = Math.abs(limBs - prevBs);
+              if (d5 > delta) delta = d5;
+            }
+          }
+        }
       }
-      nextVm[baseM] = limGs;
-      nextVm[baseM + 1] = limDs;
-      nextVm[baseM + 2] = limSb;
-      nextVm[baseM + 3] = limBd;
-      nextVm[baseM + 4] = limBs;
-      const d1 = Math.abs(limGs - prevGs);
-      const d2 = Math.abs(limDs - prevDs);
-      const d3 = dev.gamma > 0 ? Math.abs(limSb - prevSb) : 0;
-      const d4 = dev.isat > 0 && dev.b !== dev.d ? Math.abs(limBd - prevBd) : 0;
-      const d5 = dev.isat > 0 && dev.b !== dev.s ? Math.abs(limBs - prevBs) : 0;
-      if (d1 > delta) delta = d1;
-      if (d2 > delta) delta = d2;
-      if (d3 > delta) delta = d3;
-      if (d4 > delta) delta = d4;
-      if (d5 > delta) delta = d5;
     }
     return delta;
   }
@@ -3873,6 +4189,45 @@ export class NativeCircuit {
 
   /** @internal */ solveReal(A: RealCscBuilder, z: Float64Array, skipCacheCheck = false): Float64Array {
     return this.solveRealCsc(A.build(), z, false, skipCacheCheck);
+  }
+
+  /** @internal */ solveRealCscInto(
+    csc: { indptr: Int32Array; indices: Int32Array; data: Float64Array },
+    z: Float64Array,
+    outX: Float64Array,
+    assumeSameLu = false,
+    skipCacheCheck = false,
+  ): Float64Array {
+    const { indptr, indices, data } = csc;
+    const prev = this.realCache;
+    if (
+      !assumeSameLu &&
+      skipCacheCheck &&
+      prev !== undefined &&
+      prev.solver.supportsFusedRealSolve === true &&
+      prev.solver.factorizeAndSolveNumeric !== undefined &&
+      this.realSymbolicToken > 0 &&
+      prev.solver.realPatternToken === this.realSymbolicToken &&
+      prev.indptr === indptr &&
+      prev.indices === indices
+    ) {
+      let fusedOk = false;
+      try {
+        fusedOk = prev.solver.factorizeAndSolveNumeric(data, z, outX, 1e-8);
+      } catch (err) {
+        this.realSymbolicToken = 0;
+        prev.factorEpoch = prev.solver.realFactorEpoch ?? 0;
+        throw new Error(`linear solve failed: ${(err as Error).message}`);
+      }
+      if (fusedOk) {
+        prev.data = data;
+        prev.factorEpoch = prev.solver.realFactorEpoch ?? 0;
+        return outX;
+      }
+    }
+    const x = this.solveRealCsc(csc, z, assumeSameLu, skipCacheCheck);
+    outX.set(x);
+    return outX;
   }
 
   /** @internal */ solveRealCsc(

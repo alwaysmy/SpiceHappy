@@ -593,6 +593,7 @@ export function solveTranImpl(
     const stepBaseA = useDense ? new Float64Array(size * size) : undefined;
     const adStepZ = useDense ? denseStepZ! : new Float64Array(size);
     const adWorkZ = useDense ? denseWorkZ! : new Float64Array(size);
+    const adSolVec = useSparseFastAdaptive ? new Float64Array(size) : adWorkZ;
     let solVec: Float64Array = adWorkZ;
     const vPrev = new Float64Array(n);
     const iPrev = new Float64Array(nb);
@@ -785,7 +786,82 @@ export function solveTranImpl(
         adPrevX.set(stateV, 0);
         adPrevX.set(stateI, n);
         const hasBehAd = this.hasBehavioralOrSwitch;
-        for (let iter = 0; iter < maxIters; iter++) {
+
+        // Zero-copy WASM Newton-Raphson fast path for pure Level-1 MOSFET sparse circuits:
+        // runs stamp + KLU refactor/solve/residual + fetlim/pnjlim + convergence check inside WASM.
+        let handledByWasmNr = false;
+        if (
+          !useDense &&
+          nonlinear &&
+          !hasBehAd &&
+          capState === undefined &&
+          this.compiledDiodes.length === 0 &&
+          this.compiledBjts.length === 0 &&
+          this.compiledJfets.length === 0 &&
+          this.mosSoa.count > 0 &&
+          this.mosSoa.allSimpleLevel1 &&
+          sparsePlan !== undefined &&
+          !sparsePlan.hasAnyMosCap
+        ) {
+          const rc = this.realCache;
+          const sp = sparsePlan;
+          if (
+            rc !== undefined &&
+            rc.solver.supportsNrMosKernel === true &&
+            rc.solver.setupNrMos !== undefined &&
+            rc.solver.solveNrMos !== undefined &&
+            this.realSymbolicToken > 0 &&
+            rc.solver.realPatternToken === this.realSymbolicToken &&
+            rc.indptr === sp.pattern.csc.indptr &&
+            rc.indices === sp.pattern.csc.indices
+          ) {
+            let nrReady = rc.solver.nrMosPatternToken === this.realSymbolicToken;
+            if (!nrReady) {
+              const ms = this.mosSoa;
+              nrReady = rc.solver.setupNrMos({
+                nNodes: n,
+                nSize: size,
+                count: ms.count,
+                d: ms.d,
+                g: ms.g,
+                s: ms.s,
+                b: ms.b,
+                pol: ms.pol,
+                vto0: ms.vto0,
+                beta: ms.beta,
+                lam: ms.lam,
+                gamma: ms.gamma,
+                phi: ms.phi,
+                isat: ms.isat,
+                vt: ms.vt,
+                vcrit: ms.vcrit,
+                mosSlots16: sp.mosSlots,
+                diagSlots: sp.diagSlots,
+              });
+            }
+            if (nrReady) {
+              const nrRes = rc.solver.solveNrMos(
+                sp.pattern.stepData,
+                adStepZ,
+                adPrevX,
+                adCurVm,
+                gmin,
+                maxIters,
+                conservativeBjt,
+                adSolVec,
+                1e-8,
+              );
+              if (nrRes !== null) {
+                itersUsed = nrRes.iters;
+                convergedStep = nrRes.converged;
+                if (convergedStep) solVec = adSolVec;
+                handledByWasmNr = true;
+              }
+            }
+          }
+        }
+
+        for (let iter = 0; !handledByWasmNr && iter < maxIters; iter++) {
           itersUsed = iter + 1;
           if (useDense) {
             adWorkZ.set(adStepZ);
@@ -819,7 +895,7 @@ export function solveTranImpl(
               this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX, adCurVj, dtPrev);
             }
             try {
-              solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);
+              solVec = this.solveRealCscInto(sp.pattern.csc, adWorkZ, adSolVec, false, true);
             } catch {
               break;
             }

@@ -7,6 +7,7 @@
 //   slu_factorize(n, nnz, indptr, indices, data)    -> 0 ok / 1 singular / 2 bad args
 //   slu_analyze_r(n, nnz, indptr, indices, data)    -> 0 ok / 1 singular / 2 bad args / 3 symbolic failed / 4 pattern mismatch
 //   slu_factor_r(data)                              -> 0 ok / 1 numeric failed / 2 no pattern / 5 structure changed
+//   slu_factor_solve_r(data, b, x, tol_ratio)       -> 0 ok / 1 numeric or residual failed / 2 no pattern / 5 structure changed
 //   slu_pattern_n_r() / slu_pattern_nnz_r()         -> sizes of the cached real pattern (0 = none)
 //   slu_analyze_c(n, nnz, indptr, indices, re, im)  -> 0 ok / 1 singular / 2 bad args / 3 symbolic failed / 4 pattern mismatch
 //   slu_factor_c(re, im)                            -> 0 ok / 1 numeric failed / 2 no pattern / 5 structure changed
@@ -154,6 +155,8 @@ static klu_numeric* g_num_r = nullptr;
 static int g_n = 0;
 static int g_status = 0;
 static int g_nnz_r = 0;
+static uint32_t g_pattern_epoch = 0;
+static std::vector<double> g_res_acc;
 
 static CanonicalComplexCSC g_kc;
 static klu_common g_common_c;
@@ -164,6 +167,7 @@ static int g_statusc = 0;
 static int g_nnz_c = 0;
 
 static void free_klu_real() {
+  ++g_pattern_epoch;
   if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
   if (g_sym_r) { klu_free_symbolic(&g_sym_r, &g_common_r); g_sym_r = nullptr; }
 }
@@ -268,9 +272,684 @@ int slu_solve(const double* b, double* x) {
   return 0;
 }
 
+int slu_factor_solve_r(const double* data, const double* b, double* x, double tol_ratio) {
+  if (!data || !b || !x || !(tol_ratio > 0.0) || g_n <= 0 || g_nnz_r <= 0 || !g_sym_r) return 2;
+  if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) { g_status = 5; return 5; }
+  for (int k = 0; k < g_nnz_r; ++k) {
+    const int pos = g_kr.pos_map[static_cast<size_t>(k)];
+    if (pos < 0) {
+      if (data[k] != 0.0) { g_status = 5; return 5; }
+      continue;
+    }
+    g_kr.Ax[static_cast<size_t>(pos)] = data[k];
+  }
+
+  auto check_residual = [&](const double* sol) -> bool {
+    if (static_cast<int>(g_res_acc.size()) < g_n) g_res_acc.resize(static_cast<size_t>(g_n));
+    double* acc = g_res_acc.data();
+    std::fill_n(acc, g_n, 0.0);
+    const int* Ap = g_kr.Ap.data();
+    const int* Ai = g_kr.Ai.data();
+    const double* Ax = g_kr.Ax.data();
+    for (int j = 0; j < g_n; ++j) {
+      const double xj = sol[j];
+      if (!std::isfinite(xj)) return false;
+      const int end = Ap[j + 1];
+      for (int k = Ap[j]; k < end; ++k) {
+        acc[Ai[k]] += Ax[k] * xj;
+      }
+    }
+    double max_res = 0.0;
+    double scale = 1.0;
+    for (int i = 0; i < g_n; ++i) {
+      const double r = std::fabs(acc[i] - b[i]);
+      if (!std::isfinite(r)) return false;
+      if (r > max_res) max_res = r;
+      const double sb = std::fabs(b[i]);
+      if (sb > scale) scale = sb;
+    }
+    return max_res <= tol_ratio * scale;
+  };
+
+  bool used_refactor = false;
+  bool need_full = (g_num_r == nullptr);
+  if (!need_full) {
+    klu_refactor(g_kr.Ap.data(), g_kr.Ai.data(), g_kr.Ax.data(), g_sym_r, g_num_r, &g_common_r);
+    if (g_common_r.status != KLU_OK) {
+      need_full = true;
+    } else {
+      klu_rcond(g_sym_r, g_num_r, &g_common_r);
+      if (g_common_r.status != KLU_OK || !(g_common_r.rcond > 1e-12)) {
+        need_full = true;
+      } else {
+        used_refactor = true;
+      }
+    }
+  }
+  if (need_full) {
+    if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+    g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), g_kr.Ax.data(), g_sym_r, &g_common_r);
+    if (!klu_r_ok()) {
+      if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+      g_status = 1;
+      return 1;
+    }
+  }
+
+  if (x != b) std::memcpy(x, b, static_cast<size_t>(g_n) * sizeof(double));
+  int ok = klu_solve(g_sym_r, g_num_r, g_n, 1, x, &g_common_r);
+  bool res_ok = (ok && g_common_r.status == KLU_OK) && check_residual(x);
+
+  if (!res_ok && used_refactor) {
+    if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+    g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), g_kr.Ax.data(), g_sym_r, &g_common_r);
+    if (!klu_r_ok()) {
+      if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+      g_status = 1;
+      return 1;
+    }
+    if (x != b) std::memcpy(x, b, static_cast<size_t>(g_n) * sizeof(double));
+    ok = klu_solve(g_sym_r, g_num_r, g_n, 1, x, &g_common_r);
+    res_ok = (ok && g_common_r.status == KLU_OK) && check_residual(x);
+  }
+
+  if (!res_ok) {
+    g_status = 1;
+    return 1;
+  }
+  g_status = 0;
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Zero-copy WASM Newton-Raphson kernel for Level-1 MOSFET sparse circuits
+// ---------------------------------------------------------------------------
+struct NrMosState {
+  bool ready = false;
+  uint32_t pattern_epoch = 0;
+  int n_nodes = 0;
+  int n_size = 0;
+  int n_mos = 0;
+  bool has_any_gamma = false;
+  std::vector<int> d, g, s, b;
+  std::vector<double> pol, vto0, beta, lam, gamma, phi, sqrt_phi, isat, vt, vcrit;
+  std::vector<uint8_t> has_bd, has_bs;
+  // 11 active slots per MOSFET mapped directly into g_kr.Ax indices (-1 = ground/unused)
+  std::vector<int> ax_slots;
+  // n_nodes diagonal slots mapped directly into g_kr.Ax indices (-1 = unused)
+  std::vector<int> diag_ax_slots;
+  // Persistent scratch & bypass cache (zero per-step heap allocations)
+  std::vector<double> step_ax;
+  std::vector<double> work_z;
+  std::vector<double> prev_x;
+  std::vector<double> nxt_vm;
+  std::vector<uint8_t> cache_valid;
+  std::vector<double> cache_v;     // 5 * n_mos
+  std::vector<double> cache_stamp; // 8 * n_mos: gm,gds,gmb,ieq,gbd,ieqBd,gbs,ieqBs
+  std::vector<double> cache_vov;   // n_mos: overdrive margin for safe region-interior bypass
+  std::vector<double> cache_idd;   // n_mos: signed drain current for SPICE3 current-error bypass guard
+};
+
+static NrMosState g_nr_mos;
+
+static inline double nr_limit(double vnew, double vold, double max_step) {
+  const double dv = vnew - vold;
+  if (dv > max_step) return vold + max_step;
+  if (dv < -max_step) return vold - max_step;
+  return vnew;
+}
+
+static inline double nr_pnjlim(double vnew, double vold, double vt, double vcrit) {
+  if (vnew > vcrit && std::fabs(vnew - vold) > 2.0 * vt) {
+    const double max_step = 10.0 * vt;
+    if (vold > 0.0) {
+      const double arg = 1.0 + (vnew - vold) / vt;
+      if (arg > 0.0) {
+        const double dv = vt * std::log(arg);
+        return vold + (dv > max_step ? max_step : (dv < -max_step ? -max_step : dv));
+      }
+      return vcrit > 0.0 ? vcrit : std::min(max_step, std::max(vt, 0.5 * vnew));
+    }
+    const double log_v = vnew > vt ? vt * std::log(vnew / vt) : 0.5 * vnew;
+    const double cap = vcrit > 0.0 ? std::min(max_step, vcrit * 0.65) : max_step;
+    const double stepped = std::min(cap, std::max(log_v, std::min(vnew, 2.0 * vt)));
+    return stepped > 0.0 ? stepped : std::min(vnew, vt);
+  }
+  return vnew;
+}
+
+static inline double nr_fetlim(double vnew, double vold, double vto) {
+  const double delv = vnew - vold;
+  if (std::fabs(delv) <= 0.5) return vnew;
+  const double vtsthi = std::fabs(2.0 * (vold - vto)) + 2.0;
+  const double vtstlo = vtsthi * 0.5 + 2.0;
+  const double vtox = vto + 3.5;
+  if (vold >= vto) {
+    if (vold >= vtox) {
+      if (delv <= 0.0) {
+        if (vnew >= vtox) {
+          if (-delv > vtstlo) return vold - vtstlo;
+        } else {
+          return std::max(vnew, vto + 2.0);
+        }
+      } else if (delv >= vtsthi) {
+        return vold + vtsthi;
+      }
+    } else if (delv <= 0.0) {
+      return std::max(vnew, vto - 0.5);
+    } else {
+      return std::min(vnew, vto + 4.0);
+    }
+  } else if (delv <= 0.0) {
+    if (-delv > vtsthi) return vold - vtsthi;
+  } else {
+    const double vtemp = vto + 0.5;
+    if (vnew > vtemp) return vtemp;
+  }
+  return vnew;
+}
+
+static inline double nr_limit_vds(double vnew, double vold) {
+  const double dv = vnew - vold;
+  if (std::fabs(dv) <= 2.0) return vnew;
+  const double max_step = std::max(2.0, std::fabs(vold) * 0.5 + 2.0);
+  if (dv > max_step) return vold + max_step;
+  if (dv < -max_step) return vold - max_step;
+  return vnew;
+}
+
+int slu_nr_mos_setup(
+    int n_nodes, int n_size, int n_mos,
+    const int* d, const int* g, const int* s, const int* b,
+    const double* pol, const double* vto0, const double* beta, const double* lam,
+    const double* gamma, const double* phi, const double* isat, const double* vt, const double* vcrit,
+    const int* mos_slots16, const int* diag_slots) {
+  g_nr_mos.ready = false;
+  if (n_nodes <= 0 || n_size <= 0 || n_nodes > n_size || n_size != g_n || n_mos <= 0 || !g_sym_r || g_nnz_r <= 0) return 2;
+  if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) return 2;
+  if (!d || !g || !s || !b || !pol || !vto0 || !beta || !lam || !gamma || !phi || !isat || !vt || !vcrit || !mos_slots16 || !diag_slots) return 2;
+
+  for (int m = 0; m < n_mos; ++m) {
+    if (d[m] < -1 || d[m] >= n_size || g[m] < -1 || g[m] >= n_size ||
+        s[m] < -1 || s[m] >= n_size || b[m] < -1 || b[m] >= n_size) {
+      return 2;
+    }
+    if (!std::isfinite(phi[m]) || phi[m] <= 0.0 || !std::isfinite(vt[m]) || vt[m] <= 0.0) {
+      return 2;
+    }
+  }
+
+  g_nr_mos.n_nodes = n_nodes;
+  g_nr_mos.n_size = n_size;
+  g_nr_mos.n_mos = n_mos;
+  g_nr_mos.has_any_gamma = false;
+  const size_t nm = static_cast<size_t>(n_mos);
+  g_nr_mos.d.assign(d, d + nm);
+  g_nr_mos.g.assign(g, g + nm);
+  g_nr_mos.s.assign(s, s + nm);
+  g_nr_mos.b.assign(b, b + nm);
+  g_nr_mos.pol.assign(pol, pol + nm);
+  g_nr_mos.vto0.assign(vto0, vto0 + nm);
+  g_nr_mos.beta.assign(beta, beta + nm);
+  g_nr_mos.lam.assign(lam, lam + nm);
+  g_nr_mos.gamma.assign(gamma, gamma + nm);
+  g_nr_mos.phi.assign(phi, phi + nm);
+  g_nr_mos.sqrt_phi.resize(nm);
+  g_nr_mos.isat.assign(isat, isat + nm);
+  g_nr_mos.vt.assign(vt, vt + nm);
+  g_nr_mos.vcrit.assign(vcrit, vcrit + nm);
+  g_nr_mos.has_bd.resize(nm);
+  g_nr_mos.has_bs.resize(nm);
+  g_nr_mos.ax_slots.assign(nm * 11, -1);
+  for (int m = 0; m < n_mos; ++m) {
+    g_nr_mos.sqrt_phi[static_cast<size_t>(m)] = std::sqrt(phi[m]);
+    if (gamma[m] > 0.0) g_nr_mos.has_any_gamma = true;
+    g_nr_mos.has_bd[static_cast<size_t>(m)] = (isat[m] > 0.0 && b[m] != d[m]) ? 1 : 0;
+    g_nr_mos.has_bs[static_cast<size_t>(m)] = (isat[m] > 0.0 && b[m] != s[m]) ? 1 : 0;
+    for (int k = 0; k < 11; ++k) {
+      const int csc_pos = mos_slots16[m * 16 + k];
+      if (csc_pos < -1 || csc_pos >= g_nnz_r) return 2;
+      if (csc_pos >= 0) {
+        const int ax_pos = g_kr.pos_map[static_cast<size_t>(csc_pos)];
+        if (ax_pos < 0) return 5;
+        g_nr_mos.ax_slots[static_cast<size_t>(m) * 11 + static_cast<size_t>(k)] = ax_pos;
+      }
+    }
+  }
+  g_nr_mos.diag_ax_slots.assign(static_cast<size_t>(n_nodes), -1);
+  for (int i = 0; i < n_nodes; ++i) {
+    const int csc_pos = diag_slots[i];
+    if (csc_pos < -1 || csc_pos >= g_nnz_r) return 2;
+    if (csc_pos >= 0) {
+      const int ax_pos = g_kr.pos_map[static_cast<size_t>(csc_pos)];
+      if (ax_pos < 0) return 5;
+      g_nr_mos.diag_ax_slots[static_cast<size_t>(i)] = ax_pos;
+    }
+  }
+  g_nr_mos.step_ax.resize(g_kr.Ax.size());
+  g_nr_mos.work_z.resize(static_cast<size_t>(n_size));
+  g_nr_mos.prev_x.resize(static_cast<size_t>(n_size));
+  g_nr_mos.nxt_vm.resize(nm * 5);
+  g_nr_mos.cache_valid.assign(nm, 0);
+  g_nr_mos.cache_v.assign(nm * 5, 0.0);
+  g_nr_mos.cache_stamp.assign(nm * 8, 0.0);
+  g_nr_mos.cache_vov.assign(nm, 0.0);
+  g_nr_mos.cache_idd.assign(nm, 0.0);
+  g_nr_mos.pattern_epoch = g_pattern_epoch;
+  g_nr_mos.ready = true;
+  return 0;
+}
+
+// Returns: 1 = converged, 0 = did not converge / singular, -1 = bad args / not setup, -2 = pattern changed
+int slu_nr_mos_solve(
+    const double* step_data, const double* step_z, const double* init_prev_x,
+    double* vm_io, double gmin, int max_iters, int conservative, double tol_ratio,
+    double* out_x, int* out_iters) {
+  if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !step_data || !step_z || !init_prev_x || !vm_io || !out_x || !out_iters) return -1;
+  if (g_nr_mos.n_size != g_n || !g_sym_r || g_nnz_r <= 0 || !(tol_ratio > 0.0) || max_iters <= 0) return -1;
+  if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) return -2;
+
+  const size_t ax_len = g_kr.Ax.size();
+  if (g_nr_mos.step_ax.size() != ax_len) g_nr_mos.step_ax.resize(ax_len);
+  double* step_ax = g_nr_mos.step_ax.data();
+  for (int k = 0; k < g_nnz_r; ++k) {
+    const int pos = g_kr.pos_map[static_cast<size_t>(k)];
+    if (pos < 0) {
+      if (step_data[k] != 0.0) { g_status = 5; return -2; }
+      continue;
+    }
+    step_ax[pos] = step_data[k];
+  }
+
+  const int n_nodes = g_nr_mos.n_nodes;
+  const int n_size = g_nr_mos.n_size;
+  const int n_mos = g_nr_mos.n_mos;
+  const bool has_gamma = g_nr_mos.has_any_gamma;
+  const int* mD = g_nr_mos.d.data();
+  const int* mG = g_nr_mos.g.data();
+  const int* mS = g_nr_mos.s.data();
+  const int* mB = g_nr_mos.b.data();
+  const double* mPol = g_nr_mos.pol.data();
+  const double* mVto0 = g_nr_mos.vto0.data();
+  const double* mBeta = g_nr_mos.beta.data();
+  const double* mLam = g_nr_mos.lam.data();
+  const double* mGamma = g_nr_mos.gamma.data();
+  const double* mPhi = g_nr_mos.phi.data();
+  const double* mSqrtPhi = g_nr_mos.sqrt_phi.data();
+  const double* mIsat = g_nr_mos.isat.data();
+  const double* mVt = g_nr_mos.vt.data();
+  const double* mVcrit = g_nr_mos.vcrit.data();
+  const uint8_t* mHasBd = g_nr_mos.has_bd.data();
+  const uint8_t* mHasBs = g_nr_mos.has_bs.data();
+  const int* axSlots = g_nr_mos.ax_slots.data();
+  const int* diagSlots = g_nr_mos.diag_ax_slots.data();
+  uint8_t* cValid = g_nr_mos.cache_valid.data();
+  double* cV = g_nr_mos.cache_v.data();
+  double* cStamp = g_nr_mos.cache_stamp.data();
+  double* cVovArr = g_nr_mos.cache_vov.data();
+  double* cIddArr = g_nr_mos.cache_idd.data();
+  double* work_z = g_nr_mos.work_z.data();
+  double* prev_x = g_nr_mos.prev_x.data();
+  double* cur_vm = vm_io;
+  double* nxt_vm = g_nr_mos.nxt_vm.data();
+  std::memcpy(prev_x, init_prev_x, static_cast<size_t>(n_size) * sizeof(double));
+
+  const double EXP_P80 = std::exp(80.0);
+  const double EXP_M80 = std::exp(-80.0);
+
+  auto check_residual = [&](const double* sol, const double* rhs) -> bool {
+    if (static_cast<int>(g_res_acc.size()) < n_size) g_res_acc.resize(static_cast<size_t>(n_size));
+    double* acc = g_res_acc.data();
+    std::fill_n(acc, n_size, 0.0);
+    const int* Ap = g_kr.Ap.data();
+    const int* Ai = g_kr.Ai.data();
+    const double* Ax = g_kr.Ax.data();
+    for (int j = 0; j < n_size; ++j) {
+      const double xj = sol[j];
+      if (!std::isfinite(xj)) return false;
+      const int end = Ap[j + 1];
+      for (int k = Ap[j]; k < end; ++k) acc[Ai[k]] += Ax[k] * xj;
+    }
+    double max_res = 0.0;
+    double scale = 1.0;
+    for (int i = 0; i < n_size; ++i) {
+      const double r = std::fabs(acc[i] - rhs[i]);
+      if (!std::isfinite(r)) return false;
+      if (r > max_res) max_res = r;
+      const double sb = std::fabs(rhs[i]);
+      if (sb > scale) scale = sb;
+    }
+    return max_res <= tol_ratio * scale;
+  };
+
+  for (int iter = 0; iter < max_iters; ++iter) {
+    *out_iters = iter + 1;
+    double* Ax = g_kr.Ax.data();
+    std::memcpy(Ax, step_ax, ax_len * sizeof(double));
+    std::memcpy(work_z, step_z, static_cast<size_t>(n_size) * sizeof(double));
+
+    for (int m = 0, baseM = 0, mo = 0, o = 0; m < n_mos; ++m, baseM += 5, mo += 8, o += 11) {
+      const double vgsIn = cur_vm[baseM];
+      const double vdsIn = cur_vm[baseM + 1];
+      const double vsbIn = has_gamma ? cur_vm[baseM + 2] : 0.0;
+      const bool hasBd = mHasBd[m] == 1;
+      const bool hasBs = mHasBs[m] == 1;
+      const double vbd = hasBd ? cur_vm[baseM + 3] : 0.0;
+      const double vbs = hasBs ? cur_vm[baseM + 4] : 0.0;
+
+      double gm, gds, gmb, ieq, gbd, ieqBd, gbs, ieqBs;
+      bool canBypass = false;
+      if (cValid[m] == 1) {
+        const double dvgs = vgsIn - cV[baseM];
+        const double dvds = vdsIn - cV[baseM + 1];
+        const double dvsb = has_gamma ? (vsbIn - cV[baseM + 2]) : 0.0;
+        const double dvbd = hasBd ? (vbd - cV[baseM + 3]) : 0.0;
+        const double dvbs = hasBs ? (vbs - cV[baseM + 4]) : 0.0;
+        if (std::fabs(dvgs) <= 1e-5 * std::max(std::fabs(vgsIn), std::fabs(cV[baseM])) + 1e-7 &&
+            std::fabs(dvds) <= 1e-5 * std::max(std::fabs(vdsIn), std::fabs(cV[baseM + 1])) + 1e-7 &&
+            (!has_gamma || std::fabs(dvsb) <= 1e-5 * std::max(std::fabs(vsbIn), std::fabs(cV[baseM + 2])) + 1e-7) &&
+            (!hasBd || std::fabs(dvbd) <= 1e-5 * std::max(std::fabs(vbd), std::fabs(cV[baseM + 3])) + 1e-7) &&
+            (!hasBs || std::fabs(dvbs) <= 1e-5 * std::max(std::fabs(vbs), std::fabs(cV[baseM + 4])) + 1e-7) &&
+            ((vdsIn < 0.0) == (cV[baseM + 1] < 0.0))) {
+          const double cVov = cVovArr[m];
+          const double vStep = std::fabs(dvgs) + std::fabs(dvds) + std::fabs(dvsb);
+          const bool safeVov = std::fabs(cVov) > 1e-3 && vStep < 0.25 * std::fabs(cVov);
+          const double cVdsAbs = std::fabs(cV[baseM + 1]);
+          const bool safeSat = (cVov <= 0.0) || (std::fabs(cVdsAbs - cVov) > 1e-3 && vStep < 0.25 * std::fabs(cVdsAbs - cVov));
+          if (safeVov && safeSat) {
+            const double dIdEst = std::fabs(cStamp[mo] * dvgs + cStamp[mo + 1] * dvds - cStamp[mo + 2] * dvsb);
+            const double idTol = 1e-5 * std::fabs(cIddArr[m]) + 1e-12;
+            const bool safeBd = !hasBd || (std::fabs(cStamp[mo + 4] * dvbd) <= 1e-12);
+            const bool safeBs = !hasBs || (std::fabs(cStamp[mo + 6] * dvbs) <= 1e-12);
+            if (dIdEst <= idTol && safeBd && safeBs) {
+              canBypass = true;
+            }
+          }
+        }
+      }
+      if (canBypass) {
+        gm = cStamp[mo];
+        gds = cStamp[mo + 1];
+        gmb = cStamp[mo + 2];
+        ieq = cStamp[mo + 3];
+        gbd = cStamp[mo + 4];
+        ieqBd = cStamp[mo + 5];
+        gbs = cStamp[mo + 6];
+        ieqBs = cStamp[mo + 7];
+      } else {
+        const bool rev = vdsIn < 0.0;
+        const double vds = rev ? -vdsIn : vdsIn;
+        const double vgs = rev ? vgsIn - vdsIn : vgsIn;
+        const double vsb = rev ? vsbIn + vdsIn : vsbIn;
+        double vth = mVto0[m];
+        double dvthDvsb = 0.0;
+        if (has_gamma) {
+          const double gam = mGamma[m];
+          if (gam > 0.0) {
+            const double rawArg = mPhi[m] + vsb;
+            const bool clamped = rawArg <= 0.01;
+            const double sArg = std::sqrt(clamped ? 0.01 : rawArg);
+            if (vsb != 0.0) vth += gam * (sArg - mSqrtPhi[m]);
+            dvthDvsb = clamped ? 0.0 : gam / (2.0 * sArg);
+          }
+        }
+        const double vov = vgs - vth;
+        double idd = 0.0;
+        gm = 0.0;
+        gds = 0.0;
+        if (vov > 0.0) {
+          const double beta = mBeta[m];
+          const double lam = mLam[m];
+          const double onePlusLam = 1.0 + lam * vds;
+          if (vds < vov) {
+            const double quad = vov * vds - 0.5 * vds * vds;
+            idd = beta * quad * onePlusLam;
+            gm = beta * vds * onePlusLam;
+            gds = beta * (vov - vds) * onePlusLam + beta * quad * lam;
+          } else {
+            const double halfVov2 = 0.5 * vov * vov;
+            idd = beta * halfVov2 * onePlusLam;
+            gm = beta * vov * onePlusLam;
+            gds = beta * halfVov2 * lam;
+          }
+        }
+        gmb = gm * dvthDvsb;
+        if (rev) {
+          const double gmOrig = gm;
+          idd = -idd;
+          gm = -gmOrig;
+          gds = gds + gmOrig + gmb;
+          gmb = -gmb;
+        }
+        const double pol = mPol[m];
+        ieq = pol * (idd - gm * vgsIn - gds * vdsIn + gmb * vsbIn);
+        gbd = 0.0; ieqBd = 0.0;
+        gbs = 0.0; ieqBs = 0.0;
+        if (hasBd) {
+          const double isat = mIsat[m];
+          const double vtM = mVt[m];
+          const double argBd = vbd / vtM;
+          double exBd;
+          if (argBd > 80.0) {
+            exBd = EXP_P80 * (1.0 + argBd - 80.0);
+            gbd = (isat / vtM) * EXP_P80 + 1e-12;
+          } else if (argBd < -80.0) {
+            exBd = EXP_M80;
+            gbd = 1e-12;
+          } else {
+            exBd = std::exp(argBd);
+            gbd = (isat / vtM) * exBd + 1e-12;
+          }
+          const double ibd = isat * (exBd - 1.0) + 1e-12 * vbd;
+          ieqBd = pol * (ibd - gbd * vbd);
+        }
+        if (hasBs) {
+          const double isat = mIsat[m];
+          const double vtM = mVt[m];
+          const double argBs = vbs / vtM;
+          double exBs;
+          if (argBs > 80.0) {
+            exBs = EXP_P80 * (1.0 + argBs - 80.0);
+            gbs = (isat / vtM) * EXP_P80 + 1e-12;
+          } else if (argBs < -80.0) {
+            exBs = EXP_M80;
+            gbs = 1e-12;
+          } else {
+            exBs = std::exp(argBs);
+            gbs = (isat / vtM) * exBs + 1e-12;
+          }
+          const double ibs = isat * (exBs - 1.0) + 1e-12 * vbs;
+          ieqBs = pol * (ibs - gbs * vbs);
+        }
+        cValid[m] = 1;
+        cV[baseM] = vgsIn; cV[baseM + 1] = vdsIn; cV[baseM + 2] = vsbIn; cV[baseM + 3] = vbd; cV[baseM + 4] = vbs;
+        cStamp[mo] = gm; cStamp[mo + 1] = gds; cStamp[mo + 2] = gmb; cStamp[mo + 3] = ieq;
+        cStamp[mo + 4] = gbd; cStamp[mo + 5] = ieqBd; cStamp[mo + 6] = gbs; cStamp[mo + 7] = ieqBs;
+        cVovArr[m] = vov;
+        cIddArr[m] = idd;
+      }
+
+      const double gSum = gm + gds + gmb;
+      if (axSlots[o] >= 0) Ax[axSlots[o]] += gds + gbd;
+      if (axSlots[o + 1] >= 0) Ax[axSlots[o + 1]] += gm;
+      if (axSlots[o + 3] >= 0) Ax[axSlots[o + 3]] -= gSum;
+      if (axSlots[o + 4] >= 0) Ax[axSlots[o + 4]] += gSum + gbs;
+      if (axSlots[o + 5] >= 0) Ax[axSlots[o + 5]] -= gm;
+      if (axSlots[o + 7] >= 0) Ax[axSlots[o + 7]] -= gds;
+      if (gmb != 0.0 || gbd != 0.0 || gbs != 0.0) {
+        if (axSlots[o + 2] >= 0) Ax[axSlots[o + 2]] += gmb - gbd;
+        if (axSlots[o + 6] >= 0) Ax[axSlots[o + 6]] -= gmb + gbs;
+        if (axSlots[o + 8] >= 0) Ax[axSlots[o + 8]] += gbd + gbs;
+        if (axSlots[o + 9] >= 0) Ax[axSlots[o + 9]] -= gbd;
+        if (axSlots[o + 10] >= 0) Ax[axSlots[o + 10]] -= gbs;
+      }
+      const int dIdx = mD[m];
+      const int sIdx = mS[m];
+      const int bIdx = mB[m];
+      if (dIdx >= 0) work_z[dIdx] += ieqBd - ieq;
+      if (sIdx >= 0) work_z[sIdx] += ieq + ieqBs;
+      if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0)) work_z[bIdx] -= ieqBd + ieqBs;
+    }
+
+    if (gmin > 0.0) {
+      for (int i = 0; i < n_nodes; ++i) {
+        if (diagSlots[i] >= 0) Ax[diagSlots[i]] += gmin;
+      }
+    }
+
+    // Factor + Solve + Residual check (auto full-pivot fallback with rcond guard)
+    bool used_refactor = false;
+    bool need_full = (g_num_r == nullptr);
+    if (!need_full) {
+      klu_refactor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, g_num_r, &g_common_r);
+      if (g_common_r.status != KLU_OK) {
+        need_full = true;
+      } else {
+        klu_rcond(g_sym_r, g_num_r, &g_common_r);
+        if (g_common_r.status != KLU_OK || !(g_common_r.rcond > 1e-12)) {
+          need_full = true;
+        } else {
+          used_refactor = true;
+        }
+      }
+    }
+    if (need_full) {
+      if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+      g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, &g_common_r);
+      if (!klu_r_ok()) {
+        if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+        std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
+        g_status = 1;
+        return 0;
+      }
+    }
+    std::memcpy(out_x, work_z, static_cast<size_t>(n_size) * sizeof(double));
+    int ok = klu_solve(g_sym_r, g_num_r, n_size, 1, out_x, &g_common_r);
+    bool res_ok = (ok && g_common_r.status == KLU_OK) && check_residual(out_x, work_z);
+    if (!res_ok && used_refactor) {
+      if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+      g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, &g_common_r);
+      if (!klu_r_ok()) {
+        if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
+        std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
+        g_status = 1;
+        return 0;
+      }
+      std::memcpy(out_x, work_z, static_cast<size_t>(n_size) * sizeof(double));
+      ok = klu_solve(g_sym_r, g_num_r, n_size, 1, out_x, &g_common_r);
+      res_ok = (ok && g_common_r.status == KLU_OK) && check_residual(out_x, work_z);
+    }
+    if (!res_ok) {
+      std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
+      g_status = 1;
+      return 0;
+    }
+
+    // Update MOSFET states + junction delta
+    double jDelta = 0.0;
+    for (int m = 0, baseM = 0; m < n_mos; ++m, baseM += 5) {
+      const int sIdx = mS[m];
+      const int dIdx = mD[m];
+      const int gIdx = mG[m];
+      const double pol = mPol[m];
+      const double vsVal = sIdx >= 0 ? out_x[sIdx] : 0.0;
+      const double vdVal = dIdx >= 0 ? out_x[dIdx] : 0.0;
+      const double rawGs = pol * ((gIdx >= 0 ? out_x[gIdx] : 0.0) - vsVal);
+      const double rawDs = pol * (vdVal - vsVal);
+      const double prevGs = cur_vm[baseM];
+      const double prevDs = cur_vm[baseM + 1];
+      double limGs = nr_fetlim(rawGs, prevGs, mVto0[m]);
+      double limDs = nr_limit_vds(rawDs, prevDs);
+      if (conservative) {
+        limGs = nr_limit(limGs, prevGs, 0.25);
+        limDs = nr_limit(limDs, prevDs, 0.35);
+      }
+      nxt_vm[baseM] = limGs;
+      nxt_vm[baseM + 1] = limDs;
+      const double d1 = std::fabs(limGs - prevGs);
+      if (!std::isfinite(d1)) jDelta = INFINITY;
+      else if (d1 > jDelta) jDelta = d1;
+      const double d2 = std::fabs(limDs - prevDs);
+      if (!std::isfinite(d2)) jDelta = INFINITY;
+      else if (d2 > jDelta) jDelta = d2;
+
+      const bool hasBd = mHasBd[m] == 1;
+      const bool hasBs = mHasBs[m] == 1;
+      if (has_gamma || hasBd || hasBs) {
+        const int bIdx = mB[m];
+        const double vbVal = bIdx >= 0 ? out_x[bIdx] : 0.0;
+        if (has_gamma) {
+          const double rawSb = pol * (vsVal - vbVal);
+          const double prevSb = cur_vm[baseM + 2];
+          const double limSb = nr_limit(rawSb, prevSb, 1.0);
+          nxt_vm[baseM + 2] = limSb;
+          if (mGamma[m] > 0.0) {
+            const double d3 = std::fabs(limSb - prevSb);
+            if (!std::isfinite(d3)) jDelta = INFINITY;
+            else if (d3 > jDelta) jDelta = d3;
+          }
+        } else {
+          nxt_vm[baseM + 2] = cur_vm[baseM + 2];
+        }
+        if (hasBd) {
+          const double rawBd = pol * (vbVal - vdVal);
+          const double prevBd = cur_vm[baseM + 3];
+          double limBd = nr_pnjlim(rawBd, prevBd, mVt[m], mVcrit[m]);
+          if (conservative) limBd = nr_limit(limBd, prevBd, 0.2);
+          nxt_vm[baseM + 3] = limBd;
+          const double d4 = std::fabs(limBd - prevBd);
+          if (!std::isfinite(d4)) jDelta = INFINITY;
+          else if (d4 > jDelta) jDelta = d4;
+        } else {
+          nxt_vm[baseM + 3] = cur_vm[baseM + 3];
+        }
+        if (hasBs) {
+          const double rawBs = pol * (vbVal - vsVal);
+          const double prevBs = cur_vm[baseM + 4];
+          double limBs = nr_pnjlim(rawBs, prevBs, mVt[m], mVcrit[m]);
+          if (conservative) limBs = nr_limit(limBs, prevBs, 0.2);
+          nxt_vm[baseM + 4] = limBs;
+          const double d5 = std::fabs(limBs - prevBs);
+          if (!std::isfinite(d5)) jDelta = INFINITY;
+          else if (d5 > jDelta) jDelta = d5;
+        } else {
+          nxt_vm[baseM + 4] = cur_vm[baseM + 4];
+        }
+      } else {
+        nxt_vm[baseM + 2] = cur_vm[baseM + 2];
+        nxt_vm[baseM + 3] = cur_vm[baseM + 3];
+        nxt_vm[baseM + 4] = cur_vm[baseM + 4];
+      }
+    }
+
+    bool nodeConverged = std::isfinite(jDelta) && (jDelta < 1e-6);
+    if (nodeConverged) {
+      for (int k = 0; k < n_nodes; ++k) {
+        const double xNew = out_x[k];
+        const double xOld = prev_x[k];
+        if (!std::isfinite(xNew) || !std::isfinite(xOld)) { nodeConverged = false; break; }
+        const double absDiff = std::fabs(xNew - xOld);
+        const double tol = 1e-4 * std::max(std::fabs(xNew), std::fabs(xOld)) + 1e-6;
+        if (!std::isfinite(absDiff) || !(absDiff <= tol)) { nodeConverged = false; break; }
+      }
+    }
+    std::memcpy(prev_x, out_x, static_cast<size_t>(n_size) * sizeof(double));
+    std::memcpy(cur_vm, nxt_vm, static_cast<size_t>(n_mos) * 5 * sizeof(double));
+    if (nodeConverged) {
+      g_status = 0;
+      return 1;
+    }
+  }
+  std::fill_n(cValid, n_mos, static_cast<uint8_t>(0));
+  g_status = 0;
+  return 0;
+}
+
 void slu_dispose() {
   free_klu_real();
   g_kr = CanonicalRealCSC();
+  g_res_acc.clear();
+  g_nr_mos = NrMosState();
   g_n = 0;
   g_nnz_r = 0;
   g_status = 0;
@@ -529,6 +1208,36 @@ int slu_solve(const double* b, double* x) {
   xv = g_lu->solve(bv);
   if (g_lu->info() != Eigen::Success) { g_status = 1; return g_status; }
   g_status = 0; return 0;
+}
+
+int slu_factor_solve_r(const double* data, const double* b, double* x, double tol_ratio) {
+  if (!data || !b || !x || !(tol_ratio > 0.0) || g_n <= 0 || g_nnz_r <= 0 || !g_lu) return 2;
+  int rc = slu_factor_r(data);
+  if (rc != 0) return rc;
+  rc = slu_solve(b, x);
+  if (rc != 0) return rc;
+  Eigen::Map<const Eigen::VectorXd> bv(b, g_n);
+  Eigen::Map<const Eigen::VectorXd> xv(x, g_n);
+  if (!xv.allFinite()) { g_status = 1; return 1; }
+  const Eigen::VectorXd res = g_A * xv - bv;
+  if (!res.allFinite()) { g_status = 1; return 1; }
+  const double max_res = res.lpNorm<Eigen::Infinity>();
+  const double scale = std::max(1.0, bv.lpNorm<Eigen::Infinity>());
+  if (!(max_res <= tol_ratio * scale)) { g_status = 1; return 1; }
+  g_status = 0; return 0;
+}
+
+int slu_nr_mos_setup(
+    int, int, int, const int*, const int*, const int*, const int*,
+    const double*, const double*, const double*, const double*,
+    const double*, const double*, const double*, const double*, const double*,
+    const int*, const int*) {
+  return -1;
+}
+
+int slu_nr_mos_solve(
+    const double*, const double*, const double*, double*, double, int, int, double, double*, int*) {
+  return -1;
 }
 
 void slu_dispose() { g_lu.reset(); g_A = SpMat(); g_n = 0; g_nnz_r = 0; g_pos_r.clear(); g_status = 0; }

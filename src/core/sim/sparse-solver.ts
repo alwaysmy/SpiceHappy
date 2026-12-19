@@ -4,6 +4,27 @@
  * A is CSC (0-based): indptr[n+1], indices[nnz], data[nnz].
  * The solver is a leaf dependency: it knows nothing about netlists or devices.
  */
+export interface NrMosSetupParams {
+  nNodes: number;
+  nSize: number;
+  count: number;
+  d: Int32Array;
+  g: Int32Array;
+  s: Int32Array;
+  b: Int32Array;
+  pol: Float64Array;
+  vto0: Float64Array;
+  beta: Float64Array;
+  lam: Float64Array;
+  gamma: Float64Array;
+  phi: Float64Array;
+  isat: Float64Array;
+  vt: Float64Array;
+  vcrit: Float64Array;
+  mosSlots16: Int32Array;
+  diagSlots: Int32Array;
+}
+
 export interface SparseSolver {
   factorize(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void;
   solve(b: Float64Array): Float64Array;
@@ -12,7 +33,29 @@ export interface SparseSolver {
   analyzePattern?(n: number, indptr: Int32Array, indices: Int32Array, data: Float64Array): void;
   /** Returns false if the sparsity pattern changed (rc=5) and caller must re-analyze. */
   factorizeNumeric?(data: Float64Array): boolean;
+  /**
+   * Optional fused real numeric refactor + solve + in-WASM residual check (zero JS allocation).
+   * Writes solution directly into `outX`. Returns true on success, false if pattern changed (rc=5/2).
+   * Throws on singular / residual failure (rc=1).
+   */
+  factorizeAndSolveNumeric?(data: Float64Array, b: Float64Array, outX: Float64Array, tolRatio?: number): boolean;
+  /** Optional zero-copy WASM Newton-Raphson kernel for Level-1 MOSFET sparse circuits. */
+  setupNrMos?(params: NrMosSetupParams): boolean;
+  solveNrMos?(
+    stepData: Float64Array,
+    stepZ: Float64Array,
+    initPrevX: Float64Array,
+    vmIo: Float64Array,
+    gmin: number,
+    maxIters: number,
+    conservative: boolean,
+    outX: Float64Array,
+    tolRatio?: number,
+  ): { converged: boolean; iters: number } | null;
   readonly supportsRealSymbolicReuse?: boolean;
+  readonly supportsFusedRealSolve?: boolean;
+  readonly supportsNrMosKernel?: boolean;
+  readonly nrMosPatternToken?: number;
   readonly realPatternToken?: number;
   /** Monotonic counter incremented on every real factorization/dispose so shared solvers never alias stale LU cache. */
   readonly realFactorEpoch?: number;
@@ -67,6 +110,19 @@ interface EmscriptenModule {
   _slu_last_error(): number;
   _slu_analyze_r?(n: number, nnz: number, indptr: number, indices: number, data: number): number;
   _slu_factor_r?(data: number): number;
+  _slu_factor_solve_r?(data: number, b: number, x: number, tolRatio: number): number;
+  _slu_nr_mos_setup?(
+    nNodes: number, nSize: number, nMos: number,
+    d: number, g: number, s: number, b: number,
+    pol: number, vto0: number, beta: number, lam: number,
+    gamma: number, phi: number, isat: number, vt: number, vcrit: number,
+    mosSlots16: number, diagSlots: number,
+  ): number;
+  _slu_nr_mos_solve?(
+    stepData: number, stepZ: number, initPrevX: number,
+    vmIo: number, gmin: number, maxIters: number, conservative: number, tolRatio: number,
+    outX: number, outIters: number,
+  ): number;
   _slu_pattern_n_r?(): number;
   _slu_pattern_nnz_r?(): number;
   _slu_factorize_c(n: number, nnz: number, indptr: number, indices: number, dataRe: number, dataIm: number): number;
@@ -125,6 +181,13 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private pBIm = 0;
   private pXRe = 0;
   private pXIm = 0;
+  private capNrN = 0;
+  private capNrMos = 0;
+  private pNrPrevX = 0;
+  private pNrVm = 0;
+  private pNrOutIters = 0;
+  private nrMosToken = 0;
+  private nrMosCount = 0;
   private _realFactorEpoch = 0;
 
   constructor(private readonly mod: EmscriptenModule) {}
@@ -185,6 +248,38 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     this.capNnz = 0;
   }
 
+  private ensureNr(nSize: number, nMos: number): void {
+    const needN = Math.max(1, nSize);
+    const needMos = Math.max(1, nMos);
+    if (needN > this.capNrN) {
+      if (this.pNrPrevX) this.mod._free(this.pNrPrevX);
+      this.pNrPrevX = 0;
+      this.capNrN = 0;
+      this.pNrPrevX = this.allocChecked(needN * 8);
+      this.capNrN = needN;
+    }
+    if (needMos > this.capNrMos) {
+      if (this.pNrVm) this.mod._free(this.pNrVm);
+      this.pNrVm = 0;
+      this.capNrMos = 0;
+      this.pNrVm = this.allocChecked(needMos * 5 * 8);
+      this.capNrMos = needMos;
+    }
+    if (!this.pNrOutIters) {
+      this.pNrOutIters = this.allocChecked(4);
+    }
+  }
+
+  private freeNr(): void {
+    if (this.pNrPrevX) this.mod._free(this.pNrPrevX);
+    if (this.pNrVm) this.mod._free(this.pNrVm);
+    if (this.pNrOutIters) this.mod._free(this.pNrOutIters);
+    this.pNrPrevX = this.pNrVm = this.pNrOutIters = 0;
+    this.capNrN = this.capNrMos = 0;
+    this.nrMosToken = 0;
+    this.nrMosCount = 0;
+  }
+
   /** True when the loaded WASM artifact exports the complex symbolic-reuse ABI. */
   get supportsSymbolicReuse(): boolean {
     return typeof this.mod._slu_analyze_c === 'function' && typeof this.mod._slu_factor_c === 'function';
@@ -193,6 +288,25 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   /** True when the loaded WASM artifact exports the real symbolic-reuse ABI. */
   get supportsRealSymbolicReuse(): boolean {
     return typeof this.mod._slu_analyze_r === 'function' && typeof this.mod._slu_factor_r === 'function';
+  }
+
+  /** True when the loaded WASM artifact exports the fused real factor+solve+residual ABI. */
+  get supportsFusedRealSolve(): boolean {
+    return this.supportsRealSymbolicReuse && typeof this.mod._slu_factor_solve_r === 'function';
+  }
+
+  /** True when the loaded WASM artifact exports the zero-copy Level-1 MOSFET NR kernel (KLU backend only). */
+  get supportsNrMosKernel(): boolean {
+    return (
+      this.backendName === 'klu' &&
+      this.supportsRealSymbolicReuse &&
+      typeof this.mod._slu_nr_mos_setup === 'function' &&
+      typeof this.mod._slu_nr_mos_solve === 'function'
+    );
+  }
+
+  get nrMosPatternToken(): number {
+    return this.nrMosToken;
   }
 
   get realPatternToken(): number {
@@ -269,6 +383,175 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (rc !== 0) throw new Error(`real numeric factorization failed: ${errNameComplex(rc)}`);
     this.n = sym.n;
     return true;
+  }
+
+  factorizeAndSolveNumeric(
+    data: Float64Array,
+    b: Float64Array,
+    outX: Float64Array,
+    tolRatio = 1e-8,
+  ): boolean {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (!sym || !this.supportsFusedRealSolve) return false;
+    if (data.length !== sym.nnz || b.length !== sym.n || outX.length < sym.n) return false;
+    this.ensureN(sym.n);
+    this.ensureNnz(sym.nnz);
+    this.mod.HEAPF64.set(data, this.pDataRe >> 3);
+    this.mod.HEAPF64.set(b, this.pBRe >> 3);
+    const rc = this.mod._slu_factor_solve_r!(this.pDataRe, this.pBRe, this.pXRe, tolRatio);
+    this._realFactorEpoch++;
+    if (rc === 5 || rc === 2) {
+      this.symbolicReal = undefined;
+      return false;
+    }
+    if (rc !== 0) {
+      throw new Error(`fused real factor+solve failed: ${errNameComplex(rc)}`);
+    }
+    this.n = sym.n;
+    const xBase = this.pXRe >> 3;
+    outX.set(this.mod.HEAPF64.subarray(xBase, xBase + sym.n));
+    return true;
+  }
+
+  setupNrMos(params: NrMosSetupParams): boolean {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (
+      !sym ||
+      !this.supportsNrMosKernel ||
+      params.nSize !== sym.n ||
+      params.nNodes <= 0 ||
+      params.nNodes > params.nSize ||
+      params.count <= 0
+    ) {
+      this.nrMosToken = 0;
+      this.nrMosCount = 0;
+      return false;
+    }
+    const nm = params.count;
+    if (
+      params.d.length < nm ||
+      params.g.length < nm ||
+      params.s.length < nm ||
+      params.b.length < nm ||
+      params.pol.length < nm ||
+      params.vto0.length < nm ||
+      params.beta.length < nm ||
+      params.lam.length < nm ||
+      params.gamma.length < nm ||
+      params.phi.length < nm ||
+      params.isat.length < nm ||
+      params.vt.length < nm ||
+      params.vcrit.length < nm ||
+      params.mosSlots16.length < nm * 16 ||
+      params.diagSlots.length < params.nNodes
+    ) {
+      this.nrMosToken = 0;
+      this.nrMosCount = 0;
+      return false;
+    }
+    const allocs: number[] = [];
+    const pushI32 = (arr: Int32Array): number => {
+      const p = this.allocChecked(Math.max(1, arr.length) * 4);
+      allocs.push(p);
+      this.mod.HEAP32.set(arr, p >> 2);
+      return p;
+    };
+    const pushF64 = (arr: Float64Array): number => {
+      const p = this.allocChecked(Math.max(1, arr.length) * 8);
+      allocs.push(p);
+      this.mod.HEAPF64.set(arr, p >> 3);
+      return p;
+    };
+    try {
+      const pD = pushI32(params.d);
+      const pG = pushI32(params.g);
+      const pS = pushI32(params.s);
+      const pB = pushI32(params.b);
+      const pPol = pushF64(params.pol);
+      const pVto0 = pushF64(params.vto0);
+      const pBeta = pushF64(params.beta);
+      const pLam = pushF64(params.lam);
+      const pGamma = pushF64(params.gamma);
+      const pPhi = pushF64(params.phi);
+      const pIsat = pushF64(params.isat);
+      const pVt = pushF64(params.vt);
+      const pVcrit = pushF64(params.vcrit);
+      const pSlots = pushI32(params.mosSlots16);
+      const pDiag = pushI32(params.diagSlots);
+      const rc = this.mod._slu_nr_mos_setup!(
+        params.nNodes, params.nSize, nm,
+        pD, pG, pS, pB,
+        pPol, pVto0, pBeta, pLam, pGamma, pPhi, pIsat, pVt, pVcrit,
+        pSlots, pDiag,
+      );
+      if (rc !== 0) {
+        this.nrMosToken = 0;
+        this.nrMosCount = 0;
+        return false;
+      }
+      this.nrMosToken = sym.token;
+      this.nrMosCount = nm;
+      return true;
+    } finally {
+      for (let i = 0; i < allocs.length; i++) this.mod._free(allocs[i]!);
+    }
+  }
+
+  solveNrMos(
+    stepData: Float64Array,
+    stepZ: Float64Array,
+    initPrevX: Float64Array,
+    vmIo: Float64Array,
+    gmin: number,
+    maxIters: number,
+    conservative: boolean,
+    outX: Float64Array,
+    tolRatio = 1e-8,
+  ): { converged: boolean; iters: number } | null {
+    if (this.disposed) throw new Error('solver disposed');
+    const sym = this.symbolicReal;
+    if (!sym || !this.supportsNrMosKernel || this.nrMosToken !== sym.token || this.nrMosCount <= 0) return null;
+    if (stepData.length !== sym.nnz || stepZ.length !== sym.n || initPrevX.length !== sym.n || outX.length < sym.n) return null;
+    const vmLen = this.nrMosCount * 5;
+    if (vmIo.length < vmLen) return null;
+    this.ensureN(sym.n);
+    this.ensureNnz(sym.nnz);
+    this.ensureNr(sym.n, this.nrMosCount);
+    this.mod.HEAPF64.set(stepData, this.pDataRe >> 3);
+    this.mod.HEAPF64.set(stepZ, this.pBRe >> 3);
+    this.mod.HEAPF64.set(initPrevX, this.pNrPrevX >> 3);
+    this.mod.HEAPF64.set(vmIo.subarray(0, vmLen), this.pNrVm >> 3);
+    const rc = this.mod._slu_nr_mos_solve!(
+      this.pDataRe,
+      this.pBRe,
+      this.pNrPrevX,
+      this.pNrVm,
+      gmin,
+      maxIters,
+      conservative ? 1 : 0,
+      tolRatio,
+      this.pXRe,
+      this.pNrOutIters,
+    );
+    this._realFactorEpoch++;
+    if (rc === -2) {
+      this.symbolicReal = undefined;
+      this.nrMosToken = 0;
+      return null;
+    }
+    if (rc < 0) return null;
+    const iters = this.mod.HEAP32[this.pNrOutIters >> 2]!;
+    const vmBase = this.pNrVm >> 3;
+    vmIo.set(this.mod.HEAPF64.subarray(vmBase, vmBase + vmLen));
+    if (rc === 1) {
+      this.n = sym.n;
+      const xBase = this.pXRe >> 3;
+      outX.set(this.mod.HEAPF64.subarray(xBase, xBase + sym.n));
+      return { converged: true, iters };
+    }
+    return { converged: false, iters };
   }
 
   solve(b: Float64Array): Float64Array {
@@ -470,6 +753,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (this.disposed) return;
     this.freeN();
     this.freeNnz();
+    this.freeNr();
     this.mod._slu_dispose();
     this.mod._slu_dispose_c();
     this.symbolic = undefined;
