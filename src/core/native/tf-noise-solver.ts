@@ -77,15 +77,21 @@ export function buildFrequencyGrid(
   }
   if (fstop === fstart) return Float64Array.of(fstart);
   if (scale === 'lin') {
-    const pts = Math.max(2, pointsPerUnit);
+    if (pointsPerUnit <= 1) return Float64Array.of(fstart);
+    const pts = Math.round(pointsPerUnit);
     const freqs = new Float64Array(pts);
     for (let i = 0; i < pts; i++) freqs[i] = fstart + ((fstop - fstart) * i) / (pts - 1);
     return freqs;
   }
+  const base = scale === 'oct' ? 2 : 10;
   const ratio = scale === 'oct' ? Math.log2(fstop / fstart) : Math.log10(fstop / fstart);
-  const pts = Math.max(2, Math.round(pointsPerUnit * ratio) + 1);
-  const freqs = new Float64Array(pts);
-  for (let i = 0; i < pts; i++) freqs[i] = fstart * Math.pow(fstop / fstart, i / (pts - 1));
+  const steps = Math.max(0, Math.floor(pointsPerUnit * ratio + 1e-9));
+  const freqs = new Float64Array(steps + 1);
+  for (let i = 0; i <= steps; i++) freqs[i] = fstart * Math.pow(base, i / pointsPerUnit);
+  // Clamp tiny floating-point overshoot on exact endpoint grids (e.g. dec 20 1 1meg).
+  if (freqs[steps]! > fstop && (freqs[steps]! - fstop) / fstop < 1e-9) {
+    freqs[steps] = fstop;
+  }
   return freqs;
 }
 
@@ -212,8 +218,8 @@ export function solveTf(this: NativeCircuit, outVar: TfOutVar, inSrcName: string
   } else {
     inPos = this.nodeIndex(inSrc.nodes[0]!) ?? -1;
     inNeg = this.nodeIndex(inSrc.nodes[1]!) ?? -1;
-    if (inPos >= 0) eIn[inPos] = -1;
-    if (inNeg >= 0) eIn[inNeg] = 1;
+    if (inPos >= 0) eIn[inPos] = eIn[inPos]! - 1;
+    if (inNeg >= 0) eIn[inNeg] = eIn[inNeg]! + 1;
   }
 
   const xIn = this.solveRealCsc(csc, eIn, false, false);
@@ -233,8 +239,8 @@ export function solveTf(this: NativeCircuit, outVar: TfOutVar, inSrcName: string
   // 2) Unit output test excitation (with independent sources zeroed) -> output_impedance
   const eOut = new Float64Array(size);
   if (outVar.kind === 'v') {
-    if (outPos >= 0) eOut[outPos] = 1;
-    if (outNeg >= 0) eOut[outNeg] = -1;
+    if (outPos >= 0) eOut[outPos] = eOut[outPos]! + 1;
+    if (outNeg >= 0) eOut[outNeg] = eOut[outNeg]! - 1;
   } else {
     eOut[outBranch] = 1;
   }
@@ -309,15 +315,15 @@ export function solveNoise(
   } else {
     const p = this.nodeIndex(inSrc.nodes[0]!) ?? -1;
     const m = this.nodeIndex(inSrc.nodes[1]!) ?? -1;
-    if (p >= 0) eInRe[p] = -1;
-    if (m >= 0) eInRe[m] = 1;
+    if (p >= 0) eInRe[p] = eInRe[p]! - 1;
+    if (m >= 0) eInRe[m] = eInRe[m]! + 1;
   }
 
   // Adjoint output observation vector: V_out = e_out^T * x
   const eOutRe = new Float64Array(size);
   const eOutIm = new Float64Array(size);
-  if (outPos >= 0) eOutRe[outPos] = 1;
-  if (outNeg >= 0) eOutRe[outNeg] = -1;
+  if (outPos >= 0) eOutRe[outPos] = eOutRe[outPos]! + 1;
+  if (outNeg >= 0) eOutRe[outNeg] = eOutRe[outNeg]! - 1;
 
   // Collect all independent noise current sources once at the DC operating point.
   const noiseSources: CompiledNoiseSource[] = [];
@@ -328,7 +334,8 @@ export function solveNoise(
   for (const e of this.elements) {
     if (e.kind !== 'R') continue;
     const mParams = e.model !== undefined ? this.models.get(e.model)?.params : undefined;
-    if (e.params['noiseless'] !== undefined || mParams?.['noiseless'] !== undefined) continue;
+    const noiselessVal = e.params['noiseless'] ?? mParams?.['noiseless'] ?? 0;
+    if (noiselessVal !== 0) continue;
     if (!(e.value > 0) || !Number.isFinite(e.value)) continue;
     const tR = (e.params['t_abs'] ?? mParams?.['t_abs'] ?? this.temperatureC) + 273.15;
     if (!(tR > 0)) continue;
@@ -360,8 +367,11 @@ export function solveNoise(
     const vbe = dev.pol * (vOf(bName) - vOf(eName));
     const vbc = dev.pol * (vOf(bName) - vOf(cName));
     const gp = evalBjtGummelPoon(dev, vbe, vbc);
-    const icAbs = Math.abs(gp.iCe);
-    const ibAbs = Math.abs(gp.ibe + gp.ibc);
+    // Strip numerical 1e-12*v gmin stabilization leakage from noise currents
+    const ibePhys = gp.ibe - 1e-12 * vbe;
+    const ibcPhys = gp.ibc - 1e-12 * vbc;
+    const icAbs = Math.abs(gp.iCe - ibcPhys);
+    const ibAbs = Math.abs(ibePhys + ibcPhys);
     if (icAbs > 0) {
       noiseSources.push({ a: dev.c, b: dev.e, whitePsd: 2 * Q_ELEC * icAbs, flickerCoeff: 0, flickerFreqExp: 1 });
     }
@@ -398,16 +408,21 @@ export function solveNoise(
       const e = jfetEls[ji]!;
       const dev = this.compiledJfets[ji]!;
       const [dName, gName, sName] = e.nodes as [string, string, string];
-      const ev = evalJfetOrMesfet(dev, vOf(gName) - vOf(sName), vOf(dName) - vOf(sName));
+      const vgsJ = vOf(gName) - vOf(sName);
+      const vdsJ = vOf(dName) - vOf(sName);
+      const ev = evalJfetOrMesfet(dev, vgsJ, vdsJ);
       const whitePsd = (8 / 3) * K_BOLTZ * tempK * Math.abs(ev.gm);
       const idAbs = Math.abs(ev.id);
       const flickerCoeff = dev.kf > 0 && idAbs > 0 ? dev.kf * Math.pow(idAbs, dev.af) : 0;
       if (whitePsd > 0 || flickerCoeff > 0) {
         noiseSources.push({ a: dev.d, b: dev.s, whitePsd, flickerCoeff, flickerFreqExp: 1 });
       }
-      const igsWhite = 2 * Q_ELEC * Math.abs(ev.igs);
+      // Strip numerical 1e-12*v gmin stabilization leakage from gate junction shot noise
+      const igsPhys = ev.igs - 1e-12 * (dev.pol * vgsJ);
+      const igdPhys = ev.igd - 1e-12 * (dev.pol * (vgsJ - vdsJ));
+      const igsWhite = 2 * Q_ELEC * Math.abs(igsPhys);
       if (igsWhite > 0) noiseSources.push({ a: dev.g, b: dev.s, whitePsd: igsWhite, flickerCoeff: 0, flickerFreqExp: 1 });
-      const igdWhite = 2 * Q_ELEC * Math.abs(ev.igd);
+      const igdWhite = 2 * Q_ELEC * Math.abs(igdPhys);
       if (igdWhite > 0) noiseSources.push({ a: dev.g, b: dev.d, whitePsd: igdWhite, flickerCoeff: 0, flickerFreqExp: 1 });
     }
   }
@@ -566,7 +581,7 @@ export function solveNoise(
       }
       const onoise = Math.sqrt(Math.max(0, sumPsd));
       onoiseSpectrum[f] = onoise;
-      inoiseSpectrum[f] = gainMag > 1e-30 ? onoise / gainMag : 0;
+      inoiseSpectrum[f] = gainMag > 1e-30 ? onoise / gainMag : (onoise > 0 ? Infinity : 0);
     }
   } else {
     for (let f = 0; f < nf; f++) {
@@ -596,22 +611,39 @@ export function solveNoise(
       }
       const onoise = Math.sqrt(Math.max(0, sumPsd));
       onoiseSpectrum[f] = onoise;
-      inoiseSpectrum[f] = gainMag > 1e-30 ? onoise / gainMag : 0;
+      inoiseSpectrum[f] = gainMag > 1e-30 ? onoise / gainMag : (onoise > 0 ? Infinity : 0);
     }
   }
 
-  // Trapezoidal integration of PSD (V^2/Hz) over frequency -> integrated RMS
+  // SPICE3/ngspice log-log power-law integration (Nintegrate) of PSD (V^2/Hz) over frequency -> integrated RMS
+  const integratePsdSegment = (f0: number, f1: number, p0: number, p1: number): number => {
+    const df = f1 - f0;
+    if (!(df > 0)) return 0;
+    if (!Number.isFinite(p0) || !Number.isFinite(p1)) return Infinity;
+    if (p0 > 0 && p1 > 0 && f0 > 0) {
+      const logFreqRatio = Math.log(f1 / f0);
+      if (logFreqRatio > 0) {
+        const slope = Math.log(p1 / p0) / logFreqRatio;
+        if (Math.abs(slope + 1) < 1e-6) {
+          return Math.sqrt(p0 * f0 * p1 * f1) * logFreqRatio;
+        }
+        return (p1 * f1 - p0 * f0) / (slope + 1);
+      }
+    }
+    return 0.5 * (p0 + p1) * df;
+  };
+
   let outVarSum = 0;
   let inVarSum = 0;
   for (let f = 0; f < nf - 1; f++) {
-    const df = freqs[f + 1]! - freqs[f]!;
-    if (!(df > 0)) continue;
+    const f0 = freqs[f]!;
+    const f1 = freqs[f + 1]!;
     const o0 = onoiseSpectrum[f]!;
     const o1 = onoiseSpectrum[f + 1]!;
-    outVarSum += 0.5 * (o0 * o0 + o1 * o1) * df;
+    outVarSum += integratePsdSegment(f0, f1, o0 * o0, o1 * o1);
     const i0 = inoiseSpectrum[f]!;
     const i1 = inoiseSpectrum[f + 1]!;
-    inVarSum += 0.5 * (i0 * i0 + i1 * i1) * df;
+    inVarSum += integratePsdSegment(f0, f1, i0 * i0, i1 * i1);
   }
 
   return {

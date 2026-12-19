@@ -1806,11 +1806,75 @@ describe('native-hardening-v8 regressions', () => {
       const onoiseTotal = (denseRes.raw.plots[1]!.series[0] as { kind: 'real'; data: Float64Array }).data[0]!;
       expect(Math.abs(onoiseTotal - ktcRms) / ktcRms).toBeLessThan(0.01);
 
-      // Noiseless resistor produces zero noise
+      // Noiseless resistor (bare flag, noiseless=1, and noiseless=0)
+      const bareQuietNet = rcNet.replace('R1 in out 1k', 'R1 in out 1k noiseless');
+      const bareQuietRes = runNativeAnalysis(bareQuietNet, '.noise v(out) V1 dec 5 10 10k');
+      const bqOut = (bareQuietRes.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
+      for (let i = 0; i < bqOut.length; i++) expect(bqOut[i]).toBe(0);
+
       const quietNet = rcNet.replace('R1 in out 1k', 'R1 in out 1k noiseless=1');
       const quietRes = runNativeAnalysis(quietNet, '.noise v(out) V1 dec 5 10 10k');
       const qOut = (quietRes.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
       for (let i = 0; i < qOut.length; i++) expect(qOut[i]).toBe(0);
+
+      const noisyZeroNet = rcNet.replace('R1 in out 1k', 'R1 in out 1k noiseless=0');
+      const noisyZeroRes = runNativeAnalysis(noisyZeroNet, '.noise v(out) V1 dec 5 10 10k');
+      const nzOut = (noisyZeroRes.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
+      expect(nzOut[0]!).toBeGreaterThan(3e-9);
+    });
+
+    it('handles .tf/.noise audit edge cases: same-node ports, zero-gain inoise, lin 1, strict parser, .meas warning', () => {
+      // Same-node port in .noise V(out,out) must produce 0 noise
+      const sameNodeNet = [
+        '* same-node port',
+        'V1 in 0 DC 0 AC 1',
+        'R1 in out 1k',
+        '.end',
+      ].join('\n');
+      const sameNoise = runNativeAnalysis(sameNodeNet, '.noise v(out,out) V1 dec 2 1k 10k');
+      const snOut = (sameNoise.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
+      for (let i = 0; i < snOut.length; i++) expect(snOut[i]).toBe(0);
+
+      // Same-node current source in .tf must produce 0 input impedance & 0 transfer function
+      const sameCurrNet = [
+        '* same-node current source',
+        'I1 out out DC 0',
+        'R1 out 0 1k',
+        '.end',
+      ].join('\n');
+      const sameTf = runNativeAnalysis(sameCurrNet, '.tf v(out) I1');
+      expect((sameTf.raw.plots[0]!.series[0] as { kind: 'real'; data: Float64Array }).data[0]).toBe(0);
+      expect((sameTf.raw.plots[0]!.series[2] as { kind: 'real'; data: Float64Array }).data[0]).toBe(0);
+
+      // Isolated noisy output (gain=0, onoise>0) must report Infinity for inoise, not 0
+      const isoNet = [
+        '* isolated noisy output',
+        'V1 in 0 DC 0 AC 1',
+        'R1 in 0 1k',
+        'R2 out 0 1k',
+        '.end',
+      ].join('\n');
+      const isoNoise = runNativeAnalysis(isoNet, '.noise v(out) V1 lin 1 1k 10k');
+      const isoFreqs = (isoNoise.raw.plots[0]!.series[0] as { kind: 'real'; data: Float64Array }).data;
+      const isoInoise = (isoNoise.raw.plots[0]!.series[2] as { kind: 'real'; data: Float64Array }).data;
+      expect(isoFreqs.length).toBe(1);
+      expect(isoFreqs[0]).toBe(1000);
+      expect(isoInoise[0]).toBe(Infinity);
+
+      // Strict .noise parser: reject non-integer points and trailing garbage
+      expect(() => runNativeAnalysis(sameNodeNet, '.noise v(out) V1 dec 2.9 1k 10k')).toThrow(/positive integer/i);
+      expect(() => runNativeAnalysis(sameNodeNet, '.noise v(out) V1 dec 2 1k 10k extra')).toThrow(/\.noise needs/i);
+
+      // .meas on .tf/.noise emits a visible warning instead of silently dropping
+      const measNet = [
+        '* meas warning on noise',
+        'V1 in 0 DC 0 AC 1',
+        'R1 in out 1k',
+        '.meas ac dummy MAX V(out)',
+        '.end',
+      ].join('\n');
+      const measNoise = runNativeAnalysis(measNet, '.noise v(out) V1 dec 2 1k 10k');
+      expect(measNoise.warnings.some((w) => /\.meas ignored/i.test(w))).toBe(true);
     });
 
     it('matches ngspice on RC thermal, BJT shot+flicker, and MOSFET thermal+flicker .noise analyses', async () => {

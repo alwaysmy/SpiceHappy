@@ -194,13 +194,16 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
     const outPos = n1 === '0' || n1 === 'gnd' ? '' : n1;
     const outNeg = n2 === '0' || n2 === 'gnd' ? '' : n2;
     const restToks = tokens(vMatch[3]!);
-    if (restToks.length < 5) {
+    if (restToks.length !== 5) {
       throw new Error(`.noise needs v(out[,ref]) <inSrc> <dec|oct|lin> <pts> <fstart> <fstop>: ${trimmed}`);
     }
     const inSrc = restToks[0]!.toUpperCase();
     const scale = restToks[1]!.toLowerCase();
     if (scale !== 'dec' && scale !== 'oct' && scale !== 'lin') {
       throw new Error(`.noise scale must be dec, oct or lin: ${trimmed}`);
+    }
+    if (!/^\d+$/.test(restToks[2]!)) {
+      throw new Error(`.noise points must be a positive integer: ${trimmed}`);
     }
     const points = Number.parseInt(restToks[2]!, 10);
     const fstart = parseNativeNumber(restToks[3]!);
@@ -794,6 +797,9 @@ export function runNativeAnalysisOn(
     // `.meas` cards are part of the netlist text; evaluate them on this plot.
     // Unsupported syntax throws (fail-closed); a valid measure whose event is
     // absent becomes a warning and is omitted (see native/meas.ts).
+    if ((analysis.kind === 'tf' || analysis.kind === 'noise') && parsed.meas.length > 0) {
+      warnings.push(`.meas ignored: not supported on .${analysis.kind} analyses`);
+    }
     const measurements =
       analysis.kind === 'tf' || analysis.kind === 'noise'
         ? []

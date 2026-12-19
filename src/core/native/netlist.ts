@@ -211,7 +211,10 @@ function parseParams(tokens: string[]): Record<string, number> {
   for (const tok of normalized) {
     if (!tok || tok === '(' || tok === ')') continue;
     const eq = tok.indexOf('=');
-    if (eq < 0) continue;
+    if (eq < 0) {
+      if (tok.toLowerCase() === 'noiseless') out['noiseless'] = 1;
+      continue;
+    }
     const key = tok.slice(0, eq).trim().toLowerCase();
     const value = tok.slice(eq + 1).trim().replace(/[()]/g, '');
     if (!key || !value) continue;
