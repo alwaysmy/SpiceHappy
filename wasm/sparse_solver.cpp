@@ -1156,13 +1156,13 @@ int slu_nr_mos_solve(
 // Seed resident MOSFET terminal state (5*n_mos doubles) inside WASM.
 // Returns: 0 = ok, -1 = not setup / bad args
 int slu_nr_mos_set_vm(const double* vm_in) {
+  g_nr_mos.has_trial_vm = false;
   if (!g_nr_mos.ready || g_nr_mos.pattern_epoch != g_pattern_epoch || !vm_in || g_nr_mos.n_mos <= 0) return -1;
   const size_t vm_len = static_cast<size_t>(g_nr_mos.n_mos) * 5;
   if (g_nr_mos.state_vm.size() != vm_len) g_nr_mos.state_vm.resize(vm_len);
   if (g_nr_mos.trial_vm.size() != vm_len) g_nr_mos.trial_vm.resize(vm_len);
   std::memcpy(g_nr_mos.state_vm.data(), vm_in, vm_len * sizeof(double));
   g_nr_mos.has_state_vm = true;
-  g_nr_mos.has_trial_vm = false;
   return 0;
 }
 

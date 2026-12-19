@@ -3115,50 +3115,6 @@ export class NativeCircuit {
       const t = raw[i]!;
       if (dedup.length === 0 || t - dedup[dedup.length - 1]! > eps) dedup.push(t);
     }
-    // Propagate source edge breakpoints through transmission-line delays (cascades & reflections, bounded)
-    if (this.compiledTlines.length > 0 && dedup.length > 0) {
-      const uniqueDelays: number[] = [];
-      for (let ti = 0; ti < this.compiledTlines.length; ti++) {
-        const td = this.compiledTlines[ti]!.td;
-        if (td > 0 && Number.isFinite(td)) uniqueDelays.push(td);
-      }
-      uniqueDelays.sort((a, b) => a - b);
-      const delays: number[] = [];
-      for (let i = 0; i < uniqueDelays.length; i++) {
-        const td = uniqueDelays[i]!;
-        if (delays.length === 0 || td - delays[delays.length - 1]! > eps) delays.push(td);
-      }
-      if (delays.length > 0) {
-        const MAX_TLINE_BPS = 20_000;
-        const MAX_WAVES = 64;
-        let frontier: number[] = [0, ...dedup];
-        for (let wave = 0; wave < MAX_WAVES && frontier.length > 0 && dedup.length < MAX_TLINE_BPS; wave++) {
-          const nextRaw: number[] = [];
-          for (let fi = 0; fi < frontier.length; fi++) {
-            const base = frontier[fi]!;
-            for (let di = 0; di < delays.length; di++) {
-              const shifted = base + delays[di]!;
-              if (shifted > eps && shifted < tstop - eps) nextRaw.push(shifted);
-            }
-          }
-          if (nextRaw.length === 0) break;
-          nextRaw.sort((a, b) => a - b);
-          const nextFrontier: number[] = [];
-          let existingIdx = 0;
-          for (let i = 0; i < nextRaw.length && dedup.length + nextFrontier.length < MAX_TLINE_BPS; i++) {
-            const t = nextRaw[i]!;
-            if (nextFrontier.length > 0 && t - nextFrontier[nextFrontier.length - 1]! <= eps) continue;
-            while (existingIdx < dedup.length && dedup[existingIdx]! < t - eps) existingIdx++;
-            if (existingIdx < dedup.length && Math.abs(dedup[existingIdx]! - t) <= eps) continue;
-            nextFrontier.push(t);
-          }
-          if (nextFrontier.length === 0) break;
-          for (let i = 0; i < nextFrontier.length; i++) dedup.push(nextFrontier[i]!);
-          dedup.sort((a, b) => a - b);
-          frontier = nextFrontier;
-        }
-      }
-    }
     return { points: Float64Array.from(dedup), minPulsePeriod, maxSinFreq };
   }
 

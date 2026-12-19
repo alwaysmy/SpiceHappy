@@ -641,11 +641,10 @@ export function solveTranImpl(
     let maxCminUsed = 0;
     let cminFallbackSteps = 0;
     const minStepsFromHMax = hMax > 0 && Number.isFinite(hMax) ? Math.ceil(tstop / hMax) : 0;
-    const estimatedAdaptiveBudget = Math.max(steps * 12, minStepsFromHMax * 4 + bps.length * 4, 200_000);
-    const maxAdaptiveSteps = Math.max(
-      Math.min(5_000_000, estimatedAdaptiveBudget),
-      opts.fraHook?.maxAdaptiveSteps ?? 0,
-    );
+    const baseAdaptiveBudget = Math.max(steps * 12, 200_000, opts.fraHook?.maxAdaptiveSteps ?? 0);
+    const bpStepFactor = this.compiledTlines.length > 0 ? 12 : 4;
+    const physicalAdaptiveBudget = Math.min(20_000_000, minStepsFromHMax * 4 + bps.length * bpStepFactor);
+    const maxAdaptiveSteps = Math.max(baseAdaptiveBudget, physicalAdaptiveBudget);
 
     // Exact LU factor cache for linear adaptive dense steps (e.g. PULSE/PWL plateaus at hMax)
     const adLinearLu = useDense && !nonlinear ? new Float64Array(size * size) : undefined;
@@ -735,12 +734,91 @@ export function solveTranImpl(
     let wasmNrStepDataUploaded = false;
     let wasmNrStepActive = false;
 
+    // Online chronological delayed-breakpoint scheduler for lossless transmission lines (T):
+    // Schedules t_bp + td dynamically as breakpoints are reached so source edges are never
+    // starved by long clocks and memory stays bounded to the active [t, t + maxTd] window.
+    const tlineDelays: number[] = [];
+    if (this.compiledTlines.length > 0) {
+      const rawDelays: number[] = [];
+      for (let ti = 0; ti < this.compiledTlines.length; ti++) {
+        const td = this.compiledTlines[ti]!.td;
+        if (td > 0 && Number.isFinite(td)) rawDelays.push(td);
+      }
+      rawDelays.sort((a, b) => a - b);
+      for (let i = 0; i < rawDelays.length; i++) {
+        const td = rawDelays[i]!;
+        if (tlineDelays.length === 0 || td - tlineDelays[tlineDelays.length - 1]! > tTol) {
+          tlineDelays.push(td);
+        }
+      }
+    }
+    const tlineBpTimes: number[] = [];
+    const tlineBpDepths: number[] = [];
+    const MAX_TLINE_BP_HEAP = 200_000;
+    const MAX_TLINE_BP_DEPTH = bps.length > 2000 ? 16 : 64;
+    const pushTlineBp = (tb: number, depth: number): void => {
+      if (!(tb > tTol && tb < tstop - tTol)) return;
+      if (tlineBpTimes.length >= MAX_TLINE_BP_HEAP) {
+        throw new Error(
+          `transmission-line delayed breakpoint queue exceeded ${MAX_TLINE_BP_HEAP} pending events at t=${tb}`,
+        );
+      }
+      let idx = tlineBpTimes.length;
+      tlineBpTimes.push(tb);
+      tlineBpDepths.push(depth);
+      while (idx > 0) {
+        const parent = (idx - 1) >> 1;
+        if (tlineBpTimes[parent]! <= tb) break;
+        tlineBpTimes[idx] = tlineBpTimes[parent]!;
+        tlineBpDepths[idx] = tlineBpDepths[parent]!;
+        idx = parent;
+      }
+      tlineBpTimes[idx] = tb;
+      tlineBpDepths[idx] = depth;
+    };
+    const popTlineBp = (): { tb: number; depth: number } => {
+      const tb = tlineBpTimes[0]!;
+      const depth = tlineBpDepths[0]!;
+      const lastT = tlineBpTimes.pop()!;
+      const lastD = tlineBpDepths.pop()!;
+      const len = tlineBpTimes.length;
+      if (len > 0) {
+        let idx = 0;
+        while (true) {
+          const left = (idx << 1) + 1;
+          if (left >= len) break;
+          const right = left + 1;
+          const child = right < len && tlineBpTimes[right]! < tlineBpTimes[left]! ? right : left;
+          if (tlineBpTimes[child]! >= lastT) break;
+          tlineBpTimes[idx] = tlineBpTimes[child]!;
+          tlineBpDepths[idx] = tlineBpDepths[child]!;
+          idx = child;
+        }
+        tlineBpTimes[idx] = lastT;
+        tlineBpDepths[idx] = lastD;
+      }
+      return { tb, depth };
+    };
+    const scheduleTlineFrom = (tEvent: number, depth: number): void => {
+      if (tlineDelays.length === 0 || depth >= MAX_TLINE_BP_DEPTH) return;
+      const nextDepth = depth + 1;
+      for (let di = 0; di < tlineDelays.length; di++) {
+        pushTlineBp(tEvent + tlineDelays[di]!, nextDepth);
+      }
+    };
+    if (tlineDelays.length > 0 && bps.length > 0) {
+      scheduleTlineFrom(0, 0);
+    }
+
     while (t < tstop - tTol) {
       if (totalAccepted > maxAdaptiveSteps) {
         throw new Error(`adaptive transient exceeded step limit at t=${t}`);
       }
       while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) bpIdx++;
-      const nextBp = bpIdx < bps.length ? bps[bpIdx]! : tstop;
+      while (tlineBpTimes.length > 0 && tlineBpTimes[0]! <= t + tTol) popTlineBp();
+      const nextSrcBp = bpIdx < bps.length ? bps[bpIdx]! : tstop;
+      const nextTlBp = tlineBpTimes.length > 0 ? tlineBpTimes[0]! : tstop;
+      const nextBp = nextSrcBp < nextTlBp ? nextSrcBp : nextTlBp;
       let hitBp = false;
       let hTry = h;
       if (opts.fraHook?.segmentHMax) {
@@ -1441,10 +1519,25 @@ export function solveTranImpl(
         const localSegCap = opts.fraHook?.segmentHMax ? opts.fraHook.segmentHMax(t) : 0;
         const localHMax = localSegCap > 0 ? Math.min(hMax, localSegCap) : hMax;
         if (hitBp && t < tstop - tTol) {
+          let minHitDepth = Infinity;
+          while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) {
+            minHitDepth = 0;
+            bpIdx++;
+          }
+          while (tlineBpTimes.length > 0 && tlineBpTimes[0]! <= t + tTol) {
+            const popped = popTlineBp();
+            if (popped.depth < minHitDepth) minHitDepth = popped.depth;
+          }
+          if (minHitDepth < Infinity) {
+            scheduleTlineFrom(t, minHitDepth);
+          }
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
           // and fast edges are resolved accurately before resuming 2nd-order Trap/Gear2
           forceBe = true;
-          const nextEdge = bpIdx + 1 < bps.length ? bps[bpIdx + 1]! - t : dtEff;
+          const nextSrcAfter = bpIdx < bps.length ? bps[bpIdx]! : tstop;
+          const nextTlAfter = tlineBpTimes.length > 0 ? tlineBpTimes[0]! : tstop;
+          const nextAfter = nextSrcAfter < nextTlAfter ? nextSrcAfter : nextTlAfter;
+          const nextEdge = nextAfter < tstop ? nextAfter - t : dtEff;
           const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
           h = Math.max(hMin, Math.min(localHMax, dtEff * 0.25, edgeStep));
         } else {

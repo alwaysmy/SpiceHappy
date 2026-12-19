@@ -3491,7 +3491,25 @@ describe('native-hardening-v8 regressions', () => {
         }
       }
 
-      // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps with tstop/hMax
+      // P0-2b: Independent long-running clock (>20,000 source breakpoints) must NOT starve early T-line pulse
+      const tlineClockNet = [
+        '* P0-2b T-line delayed pulse with high-breakpoint auxiliary clock',
+        'V1 in 0 PWL(0 0 0.9n 0 1n 2 1.1n 0 200n 0)',
+        'Rs in p1 50',
+        'T1 p1 0 p2 0 Z0=50 TD=79n',
+        'Rl p2 0 50',
+        'V2 aux 0 PULSE(0 1 300n 1n 1n 3n 10n)',
+        'R2 aux 0 1k',
+        '.tran 1n 51u',
+        '.end',
+      ].join('\n');
+      const tlClockRes = runNativeAnalysis(tlineClockNet, '.tran 1n 51u');
+      const tlClockPlot = tlClockRes.raw.plots[0]!;
+      const tlClockV2 = (tlClockPlot.series[tlClockPlot.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+      expect(Number.isFinite(tlClockV2[80]!)).toBe(true);
+      expect(tlClockV2[80]!).toBeGreaterThan(0.95);
+
+      // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps without regressing steps*12
       const hiFreqSinNet = [
         '* P1-1 High-freq SIN adaptive budget',
         'V1 in 0 SIN(0 1 10meg)',
@@ -3504,6 +3522,16 @@ describe('native-hardening-v8 regressions', () => {
       const sinV = (sinPlot.series[sinPlot.variables.findIndex((v) => v.name === 'v(in)')] as { kind: 'real'; data: Float64Array }).data;
       expect(sinV.length).toBeGreaterThan(100);
       expect(Number.isFinite(sinV[sinV.length - 1]!)).toBe(true);
+
+      const hiFreqSin130Net = [
+        '* P1-1b 130MHz SIN over 1ms with 2ns output step (needs >5M internal steps)',
+        'V1 in 0 SIN(0 1 130meg)',
+        'R1 in 0 1k',
+        '.tran 2n 1m',
+        '.end',
+      ].join('\n');
+      const sin130Res = runNativeAnalysis(hiFreqSin130Net, '.tran 2n 1m');
+      expect(sin130Res.raw.plots[0]!.nPoints).toBe(500_001);
 
       // P1-2: Independent-bulk MOSFET body-diode conduction on WASM KLU (SIMD + scalar) matches dense
       const bulkDiodeNet = [
@@ -3599,6 +3627,14 @@ describe('native-hardening-v8 regressions', () => {
           const r2 = solver.solveNrMosStep(null, stepZ, prevX, null, 0, 20, false, outX);
           expect(r2?.converged).toBe(true);
           expect(solver.commitNrMosVm()).toBe(true);
+          expect(solver.commitNrMosVm()).toBe(false);
+
+          // Converge again, then call raw C ABI _slu_nr_mos_set_vm(0): pending trial must be cleared in C too
+          const r3b = solver.solveNrMosStep(null, stepZ, prevX, null, 0, 20, false, outX);
+          expect(r3b?.converged).toBe(true);
+          const rawMod = (solver as unknown as { mod: { _slu_nr_mos_set_vm: (p: number) => number; _slu_nr_mos_commit_vm: () => number } }).mod;
+          expect(rawMod._slu_nr_mos_set_vm(0)).toBe(-1);
+          expect(rawMod._slu_nr_mos_commit_vm()).toBe(-1);
           expect(solver.commitNrMosVm()).toBe(false);
 
           // Converge again, then call legacy solveNrMos: pending resident trial must be cleared
