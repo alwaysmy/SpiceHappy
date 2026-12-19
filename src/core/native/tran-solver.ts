@@ -643,8 +643,13 @@ export function solveTranImpl(
     const minStepsFromHMax = hMax > 0 && Number.isFinite(hMax) ? Math.ceil(tstop / hMax) : 0;
     const baseAdaptiveBudget = Math.max(steps * 12, 200_000, opts.fraHook?.maxAdaptiveSteps ?? 0);
     const bpStepFactor = this.compiledTlines.length > 0 ? 12 : 4;
-    const physicalAdaptiveBudget = Math.min(20_000_000, minStepsFromHMax * 4 + bps.length * bpStepFactor);
+    const MAX_ADAPTIVE_STEPS_HARD_CAP = Math.max(baseAdaptiveBudget, 20_000_000);
+    const physicalAdaptiveBudget = Math.min(
+      MAX_ADAPTIVE_STEPS_HARD_CAP,
+      minStepsFromHMax * 4 + bps.length * bpStepFactor,
+    );
     const maxAdaptiveSteps = Math.max(baseAdaptiveBudget, physicalAdaptiveBudget);
+    let consumedTlineBps = 0;
 
     // Exact LU factor cache for linear adaptive dense steps (e.g. PULSE/PWL plateaus at hMax)
     const adLinearLu = useDense && !nonlinear ? new Float64Array(size * size) : undefined;
@@ -755,7 +760,7 @@ export function solveTranImpl(
     const tlineBpTimes: number[] = [];
     const tlineBpDepths: number[] = [];
     const MAX_TLINE_BP_HEAP = 200_000;
-    const MAX_TLINE_BP_DEPTH = bps.length > 2000 ? 16 : 64;
+    const MAX_TLINE_BP_DEPTH = 64;
     const pushTlineBp = (tb: number, depth: number): void => {
       if (!(tb > tTol && tb < tstop - tTol)) return;
       if (tlineBpTimes.length >= MAX_TLINE_BP_HEAP) {
@@ -811,7 +816,11 @@ export function solveTranImpl(
     }
 
     while (t < tstop - tTol) {
-      if (totalAccepted > maxAdaptiveSteps) {
+      const effectiveMaxAdaptiveSteps = Math.min(
+        MAX_ADAPTIVE_STEPS_HARD_CAP,
+        maxAdaptiveSteps + consumedTlineBps * 10,
+      );
+      if (totalAccepted > effectiveMaxAdaptiveSteps) {
         throw new Error(`adaptive transient exceeded step limit at t=${t}`);
       }
       while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) bpIdx++;
@@ -1519,14 +1528,21 @@ export function solveTranImpl(
         const localSegCap = opts.fraHook?.segmentHMax ? opts.fraHook.segmentHMax(t) : 0;
         const localHMax = localSegCap > 0 ? Math.min(hMax, localSegCap) : hMax;
         if (hitBp && t < tstop - tTol) {
+          let hitSrcBp = false;
+          let hitTlineBp = false;
           let minHitDepth = Infinity;
           while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) {
+            hitSrcBp = true;
             minHitDepth = 0;
             bpIdx++;
           }
           while (tlineBpTimes.length > 0 && tlineBpTimes[0]! <= t + tTol) {
             const popped = popTlineBp();
+            hitTlineBp = true;
             if (popped.depth < minHitDepth) minHitDepth = popped.depth;
+          }
+          if (hitTlineBp && !hitSrcBp) {
+            consumedTlineBps++;
           }
           if (minHitDepth < Infinity) {
             scheduleTlineFrom(t, minHitDepth);

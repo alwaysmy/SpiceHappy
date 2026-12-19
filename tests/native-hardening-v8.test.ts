@@ -3492,22 +3492,55 @@ describe('native-hardening-v8 regressions', () => {
       }
 
       // P0-2b: Independent long-running clock (>20,000 source breakpoints) must NOT starve early T-line pulse
-      const tlineClockNet = [
-        '* P0-2b T-line delayed pulse with high-breakpoint auxiliary clock',
-        'V1 in 0 PWL(0 0 0.9n 0 1n 2 1.1n 0 200n 0)',
-        'Rs in p1 50',
-        'T1 p1 0 p2 0 Z0=50 TD=79n',
-        'Rl p2 0 50',
-        'V2 aux 0 PULSE(0 1 300n 1n 1n 3n 10n)',
-        'R2 aux 0 1k',
-        '.tran 1n 51u',
-        '.end',
-      ].join('\n');
-      const tlClockRes = runNativeAnalysis(tlineClockNet, '.tran 1n 51u');
-      const tlClockPlot = tlClockRes.raw.plots[0]!;
-      const tlClockV2 = (tlClockPlot.series[tlClockPlot.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
-      expect(Number.isFinite(tlClockV2[80]!)).toBe(true);
-      expect(tlClockV2[80]!).toBeGreaterThan(0.95);
+      // P1-1c: Incommensurate TD (79.123ns vs 10ns clock) must scale adaptive step budget with consumed delayed breakpoints
+      for (const tdNs of [79, 79.123]) {
+        const tlineClockNet = [
+          `* P0-2b/P1-1c T-line delayed pulse TD=${tdNs}n with high-breakpoint auxiliary clock`,
+          'V1 in 0 PWL(0 0 0.9n 0 1n 2 1.1n 0 200n 0)',
+          'Rs in p1 50',
+          `T1 p1 0 p2 0 Z0=50 TD=${tdNs}n`,
+          'Rl p2 0 50',
+          'V2 aux 0 PULSE(0 1 300n 1n 1n 3n 10n)',
+          'R2 aux 0 1k',
+          '.tran 1n 51u',
+          '.end',
+        ].join('\n');
+        const tlClockRes = runNativeAnalysis(tlineClockNet, '.tran 1n 51u');
+        const tlClockPlot = tlClockRes.raw.plots[0]!;
+        const tlClockV2 = (tlClockPlot.series[tlClockPlot.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+        expect(tlClockPlot.nPoints).toBe(51_001);
+        expect(Number.isFinite(tlClockV2[80]!)).toBe(true);
+        if (tdNs === 79) {
+          expect(tlClockV2[80]!).toBeGreaterThan(0.95);
+        } else {
+          // 79.123ns shifts the 0.2ns-wide pulse to (80.023ns, 80.223ns), between 1ns output samples;
+          // key assertion is full 51us completion without exhausting maxAdaptiveSteps.
+          expect(Number.isFinite(tlClockV2[tlClockV2.length - 1]!)).toBe(true);
+        }
+      }
+
+      // P0-2c: Late-starting auxiliary clock (>2000 source breakpoints) must NOT drop >16th T-line reflections
+      const makeReflectNet = (withClock: boolean): string =>
+        [
+          '* P0-2c T-line multi-reflection depth invariance under auxiliary clock',
+          'V1 in 0 PWL(0 0 0.9n 0 1n 2 1.1n 0 200n 0)',
+          'Rs in p1 1',
+          'T1 p1 0 p2 0 Z0=50 TD=79n',
+          'Rl p2 0 10k',
+          withClock ? 'V2 aux 0 PULSE(0 1 2u 1n 1n 3n 10n)' : 'V2 aux 0 0',
+          'R2 aux 0 1k',
+          '.tran 1n 7.1u',
+          '.end',
+        ].join('\n');
+      const refNoClock = runNativeAnalysis(makeReflectNet(false), '.tran 1n 7.1u').raw.plots[0]!;
+      const refWithClock = runNativeAnalysis(makeReflectNet(true), '.tran 1n 7.1u').raw.plots[0]!;
+      const vNoClock = (refNoClock.series[refNoClock.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+      const vWithClock = (refWithClock.series[refWithClock.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+      for (const k of [1, 3, 15, 17, 19]) {
+        const idx = 79 * k + 1;
+        expect(Math.abs(vNoClock[idx]!)).toBeGreaterThan(2.0);
+        expect(Math.abs(vWithClock[idx]! - vNoClock[idx]!)).toBeLessThan(1e-3);
+      }
 
       // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps without regressing steps*12
       const hiFreqSinNet = [
@@ -3648,7 +3681,54 @@ describe('native-hardening-v8 regressions', () => {
           solver.dispose();
         }
       }
-    });
+
+      // P1-4: WASM MOS incremental stamping must full-restamp before accepting convergence (strong conduction -> cutoff cancellation)
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const indptr = Int32Array.from([0, 2, 3]);
+          const indices = Int32Array.from([0, 1, 1]);
+          const baseData = Float64Array.from([1e-12, 0, 1.0]);
+          solver.analyzePattern(2, indptr, indices, baseData);
+          const mosSlots16 = new Int32Array(16).fill(-1);
+          mosSlots16[0] = 0; // (d,d)
+          mosSlots16[1] = 1; // (d,g)
+          const okSetup = solver.setupNrMos({
+            nNodes: 2,
+            nSize: 2,
+            count: 1,
+            d: Int32Array.from([0]),
+            g: Int32Array.from([1]),
+            s: Int32Array.from([-1]),
+            b: Int32Array.from([-1]),
+            pol: Float64Array.from([1]),
+            vto0: Float64Array.from([0.7]),
+            beta: Float64Array.from([1000]),
+            lam: Float64Array.from([0.01]),
+            gamma: Float64Array.from([0]),
+            phi: Float64Array.from([0.6]),
+            isat: Float64Array.from([0]),
+            vt: Float64Array.from([0.02585]),
+            vcrit: Float64Array.from([0.6]),
+            mosSlots16,
+            diagSlots: Int32Array.from([0, 2]),
+          });
+          expect(okSetup).toBe(true);
+          const stepZ = Float64Array.from([1e-12, 0]);
+          const prevX = new Float64Array(2);
+          const outX = new Float64Array(2);
+          for (const seedVgs of [0, 1.7]) {
+            expect(solver.setNrMosVm(Float64Array.from([seedVgs, 0, 0, 0, 0]))).toBe(true);
+            prevX.fill(0);
+            const r = solver.solveNrMosStep(baseData, stepZ, prevX, null, 0, 20, false, outX);
+            expect(r?.converged).toBe(true);
+            expect(Math.abs(outX[0]! - 1.0)).toBeLessThan(1e-6);
+          }
+        } finally {
+          solver.dispose();
+        }
+      }
+    }, 30_000);
 
     it('Phase 5B-2A: resident-state WASM MOSFET step ABI skips unchanged stepData, warm-starts vPred, and matches dense on SIMD + scalar', async () => {
       const stages = 20;

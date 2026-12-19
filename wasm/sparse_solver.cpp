@@ -659,13 +659,18 @@ static int nr_mos_solve_core(
     return max_res <= tol_ratio * scale;
   };
 
-  for (int iter = 0; iter < max_iters; ++iter) {
+  bool forceFullRestamp = false;
+  bool axDirtyIncremental = false;
+  int iterLimit = max_iters;
+  for (int iter = 0; iter < iterLimit; ++iter) {
     *out_iters = iter + 1;
     double* Ax = g_kr.Ax.data();
-    const bool fullRestamp = (iter == 0) || ((iter & 7) == 0);
+    const bool fullRestamp = forceFullRestamp || (iter == 0) || ((iter & 7) == 0);
+    forceFullRestamp = false;
     if (fullRestamp) {
       std::memcpy(Ax, step_ax, ax_len * sizeof(double));
       std::memcpy(work_z, step_z, static_cast<size_t>(n_size) * sizeof(double));
+      axDirtyIncremental = false;
     }
 
     for (int m = 0, baseM = 0, mo = 0, o = 0; m < n_mos; ++m, baseM += 5, mo += 8, o += 11) {
@@ -718,6 +723,7 @@ static int nr_mos_solve_core(
         gbs = cStamp[mo + 6];
         ieqBs = cStamp[mo + 7];
       } else {
+        if (!fullRestamp) axDirtyIncremental = true;
         const double oldGm = fullRestamp ? 0.0 : cStamp[mo];
         const double oldGds = fullRestamp ? 0.0 : cStamp[mo + 1];
         const double oldGmb = fullRestamp ? 0.0 : cStamp[mo + 2];
@@ -1131,6 +1137,15 @@ static int nr_mos_solve_core(
     std::memcpy(prev_x, out_x, static_cast<size_t>(n_size) * sizeof(double));
     std::memcpy(cur_vm, nxt_vm, static_cast<size_t>(n_mos) * 5 * sizeof(double));
     if (nodeConverged) {
+      if (axDirtyIncremental) {
+        // Re-stamp fresh from step_ax/step_z before accepting convergence so incremental
+        // conductance subtraction (e.g. strong conduction -> cutoff) cannot hide cancellation.
+        forceFullRestamp = true;
+        if (iter + 1 >= iterLimit && iterLimit == max_iters) {
+          iterLimit = max_iters + 1;
+        }
+        continue;
+      }
       g_status = 0;
       return 1;
     }
