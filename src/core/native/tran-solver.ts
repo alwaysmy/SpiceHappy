@@ -753,6 +753,7 @@ export function solveTranImpl(
     const tlinePendSlope1 = new Float64Array(nTlines);
     const tlinePendSlope2 = new Float64Array(nTlines);
     let pendingTlineBpT = nTlines > 0 ? 0 : -1;
+    let pendingTlineSmooth = false;
     if (nTlines > 0) {
       tlineLastSched.fill(-1);
       for (let ti = 0; ti < nTlines; ti++) {
@@ -1426,18 +1427,39 @@ export function solveTranImpl(
               const s2Old = tlinePendSlope2[ti]!;
               const s1New = (w1Now - tlinePendW1[ti]!) / dtPend;
               const s2New = (w2Now - tlinePendW2[ti]!) / dtPend;
-              const dSlope1 = Math.abs(s1New - s1Old);
-              const dSlope2 = Math.abs(s2New - s2Old);
+              let s1Pred = s1Old;
+              let s2Pred = s2Old;
+              // Quadratic (2nd-order divided-difference) slope predictor when 3 smooth pre-breakpoint
+              // samples exist: cancels smooth C^2 curvature (e.g. SIN/RC) while preserving 100% of
+              // true PWL/PULSE slope discontinuities (including small pulses on steep ramps).
+              const preLen = tl.histT.length;
+              if (pendingTlineSmooth && preLen >= 3) {
+                const dt1 = tl.histT[preLen - 1]! - tl.histT[preLen - 2]!;
+                const dt2 = tl.histT[preLen - 2]! - tl.histT[preLen - 3]!;
+                if (dt1 > 0 && dt2 > 0 && dt1 + dtPend <= 4 * (dt2 + dt1)) {
+                  const w1P1 = tl.histV1[preLen - 2]! + tl.z0 * tl.histI1[preLen - 2]!;
+                  const w2P1 = tl.histV2[preLen - 2]! + tl.z0 * tl.histI2[preLen - 2]!;
+                  const w1P2 = tl.histV1[preLen - 3]! + tl.z0 * tl.histI1[preLen - 3]!;
+                  const w2P2 = tl.histV2[preLen - 3]! + tl.z0 * tl.histI2[preLen - 3]!;
+                  const s1Prev2 = (w1P1 - w1P2) / dt2;
+                  const s2Prev2 = (w2P1 - w2P2) / dt2;
+                  const extrap = (dt1 + dtPend) / (dt2 + dt1);
+                  s1Pred = s1Old + (s1Old - s1Prev2) * extrap;
+                  s2Pred = s2Old + (s2Old - s2Prev2) * extrap;
+                }
+              }
+              const dSlope1 = Math.abs(s1New - s1Pred);
+              const dSlope2 = Math.abs(s2New - s2Pred);
               // Pure slope-discontinuity check (SPICE3f5 TRAaccept): invariant to DC bias and dtPend.
               // Roundoff floor guards IEEE-754/LU cancellation on flat DC levels; physFloor stops <1nV tails.
               const dtMin = hPrev > 0 && hPrev < dtPend ? hPrev : dtPend;
               const physFloor = 1e-9 / tl.td;
               const tol1 =
-                0.25 * Math.max(Math.abs(s1New), Math.abs(s1Old)) +
+                0.02 * Math.max(Math.abs(s1New), Math.abs(s1Pred), Math.abs(s1Old)) +
                 (1e-11 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               const tol2 =
-                0.25 * Math.max(Math.abs(s2New), Math.abs(s2Old)) +
+                0.02 * Math.max(Math.abs(s2New), Math.abs(s2Pred), Math.abs(s2Old)) +
                 (1e-11 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-14) / dtMin +
                 physFloor;
               if (dSlope1 > tol1 || dSlope2 > tol2) {
@@ -1558,6 +1580,7 @@ export function solveTranImpl(
           }
           if (nTlines > 0 && (hitSrcBp || hitTlineBp)) {
             pendingTlineBpT = t;
+            pendingTlineSmooth = ltePrevHPrev2 > 0;
             for (let ti = 0; ti < nTlines; ti++) {
               const tl = this.compiledTlines[ti]!;
               const hLen = tl.histT.length;

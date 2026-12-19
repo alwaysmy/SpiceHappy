@@ -3572,6 +3572,27 @@ describe('native-hardening-v8 regressions', () => {
         }
       }
 
+      // P0-2e: Small narrow pulse superimposed on a steep background ramp must not be swallowed
+      for (const clkDelay of [null, '80n'] as const) {
+        const rampPulseNet = [
+          '* P0-2e Matched T-line ramp with superimposed 10mV narrow pulse',
+          'V1 in 0 PWL(0 0 0.9n 0.9 1n 1.01 1.1n 1.1 2n 2 200n 2)',
+          'Rs in p1 50',
+          'T1 p1 0 rx 0 Z0=50 TD=79n',
+          'Rterm rx 0 50',
+          'Vref ref 0 0.5',
+          'Eout p2 0 rx ref 400',
+          'Rl p2 0 50',
+          clkDelay ? `V2 aux 0 PULSE(0 1 ${clkDelay} 1n 1n 3n 300n)` : 'V2 aux 0 0',
+          'R2 aux 0 1k',
+          '.tran 1n 200n',
+          '.end',
+        ].join('\n');
+        const rpPlot = runNativeAnalysis(rampPulseNet, '.tran 1n 200n').raw.plots[0]!;
+        const vRpOut = (rpPlot.series[rpPlot.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+        expect(Math.abs(vRpOut[80]! - 2.0)).toBeLessThan(1e-3);
+      }
+
       // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps without regressing steps*12
       const hiFreqSinNet = [
         '* P1-1 High-freq SIN adaptive budget',
