@@ -16,6 +16,7 @@ export type PlotKind = 'ac' | 'dc' | 'tran' | 'op' | 'noise' | 'other';
  */
 const KNOWN_PLOTNAMES: Readonly<Record<string, PlotKind>> = {
   'operating point': 'op',
+  'transfer function': 'op',
   'transient analysis': 'tran',
   'ac analysis': 'ac',
   'frequency response analysis': 'ac',

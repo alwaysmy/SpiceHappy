@@ -910,7 +910,37 @@ export function solveTranImpl(
             if (jfetDelta > jDelta) jDelta = jfetDelta;
           }
           // SPICE3 reltol/vntol convergence check across all nodes (and branches for behavioral/switches)
-          let nodeConverged = jDelta < 1e-6;
+          let mosRegionChanged = false;
+          if (jDelta < 1e-6 && this.compiledMos.length > 0) {
+            const mosList = this.compiledMos;
+            for (let m = 0, baseM = 0; m < mosList.length; m++, baseM += 5) {
+              const prevDs = adCurVm[baseM + 1]!;
+              const nextDs = adNxtVm[baseM + 1]!;
+              const prevRev = prevDs < 0;
+              const nextRev = nextDs < 0;
+              if (prevRev !== nextRev) {
+                mosRegionChanged = true;
+                break;
+              }
+              const dev = mosList[m]!;
+              const prevGs = prevRev ? adCurVm[baseM]! - prevDs : adCurVm[baseM]!;
+              const nextGs = nextRev ? adNxtVm[baseM]! - nextDs : adNxtVm[baseM]!;
+              let prevVth = dev.vto0;
+              let nextVth = dev.vto0;
+              if (dev.gamma > 0) {
+                const sqrtPhi = Math.sqrt(dev.phi);
+                const prevSb = prevRev ? adCurVm[baseM + 2]! + prevDs : adCurVm[baseM + 2]!;
+                const nextSb = nextRev ? adNxtVm[baseM + 2]! + nextDs : adNxtVm[baseM + 2]!;
+                if (prevSb !== 0) prevVth += dev.gamma * (Math.sqrt(Math.max(0.01, dev.phi + prevSb)) - sqrtPhi);
+                if (nextSb !== 0) nextVth += dev.gamma * (Math.sqrt(Math.max(0.01, dev.phi + nextSb)) - sqrtPhi);
+              }
+              if ((prevGs - prevVth <= 0) !== (nextGs - nextVth <= 0)) {
+                mosRegionChanged = true;
+                break;
+              }
+            }
+          }
+          let nodeConverged = !mosRegionChanged && jDelta < 1e-6;
           let maxRelDiff = 0;
           const checkLen = hasBehAd ? size : n;
           for (let k = 0; k < checkLen; k++) {
@@ -1077,7 +1107,7 @@ export function solveTranImpl(
         opts.fraHook?.onAcceptedStep(tPrev, t, vPrev, stateV, iPrev, stateI);
         const invSpan = 1 / hTry;
         while (nextOutStep <= steps) {
-          const tOut = nextOutStep * dtEff;
+          const tOut = Math.min(tstop, nextOutStep * dtEff);
           if (tOut > t + tTol) break;
           const alpha = Math.max(0, Math.min(1, (tOut - tPrev) * invSpan));
           const outIdx = nextOutStep - firstIndex;
@@ -1160,7 +1190,7 @@ export function solveTranImpl(
     while (nextOutStep <= steps) {
       const outIdx = nextOutStep - firstIndex;
       if (outIdx >= 0 && outIdx < outLen) {
-        times[outIdx] = nextOutStep * dtEff;
+        times[outIdx] = Math.min(tstop, nextOutStep * dtEff);
         for (let i = 0; i < n; i++) nodeSamples[i]![outIdx] = stateV[i]!;
         for (let b = 0; b < nb; b++) branchSamples[b]![outIdx] = stateI[b]!;
         for (let c = 0; c < nc; c++) capSamples[c]![outIdx] = stateIc[c]!;

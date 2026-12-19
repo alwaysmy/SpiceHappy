@@ -2845,17 +2845,26 @@ describe('native-hardening-v8 regressions', () => {
       const netB = buildChain(80, 2.5);
 
       const wasmSolver = await createWasmSolver();
+      let nrMosCalls = 0;
+      const origSolveNrMos = wasmSolver.solveNrMos.bind(wasmSolver);
+      wasmSolver.solveNrMos = (...args) => {
+        nrMosCalls++;
+        return origSolveNrMos(...args);
+      };
       try {
         // Run with shared pooled WASM solver (forces sparse WASM NR kernel since N=74 > 64)
         const cktWasmA1 = new NativeCircuit(parseNativeNetlist(netA), {
-          realSolverFactory: () => wasmSolver,
+          createRealSolver: () => wasmSolver,
+          ownsSolvers: false,
           denseFastThreshold: 64,
         });
         const trWasmA1 = cktWasmA1.solveTran(100e-9, 0.5e-9, 'trap');
+        expect(nrMosCalls).toBeGreaterThan(0);
 
         // Interleave a DIFFERENT topology (N=82) on the EXACT SAME pooled WASM solver to verify epoch isolation
         const cktWasmB = new NativeCircuit(parseNativeNetlist(netB), {
-          realSolverFactory: () => wasmSolver,
+          createRealSolver: () => wasmSolver,
+          ownsSolvers: false,
           denseFastThreshold: 64,
         });
         const trWasmB = cktWasmB.solveTran(100e-9, 0.5e-9, 'trap');
@@ -2866,14 +2875,15 @@ describe('native-hardening-v8 regressions', () => {
 
         // Re-run a fresh Circuit A2 on the SAME pooled WASM solver — must match A1 bit-for-bit
         const cktWasmA2 = new NativeCircuit(parseNativeNetlist(netA), {
-          realSolverFactory: () => wasmSolver,
+          createRealSolver: () => wasmSolver,
+          ownsSolvers: false,
           denseFastThreshold: 64,
         });
         const trWasmA2 = cktWasmA2.solveTran(100e-9, 0.5e-9, 'trap');
 
         // Run Circuit A with dense JS reference (denseFastThreshold=256)
         const cktDenseA = new NativeCircuit(parseNativeNetlist(netA), {
-          realSolverFactory: () => new DenseSolver(),
+          createRealSolver: () => new DenseSolver(),
           denseFastThreshold: 256,
         });
         const trDenseA = cktDenseA.solveTran(100e-9, 0.5e-9, 'trap');
@@ -2945,9 +2955,11 @@ describe('native-hardening-v8 regressions', () => {
             diagSlots: new Int32Array([0, 2]),
           };
 
-          // Reject mismatched array lengths & out-of-range node indices safely
+          // Reject mismatched array lengths, branch-row node indices, NaN params, & out-of-range indices safely
           expect(solver.setupNrMos({ ...baseParams, count: 2 })).toBe(false);
           expect(solver.setupNrMos({ ...baseParams, nNodes: 3 })).toBe(false);
+          expect(solver.setupNrMos({ ...baseParams, nNodes: 1 })).toBe(false);
+          expect(solver.setupNrMos({ ...baseParams, vto0: new Float64Array([Number.NaN]) })).toBe(false);
           expect(solver.setupNrMos({ ...baseParams, d: new Int32Array([2]) })).toBe(false);
           expect(solver.setupNrMos({ ...baseParams, d: new Int32Array([-2]) })).toBe(false);
 
@@ -2989,7 +3001,28 @@ describe('native-hardening-v8 regressions', () => {
           // Must turn on and pull drain down to ~0.9595 V (NOT stay stuck at 1.0 V from stale cutoff cache)
           expect(outX[0]!).toBeCloseTo(0.9595, 3);
 
+          // Sub-microvolt threshold crossing (delta = 9e-7 V < 1e-6 V) with high beta=100 on 1G load:
+          // region-crossing guard must prevent premature iter=1 convergence and reach exact 0.9595 V
+          expect(solver.setupNrMos({ ...baseParams, beta: new Float64Array([100]) })).toBe(true);
+          const vmSubUv = new Float64Array([1, 1, 0, 0, 0]);
+          const rSubUv = solver.solveNrMos(
+            stepData,
+            new Float64Array([1e-9, 1.0000009]),
+            new Float64Array([1, 1]),
+            vmSubUv,
+            0,
+            20,
+            false,
+            outX,
+            1e-8,
+          );
+          expect(rSubUv).not.toBeNull();
+          expect(rSubUv!.converged).toBe(true);
+          expect(rSubUv!.iters).toBeGreaterThanOrEqual(2);
+          expect(outX[0]!).toBeCloseTo(0.9595, 3);
+
           // NaN in initPrevX must NEVER be reported as converged on iter 1
+          expect(solver.setupNrMos(baseParams)).toBe(true);
           const vmNan = new Float64Array([1, 1, 0, 0, 0]);
           const rNan = solver.solveNrMos(
             stepData,
@@ -3007,6 +3040,59 @@ describe('native-hardening-v8 regressions', () => {
         } finally {
           solver.dispose();
         }
+      }
+
+      // Full-netlist parity on sub-microvolt threshold crossing (WASM NR kernel & dense path),
+      // plus .tf metrics extraction and non-integer tstop timestamp clamping.
+      const subUvNet = [
+        '* sub-microvolt threshold crossing',
+        'Vg g 0 PWL(0 1 1.9u 1 2u 1.0000009)',
+        'I1 0 d 1n',
+        'R1 d 0 1G',
+        'M1 d g 0 0 NM',
+        '.model NM NMOS(Vto=1 Kp=100 Is=0)',
+        '.tran 1u 2u',
+        '.end',
+      ].join('\n');
+      const wasmSubUv = await createWasmSolver();
+      try {
+        const resWasm = runNativeAnalysis(subUvNet, '.tran 1u 2u', {
+          createRealSolver: () => wasmSubUv,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const resDense = runNativeAnalysis(subUvNet, '.tran 1u 2u');
+        const getLast = (res: ReturnType<typeof runNativeAnalysis>, name: string) => {
+          const p = res.raw.plots[0]!;
+          const idx = p.variables.findIndex((v) => v.name === name);
+          const s = p.series[idx]!;
+          return s.kind === 'real' ? s.data[s.data.length - 1]! : Number.NaN;
+        };
+        expect(getLast(resWasm, 'v(d)')).toBeCloseTo(0.9595, 3);
+        expect(getLast(resDense, 'v(d)')).toBeCloseTo(0.9595, 3);
+      } finally {
+        wasmSubUv.dispose();
+      }
+
+      const tfRes = runNativeAnalysis(
+        '* tf metrics\nV1 in 0 DC 0\nR1 in out 1k\nR2 out 0 1k\n.tf v(out) V1\n.end',
+        '.tf v(out) V1',
+      );
+      const tfPlotMetrics = tfRes.metrics.plots[0]!;
+      expect(tfPlotMetrics.kind).toBe('op');
+      expect(tfPlotMetrics.variables['transfer_function']?.kind).toBe('op');
+      if (tfPlotMetrics.variables['transfer_function']?.kind === 'op') {
+        expect(tfPlotMetrics.variables['transfer_function'].final).toBeCloseTo(0.5, 9);
+      }
+
+      const clampRes = runNativeAnalysis(
+        '* non-integer tstop\nB1 q 0 V=time\nR1 q 0 1k\n.tran 1 4.6\n.end',
+        '.tran 1 4.6',
+      );
+      const tSeries = clampRes.raw.plots[0]!.series[0]!;
+      expect(tSeries.kind).toBe('real');
+      if (tSeries.kind === 'real') {
+        expect(tSeries.data[tSeries.data.length - 1]!).toBeCloseTo(4.6, 12);
       }
     });
 
@@ -3036,15 +3122,23 @@ describe('native-hardening-v8 regressions', () => {
       const net = lines.join('\n');
 
       const wasmSolver = await createWasmSolver();
+      let nrMosCalls = 0;
+      const origSolveNrMos = wasmSolver.solveNrMos.bind(wasmSolver);
+      wasmSolver.solveNrMos = (...args) => {
+        nrMosCalls++;
+        return origSolveNrMos(...args);
+      };
       try {
         const cktWasm = new NativeCircuit(parseNativeNetlist(net), {
-          realSolverFactory: () => wasmSolver,
+          createRealSolver: () => wasmSolver,
+          ownsSolvers: false,
           denseFastThreshold: 64,
         });
         const trWasm = cktWasm.solveTran(80e-9, 0.5e-9, 'trap');
+        expect(nrMosCalls).toBeGreaterThan(0);
 
         const cktDense = new NativeCircuit(parseNativeNetlist(net), {
-          realSolverFactory: () => new DenseSolver(),
+          createRealSolver: () => new DenseSolver(),
           denseFastThreshold: 256,
         });
         const trDense = cktDense.solveTran(80e-9, 0.5e-9, 'trap');

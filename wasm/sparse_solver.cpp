@@ -470,11 +470,19 @@ int slu_nr_mos_setup(
   if (!d || !g || !s || !b || !pol || !vto0 || !beta || !lam || !gamma || !phi || !isat || !vt || !vcrit || !mos_slots16 || !diag_slots) return 2;
 
   for (int m = 0; m < n_mos; ++m) {
-    if (d[m] < -1 || d[m] >= n_size || g[m] < -1 || g[m] >= n_size ||
-        s[m] < -1 || s[m] >= n_size || b[m] < -1 || b[m] >= n_size) {
+    if (d[m] < -1 || d[m] >= n_nodes || g[m] < -1 || g[m] >= n_nodes ||
+        s[m] < -1 || s[m] >= n_nodes || b[m] < -1 || b[m] >= n_nodes) {
       return 2;
     }
-    if (!std::isfinite(phi[m]) || phi[m] <= 0.0 || !std::isfinite(vt[m]) || vt[m] <= 0.0) {
+    if ((pol[m] != 1.0 && pol[m] != -1.0) ||
+        !std::isfinite(vto0[m]) ||
+        !std::isfinite(beta[m]) || beta[m] < 0.0 ||
+        !std::isfinite(lam[m]) ||
+        !std::isfinite(gamma[m]) || gamma[m] < 0.0 ||
+        !std::isfinite(phi[m]) || phi[m] <= 0.0 ||
+        !std::isfinite(isat[m]) || isat[m] < 0.0 ||
+        !std::isfinite(vt[m]) || vt[m] <= 0.0 ||
+        !std::isfinite(vcrit[m])) {
       return 2;
     }
   }
@@ -845,8 +853,9 @@ int slu_nr_mos_solve(
       return 0;
     }
 
-    // Update MOSFET states + junction delta
+    // Update MOSFET states + junction delta + cutoff/conduction region-crossing guard
     double jDelta = 0.0;
+    bool regionChanged = false;
     for (int m = 0, baseM = 0; m < n_mos; ++m, baseM += 5) {
       const int sIdx = mS[m];
       const int dIdx = mD[m];
@@ -875,13 +884,14 @@ int slu_nr_mos_solve(
 
       const bool hasBd = mHasBd[m] == 1;
       const bool hasBs = mHasBs[m] == 1;
+      double limSb = cur_vm[baseM + 2];
       if (has_gamma || hasBd || hasBs) {
         const int bIdx = mB[m];
         const double vbVal = bIdx >= 0 ? out_x[bIdx] : 0.0;
         if (has_gamma) {
           const double rawSb = pol * (vsVal - vbVal);
           const double prevSb = cur_vm[baseM + 2];
-          const double limSb = nr_limit(rawSb, prevSb, 1.0);
+          limSb = nr_limit(rawSb, prevSb, 1.0);
           nxt_vm[baseM + 2] = limSb;
           if (mGamma[m] > 0.0) {
             const double d3 = std::fabs(limSb - prevSb);
@@ -920,9 +930,30 @@ int slu_nr_mos_solve(
         nxt_vm[baseM + 3] = cur_vm[baseM + 3];
         nxt_vm[baseM + 4] = cur_vm[baseM + 4];
       }
+
+      if (!regionChanged) {
+        const bool nextRev = limDs < 0.0;
+        if ((prevDs < 0.0) != nextRev) {
+          regionChanged = true;
+        } else {
+          const double nextVgs = nextRev ? (limGs - limDs) : limGs;
+          double nextVth = mVto0[m];
+          if (has_gamma && mGamma[m] > 0.0) {
+            const double nextVsb = nextRev ? (limSb + limDs) : limSb;
+            if (nextVsb != 0.0) {
+              const double rawArg = mPhi[m] + nextVsb;
+              nextVth += mGamma[m] * (std::sqrt(rawArg <= 0.01 ? 0.01 : rawArg) - mSqrtPhi[m]);
+            }
+          }
+          const double nextVov = nextVgs - nextVth;
+          if ((cVovArr[m] <= 0.0) != (nextVov <= 0.0)) {
+            regionChanged = true;
+          }
+        }
+      }
     }
 
-    bool nodeConverged = std::isfinite(jDelta) && (jDelta < 1e-6);
+    bool nodeConverged = !regionChanged && std::isfinite(jDelta) && (jDelta < 1e-6);
     if (nodeConverged) {
       for (int k = 0; k < n_nodes; ++k) {
         const double xNew = out_x[k];
