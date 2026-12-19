@@ -106,7 +106,7 @@ import {
   type TfOutVar,
   type TfResult,
 } from './tf-noise-solver.js';
-import { solveTranImpl } from './tran-solver.js';
+import { solveTranImpl, type TranFraHook } from './tran-solver.js';
 
 const EXP_80 = Math.exp(80);
 const EXP_M80 = Math.exp(-80);
@@ -842,6 +842,25 @@ export class NativeCircuit {
     }
     if (s.kind === 'sffm') {
       return s.vo + s.va * Math.sin(2 * Math.PI * s.fc * t + s.mdi * Math.sin(2 * Math.PI * s.fs * t));
+    }
+    if (s.kind === 'fra_sweep') {
+      const segs = s.segments;
+      if (segs.length === 0 || t < segs[0]!.tStart || t >= segs[segs.length - 1]!.tEnd) return e.value;
+      let lo = 0;
+      let hi = segs.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const seg = segs[mid]!;
+        if (t < seg.tStart) hi = mid - 1;
+        else if (t >= seg.tEnd) lo = mid + 1;
+        else return e.value + seg.amp * Math.sin(2 * Math.PI * seg.freq * (t - seg.tStart));
+      }
+      return e.value;
+    }
+    if (s.kind === 'startup_ramp') {
+      if (s.rampTime <= 0 || t >= s.rampTime) return s.dcValue;
+      if (t <= 0) return 0;
+      return s.dcValue * (t / s.rampTime);
     }
     const points = s.points;
     if (points.length === 0) return e.value;
@@ -2207,13 +2226,22 @@ export class NativeCircuit {
     }
   }
 
-  /** Collect sorted unique breakpoint timestamps from PULSE/PWL sources in (0, tstop). */
-  /** @internal */ collectBreakpoints(tstop: number): {
+  /** Collect sorted unique breakpoint timestamps from PULSE/PWL/FRA sources in (0, tstop). */
+  /** @internal */ collectBreakpoints(
+    tstop: number,
+    extraBreakpoints?: readonly number[],
+  ): {
     points: Float64Array;
     minPulsePeriod: number;
     maxSinFreq: number;
   } {
     const raw: number[] = [];
+    if (extraBreakpoints) {
+      for (let i = 0; i < extraBreakpoints.length; i++) {
+        const bp = extraBreakpoints[i]!;
+        if (bp > 0 && bp < tstop) raw.push(bp);
+      }
+    }
     let minPulsePeriod = Infinity;
     let maxSinFreq = 0;
     for (const e of this.elements) {
@@ -2249,6 +2277,14 @@ export class NativeCircuit {
       } else if (src.kind === 'sffm') {
         const fBound = Math.max(Math.abs(src.fc), Math.abs(src.fs));
         if (fBound > maxSinFreq) maxSinFreq = fBound;
+      } else if (src.kind === 'fra_sweep') {
+        for (let k = 0; k < src.segments.length; k++) {
+          const seg = src.segments[k]!;
+          if (seg.tStart > 0 && seg.tStart < tstop) raw.push(seg.tStart);
+          if (seg.tEnd > 0 && seg.tEnd < tstop) raw.push(seg.tEnd);
+        }
+      } else if (src.kind === 'startup_ramp') {
+        if (src.rampTime > 0 && src.rampTime < tstop) raw.push(src.rampTime);
       }
     }
     const behFreq = { maxSinFreq };
@@ -3996,11 +4032,13 @@ export class NativeCircuit {
     tstop: number,
     dt: number,
     method: NativeTranMethod = 'be',
-    opts: { uic?: boolean; tstart?: number; tmax?: number; deferModTrap?: boolean } = {},
+    opts: { uic?: boolean; tstart?: number; tmax?: number; deferModTrap?: boolean; fraHook?: TranFraHook } = {},
   ): TranResult {
     const dtEff = opts.tmax !== undefined ? Math.min(dt, opts.tmax) : dt;
     const prevDefaultEdge = this.tranDefaultEdge;
-    this.tranDefaultEdge = dtEff > 0 ? dtEff : 0;
+    this.tranDefaultEdge = opts.fraHook?.defaultEdge !== undefined
+      ? opts.fraHook.defaultEdge
+      : (dtEff > 0 ? dtEff : 0);
     try {
       return solveTranImpl.call(this, tstop, dt, method, opts);
     } finally {

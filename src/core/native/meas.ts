@@ -31,7 +31,7 @@ import type { RawPlot } from '../raw/types.js';
 import { db20 } from '../measure/measure.js';
 import { parseSpiceNumber } from './netlist.js';
 
-export type MeasAnalysisKind = 'tran' | 'ac' | 'dc' | 'op';
+export type MeasAnalysisKind = 'tran' | 'ac' | 'dc' | 'op' | 'fra';
 
 export interface NativeMeasurement {
   /** Result name as written in the `.meas` card. */
@@ -89,7 +89,7 @@ export interface ParsedNativeMeas {
 }
 
 const CARD_RE = /^\.meas(?:ure)?\s+(.+)$/i;
-const ANALYSIS_PREFIXES = new Set(['ac', 'tran', 'dc', 'op', 'noise', 'tf', 'pz']);
+const ANALYSIS_PREFIXES = new Set(['ac', 'tran', 'dc', 'op', 'noise', 'tf', 'pz', 'fra']);
 const SCALAR_METRICS = new Set<string>(['MAX', 'MIN', 'AVG', 'RMS', 'FINAL']);
 const SUPPORTED_TYPES = 'MAX, MIN, AVG, RMS, FINAL, WHEN, FIND, TRIG/TARG (with RISE/FALL/CROSS/LAST)';
 const WRAPPERS: Record<string, MeasTransform> = {
@@ -160,9 +160,10 @@ function parseMeasExpr(text: string, card: string): MeasExpr {
     fail(card, `unsupported .meas function '${fn}' (supported: v, i, mag, vdb, vp, real, imag)`);
   }
   const args = splitArgs(inner);
-  // vdb(out) / mag(out) shorthand: bare name means v(name).
+  // vdb(out) / mag(out) shorthand: bare name resolves either directly (e.g. FRA `gain_1`,
+  // `impedance_z1`, `probe_p1`) or as voltage `v(name)` during resolveExpr.
   if (args.length === 1 && !args[0]!.includes('(')) {
-    return { raw: t, transform, vars: [`v(${args[0]})`] };
+    return { raw: t, transform, vars: [args[0]!] };
   }
   const base = parseMeasExpr(inner, card);
   if (base.transform !== 'value') fail(card, `nested .meas wrapper in '${t}' is not supported`);
@@ -360,11 +361,14 @@ function axisTolerance(...values: Array<number | undefined>): number {
 function resolveExpr(plot: RawPlot, expr: MeasExpr, card: string): ResolvedExpr {
   const names = plot.variables.map((v) => v.name.toLowerCase());
   const indices = expr.vars.map((wanted) => {
-    const at = names.indexOf(wanted);
+    let at = names.indexOf(wanted);
+    if (at < 0 && !wanted.includes('(')) {
+      at = names.indexOf(`v(${wanted})`);
+    }
     if (at < 0) {
       const available = plot.variables
         .map((v) => v.name)
-        .filter((n) => /^v\(|^i\(/i.test(n))
+        .filter((n) => n.toLowerCase() !== 'frequency' && n.toLowerCase() !== 'time')
         .slice(0, 8)
         .join(', ');
       fail(card, `unknown .meas variable '${wanted}' (available: ${available}${plot.variables.length > 9 ? ', …' : ''})`);
@@ -455,7 +459,7 @@ function findCrossings(
     const frac = (target - v0) / (v1 - v0 || Number.EPSILON);
     const lo = axis![i - 1]!;
     const hi = axis![i]!;
-    const pos = kind === 'ac'
+    const pos = kind === 'ac' || kind === 'fra'
       ? 10 ** (Math.log10(lo) + frac * Math.log10(hi / lo))
       : lo + frac * (hi - lo);
     out.push({ axis: pos, rising });
@@ -497,7 +501,7 @@ function valueAtAxis(
     const lo = axis[i - 1]!;
     const hi = axis[i]!;
     if (target >= lo && target <= hi) {
-      const frac = hi === lo ? 0 : kind === 'ac'
+      const frac = hi === lo ? 0 : kind === 'ac' || kind === 'fra'
         ? (Math.log10(Math.max(target, Number.MIN_VALUE)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))
         : (target - lo) / (hi - lo);
       const v0 = sampleAt(plot, resolved, i - 1);
@@ -624,7 +628,11 @@ export function evaluateNativeMeasCards(
   const byName = new Map<string, NativeMeasurement>();
   for (const line of cards) {
     const parsed = parseNativeMeasCard(line);
-    if (parsed.analysisType !== null && parsed.analysisType !== kind) continue;
+    if (
+      parsed.analysisType !== null &&
+      parsed.analysisType !== kind &&
+      !(kind === 'fra' && parsed.analysisType === 'ac')
+    ) continue;
     const outcome = evalOne(parsed, plot, kind);
     if (outcome.value === null || !Number.isFinite(outcome.value)) {
       warnings.push(

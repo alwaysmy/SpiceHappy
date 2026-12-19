@@ -33,7 +33,7 @@ export interface SolverCapabilities {
   asciiRaw: boolean;
   rawFormat: RawFormat;
   /** Supported analysis types as netlist directives. */
-  analyses: readonly ('.op' | '.tran' | '.ac' | '.dc' | '.noise' | '.tf' | '.pz')[];
+  analyses: readonly ('.op' | '.tran' | '.ac' | '.dc' | '.noise' | '.tf' | '.pz' | '.fra')[];
 }
 
 export interface Solver {

@@ -14,7 +14,7 @@
  *   - Fail closed: an unrecognized external analysis card is an error.
  */
 
-export const ANALYSIS_TYPES = ['ac', 'tran', 'dc', 'noise', 'op', 'tf', 'pz'] as const;
+export const ANALYSIS_TYPES = ['ac', 'tran', 'dc', 'noise', 'op', 'tf', 'pz', 'fra'] as const;
 export type AnalysisType = (typeof ANALYSIS_TYPES)[number];
 
 export type AnalysisId = string; // ac#1, tran#2, default, control
@@ -51,10 +51,10 @@ export interface PlanOptions {
   measures?: string[];
 }
 
-const ANALYSIS_RE = /^\s*\.(ac|tran|dc|noise|op|tf|pz)\b/i;
+const ANALYSIS_RE = /^\s*\.(ac|tran|dc|noise|op|tf|pz|fra)\b/i;
 const MEAS_RE = /^\s*\.meas(?:ure)?\b/i;
-const MEAS_TYPE_RE = /^\s*\.meas(?:ure)?\s+(ac|tran|dc|noise|op|tf|pz)\b/i;
-const MEAS_NAME_RE = /^\s*\.meas(?:ure)?\s+(?:(?:ac|tran|dc|noise|op|tf|pz)\s+)?([^\s=]+)/i;
+const MEAS_TYPE_RE = /^\s*\.meas(?:ure)?\s+(ac|tran|dc|noise|op|tf|pz|fra)\b/i;
+const MEAS_NAME_RE = /^\s*\.meas(?:ure)?\s+(?:(?:ac|tran|dc|noise|op|tf|pz|fra)\s+)?([^\s=]+)/i;
 const END_RE = /^\s*\.end\b/i;
 const SUBCKT_RE = /^\s*\.subckt\b/i;
 const ENDS_RE = /^\s*\.ends\b/i;

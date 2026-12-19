@@ -2490,5 +2490,298 @@ describe('native-hardening-v8 regressions', () => {
       const netNoiseIdt = '* Noise idt\nV1 in 0 AC 1\nR1 in mid 1k\nB1 out 0 V=idt(V(mid))\nR2 out 0 1k\n.noise V(out) V1 dec 5 100 10k\n.end';
       expect(() => runNativeAnalysis(netNoiseIdt, '.noise V(out) V1 dec 5 100 10k')).toThrow(/not supported in \.ac\/\.noise/i);
     });
+
+    it('Phase 3 FRA: matches LTspice 24 loop-gain (@1 + &p1) and output-impedance (@z1 zm) ground truth', () => {
+      // 1) Exact LTspice 24.1.3 loop-gain benchmark (verified against loop.fra_1.raw)
+      const loopNet = [
+        '* LTspice 24 loop-gain FRA benchmark',
+        'E1 amp 0 0 fb 1000',
+        'R1 amp out 1k',
+        'C1 out 0 159.155n',
+        '@1 out fb fstart=100 fend=1600 oct=1 pp0=10m nmax=4',
+        '&p1 out 0 fb 0',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const loopRes = runNativeAnalysis(loopNet, '.fra');
+      expect(loopRes.raw.plots.length).toBe(1);
+      const plot = loopRes.raw.plots[0]!;
+      expect(plot.plotname).toBe('Frequency Response Analysis');
+      expect(plot.flags).toContain('complex');
+
+      const freqs = (plot.series[0] as { kind: 'real'; data: Float64Array }).data;
+      expect(Array.from(freqs)).toEqual([100, 200, 400, 800, 1600]);
+
+      const gainIdx = plot.variables.findIndex((v) => v.name === 'gain_1');
+      const stimIdx = plot.variables.findIndex((v) => v.name === 'V(stimulus_1)');
+      const probeIdx = plot.variables.findIndex((v) => v.name === 'probe_p1');
+      expect(gainIdx).toBeGreaterThan(0);
+      expect(stimIdx).toBeGreaterThan(0);
+      expect(probeIdx).toBeGreaterThan(0);
+
+      const gain = plot.series[gainIdx] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const stim = plot.series[stimIdx] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      const probe = plot.series[probeIdx] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+
+      // LTspice 24.1.3 ground truth:
+      // f=100 Hz: gain_1 = -990.0879 + j 98.8794, V(stimulus_1) = 0.01 + j 0
+      // f=1600 Hz: gain_1 = -280.9266 + j 449.4625
+      expect(stim.re[0]!).toBeCloseTo(0.01, 12);
+      expect(stim.im[0]!).toBeCloseTo(0, 12);
+      expect(Math.abs(gain.re[0]! - -990.099) / 990.099).toBeLessThan(0.005);
+      expect(Math.abs(gain.im[0]! - 99.01) / 99.01).toBeLessThan(0.01);
+      expect(Math.abs(gain.re[4]! - -280.899) / 280.899).toBeLessThan(0.005);
+      expect(Math.abs(gain.im[4]! - 449.438) / 449.438).toBeLessThan(0.005);
+      // probe_p1 (out,0 / fb,0) must equal gain_1 identically
+      for (let k = 0; k < freqs.length; k++) {
+        expect(probe.re[k]!).toBeCloseTo(gain.re[k]!, 9);
+        expect(probe.im[k]!).toBeCloseTo(gain.im[k]!, 9);
+      }
+
+      // 2) Exact LTspice 24.1.3 output-impedance benchmark (verified against zout.fra_z1.raw)
+      const zoutNet = [
+        '* LTspice 24 output-impedance FRA benchmark',
+        'R1 out mid 10',
+        'L1 mid 0 159.155u',
+        '@z1 out 0 zm fstart=1k fend=8k oct=1 pp0=10m nmax=4',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const zRes = runNativeAnalysis(zoutNet, '.fra');
+      const zPlot = zRes.raw.plots[0]!;
+      const zFreqs = (zPlot.series[0] as { kind: 'real'; data: Float64Array }).data;
+      expect(Array.from(zFreqs)).toEqual([1000, 2000, 4000, 8000]);
+      const zVar = zPlot.series[zPlot.variables.findIndex((v) => v.name === 'impedance_z1')] as {
+        kind: 'complex';
+        re: Float64Array;
+        im: Float64Array;
+      };
+      const iStim = zPlot.series[zPlot.variables.findIndex((v) => v.name === 'I(stimulus_z1)')] as {
+        kind: 'complex';
+        re: Float64Array;
+        im: Float64Array;
+      };
+      expect(iStim.re[0]!).toBeCloseTo(0.01, 12);
+      // Z(f) = 10 + j*(f / 1000) ohm: at 1 kHz -> 10 + j1, at 8 kHz -> 10 + j8
+      expect(Math.abs(zVar.re[0]! - 10) / 10).toBeLessThan(0.005);
+      expect(Math.abs(zVar.im[0]! - 1) / 1).toBeLessThan(0.01);
+      expect(Math.abs(zVar.re[3]! - 10) / 10).toBeLessThan(0.005);
+      expect(Math.abs(zVar.im[3]! - 8) / 8).toBeLessThan(0.01);
+    });
+
+    it('Phase 3 FRA: supports stability margins, enabled=0 selection, dec/lin/flist/fcoarse, piecewise nmax, pp ramp, .fra startup, and .ac passthrough', () => {
+      // 1) Two-pole loop with 0 dB crossover & phase margin extraction + enabled=0 analyzer ignored
+      // L(jw) = 100 / ((1 + j*f/1k) * (1 + j*f/100k)):
+      // |L| = 1 around f_c ≈ 78.6 kHz, phase(L) ≈ -90 - atan(0.786) ≈ -128.2 deg => PM ≈ 51.8 deg
+      const marginNet = [
+        '* Two-pole loop with stability margins & disabled second analyzer',
+        'E1 n1 0 0 fb 100',
+        'R1 n1 n2 1k',
+        'C1 n2 0 159.155n',
+        'E2 n3 0 n2 0 1',
+        'R2 n3 out 1k',
+        'C2 out 0 1.59155n',
+        '@loop out fb fstart=1k fend=1meg dec=6 pp0=10m pp1=50m f0=10k f1=100k nmax=10k 3 100k 4 acmag=1 enabled=1',
+        '@disabled out 0 zm fstart=1k fend=10k oct=1 enabled=0',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const mRes = runNativeAnalysis(marginNet, '.fra');
+      expect(mRes.raw.plots.length).toBe(1);
+      expect(mRes.raw.plots[0]!.variables.some((v) => v.name === 'gain_loop')).toBe(true);
+      const fcMeas = mRes.measurements.find((m) => m.name === 'fra_fc_loop');
+      const pmMeas = mRes.measurements.find((m) => m.name === 'fra_pm_loop');
+      expect(fcMeas).toBeDefined();
+      expect(pmMeas).toBeDefined();
+      expect(Math.abs(fcMeas!.value - 78.6e3) / 78.6e3).toBeLessThan(0.05);
+      expect(Math.abs(pmMeas!.value - 51.8)).toBeLessThan(2.5);
+
+      // Verify pp ramp was applied to V(stimulus_loop): 10m at 1kHz, 50m at 1MHz
+      const stim = mRes.raw.plots[0]!.series[
+        mRes.raw.plots[0]!.variables.findIndex((v) => v.name === 'V(stimulus_loop)')
+      ] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(stim.re[0]!).toBeCloseTo(0.01, 6);
+      expect(stim.re[stim.re.length - 1]!).toBeCloseTo(0.05, 6);
+
+      // Same LTspice FRA netlist must also work directly under .ac using acmag=1 with nonzero complex response
+      const acRes = runNativeAnalysis(marginNet, '.ac dec 4 1k 1meg');
+      const acPlot = acRes.raw.plots[0]!;
+      expect(acPlot.plotname).toBe('AC Analysis');
+      expect(acPlot.nPoints).toBeGreaterThan(5);
+      const vOutAc = acPlot.series[acPlot.variables.findIndex((v) => v.name === 'v(out)')] as {
+        kind: 'complex';
+        re: Float64Array;
+        im: Float64Array;
+      };
+      expect(Math.hypot(vOutAc.re[0]!, vOutAc.im[0]!)).toBeGreaterThan(0.5);
+
+      // 2) flist + .fra startup on RC-biased feedback circuit
+      const startupNet = [
+        '* .fra startup with flist',
+        'Vdd vcc 0 5',
+        'Rbias vcc ref 10k',
+        'Cbias ref 0 1u',
+        'E1 amp 0 ref fb 50',
+        'R1 amp out 1k',
+        'C1 out 0 15.9155n',
+        '@1 out fb delay=50m flist=1k,10k,100k pp0=10m nmax=3',
+        '.fra startup',
+        '.end',
+      ].join('\n');
+      const stRes = runNativeAnalysis(startupNet, '.fra startup');
+      const stPlot = stRes.raw.plots[0]!;
+      const stFreqs = (stPlot.series[0] as { kind: 'real'; data: Float64Array }).data;
+      expect(Array.from(stFreqs)).toEqual([1000, 10000, 100000]);
+      const stGain = stPlot.series[1] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      // At f=10 kHz (exact pole frequency of 1k * 15.9155n): -50 / (1 + j) = -25 + j25
+      expect(Math.abs(stGain.re[1]! - -25) / 25).toBeLessThan(0.02);
+      expect(Math.abs(stGain.im[1]! - 25) / 25).toBeLessThan(0.02);
+
+      // 3) lin and fcoarse frequency grid tests
+      const linRes = runNativeAnalysis(
+        '* lin grid\nR1 a 0 1k\n@z a 0 zm fstart=1k fend=5k lin=5 pp0=1m nmax=2\n.fra\n.end',
+        '.fra',
+      );
+      expect(Array.from((linRes.raw.plots[0]!.series[0] as { kind: 'real'; data: Float64Array }).data)).toEqual([
+        1000, 2000, 3000, 4000, 5000,
+      ]);
+      const coarseRes = runNativeAnalysis(
+        '* fcoarse grid\nR1 a 0 1k\n@z a 0 zm fstart=1k fend=16k oct=4 fcoarse=4k pp0=1m nmax=2\n.fra\n.end',
+        '.fra',
+      );
+      const coarseFreqs = Array.from(
+        (coarseRes.raw.plots[0]!.series[0] as { kind: 'real'; data: Float64Array }).data,
+      );
+      expect(coarseFreqs[0]).toBeCloseTo(1000, 6);
+      expect(coarseFreqs[coarseFreqs.length - 1]).toBeCloseTo(16000, 6);
+      expect(coarseFreqs.some((f) => Math.abs(f - 4000) < 1e-6)).toBe(true);
+
+      // 4) Error cases: .fra without @ analyzer, or all @ disabled
+      expect(() => runNativeAnalysis('* no fra\nV1 a 0 1\nR1 a 0 1k\n.fra\n.end', '.fra')).toThrow(
+        /requires at least one @/i,
+      );
+      expect(() =>
+        runNativeAnalysis('* all disabled\nV1 a 0 1\nR1 a 0 1k\n@1 a 0 zm enabled=0\n.fra\n.end', '.fra'),
+      ).toThrow(/no enabled @/i);
+    });
+
+    it('Phase 3 FRA audit regressions: ripple-safe OLS, subckt remapping, name collisions, .meas fra, switching budget, fail-closed', () => {
+      // P0-2: Asynchronous high-frequency switching ripple must NOT corrupt impedance via endpoint drift
+      const rippleNet = [
+        '* Asynchronous switching ripple alongside 1 kHz FRA',
+        'R1 a 0 1k',
+        '@z a 0 zm flist=1k pp0=1m nmax=4',
+        'I1 0 a SIN(0 500u 100125)',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const ripRes = runNativeAnalysis(rippleNet, '.fra');
+      const ripZ = ripRes.raw.plots[0]!.series[1] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(Math.abs(ripZ.re[0]! - 1000) / 1000).toBeLessThan(0.01);
+      expect(Math.abs(ripZ.im[0]!)).toBeLessThan(10);
+
+      // P0-3: Duplicate @ or & names (case-insensitive) rejected; user source named I__FRA_Z must not double-inject
+      expect(() =>
+        runNativeAnalysis('* dup @\nR1 a 0 1k\n@z a 0 zm flist=1k\n@Z a 0 zm enabled=0\n.fra\n.end', '.fra'),
+      ).toThrow(/duplicate @ FRA analyzer/i);
+      expect(() =>
+        runNativeAnalysis('* dup &\nR1 a 0 1k\n@z a 0 zm flist=1k\n&p a 0 a 0\n&P a 0 a 0\n.fra\n.end', '.fra'),
+      ).toThrow(/duplicate & FRA probe/i);
+      const collisionNet = [
+        '* User source colliding with generated I__FRA_Z name',
+        'R1 a 0 1k',
+        '@z a 0 zm flist=1k pp0=1m',
+        'I__FRA_Z 0 a 0',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const colRes = runNativeAnalysis(collisionNet, '.fra');
+      const colZ = colRes.raw.plots[0]!.series[1] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(Math.abs(colZ.re[0]! - 1000) / 1000).toBeLessThan(0.005);
+
+      // P0-4: @ and & inside .subckt remap port nodes properly (measure 1k on subckt port `out`, not 2k on top-level `p`)
+      const subcktNet = [
+        '* FRA analyzer inside subckt',
+        '.subckt sub p',
+        'R1 p 0 1k',
+        '@z p 0 zm flist=1k pp0=1m',
+        '.ends',
+        'X1 out sub',
+        'R2 p 0 2k',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const subRes = runNativeAnalysis(subcktNet, '.fra');
+      const subZ = subRes.raw.plots[0]!.series[1] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(Math.abs(subZ.re[0]! - 1000) / 1000).toBeLessThan(0.005);
+
+      // P1-1: `.meas fra` and bare FRA variable names (`impedance_z`, `gain_1`) work natively
+      const measNet = [
+        '* .meas fra on impedance_z',
+        'R1 a 0 1k',
+        '@z a 0 zm flist=(100, 1k) pp0=1m',
+        '.meas fra zpeak MAX mag(impedance_z)',
+        '.meas zmin MIN mag(impedance_z)',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const measRes = runNativeAnalysis(measNet, '.fra');
+      expect(Math.abs(measRes.measurements.find((m) => m.name === 'zpeak')!.value - 1000)).toBeLessThan(5);
+      expect(Math.abs(measRes.measurements.find((m) => m.name === 'zmin')!.value - 1000)).toBeLessThan(5);
+
+      // P1-3: High-frequency switching PULSE clock alongside 1 kHz FRA completes without hitting step cap
+      const pulseNet = [
+        '* 1 MHz PULSE alongside 1 kHz FRA',
+        'R1 a 0 1k',
+        '@z a 0 zm flist=1k pp0=1m nmax=2',
+        'V1 b 0 PULSE(0 1 0 10n 10n 490n 1u)',
+        'R2 b 0 1k',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const pulseRes = runNativeAnalysis(pulseNet, '.fra');
+      const pulseZ = pulseRes.raw.plots[0]!.series[1] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(Math.abs(pulseZ.re[0]! - 1000) / 1000).toBeLessThan(0.01);
+
+      // P1-4: Zero-denominator probe returns NaN + warning rather than silent 0
+      const zeroDenNet = [
+        '* Zero-denominator probe',
+        'R1 a 0 1k',
+        '@z a 0 zm flist=1k pp0=1m',
+        '&p a 0 0 gnd',
+        '.fra',
+        '.end',
+      ].join('\n');
+      const zdRes = runNativeAnalysis(zeroDenNet, '.fra');
+      const zdProbe = zdRes.raw.plots[0]!.series[3] as { kind: 'complex'; re: Float64Array; im: Float64Array };
+      expect(Number.isNaN(zdProbe.re[0]!)).toBe(true);
+      expect(zdRes.warnings.some((w) => /near-zero denominator/i.test(w))).toBe(true);
+
+      // P1-5: Strict parameter validation (negative flist, lin=0, nmax=0, enabled=2)
+      expect(() =>
+        runNativeAnalysis('* bad flist\nR1 a 0 1k\n@z a 0 zm flist=-100,1k\n.fra\n.end', '.fra'),
+      ).toThrow(/positive/i);
+      expect(() =>
+        runNativeAnalysis('* bad lin\nR1 a 0 1k\n@z a 0 zm fstart=1k fend=10k lin=0\n.fra\n.end', '.fra'),
+      ).toThrow(/lin/i);
+      expect(() =>
+        runNativeAnalysis('* bad nmax\nR1 a 0 1k\n@z a 0 zm flist=1k nmax=0\n.fra\n.end', '.fra'),
+      ).toThrow(/nmax/i);
+      expect(() =>
+        runNativeAnalysis('* bad enabled\nR1 a 0 1k\n@z a 0 zm flist=1k enabled=2\n.fra\n.end', '.fra'),
+      ).toThrow(/enabled/i);
+
+      // P0-1: Large behavioral circuit exceeding denseFastThreshold fails closed instead of silent fixed-step garbage
+      const bigBehNet = [
+        '* Large behavioral circuit',
+        'R1 a 0 1k',
+        '@z a 0 zm flist=100,100k pp0=1m',
+        'B1 b 0 V=V(a)',
+        ...Array.from({ length: 130 }, (_, i) => `Rx${i} n${i} 0 1k`),
+        '.fra',
+        '.end',
+      ].join('\n');
+      expect(() => runNativeAnalysis(bigBehNet, '.fra')).toThrow(/requires adaptive transient/i);
+    });
   });
 });

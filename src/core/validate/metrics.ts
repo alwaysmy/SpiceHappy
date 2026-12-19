@@ -18,6 +18,7 @@ const KNOWN_PLOTNAMES: Readonly<Record<string, PlotKind>> = {
   'operating point': 'op',
   'transient analysis': 'tran',
   'ac analysis': 'ac',
+  'frequency response analysis': 'ac',
   'dc transfer characteristic': 'dc',
   'noise spectral density curves': 'noise',
   'integrated noise': 'other',

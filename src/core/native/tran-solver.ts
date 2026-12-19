@@ -108,12 +108,37 @@ function shortStepLimitUic(this: NativeCircuit, dt: number): DcResult {
  *    This matches SPICE, where `tstart` filters saved results, not the math.
  */
 
+export interface TranFraHook {
+  /** Extra breakpoints (e.g. FRA segment start, measurement window start, segment end). */
+  extraBreakpoints: readonly number[];
+  /** Force the adaptive integrator even for purely linear circuits. */
+  forceAdaptive?: boolean;
+  /** Dynamic maximum step size at time `t` (e.g. `1 / (32 * f_active)`). */
+  segmentHMax?: (t: number) => number;
+  /** Override max adaptive step budget for long multi-decade FRA sweeps. */
+  maxAdaptiveSteps?: number;
+  /** Override default PULSE rise/fall edge time so `dtGrid = tstop/200` never distorts PULSE sources. */
+  defaultEdge?: number;
+  /**
+   * Called on every accepted internal integration step `[tPrev, tNext]` with raw
+   * unfiltered node voltages (`vPrev`, `vNext`) and branch currents (`iPrev`, `iNext`).
+   */
+  onAcceptedStep: (
+    tPrev: number,
+    tNext: number,
+    vPrev: Float64Array,
+    vNext: Float64Array,
+    iPrev: Float64Array,
+    iNext: Float64Array,
+  ) => void;
+}
+
 export function solveTranImpl(
   this: NativeCircuit,
   tstop: number,
   dt: number,
   method: NativeTranMethod = 'be',
-  opts: { uic?: boolean; tstart?: number; tmax?: number; deferModTrap?: boolean } = {},
+  opts: { uic?: boolean; tstart?: number; tmax?: number; deferModTrap?: boolean; fraHook?: TranFraHook } = {},
 ): TranResult {
   const baseIntegrator: StepIntegrator = method === 'modtrap' ? 'trap' : method;
   const applyModTrap = method === 'modtrap' && !opts.deferModTrap;
@@ -206,9 +231,17 @@ export function solveTranImpl(
 
   const nonlinear = this.hasAnyNonlinear;
   const size = n + nb;
-  const hasDiscontinuousSrc = this.elements.some(
-    (e) => (e.kind === 'V' || e.kind === 'I') && (e.source?.kind === 'pulse' || e.source?.kind === 'pwl' || e.source?.kind === 'exp'),
-  );
+  const hasDiscontinuousSrc =
+    Boolean(opts.fraHook?.forceAdaptive) ||
+    this.elements.some(
+      (e) =>
+        (e.kind === 'V' || e.kind === 'I') &&
+        (e.source?.kind === 'pulse' ||
+          e.source?.kind === 'pwl' ||
+          e.source?.kind === 'exp' ||
+          e.source?.kind === 'fra_sweep' ||
+          e.source?.kind === 'startup_ramp'),
+    );
   const sparseFastEligible =
     this.compiledSwitches.length === 0 &&
     this.compiledBehaviorals.length === 0 &&
@@ -548,10 +581,15 @@ export function solveTranImpl(
     !useDense &&
     (nonlinear || hasDiscontinuousSrc) &&
     sparseFastEligible;
+  if (opts.fraHook?.forceAdaptive && !((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive)) {
+    throw new Error(
+      `native backend: .fra requires adaptive transient integration, which is not supported for this circuit configuration (matrix size=${size}, sparseFastEligible=${sparseFastEligible})`,
+    );
+  }
   if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
     const denseStatic = useDense ? this.buildDenseStaticTranBase(size) : undefined;
     const sparsePlan = useSparseFastAdaptive ? this.buildSparseTranPattern(size) : undefined;
-    const { points: bps, minPulsePeriod, maxSinFreq } = this.collectBreakpoints(tstop);
+    const { points: bps, minPulsePeriod, maxSinFreq } = this.collectBreakpoints(tstop, opts.fraHook?.extraBreakpoints);
     const stepBaseA = useDense ? new Float64Array(size * size) : undefined;
     const adStepZ = useDense ? denseStepZ! : new Float64Array(size);
     const adWorkZ = useDense ? denseWorkZ! : new Float64Array(size);
@@ -576,12 +614,13 @@ export function solveTranImpl(
     if (maxSinFreq > 0) {
       hMax = Math.min(hMax, 1 / (40 * maxSinFreq));
     }
-    if (hMax < dtEff) hMax = dtEff;
+    if (!opts.fraHook?.segmentHMax && hMax < dtEff) hMax = dtEff;
     const hMin = Math.max(1e-15, tstop * 1e-12);
     const tTol = Math.max(tstop * 1e-13, 1e-16);
 
     let t = 0;
-    let h = Math.min(dtEff, hMax);
+    const initSegCap = opts.fraHook?.segmentHMax ? opts.fraHook.segmentHMax(0) : hMax;
+    let h = Math.min(dtEff, hMax, initSegCap > 0 ? initSegCap : hMax);
     let hPrev = 0;
     let hPrev2 = 0;
     let bpIdx = 0;
@@ -592,7 +631,7 @@ export function solveTranImpl(
     let gminFallbackSteps = 0;
     let maxCminUsed = 0;
     let cminFallbackSteps = 0;
-    const maxAdaptiveSteps = Math.max(steps * 12, 200_000);
+    const maxAdaptiveSteps = Math.max(steps * 12, 200_000, opts.fraHook?.maxAdaptiveSteps ?? 0);
 
     // Exact LU factor cache for linear adaptive dense steps (e.g. PULSE/PWL plateaus at hMax)
     const adLinearLu = useDense && !nonlinear ? new Float64Array(size * size) : undefined;
@@ -621,6 +660,10 @@ export function solveTranImpl(
       const nextBp = bpIdx < bps.length ? bps[bpIdx]! : tstop;
       let hitBp = false;
       let hTry = h;
+      if (opts.fraHook?.segmentHMax) {
+        const segCap = opts.fraHook.segmentHMax(t);
+        if (segCap > 0 && hTry > segCap) hTry = segCap;
+      }
       if (t + hTry >= nextBp - tTol) {
         hTry = nextBp - t;
         hitBp = true;
@@ -955,6 +998,7 @@ export function solveTranImpl(
         // Interpolate onto exact requested .tran output grid points in (t, tNext]
         const tPrev = t;
         t = tNext;
+        opts.fraHook?.onAcceptedStep(tPrev, t, vPrev, stateV, iPrev, stateI);
         const invSpan = 1 / hTry;
         while (nextOutStep <= steps) {
           const tOut = nextOutStep * dtEff;
@@ -993,16 +1037,23 @@ export function solveTranImpl(
         hPrev = hTry;
         totalAccepted++;
         // Update next step size
+        const localSegCap = opts.fraHook?.segmentHMax ? opts.fraHook.segmentHMax(t) : 0;
+        const localHMax = localSegCap > 0 ? Math.min(hMax, localSegCap) : hMax;
         if (hitBp && t < tstop - tTol) {
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
           // and fast edges are resolved accurately before resuming 2nd-order Trap/Gear2
           forceBe = true;
           const nextEdge = bpIdx + 1 < bps.length ? bps[bpIdx + 1]! - t : dtEff;
           const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
-          h = Math.max(hMin, Math.min(dtEff * 0.25, edgeStep));
+          h = Math.max(hMin, Math.min(localHMax, dtEff * 0.25, edgeStep));
         } else {
           forceBe = false;
-          const rawStepCap = baseIntegrator === 'be' || !nonlinear ? Math.min(hMax, dtEff) : hMax;
+          const rawStepCap =
+            opts.fraHook?.segmentHMax
+              ? localHMax
+              : baseIntegrator === 'be' || !nonlinear
+                ? Math.min(hMax, dtEff)
+                : hMax;
           const stepCap = baseIntegrator === 'gear' && hPrev > 0 ? Math.min(rawStepCap, 2.0 * hPrev) : rawStepCap;
           if (itersUsed <= 6 && maxErr < 0.5) {
             h = Math.min(stepCap, Math.max(hTry * 1.6, hMin));
@@ -1418,6 +1469,8 @@ export function solveTranImpl(
         tl.histI2.push(stateI[k2 - n] ?? 0);
       }
     }
+
+    opts.fraHook?.onAcceptedStep(step * dtEff, tTarget, prevV, stateV, prevI, stateI);
 
     // 只保存 tstart 之后的采样（内部积分不跳过：固定步长引擎没有稳态捷径）。
     const outIdx = step + 1 - firstIndex;

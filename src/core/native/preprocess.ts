@@ -625,6 +625,24 @@ function flattenBlock(
       toks[2] = mapN(toks[2]!);
       const rest = rewriteBehavioralScope(toks.slice(3).join(' '), params, mapN, mapE, true);
       out.push(`${toks[0]} ${toks[1]} ${toks[2]} ${rest}`);
+    } else if (kind === '@') {
+      // Preserve `@` prefix and remap the 2 analyzer port nodes (+ optional intnode=...).
+      // Keep original commas in flist=... by splitting on whitespace only.
+      const fraToks = workLine.split(/\s+/).filter(Boolean);
+      fraToks[0] = newName;
+      if (fraToks[1]) fraToks[1] = mapN(fraToks[1]!);
+      if (fraToks[2]) fraToks[2] = mapN(fraToks[2]!);
+      for (let i = 3; i < fraToks.length; i++) {
+        const mInt = /^intnode\s*=\s*"?([^"\s]+)"?$/i.exec(fraToks[i]!);
+        if (mInt) fraToks[i] = `intnode=${mapN(mInt[1]!)}`;
+      }
+      out.push(fraToks.join(' '));
+    } else if (kind === '&') {
+      // Preserve `&` prefix and remap all 4 differential probe nodes.
+      const prbToks = workLine.split(/\s+/).filter(Boolean);
+      prbToks[0] = newName;
+      for (let i = 1; i <= 4 && i < prbToks.length; i++) prbToks[i] = mapN(prbToks[i]!);
+      out.push(prbToks.join(' '));
     } else {
       toks[0] = newName;
       out.push(toks.join(' '));

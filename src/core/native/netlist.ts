@@ -12,6 +12,61 @@ import type { NativeTranMethod } from './devices.js';
 
 export type NativeElementKind = 'R' | 'C' | 'L' | 'V' | 'I' | 'E' | 'G' | 'F' | 'H' | 'D' | 'Q' | 'M' | 'S' | 'W' | 'B' | 'K' | 'J' | 'Z' | 'T';
 
+export interface NativeFraSegment {
+  tStart: number;
+  tEnd: number;
+  freq: number;
+  amp: number;
+}
+
+export interface NativeFraAnalyzer {
+  /** Instance suffix after `@` (e.g. `1`, `z1`). */
+  name: string;
+  /** Lower-case positive node (ground is `''`). */
+  nPos: string;
+  /** Lower-case negative node (ground is `''`). */
+  nNeg: string;
+  /** `'loop'` = series voltage injection (default), `'zm'` = output-impedance current injection. */
+  mode: 'loop' | 'zm';
+  /** Name of the lowered V/I source element in `elements` (e.g. `V__FRA_1` or `I__FRA_Z1`). */
+  sourceName: string;
+  /** Exact index of the lowered V/I source element inside `NativeNetlist.elements`. */
+  sourceElementIndex?: number;
+  enabled: boolean;
+  delay: number;
+  fstart?: number;
+  fend?: number;
+  oct?: number;
+  dec?: number;
+  lin?: number;
+  fcoarse?: number;
+  flist?: number[];
+  /** Scalar cycle count cap (e.g. `nmax=4`). */
+  nmax?: number;
+  /** Piecewise `(freqHz, cycles)` table (e.g. `nmax=50k 3 500k 1`). */
+  nmaxPairs?: Array<[number, number]>;
+  pp0?: number;
+  pp1?: number;
+  f0?: number;
+  f1?: number;
+  tavgmin: number;
+  tsettle?: number;
+  acmag: number;
+  acphase: number;
+  intnode?: string;
+}
+
+export interface NativeFraProbe {
+  /** Instance suffix after `&` (e.g. `1`, `vc`, `mod`). */
+  name: string;
+  /** Numerator differential pair `(numPos, numNeg)`. */
+  numPos: string;
+  numNeg: string;
+  /** Denominator differential pair `(denPos, denNeg)`. */
+  denPos: string;
+  denNeg: string;
+}
+
 export type NativeSourceSpec =
   | {
       kind: 'pulse';
@@ -34,7 +89,9 @@ export type NativeSourceSpec =
     }
   | { kind: 'pwl'; points: Array<[number, number]> }
   | { kind: 'exp'; v1: number; v2: number; td1: number; tau1: number; td2: number; tau2: number }
-  | { kind: 'sffm'; vo: number; va: number; fc: number; mdi: number; fs: number };
+  | { kind: 'sffm'; vo: number; va: number; fc: number; mdi: number; fs: number }
+  | { kind: 'fra_sweep'; segments: NativeFraSegment[] }
+  | { kind: 'startup_ramp'; dcValue: number; rampTime: number };
 
 export interface NativeElement {
   kind: NativeElementKind;
@@ -166,6 +223,10 @@ export interface NativeNetlist {
   nodeset: Map<string, number>;
   /** Exact mapping from J/Z instance name to its synthetic parasitic RD/RS resistor names. */
   jfetParasiticResistors?: Map<string, { rd?: string; rs?: string }>;
+  /** LTspice-compatible FRA analyzers (`@<name> n+ n- [zm] [params...]`). */
+  fraAnalyzers?: NativeFraAnalyzer[];
+  /** LTspice-compatible differential FRA probes (`&<name> num+ num- den+ den-`). */
+  fraProbes?: NativeFraProbe[];
 }
 
 const SCALE: Record<string, number> = {
@@ -273,7 +334,327 @@ function defaultSourceValue(source: NativeSourceSpec | undefined): number {
   if (!source) return 0;
   if (source.kind === 'pulse' || source.kind === 'exp') return source.v1;
   if (source.kind === 'sin' || source.kind === 'sffm') return source.vo;
+  if (source.kind === 'fra_sweep' || source.kind === 'startup_ramp') return 0;
   return source.points[0]?.[1] ?? 0;
+}
+
+/** Tokenize a FRA card preserving quoted values (e.g. `intnode="ITH1"`) and normalizing `k = v` to `k=v`. */
+function tokenizeFraLine(line: string): string[] {
+  const normalized = line.replace(/\s*=\s*/g, '=');
+  const out: string[] = [];
+  let i = 0;
+  const len = normalized.length;
+  while (i < len) {
+    while (i < len && /\s/.test(normalized[i]!)) i++;
+    if (i >= len) break;
+    let tok = '';
+    let inQuote = false;
+    while (i < len) {
+      const ch = normalized[i]!;
+      if (ch === '"') {
+        inQuote = !inQuote;
+        i++;
+        continue;
+      }
+      if (!inQuote && /\s/.test(ch)) break;
+      tok += ch;
+      i++;
+    }
+    if (tok) out.push(tok);
+  }
+  return out;
+}
+
+function parseFraAnalyzerLine(line: string): NativeFraAnalyzer {
+  const toks = tokenizeFraLine(line);
+  if (toks.length < 3) {
+    throw new Error(`malformed @ FRA analyzer card (expected @<name> n+ n- [zm] [params...]): ${line}`);
+  }
+  const rawName = toks[0]!.slice(1);
+  if (!rawName) throw new Error(`malformed @ FRA analyzer name: ${line}`);
+  const nPos = node(toks[1]!);
+  const nNeg = node(toks[2]!);
+  let mode: 'loop' | 'zm' = 'loop';
+  let enabled = true;
+  let delay = 0;
+  let fstart: number | undefined;
+  let fend: number | undefined;
+  let oct: number | undefined;
+  let dec: number | undefined;
+  let lin: number | undefined;
+  let fcoarse: number | undefined;
+  let flist: number[] | undefined;
+  let nmax: number | undefined;
+  let nmaxPairs: Array<[number, number]> | undefined;
+  let pp0: number | undefined;
+  let pp1: number | undefined;
+  let f0: number | undefined;
+  let f1: number | undefined;
+  let tavgmin = 0;
+  let tsettle: number | undefined;
+  let acmag = 0;
+  let acphase = 0;
+  let intnode: string | undefined;
+
+  let idx = 3;
+  while (idx < toks.length) {
+    const tok = toks[idx]!;
+    const eq = tok.indexOf('=');
+    if (eq < 0) {
+      if (tok.toLowerCase() === 'zm') {
+        mode = 'zm';
+        idx++;
+        continue;
+      }
+      throw new Error(`unexpected token '${tok}' on @ FRA card: ${line}`);
+    }
+    const key = tok.slice(0, eq).toLowerCase();
+    const vals: string[] = [];
+    const firstVal = tok.slice(eq + 1);
+    if (firstVal !== '') vals.push(firstVal);
+    idx++;
+    // Multi-value FRA parameters (`nmax=50k 3 500k 1`, `flist=100 1k 10k`, `flist=(100, 1k)`)
+    if (key === 'nmax' || key === 'flist') {
+      while (idx < toks.length) {
+        const nextTok = toks[idx]!;
+        if (nextTok.includes('=') || nextTok.toLowerCase() === 'zm') break;
+        vals.push(nextTok);
+        idx++;
+      }
+    }
+    if (vals.length === 0) throw new Error(`missing value for '${key}' on @ FRA card: ${line}`);
+    const splitListVals = (rawVals: readonly string[]): string[] =>
+      rawVals
+        .flatMap((v) => v.replace(/[()]/g, ' ').split(/[,\s]+/))
+        .filter(Boolean);
+    switch (key) {
+      case 'delay': {
+        delay = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(delay) || delay < 0) {
+          throw new Error(`@ FRA delay must be non-negative (got ${delay}): ${line}`);
+        }
+        break;
+      }
+      case 'fstart': {
+        fstart = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(fstart) || !(fstart > 0)) {
+          throw new Error(`@ FRA fstart must be positive (got ${fstart}): ${line}`);
+        }
+        break;
+      }
+      case 'fend':
+      case 'fstop': {
+        fend = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(fend) || !(fend > 0)) {
+          throw new Error(`@ FRA fend must be positive (got ${fend}): ${line}`);
+        }
+        break;
+      }
+      case 'oct': {
+        oct = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(oct) || !(oct > 0)) {
+          throw new Error(`@ FRA oct must be positive (got ${oct}): ${line}`);
+        }
+        break;
+      }
+      case 'dec': {
+        dec = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(dec) || !(dec > 0)) {
+          throw new Error(`@ FRA dec must be positive (got ${dec}): ${line}`);
+        }
+        break;
+      }
+      case 'lin': {
+        lin = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(lin) || !Number.isInteger(lin) || lin < 1) {
+          throw new Error(`@ FRA lin must be a positive integer (got ${lin}): ${line}`);
+        }
+        break;
+      }
+      case 'fcoarse': {
+        fcoarse = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(fcoarse) || !(fcoarse > 0)) {
+          throw new Error(`@ FRA fcoarse must be positive (got ${fcoarse}): ${line}`);
+        }
+        break;
+      }
+      case 'flist': {
+        const items = splitListVals(vals);
+        if (items.length === 0) {
+          throw new Error(`@ FRA flist must contain at least one frequency: ${line}`);
+        }
+        flist = items.map((v) => {
+          const num = parseSpiceNumber(v);
+          if (!Number.isFinite(num) || !(num > 0)) {
+            throw new Error(`@ FRA flist frequency must be positive (got ${v}): ${line}`);
+          }
+          return num;
+        });
+        break;
+      }
+      case 'nmax': {
+        const items = splitListVals(vals);
+        if (items.length === 0) {
+          throw new Error(`@ FRA nmax requires at least one numeric value: ${line}`);
+        }
+        if (items.length === 1) {
+          nmax = parseSpiceNumber(items[0]!);
+          if (!Number.isFinite(nmax) || !(nmax > 0)) {
+            throw new Error(`@ FRA nmax must be positive (got ${nmax}): ${line}`);
+          }
+          nmaxPairs = undefined;
+        } else {
+          const nums = items.map((v) => parseSpiceNumber(v));
+          if (nums.length % 2 !== 0) {
+            throw new Error(`@ FRA nmax piecewise list must have (freq, count) pairs: ${line}`);
+          }
+          nmaxPairs = [];
+          for (let k = 0; k < nums.length; k += 2) {
+            const fq = nums[k]!;
+            const cnt = nums[k + 1]!;
+            if (!Number.isFinite(fq) || !(fq > 0) || !Number.isFinite(cnt) || !(cnt > 0)) {
+              throw new Error(`@ FRA nmax pair (${fq}, ${cnt}) must have positive frequency and count: ${line}`);
+            }
+            nmaxPairs.push([fq, cnt]);
+          }
+          nmaxPairs.sort((a, b) => a[0] - b[0]);
+          nmax = undefined;
+        }
+        break;
+      }
+      case 'pp0':
+      case 'pp': {
+        pp0 = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(pp0) || !(pp0 > 0)) {
+          throw new Error(`@ FRA ${key} must be positive (got ${pp0}): ${line}`);
+        }
+        break;
+      }
+      case 'amp': {
+        const a = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(a) || !(a > 0)) {
+          throw new Error(`@ FRA amp must be positive (got ${a}): ${line}`);
+        }
+        pp0 = 2 * a;
+        break;
+      }
+      case 'pp1': {
+        pp1 = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(pp1) || !(pp1 > 0)) {
+          throw new Error(`@ FRA pp1 must be positive (got ${pp1}): ${line}`);
+        }
+        break;
+      }
+      case 'f0': {
+        f0 = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(f0) || !(f0 > 0)) {
+          throw new Error(`@ FRA f0 must be positive (got ${f0}): ${line}`);
+        }
+        break;
+      }
+      case 'f1': {
+        f1 = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(f1) || !(f1 > 0)) {
+          throw new Error(`@ FRA f1 must be positive (got ${f1}): ${line}`);
+        }
+        break;
+      }
+      case 'tavgmin': {
+        tavgmin = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(tavgmin) || tavgmin < 0) {
+          throw new Error(`@ FRA tavgmin must be non-negative (got ${tavgmin}): ${line}`);
+        }
+        break;
+      }
+      case 'tsettle': {
+        tsettle = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(tsettle) || tsettle < 0) {
+          throw new Error(`@ FRA tsettle must be non-negative (got ${tsettle}): ${line}`);
+        }
+        break;
+      }
+      case 'acmag': {
+        acmag = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(acmag)) {
+          throw new Error(`@ FRA acmag must be finite (got ${acmag}): ${line}`);
+        }
+        break;
+      }
+      case 'acphase': {
+        acphase = parseSpiceNumber(vals[0]!);
+        if (!Number.isFinite(acphase)) {
+          throw new Error(`@ FRA acphase must be finite (got ${acphase}): ${line}`);
+        }
+        break;
+      }
+      case 'enabled': {
+        const en = parseSpiceNumber(vals[0]!);
+        if (en !== 0 && en !== 1) {
+          throw new Error(`@ FRA enabled must be 0 or 1 (got ${vals[0]}): ${line}`);
+        }
+        enabled = en === 1;
+        break;
+      }
+      case 'intnode':
+        intnode = vals[0]!;
+        break;
+      case 'ref':
+      case 'refnode':
+      case 'rpar':
+      case 'step':
+      case 'phase':
+      case 'gain':
+        // Accepted optional LTspice FRA annotation / auxiliary attributes
+        break;
+      default:
+        throw new Error(`unsupported parameter '${key}' on @ FRA card: ${line}`);
+    }
+  }
+
+  const sourceName = `${mode === 'zm' ? 'I' : 'V'}__FRA_${rawName.toUpperCase()}`;
+  return {
+    name: rawName,
+    nPos,
+    nNeg,
+    mode,
+    sourceName,
+    enabled,
+    delay,
+    ...(fstart !== undefined ? { fstart } : {}),
+    ...(fend !== undefined ? { fend } : {}),
+    ...(oct !== undefined ? { oct } : {}),
+    ...(dec !== undefined ? { dec } : {}),
+    ...(lin !== undefined ? { lin } : {}),
+    ...(fcoarse !== undefined ? { fcoarse } : {}),
+    ...(flist !== undefined ? { flist } : {}),
+    ...(nmax !== undefined ? { nmax } : {}),
+    ...(nmaxPairs !== undefined ? { nmaxPairs } : {}),
+    ...(pp0 !== undefined ? { pp0 } : {}),
+    ...(pp1 !== undefined ? { pp1 } : {}),
+    ...(f0 !== undefined ? { f0 } : {}),
+    ...(f1 !== undefined ? { f1 } : {}),
+    tavgmin,
+    ...(tsettle !== undefined ? { tsettle } : {}),
+    acmag,
+    acphase,
+    ...(intnode !== undefined ? { intnode } : {}),
+  };
+}
+
+function parseFraProbeLine(line: string): NativeFraProbe {
+  const toks = tokenizeFraLine(line);
+  if (toks.length < 5) {
+    throw new Error(`malformed & FRA probe card (expected &<name> num+ num- den+ den-): ${line}`);
+  }
+  const rawName = toks[0]!.slice(1);
+  if (!rawName) throw new Error(`malformed & FRA probe name: ${line}`);
+  return {
+    name: rawName,
+    numPos: node(toks[1]!),
+    numNeg: node(toks[2]!),
+    denPos: node(toks[3]!),
+    denNeg: node(toks[4]!),
+  };
 }
 
 const UNSUPPORTED: Record<string, string> = {
@@ -438,6 +819,10 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   const modelParamIssues: NativeModelParamIssue[] = [];
   const models = new Map<string, NativeModel>();
   const elements: NativeElement[] = [];
+  const fraAnalyzers: NativeFraAnalyzer[] = [];
+  const fraProbes: NativeFraProbe[] = [];
+  const seenFraAnalyzerNames = new Set<string>();
+  const seenFraProbeNames = new Set<string>();
   const meas: string[] = [];
   const four: string[] = [];
   let temperatureC = 27;
@@ -601,9 +986,42 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         continue;
       }
       // Analysis cards are handled by the caller; anything else is unsupported.
-      if (/^\.(ac|tran|dc|op|noise|tf|pz)\b/i.test(line)) continue;
+      if (/^\.(ac|tran|dc|op|noise|tf|pz|fra)\b/i.test(line)) continue;
       if (options.ignoreStep && /^\.step\b/i.test(line)) continue;
       throw new Error(`unsupported directive for native backend: ${line}`);
+    }
+
+    if (line.startsWith('@')) {
+      const fra = parseFraAnalyzerLine(line);
+      const fraKey = fra.name.toLowerCase();
+      if (seenFraAnalyzerNames.has(fraKey)) {
+        throw new Error(`duplicate @ FRA analyzer name '@${fra.name}' (case-insensitive): ${line}`);
+      }
+      seenFraAnalyzerNames.add(fraKey);
+      fra.sourceElementIndex = elements.length;
+      fraAnalyzers.push(fra);
+      // Lower `@<name>` into a native 0V V-source (loop mode) or 0A I-source (`zm` mode)
+      // with `acMag`/`acPhase` preserved so `.op`/`.dc`/`.tran`/`.ac` work directly on LTspice FRA netlists.
+      elements.push({
+        kind: fra.mode === 'zm' ? 'I' : 'V',
+        name: fra.sourceName,
+        nodes: fra.mode === 'zm' ? [fra.nNeg, fra.nPos] : [fra.nPos, fra.nNeg],
+        value: 0,
+        params: {},
+        acMag: fra.acmag,
+        acPhase: fra.acphase,
+      });
+      continue;
+    }
+    if (line.startsWith('&')) {
+      const probe = parseFraProbeLine(line);
+      const probeKey = probe.name.toLowerCase();
+      if (seenFraProbeNames.has(probeKey)) {
+        throw new Error(`duplicate & FRA probe name '&${probe.name}' (case-insensitive): ${line}`);
+      }
+      seenFraProbeNames.add(probeKey);
+      fraProbes.push(probe);
+      continue;
     }
 
     if (/format\)/i.test(line) && !line.includes('=')) {
@@ -1253,7 +1671,44 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(formatUnsupportedModelParamsError(errorIssues));
     }
   }
-  return { elements, models, warnings, modelParamIssues, meas, four, temperatureC, ...(tranMethod ? { tranMethod } : {}), ic, nodeset, jfetParasiticResistors };
+  // Guarantee generated FRA source names never collide with user-defined elements
+  // (e.g. a user literally writing `I__FRA_Z 0 a 0` alongside `@z a 0 zm`).
+  if (fraAnalyzers.length > 0) {
+    const fraIdxSet = new Set<number>();
+    for (const fa of fraAnalyzers) {
+      if (fa.sourceElementIndex !== undefined) fraIdxSet.add(fa.sourceElementIndex);
+    }
+    const usedNames = new Set<string>();
+    for (let i = 0; i < elements.length; i++) {
+      if (!fraIdxSet.has(i)) usedNames.add(elements[i]!.name.toUpperCase());
+    }
+    for (const fa of fraAnalyzers) {
+      if (fa.sourceElementIndex === undefined) continue;
+      let candidate = fa.sourceName.toUpperCase();
+      let suffix = 1;
+      while (usedNames.has(candidate)) {
+        candidate = `${fa.sourceName.toUpperCase()}__${suffix++}`;
+      }
+      usedNames.add(candidate);
+      fa.sourceName = candidate;
+      elements[fa.sourceElementIndex]!.name = candidate;
+    }
+  }
+  return {
+    elements,
+    models,
+    warnings,
+    modelParamIssues,
+    meas,
+    four,
+    temperatureC,
+    ...(tranMethod ? { tranMethod } : {}),
+    ic,
+    nodeset,
+    jfetParasiticResistors,
+    ...(fraAnalyzers.length > 0 ? { fraAnalyzers } : {}),
+    ...(fraProbes.length > 0 ? { fraProbes } : {}),
+  };
 }
 
 /**

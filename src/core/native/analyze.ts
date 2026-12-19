@@ -10,6 +10,7 @@ import type { RawFile, RawPlot, Series } from '../raw/types.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
+import { runNativeFraAnalysis } from './fra-solver.js';
 import type { TfOutVar } from './tf-noise-solver.js';
 import { applyModTrapFilter } from './tran-solver.js';
 import { extractComplexDeviceCurrents, extractRealDeviceCurrents } from './device-currents.js';
@@ -19,14 +20,14 @@ import { preprocessNativeNetlist, substituteNativeCardExprs } from './preprocess
 
 /** Single source of truth for native engine capabilities (consumed by MCP inspect). */
 export const NATIVE_CAPABILITIES = {
-  devices: ['R', 'C', 'L', 'K', 'T', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M (NMOS/PMOS/VDMOS)', 'J', 'Z', 'S', 'W', 'B', 'A (LTspice digital)', 'X (.subckt / .include / .lib)'],
-  analyses: ['.op', '.tran', '.ac', '.dc', '.tf', '.noise'],
+  devices: ['R', 'C', 'L', 'K', 'T', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M (NMOS/PMOS/VDMOS)', 'J', 'Z', 'S', 'W', 'B', 'A (LTspice digital)', 'X (.subckt / .include / .lib)', '@ (LTspice FRA analyzer)', '& (LTspice FRA probe)'],
+  analyses: ['.op', '.tran', '.ac', '.dc', '.tf', '.noise', '.fra'],
   sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL', 'EXP', 'SFFM'],
   features: [
     'recursive .include/.lib/.subckt expansion (UTF-8 & UTF-16LE), .param/{expr} evaluation (incl. mc/flat/gauss), .step param sweeps, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
     'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg,Kf,Af), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb,Kf,Af), M(NMOS/PMOS Level=1 + LTspice VDMOS + Kf,Af), J/Z(NJF/PJF/NMF/PMF: Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc,Kf,Af + AREA/M)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
-    'AC small-signal linearization around DC operating point (D/Q/M/J/Z including junction & Meyer capacitances), .tf DC small-signal transfer function & Z_in/Z_out, and .noise adjoint spectral density + integrated RMS (thermal, shot, 1/f flicker)',
+    'AC small-signal linearization around DC operating point (D/Q/M/J/Z including junction & Meyer capacitances), .tf DC small-signal transfer function & Z_in/Z_out, .noise adjoint spectral density + integrated RMS (thermal, shot, 1/f flicker), and native time-domain .fra (@/& LTspice 24 compatible loop-gain & output-impedance FRA with stability margins)',
     '.temp / .options temp=<T> temperature scaling & .dc TEMP / 2D nested .dc sweeps for diodes, BJTs, MOSFETs, JFET/MESFET (Vto/Beta/Is/Cgs/Cgd/Pb) and resistors (TC1/TC2)',
     '4-stage DC convergence chain (Newton + pnjlim/fetlim -> Gmin stepping -> Source stepping -> PTC)',
     'LTE adaptive transient with breakpoint locking & step-halving retry',
@@ -50,6 +51,7 @@ export type NativeAnalysis =
   | { kind: 'ac'; scale: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number }
   | { kind: 'dc'; source: string; start: number; stop: number; step: number; outer?: NativeDcSweepAxis }
   | { kind: 'tf'; outVar: TfOutVar; inSrc: string }
+  | { kind: 'fra'; startup: boolean }
   | {
       kind: 'noise';
       outPos: string;
@@ -70,7 +72,7 @@ export interface NativeRunResult {
   warnings: string[];
 }
 
-const ANALYSIS_RE = /^\s*\.(op|tran|ac|dc|noise|tf|pz)\b(.*)$/i;
+const ANALYSIS_RE = /^\s*\.(op|tran|ac|dc|noise|tf|pz|fra)\b(.*)$/i;
 
 function tokens(rest: string): string[] {
   return rest.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
@@ -86,6 +88,19 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
   const p = tokens(m[2]!);
 
   if (kind === 'op') return { kind: 'op' };
+
+  if (kind === 'fra') {
+    let startup = false;
+    for (const tok of p) {
+      const low = tok.toLowerCase();
+      if (low === 'startup') {
+        startup = true;
+      } else {
+        throw new Error(`.fra unsupported option '${tok}': ${trimmed}`);
+      }
+    }
+    return { kind: 'fra', startup };
+  }
 
   if (kind === 'tran') {
     const uic = p.some((t) => t.toLowerCase() === 'uic');
@@ -451,6 +466,59 @@ export function runNativeAnalysisOn(
 ): NativeRunResult {
   const analysis = parseNativeAnalysis(card);
   const warnings = validateNativeAnalysis(parsed, analysis, opts);
+
+  if (analysis.kind === 'fra') {
+    const fraRes = runNativeFraAnalysis(parsed, card, analysis.startup, opts);
+    warnings.push(...fraRes.warnings);
+    const raw: RawFile = {
+      dialect: 'ngspice',
+      encoding: 'utf8',
+      rawType: 'ascii',
+      plots: fraRes.plots,
+    };
+    const metrics = extractMetrics(raw);
+    const measurements: NativeMeasurement[] = [];
+    for (const m of fraRes.margins) {
+      if (m.crossoverHz !== undefined) {
+        measurements.push({ name: `fra_fc_${m.analyzer}`, value: m.crossoverHz, analysisType: 'fra', card });
+      }
+      if (m.phaseMarginDeg !== undefined) {
+        measurements.push({ name: `fra_pm_${m.analyzer}`, value: m.phaseMarginDeg, analysisType: 'fra', card });
+      }
+      if (m.gainMarginDb !== undefined) {
+        measurements.push({ name: `fra_gm_${m.analyzer}`, value: m.gainMarginDb, analysisType: 'fra', card });
+      }
+      if (m.gainMarginHz !== undefined) {
+        measurements.push({ name: `fra_gm_hz_${m.analyzer}`, value: m.gainMarginHz, analysisType: 'fra', card });
+      }
+    }
+    if (parsed.meas.length > 0 && raw.plots.length > 0) {
+      if (raw.plots.length === 1) {
+        measurements.push(...evaluateNativeMeasCards(parsed.meas, raw.plots[0]!, 'fra', warnings));
+      } else {
+        // Multi-analyzer FRA: dispatch each `.meas` card to the first plot that defines its variables.
+        for (const measCard of parsed.meas) {
+          let lastErr: unknown;
+          let matched = false;
+          for (const plot of raw.plots) {
+            try {
+              measurements.push(...evaluateNativeMeasCards([measCard], plot, 'fra', warnings));
+              matched = true;
+              break;
+            } catch (err) {
+              lastErr = err;
+            }
+          }
+          if (!matched && lastErr !== undefined) throw lastErr;
+        }
+      }
+    }
+    if (parsed.four.length > 0) {
+      warnings.push('.four ignored: only transient analyses are supported');
+    }
+    return { analysis, raw, metrics, measurements, warnings };
+  }
+
   const circuit = new NativeCircuit(parsed, opts);
   try {
     let raw: RawFile;
