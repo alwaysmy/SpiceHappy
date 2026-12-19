@@ -15,7 +15,10 @@ import { createWasmSolver, DenseSolver } from '../src/core/sim/sparse-solver.js'
 import { comparisonWarnings } from '../src/core/sim/execute.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES } from '../src/core/validate/compare.js';
 import { extractMetrics } from '../src/core/validate/metrics.js';
+import { SOLVERS } from '../src/solvers/registry.js';
 import type { RawPlot } from '../src/core/raw/types.js';
+
+const ngspiceAvailable = (await SOLVERS.ngspice.detect({})).available;
 
 const execFileAsync = promisify(execFile);
 const TSX_CLI = path.resolve(process.cwd(), 'src/cli/index.ts');
@@ -1879,7 +1882,7 @@ describe('native-hardening-v8 regressions', () => {
       expect(measNoise.warnings.some((w) => /\.meas ignored/i.test(w))).toBe(true);
     });
 
-    it('matches ngspice on RC thermal, BJT shot+flicker, and MOSFET thermal+flicker .noise analyses', async () => {
+    it.skipIf(!ngspiceAvailable)('matches ngspice on RC thermal, BJT shot+flicker, and MOSFET thermal+flicker .noise analyses', async () => {
       const { simulate } = await import('../src/core/sim/execute.js');
       const cases = [
         {
@@ -2059,7 +2062,7 @@ describe('native-hardening-v8 regressions', () => {
       expect(maxDiff / peak).toBeLessThan(0.02);
     });
 
-    it('matches ngspice method=gear on nonlinear Diode, BJT, and MOSFET capacitive transients', async () => {
+    it.skipIf(!ngspiceAvailable)('matches ngspice method=gear on nonlinear Diode, BJT, and MOSFET capacitive transients', async () => {
       const { simulate } = await import('../src/core/sim/execute.js');
       const cases = [
         {

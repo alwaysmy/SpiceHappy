@@ -14,6 +14,9 @@
   - Pre-compiled CSC sparsity pattern (`buildSparseTranPattern`, `stampNonlinearSparse`) with zero per-Newton-iteration Map/sort/allocation and O(1) KLU symbolic reuse (`klu_refactor`).
   - SPICE3 device bypass caching for quiescent diodes, BJTs, and MOSFETs.
   - Unified dense + sparse adaptive transient loop with 2nd-order divided-difference quadratic LTE, universal breakpoint-locking + anti-sliver lookahead, and post-breakpoint BE damping.
+- **Phase 5A Unified Sparse Adaptive & KCL Residual Convergence** (`src/core/native/circuit.ts`, `src/core/native/tran-solver.ts`, `wasm/sparse_solver.cpp`):
+  - Extended unified sparse adaptive transient (`RealFastPattern` + KLU WASM) to full `S`/`W`/`B`/`K`/`T` device coverage (smooth switches, behavioral sources, coupled inductors, Branin lossless transmission lines) with sliding-window history pruning on `T`-lines (`length > 4096`).
+  - Added VACASK-style KCL nonlinear current-residual convergence check (`checkNonlinearCurrentResidual`, covering D with `bv`/`ibv`, BJT, JFET, MOSFET + body diodes, S/W) alongside voltage delta checks, and fixed `MOS_L1_SCRATCH`/`SW_EVAL_SCRATCH` singleton aliasing and `hMax` physical cap ordering.
 - **Adversarial & Sparse Nonlinear Benchmarks**: `scripts/bench-torture.ts` (T01–T11, 11/11 PASS vs LTspice 24.1.3 & ngspice-46, 0 silent corruptions) and `scripts/bench-sparse-nonlinear.ts`.
 
 ### Fixed

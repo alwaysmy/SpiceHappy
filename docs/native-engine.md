@@ -357,7 +357,17 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 ### 9.1 四级 DC 收敛与 LTE 自适应瞬态
 - **四级 DC 工作点收敛**：直解 Newton（SPICE3 `pnjlim`/`fetlim` 结压限幅）→ Gmin stepping → Source stepping → Stage 4 伪瞬态延拓（PTC，Pseudo-Transient Continuation），覆盖强滞回锁存器、高增益差分级与陡峭齐纳击穿电路。
 - **LTE 自适应瞬态与断点锁定**：统一稠密与稀疏（`RealFastPattern`）二阶差分 LTE 自适应瞬态，支持 `.options method=trap|modtrap|gear|be`、自动锁定所有 `PULSE`/`PWL` 跳变断点、硬切换首步 BE 阻尼与步长折半重试，最终精确插值回 `.tran` 输出网格（保持 `.meas`/`.four` 契约不变）。
-- **零分配稠密 LU 与 WASM KLU 稀疏路径**：中小电路（`N <= 64`）启用零分配稠密 LU 快速路径；大规模稀疏电路走 WASM SuiteSparse KLU 2.3.6（符号复用 + 融合 `slu_factor_solve_r` + 零拷贝 `slu_nr_mos_*` NR MOSFET 内核）。
+- **零分配稠密 LU 与 WASM KLU 稀疏路径**：中小电路（`N <= 64`）启用零分配稠密 LU 快速路径；大规模稀疏电路统一走 WASM SuiteSparse KLU 2.3.6（符号复用 + 融合 `slu_factor_solve_r` + 零拷贝 `slu_nr_mos_*` NR MOSFET 内核），Phase 5A 起统一稀疏自适应瞬态已完整覆盖 `S`/`W`/`B`/`K`/`T` 器件，并引入 VACASK 风格 KCL 电流残差收敛判据。
+
+### 9.4 工程经验与数值收敛排坑录（Phase 0–5A 审计沉淀）
+本节记录 Phase 0–5A 双模型审计（DeepSeek + GPT）与基准对拍中暴露并修复的关键数值与工程坑，供后续迭代防回归：
+1. **单例 Scratch 缓冲别名污染**：`evalMosLevel1`（`MOS_L1_SCRATCH`）与 `evalSmoothSwitch`（`SW_EVAL_SCRATCH`）使用模块级单例对象避免 GC 分配；若同一函数内连续调用两次并比较前后结果（如 KCL 电流残差判据对比旧/新状态），第二次调用会原地覆写第一次返回值。**原则**：在二次调用前必须将标量字段拷贝到局部常量。
+2. **`hMax` 物理上限与默认步长顺序**：自适应瞬态中 `PULSE` 最小周期、`SIN` 最高频率（`1/(40·f)`）与 `T` 线延迟（`0.5·td`）对应的物理步长上限**必须在**默认 `dtEff` 基准确定之后再取 `Math.min`，否则会被 `dtEff` 下限反推覆盖；同时线性高速 `SIN` 与短延迟 `T` 线电路必须路由至自适应路径而非固定步长。
+3. **Branin 传输线历史缓冲内存增长**：长瞬态仿真中 `tl.histT/V1/I1/V2/I2` 无界追加会导致 O(N) 内存膨胀；需按滑窗裁剪（`length > 4096` 时保留 1 个 `<= t - td` 的插值左锚点并丢弃更早历史）。
+4. **WASM KLU 符号复用与跨 Epoch 隔离**：`klu_refactor` 复用枢轴可能因病态步发生数值漂移，必须配套 `klu_rcond > 1e-12` 守卫与残差校验，不达标时自动回退完全选主元 `klu_factor`；池化求解器在拓扑重建时必须递增 `pattern_epoch`，防止旧 `slu_nr_mos` 缓存跨电路串用；MOSFET bypass 必须同时检查过驱动裕度与饱和边界裕度，并加电流误差门限。
+5. **时域 FRA 抗纹波与子电路重映射**：开关电源环路存在强开关纹波时，纯单频 DFT 会被直流偏置与高次谐波污染，改用带 DC/谐波基函数的最小二乘（OLS）解调可显著抑制纹波泄漏；`@`/`&` 探针展平后需同步重映射子电路内部节点，避免同名碰撞。
+6. **行为源 `ddt()`/`idt()` 与 `Gear2` 断点复位**：`ddt(x)` 在表达式对消时需保持一致的导数雅可比；遇 `PULSE`/`PWL` 阶跃断点或 `idt` 触发复位时，Gear2（BDF2）历史必须重置并退回一阶 BE 首步阻尼，否则二阶外推会产生非物理振铃。
+7. **跨平台 CI 与外部求解器守卫**：仓库内置 `tools/ngspice` 仅为 Windows 二进制，Linux CI（`ubuntu-latest`）无可用 ngspice；所有涉及真实外部求解器对拍的测试都必须用 `SOLVERS.<id>.detect({})` + `it.skipIf(!available)` 守卫。
 
 ### 9.2 SPICE3 语法兼容
 - MOSFET `.model` 显式 `Level=1` 白名单放行（`Level != 1` 继续 fail-closed）。
