@@ -3519,27 +3519,31 @@ describe('native-hardening-v8 regressions', () => {
         }
       }
 
-      // P0-2c: Late-starting auxiliary clock (>2000 source breakpoints) must NOT drop >16th T-line reflections
-      const makeReflectNet = (withClock: boolean): string =>
+      // P0-2c: Unlimited T-line reflection propagation (>64 hops) + invariance under independent auxiliary clock
+      const makeReflectNet = (clockDelay: string | null): string =>
         [
           '* P0-2c T-line multi-reflection depth invariance under auxiliary clock',
           'V1 in 0 PWL(0 0 0.9n 0 1n 2 1.1n 0 200n 0)',
           'Rs in p1 1',
           'T1 p1 0 p2 0 Z0=50 TD=79n',
           'Rl p2 0 10k',
-          withClock ? 'V2 aux 0 PULSE(0 1 2u 1n 1n 3n 10n)' : 'V2 aux 0 0',
+          clockDelay ? `V2 aux 0 PULSE(0 1 ${clockDelay} 1n 1n 3n 10n)` : 'V2 aux 0 0',
           'R2 aux 0 1k',
           '.tran 1n 7.1u',
           '.end',
         ].join('\n');
-      const refNoClock = runNativeAnalysis(makeReflectNet(false), '.tran 1n 7.1u').raw.plots[0]!;
-      const refWithClock = runNativeAnalysis(makeReflectNet(true), '.tran 1n 7.1u').raw.plots[0]!;
+      const refNoClock = runNativeAnalysis(makeReflectNet(null), '.tran 1n 7.1u').raw.plots[0]!;
+      const refClock2u = runNativeAnalysis(makeReflectNet('2u'), '.tran 1n 7.1u').raw.plots[0]!;
+      const refClock6u = runNativeAnalysis(makeReflectNet('6u'), '.tran 1n 7.1u').raw.plots[0]!;
       const vNoClock = (refNoClock.series[refNoClock.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
-      const vWithClock = (refWithClock.series[refWithClock.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
-      for (const k of [1, 3, 15, 17, 19]) {
+      const vClock2u = (refClock2u.series[refClock2u.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+      const vClock6u = (refClock6u.series[refClock6u.variables.findIndex((v) => v.name === 'v(p2)')] as { kind: 'real'; data: Float64Array }).data;
+      for (const k of [1, 3, 15, 17, 19, 61, 63, 65, 67, 73]) {
         const idx = 79 * k + 1;
-        expect(Math.abs(vNoClock[idx]!)).toBeGreaterThan(2.0);
-        expect(Math.abs(vWithClock[idx]! - vNoClock[idx]!)).toBeLessThan(1e-3);
+        const expected = ((200 / 51) * (10000 / 10050)) * (((-49 / 51) * (9950 / 10050)) ** ((k - 1) / 2));
+        expect(Math.abs(vNoClock[idx]! - expected)).toBeLessThan(1e-3);
+        expect(Math.abs(vClock2u[idx]! - expected)).toBeLessThan(1e-3);
+        expect(Math.abs(vClock6u[idx]! - expected)).toBeLessThan(1e-3);
       }
 
       // P1-1: High-frequency SIN over long tstop must scale maxAdaptiveSteps without regressing steps*12

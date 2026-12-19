@@ -739,29 +739,29 @@ export function solveTranImpl(
     let wasmNrStepDataUploaded = false;
     let wasmNrStepActive = false;
 
-    // Online chronological delayed-breakpoint scheduler for lossless transmission lines (T):
-    // Schedules t_bp + td dynamically as breakpoints are reached so source edges are never
-    // starved by long clocks and memory stays bounded to the active [t, t + maxTd] window.
-    const tlineDelays: number[] = [];
-    if (this.compiledTlines.length > 0) {
-      const rawDelays: number[] = [];
-      for (let ti = 0; ti < this.compiledTlines.length; ti++) {
-        const td = this.compiledTlines[ti]!.td;
-        if (td > 0 && Number.isFinite(td)) rawDelays.push(td);
-      }
-      rawDelays.sort((a, b) => a - b);
-      for (let i = 0; i < rawDelays.length; i++) {
-        const td = rawDelays[i]!;
-        if (tlineDelays.length === 0 || td - tlineDelays[tlineDelays.length - 1]! > tTol) {
-          tlineDelays.push(td);
-        }
+    // Online traveling-wave delayed-breakpoint scheduler for lossless transmission lines (T):
+    // Mirrors SPICE3f5 TRAaccept: after landing on a breakpoint t_bp, checks each T-line's
+    // outgoing traveling waves w1 = v1 + Z0*i1 and w2 = v2 + Z0*i2 on the next accepted step
+    // and schedules t_bp + tl.td iff a genuine slope/step corner occurred on that line.
+    // Provides unlimited reflection depth while keeping unrelated clocks/matched lines noise-free.
+    const nTlines = this.compiledTlines.length;
+    const tlineBpTimes: number[] = [];
+    const MAX_TLINE_BP_HEAP = 200_000;
+    const tlineLastSched = new Float64Array(nTlines);
+    const tlinePendW1 = new Float64Array(nTlines);
+    const tlinePendW2 = new Float64Array(nTlines);
+    const tlinePendSlope1 = new Float64Array(nTlines);
+    const tlinePendSlope2 = new Float64Array(nTlines);
+    let pendingTlineBpT = nTlines > 0 ? 0 : -1;
+    if (nTlines > 0) {
+      tlineLastSched.fill(-1);
+      for (let ti = 0; ti < nTlines; ti++) {
+        const tl = this.compiledTlines[ti]!;
+        tlinePendW1[ti] = tl.histV1[0]! + tl.z0 * tl.histI1[0]!;
+        tlinePendW2[ti] = tl.histV2[0]! + tl.z0 * tl.histI2[0]!;
       }
     }
-    const tlineBpTimes: number[] = [];
-    const tlineBpDepths: number[] = [];
-    const MAX_TLINE_BP_HEAP = 200_000;
-    const MAX_TLINE_BP_DEPTH = 64;
-    const pushTlineBp = (tb: number, depth: number): void => {
+    const pushTlineBp = (tb: number): void => {
       if (!(tb > tTol && tb < tstop - tTol)) return;
       if (tlineBpTimes.length >= MAX_TLINE_BP_HEAP) {
         throw new Error(
@@ -770,22 +770,17 @@ export function solveTranImpl(
       }
       let idx = tlineBpTimes.length;
       tlineBpTimes.push(tb);
-      tlineBpDepths.push(depth);
       while (idx > 0) {
         const parent = (idx - 1) >> 1;
         if (tlineBpTimes[parent]! <= tb) break;
         tlineBpTimes[idx] = tlineBpTimes[parent]!;
-        tlineBpDepths[idx] = tlineBpDepths[parent]!;
         idx = parent;
       }
       tlineBpTimes[idx] = tb;
-      tlineBpDepths[idx] = depth;
     };
-    const popTlineBp = (): { tb: number; depth: number } => {
+    const popTlineBp = (): number => {
       const tb = tlineBpTimes[0]!;
-      const depth = tlineBpDepths[0]!;
       const lastT = tlineBpTimes.pop()!;
-      const lastD = tlineBpDepths.pop()!;
       const len = tlineBpTimes.length;
       if (len > 0) {
         let idx = 0;
@@ -796,24 +791,12 @@ export function solveTranImpl(
           const child = right < len && tlineBpTimes[right]! < tlineBpTimes[left]! ? right : left;
           if (tlineBpTimes[child]! >= lastT) break;
           tlineBpTimes[idx] = tlineBpTimes[child]!;
-          tlineBpDepths[idx] = tlineBpDepths[child]!;
           idx = child;
         }
         tlineBpTimes[idx] = lastT;
-        tlineBpDepths[idx] = lastD;
       }
-      return { tb, depth };
+      return tb;
     };
-    const scheduleTlineFrom = (tEvent: number, depth: number): void => {
-      if (tlineDelays.length === 0 || depth >= MAX_TLINE_BP_DEPTH) return;
-      const nextDepth = depth + 1;
-      for (let di = 0; di < tlineDelays.length; di++) {
-        pushTlineBp(tEvent + tlineDelays[di]!, nextDepth);
-      }
-    };
-    if (tlineDelays.length > 0 && bps.length > 0) {
-      scheduleTlineFrom(0, 0);
-    }
 
     while (t < tstop - tTol) {
       const effectiveMaxAdaptiveSteps = Math.min(
@@ -1426,14 +1409,33 @@ export function solveTranImpl(
         if (behState !== undefined) {
           this.commitBehavioralTranState(behState, tryMethod, hTry, tryMethod === 'be' ? 0 : hPrev, tNext, solVec, tranBidx);
         }
-        if (this.compiledTlines.length > 0) {
-          for (const tl of this.compiledTlines) {
+        if (nTlines > 0) {
+          const dtPend = pendingTlineBpT >= 0 ? tNext - pendingTlineBpT : 0;
+          for (let ti = 0; ti < nTlines; ti++) {
+            const tl = this.compiledTlines[ti]!;
             const k1 = tranBidx.get(tl.b1Name)!;
             const k2 = tranBidx.get(tl.b2Name)!;
             const v1 = (tl.n1p >= 0 ? stateV[tl.n1p]! : 0) - (tl.n1m >= 0 ? stateV[tl.n1m]! : 0);
             const v2 = (tl.n2p >= 0 ? stateV[tl.n2p]! : 0) - (tl.n2m >= 0 ? stateV[tl.n2m]! : 0);
             const i1 = stateI[k1 - n] ?? 0;
             const i2 = stateI[k2 - n] ?? 0;
+            if (pendingTlineBpT >= 0 && dtPend > 0) {
+              const w1Now = v1 + tl.z0 * i1;
+              const w2Now = v2 + tl.z0 * i2;
+              const s1New = (w1Now - tlinePendW1[ti]!) / dtPend;
+              const s2New = (w2Now - tlinePendW2[ti]!) / dtPend;
+              const err1 = Math.abs(s1New - tlinePendSlope1[ti]!) * dtPend;
+              const err2 = Math.abs(s2New - tlinePendSlope2[ti]!) * dtPend;
+              const tol1 = 1e-4 * Math.max(Math.abs(w1Now), Math.abs(tlinePendW1[ti]!)) + 1e-7;
+              const tol2 = 1e-4 * Math.max(Math.abs(w2Now), Math.abs(tlinePendW2[ti]!)) + 1e-7;
+              if (err1 > tol1 || err2 > tol2) {
+                const tb = pendingTlineBpT + tl.td;
+                if (tb - tlineLastSched[ti]! > tTol) {
+                  tlineLastSched[ti] = tb;
+                  pushTlineBp(tb);
+                }
+              }
+            }
             tl.histT.push(tNext);
             tl.histV1.push(v1);
             tl.histI1.push(i1);
@@ -1461,6 +1463,7 @@ export function solveTranImpl(
               }
             }
           }
+          pendingTlineBpT = -1;
         }
 
         for (let c = 0; c < nc; c++) {
@@ -1530,22 +1533,37 @@ export function solveTranImpl(
         if (hitBp && t < tstop - tTol) {
           let hitSrcBp = false;
           let hitTlineBp = false;
-          let minHitDepth = Infinity;
           while (bpIdx < bps.length && bps[bpIdx]! <= t + tTol) {
             hitSrcBp = true;
-            minHitDepth = 0;
             bpIdx++;
           }
           while (tlineBpTimes.length > 0 && tlineBpTimes[0]! <= t + tTol) {
-            const popped = popTlineBp();
+            popTlineBp();
             hitTlineBp = true;
-            if (popped.depth < minHitDepth) minHitDepth = popped.depth;
           }
           if (hitTlineBp && !hitSrcBp) {
             consumedTlineBps++;
           }
-          if (minHitDepth < Infinity) {
-            scheduleTlineFrom(t, minHitDepth);
+          if (nTlines > 0 && (hitSrcBp || hitTlineBp)) {
+            pendingTlineBpT = t;
+            for (let ti = 0; ti < nTlines; ti++) {
+              const tl = this.compiledTlines[ti]!;
+              const hLen = tl.histT.length;
+              const w1Cur = tl.histV1[hLen - 1]! + tl.z0 * tl.histI1[hLen - 1]!;
+              const w2Cur = tl.histV2[hLen - 1]! + tl.z0 * tl.histI2[hLen - 1]!;
+              tlinePendW1[ti] = w1Cur;
+              tlinePendW2[ti] = w2Cur;
+              if (hLen >= 2) {
+                const dtPrev = tl.histT[hLen - 1]! - tl.histT[hLen - 2]!;
+                const w1Prev = tl.histV1[hLen - 2]! + tl.z0 * tl.histI1[hLen - 2]!;
+                const w2Prev = tl.histV2[hLen - 2]! + tl.z0 * tl.histI2[hLen - 2]!;
+                tlinePendSlope1[ti] = dtPrev > 0 ? (w1Cur - w1Prev) / dtPrev : 0;
+                tlinePendSlope2[ti] = dtPrev > 0 ? (w2Cur - w2Prev) / dtPrev : 0;
+              } else {
+                tlinePendSlope1[ti] = 0;
+                tlinePendSlope2[ti] = 0;
+              }
+            }
           }
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
           // and fast edges are resolved accurately before resuming 2nd-order Trap/Gear2
