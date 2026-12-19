@@ -568,27 +568,89 @@ export interface CompiledMos {
   hasCap: boolean;
 }
 
+/** Public transient integration methods selectable via `.options method=...` or `solveTran`. */
+export type NativeTranMethod = 'be' | 'trap' | 'modtrap' | 'gear';
+
+/** Per-step internal integrator (`modtrap` runs Trap internally + 3-point post-filter on output). */
+export type StepIntegrator = 'be' | 'trap' | 'gear';
+
+/**
+ * Unified 1-step / 2-step companion coefficients for `dx/dt`:
+ *   dx/dt ≈ a0 * x_n - (a1 * x_{n-1} - a2 * x_{n-2} + b1 * xdot_{n-1})
+ * - BE:    a0 = 1/h,             a1 = 1/h,       a2 = 0,               b1 = 0
+ * - Trap:  a0 = 2/h,             a1 = 2/h,       a2 = 0,               b1 = 1
+ * - Gear2: a0 = (1+2r)/(h(1+r)), a1 = (1+r)/h,   a2 = r^2/(h(1+r)),    b1 = 0
+ *   where r = h / hPrev (falls back to BE when hPrev <= 0).
+ */
+export interface StepIntegratorCoeffs {
+  readonly method: StepIntegrator;
+  readonly a0: number;
+  readonly a1: number;
+  readonly a2: number;
+  readonly b1: number;
+}
+
+export function stepIntegratorCoeffs(
+  method: StepIntegrator,
+  dt: number,
+  dtPrev = 0,
+): StepIntegratorCoeffs {
+  if (!(dt > 0) || !Number.isFinite(dt)) return { method: 'be', a0: 0, a1: 0, a2: 0, b1: 0 };
+  if (method === 'trap') {
+    const k = 2 / dt;
+    return { method: 'trap', a0: k, a1: k, a2: 0, b1: 1 };
+  }
+  if (method === 'gear' && dtPrev > 0 && Number.isFinite(dtPrev)) {
+    const invDt = 1 / dt;
+    const invDtPrev = 1 / dtPrev;
+    const invSum = 1 / (dt + dtPrev);
+    return {
+      method: 'gear',
+      a0: invDt + invSum,
+      a1: invDt + invDtPrev,
+      a2: (dt * invSum) * invDtPrev,
+      b1: 0,
+    };
+  }
+  const k = 1 / dt;
+  return { method: 'be', a0: k, a1: k, a2: 0, b1: 0 };
+}
+
 export interface NonlinearCapState {
   dQPrev: Float64Array;
+  dQPrev2: Float64Array;
   dIPrev: Float64Array;
   bQbePrev: Float64Array;
+  bQbePrev2: Float64Array;
   bIbePrev: Float64Array;
   bQbcPrev: Float64Array;
+  bQbcPrev2: Float64Array;
   bIbcPrev: Float64Array;
   mQbdPrev: Float64Array;
+  mQbdPrev2: Float64Array;
   mIbdPrev: Float64Array;
   mQbsPrev: Float64Array;
+  mQbsPrev2: Float64Array;
   mIbsPrev: Float64Array;
   mQgdPrev: Float64Array;
+  mQgdPrev2: Float64Array;
   mCgsPrev: Float64Array;
   mIgsPrev: Float64Array;
+  mVgsPrev: Float64Array;
+  mDqGsPrev: Float64Array;
   mCgdPrev: Float64Array;
   mIgdPrev: Float64Array;
+  mVgdPrev: Float64Array;
+  mDqGdPrev: Float64Array;
   mCgbPrev: Float64Array;
   mIgbPrev: Float64Array;
+  mVgbPrev: Float64Array;
+  mDqGbPrev: Float64Array;
   jQgsPrev: Float64Array;
+  jQgsPrev2: Float64Array;
   jIgsPrev: Float64Array;
   jQgdPrev: Float64Array;
+  jQgdPrev2: Float64Array;
   jIgdPrev: Float64Array;
 }
 

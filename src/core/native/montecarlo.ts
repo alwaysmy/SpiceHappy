@@ -260,6 +260,7 @@ function cloneNetlist(nl: NativeNetlist): NativeNetlist {
     meas: [...nl.meas],
     four: [...nl.four],
     temperatureC: nl.temperatureC,
+    ...(nl.tranMethod !== undefined ? { tranMethod: nl.tranMethod } : {}),
     // `.ic` / `.nodeset` 属于分析初值语义，与参数扰动无关，原样保留。
     ic: {
       nodeVoltages: new Map(nl.ic.nodeVoltages),
@@ -425,7 +426,7 @@ function executeMonteCarloSlice(
       } else if (canFastTran && parsedAnalysis.kind === 'tran') {
         const circuit = new NativeCircuit(workNl, nativeOptions);
         try {
-          const tr = circuit.solveTran(parsedAnalysis.tstop, parsedAnalysis.tstep, 'trap', { uic: parsedAnalysis.uic, tstart: parsedAnalysis.tstart, ...(parsedAnalysis.tmax != null ? { tmax: parsedAnalysis.tmax } : {}) });
+          const tr = circuit.solveTran(parsedAnalysis.tstop, parsedAnalysis.tstep, workNl.tranMethod ?? 'trap', { uic: parsedAnalysis.uic, tstart: parsedAnalysis.tstart, ...(parsedAnalysis.tmax != null ? { tmax: parsedAnalysis.tmax } : {}) });
           const trace = tr.voltages[nodeName];
           if (!trace || trace.length === 0) {
             throw new Error(`measure ${measure.node}:${measure.mode} not found in result`);

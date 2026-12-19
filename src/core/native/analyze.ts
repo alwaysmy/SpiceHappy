@@ -11,6 +11,7 @@ import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
 import type { TfOutVar } from './tf-noise-solver.js';
+import { applyModTrapFilter } from './tran-solver.js';
 import { extractComplexDeviceCurrents, extractRealDeviceCurrents } from './device-currents.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber, rescaleParsedForTemp, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
@@ -482,10 +483,12 @@ export function runNativeAnalysisOn(
     } else if (analysis.kind === 'tran') {
       // SPICE .tran 语义：tmax 钳制固定步长（min(tstep,tmax)）；tstart 之后才输出采样。
       // 内部仍从 0 积分（固定步长没有稳态捷径），因此指标/波形只覆盖 [tstart, tstop]。
-      const result = circuit.solveTran(analysis.tstop, analysis.tstep, 'trap', {
+      const tranMethod = parsed.tranMethod ?? 'trap';
+      const result = circuit.solveTran(analysis.tstop, analysis.tstep, tranMethod, {
         uic: analysis.uic,
         ...(analysis.tstart > 0 ? { tstart: analysis.tstart } : {}),
         ...(analysis.tmax !== null ? { tmax: analysis.tmax } : {}),
+        ...(tranMethod === 'modtrap' ? { deferModTrap: true } : {}),
       });
       warnings.push(...result.warnings);
       const existingBranches = new Set(Object.keys(result.branchCurrents).map((k) => `i(${k.toLowerCase()})`));
@@ -497,13 +500,20 @@ export function runNativeAnalysisOn(
         result.capCurrents,
         result.nlCapCurrents,
       );
+      const allSeries = [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents), ...deviceCurrents];
+      if (tranMethod === 'modtrap') {
+        const outLen = result.times.length;
+        for (const s of allSeries) {
+          if (s.data.kind === 'real') applyModTrapFilter(s.data.data, outLen);
+        }
+      }
       const plot = rawPlot(
         'Transient Analysis',
         'Transient Analysis',
         card,
         'time',
         result.times,
-        [...nodeSeries(circuit, result.voltages), ...branchSeries(result.branchCurrents), ...deviceCurrents],
+        allSeries,
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
     } else if (analysis.kind === 'ac') {

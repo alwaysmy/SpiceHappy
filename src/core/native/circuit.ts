@@ -56,6 +56,9 @@ import {
   CompiledDiode,
   CompiledBjt,
   CompiledMos,
+  NativeTranMethod,
+  StepIntegrator,
+  stepIntegratorCoeffs,
   NonlinearCapState,
   EPS_OX,
   bjtChargeAndCap,
@@ -845,11 +848,13 @@ export class NativeCircuit {
     mode: 'dc' | 'tran' | 'init',
     size: number,
     dt: number,
-    method: 'be' | 'trap',
+    method: StepIntegrator,
     indRser = 0,
+    dtPrev = 0,
   ): { baseA: Float64Array; bidx: Map<string, number> } {
     const baseA = new Float64Array(size * size);
     const bidx = this.branchIdxMap(mode);
+    const tranA0 = mode === 'tran' ? stepIntegratorCoeffs(method, dt, dtPrev).a0 : 0;
     const addG = (ii: number, jj: number, y: number): void => {
       if (ii >= 0) baseA[ii * size + ii]! += y;
       if (jj >= 0) baseA[jj * size + jj]! += y;
@@ -882,7 +887,7 @@ export class NativeCircuit {
             addBranch(i, j, k);
           } else if (mode === 'tran') {
             if (!(dt > 0)) throw new Error('transient step dt must be positive');
-            addG(i, j, (method === 'trap' ? 2 : 1) * value / dt);
+            addG(i, j, tranA0 * value);
           }
           break;
         case 'L':
@@ -892,7 +897,7 @@ export class NativeCircuit {
             if (k === undefined) throw new Error(`inductor ${e.name} has no branch row`);
             addBranch(i, j, k);
             if (mode === 'tran') {
-              baseA[k * size + k]! -= (method === 'trap' ? 2 : 1) * value / dt;
+              baseA[k * size + k]! -= tranA0 * value;
             } else if (mode === 'dc' && indRser > 0) {
               baseA[k * size + k]! -= indRser;
             }
@@ -1335,25 +1340,39 @@ export class NativeCircuit {
     const nj = this.compiledJfets.length;
     const st: NonlinearCapState = {
       dQPrev: new Float64Array(nd),
+      dQPrev2: new Float64Array(nd),
       dIPrev: new Float64Array(nd),
       bQbePrev: new Float64Array(nb),
+      bQbePrev2: new Float64Array(nb),
       bIbePrev: new Float64Array(nb),
       bQbcPrev: new Float64Array(nb),
+      bQbcPrev2: new Float64Array(nb),
       bIbcPrev: new Float64Array(nb),
       mQbdPrev: new Float64Array(nm),
+      mQbdPrev2: new Float64Array(nm),
       mIbdPrev: new Float64Array(nm),
       mQbsPrev: new Float64Array(nm),
+      mQbsPrev2: new Float64Array(nm),
       mIbsPrev: new Float64Array(nm),
       mQgdPrev: new Float64Array(nm),
+      mQgdPrev2: new Float64Array(nm),
       mCgsPrev: new Float64Array(nm),
       mIgsPrev: new Float64Array(nm),
+      mVgsPrev: new Float64Array(nm),
+      mDqGsPrev: new Float64Array(nm),
       mCgdPrev: new Float64Array(nm),
       mIgdPrev: new Float64Array(nm),
+      mVgdPrev: new Float64Array(nm),
+      mDqGdPrev: new Float64Array(nm),
       mCgbPrev: new Float64Array(nm),
       mIgbPrev: new Float64Array(nm),
+      mVgbPrev: new Float64Array(nm),
+      mDqGbPrev: new Float64Array(nm),
       jQgsPrev: new Float64Array(nj),
+      jQgsPrev2: new Float64Array(nj),
       jIgsPrev: new Float64Array(nj),
       jQgdPrev: new Float64Array(nj),
+      jQgdPrev2: new Float64Array(nj),
       jIgdPrev: new Float64Array(nj),
     };
     for (let d = 0; d < nd; d++) {
@@ -1361,7 +1380,9 @@ export class NativeCircuit {
       if (!dev.hasCap) continue;
       const vdi = vd[d]!;
       const arg = Math.max(-80, Math.min(80, vdi / dev.nvt));
-      st.dQPrev[d] = diodeChargeAndCap(dev, vdi, dev.isat * (Math.exp(arg) - 1), 0).q;
+      const q0 = diodeChargeAndCap(dev, vdi, dev.isat * (Math.exp(arg) - 1), 0).q;
+      st.dQPrev[d] = q0;
+      st.dQPrev2[d] = q0;
     }
     for (let q = 0; q < nb; q++) {
       const dev = this.compiledBjts[q]!;
@@ -1372,19 +1393,38 @@ export class NativeCircuit {
       const ec = Math.max(-50, Math.min(50, vbc / dev.vtr));
       const qc = bjtChargeAndCap(dev, vbe, vbc, dev.isat * (Math.exp(eb) - 1), dev.isat * (Math.exp(ec) - 1), 0, 0);
       st.bQbePrev[q] = qc.qbe;
+      st.bQbePrev2[q] = qc.qbe;
       st.bQbcPrev[q] = qc.qbc;
+      st.bQbcPrev2[q] = qc.qbc;
     }
     for (let m = 0; m < nm; m++) {
       const dev = this.compiledMos[m]!;
       if (!dev.hasCap) continue;
       const b = 5 * m;
-      const c = evalMosCaps(dev, vm[b]!, vm[b + 1]!, vm[b + 2]!, vm[b + 3]!, vm[b + 4]!);
+      const vgs = vm[b]!;
+      const vds = vm[b + 1]!;
+      const vsb = vm[b + 2]!;
+      const vbd = vm[b + 3]!;
+      const vbs = vm[b + 4]!;
+      const c = evalMosCaps(dev, vgs, vds, vsb, vbd, vbs);
       st.mQbdPrev[m] = c.qbd;
+      st.mQbdPrev2[m] = c.qbd;
       st.mQbsPrev[m] = c.qbs;
+      st.mQbsPrev2[m] = c.qbs;
       st.mQgdPrev[m] = c.qgd;
+      st.mQgdPrev2[m] = c.qgd;
       st.mCgsPrev[m] = c.cgs;
       st.mCgdPrev[m] = c.cgd;
       st.mCgbPrev[m] = c.cgb;
+      const vgsExt = dev.pol * vgs;
+      const vgdExt = dev.pol * (vgs - vds);
+      const vgbExt = dev.pol * (vgs - vbs);
+      st.mVgsPrev[m] = vgsExt;
+      st.mDqGsPrev[m] = 0;
+      st.mVgdPrev[m] = vgdExt;
+      st.mDqGdPrev[m] = 0;
+      st.mVgbPrev[m] = vgbExt;
+      st.mDqGbPrev[m] = 0;
     }
     if (curX) {
       for (let ji = 0; ji < nj; ji++) {
@@ -1395,7 +1435,9 @@ export class NativeCircuit {
         const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
         const jc = evalJfetCaps(dev, vgVal - vsVal, vdVal - vsVal);
         st.jQgsPrev[ji] = jc.qgs;
+        st.jQgsPrev2[ji] = jc.qgs;
         st.jQgdPrev[ji] = jc.qgd;
+        st.jQgdPrev2[ji] = jc.qgd;
       }
     }
     return st;
@@ -1403,23 +1445,27 @@ export class NativeCircuit {
 
   /** @internal */ commitNonlinearCapState(
     st: NonlinearCapState,
-    method: 'be' | 'trap',
+    method: StepIntegrator,
     dt: number,
     vd: Float64Array,
     vb: Float64Array,
     vm: Float64Array,
     prevVm: Float64Array,
     curX: Float64Array,
+    dtPrev = 0,
   ): void {
-    const alpha = method === 'trap' ? 2 / dt : 1 / dt;
-    const isTrap = method === 'trap';
+    const ic = stepIntegratorCoeffs(method, dt, dtPrev);
+    const { a0, a1, a2, b1 } = ic;
     for (let d = 0; d < this.compiledDiodes.length; d++) {
       const dev = this.compiledDiodes[d]!;
       if (!dev.hasCap) continue;
       const vdi = vd[d]!;
       const arg = Math.max(-80, Math.min(80, vdi / dev.nvt));
       const qNow = diodeChargeAndCap(dev, vdi, dev.isat * (Math.exp(arg) - 1), 0).q;
-      st.dIPrev[d] = alpha * (qNow - st.dQPrev[d]!) - (isTrap ? st.dIPrev[d]! : 0);
+      const qPrev = st.dQPrev[d]!;
+      const qPrev2 = st.dQPrev2[d]!;
+      st.dIPrev[d] = a0 * qNow - (a1 * qPrev - a2 * qPrev2 + b1 * st.dIPrev[d]!);
+      st.dQPrev2[d] = qPrev;
       st.dQPrev[d] = qNow;
     }
     for (let q = 0; q < this.compiledBjts.length; q++) {
@@ -1430,8 +1476,12 @@ export class NativeCircuit {
       const eb = Math.max(-50, Math.min(50, vbe / dev.vtf));
       const ec = Math.max(-50, Math.min(50, vbc / dev.vtr));
       const qc = bjtChargeAndCap(dev, vbe, vbc, dev.isat * (Math.exp(eb) - 1), dev.isat * (Math.exp(ec) - 1), 0, 0);
-      st.bIbePrev[q] = alpha * (qc.qbe - st.bQbePrev[q]!) - (isTrap ? st.bIbePrev[q]! : 0);
-      st.bIbcPrev[q] = alpha * (qc.qbc - st.bQbcPrev[q]!) - (isTrap ? st.bIbcPrev[q]! : 0);
+      const qbePrev = st.bQbePrev[q]!;
+      const qbcPrev = st.bQbcPrev[q]!;
+      st.bIbePrev[q] = a0 * qc.qbe - (a1 * qbePrev - a2 * st.bQbePrev2[q]! + b1 * st.bIbePrev[q]!);
+      st.bIbcPrev[q] = a0 * qc.qbc - (a1 * qbcPrev - a2 * st.bQbcPrev2[q]! + b1 * st.bIbcPrev[q]!);
+      st.bQbePrev2[q] = qbePrev;
+      st.bQbcPrev2[q] = qbcPrev;
       st.bQbePrev[q] = qc.qbe;
       st.bQbcPrev[q] = qc.qbc;
     }
@@ -1444,24 +1494,42 @@ export class NativeCircuit {
       const vsb = vm[b + 2]!;
       const vbd = vm[b + 3]!;
       const vbs = vm[b + 4]!;
-      const pVgs = prevVm[b]!;
-      const pVds = prevVm[b + 1]!;
-      const pVbs = prevVm[b + 4]!;
       const c = evalMosCaps(dev, vgs, vds, vsb, vbd, vbs);
-      const dvgs = dev.pol * (vgs - pVgs);
-      const dvgd = dev.pol * ((vgs - vds) - (pVgs - pVds));
-      const dvgb = dev.pol * ((vgs - vbs) - (pVgs - pVbs));
-      st.mIgsPrev[m] = alpha * 0.5 * (c.cgs + st.mCgsPrev[m]!) * dvgs - (isTrap ? st.mIgsPrev[m]! : 0);
+      const vgsExt = dev.pol * vgs;
+      const vgdExt = dev.pol * (vgs - vds);
+      const vgbExt = dev.pol * (vgs - vbs);
+      const pVgsExt = st.mVgsPrev[m]!;
+      const pVgdExt = st.mVgdPrev[m]!;
+      const pVgbExt = st.mVgbPrev[m]!;
+      const cgsEff = 0.5 * (c.cgs + st.mCgsPrev[m]!);
+      const cgdEff = 0.5 * (c.cgd + st.mCgdPrev[m]!);
+      const cgbEff = 0.5 * (c.cgb + st.mCgbPrev[m]!);
+      const dqGs = cgsEff * (vgsExt - pVgsExt);
+      const dqGd = cgdEff * (vgdExt - pVgdExt);
+      const dqGb = cgbEff * (vgbExt - pVgbExt);
+      st.mIgsPrev[m] = a0 * dqGs - a2 * st.mDqGsPrev[m]! - b1 * st.mIgsPrev[m]!;
+      const qGdPrev = st.mQgdPrev[m]!;
       st.mIgdPrev[m] = dev.isVdmos
-        ? dev.pol * alpha * (c.qgd - st.mQgdPrev[m]!) - (isTrap ? st.mIgdPrev[m]! : 0)
-        : alpha * 0.5 * (c.cgd + st.mCgdPrev[m]!) * dvgd - (isTrap ? st.mIgdPrev[m]! : 0);
-      st.mIgbPrev[m] = alpha * 0.5 * (c.cgb + st.mCgbPrev[m]!) * dvgb - (isTrap ? st.mIgbPrev[m]! : 0);
+        ? dev.pol * (a0 * c.qgd - a1 * qGdPrev + a2 * st.mQgdPrev2[m]!) - b1 * st.mIgdPrev[m]!
+        : a0 * dqGd - a2 * st.mDqGdPrev[m]! - b1 * st.mIgdPrev[m]!;
+      st.mIgbPrev[m] = a0 * dqGb - a2 * st.mDqGbPrev[m]! - b1 * st.mIgbPrev[m]!;
       st.mCgsPrev[m] = c.cgs;
       st.mCgdPrev[m] = c.cgd;
       st.mCgbPrev[m] = c.cgb;
+      st.mDqGsPrev[m] = dqGs;
+      st.mVgsPrev[m] = vgsExt;
+      st.mDqGdPrev[m] = dqGd;
+      st.mVgdPrev[m] = vgdExt;
+      st.mDqGbPrev[m] = dqGb;
+      st.mVgbPrev[m] = vgbExt;
+      st.mQgdPrev2[m] = qGdPrev;
       st.mQgdPrev[m] = c.qgd;
-      st.mIbdPrev[m] = alpha * (c.qbd - st.mQbdPrev[m]!) - (isTrap ? st.mIbdPrev[m]! : 0);
-      st.mIbsPrev[m] = alpha * (c.qbs - st.mQbsPrev[m]!) - (isTrap ? st.mIbsPrev[m]! : 0);
+      const qBdPrev = st.mQbdPrev[m]!;
+      const qBsPrev = st.mQbsPrev[m]!;
+      st.mIbdPrev[m] = a0 * c.qbd - (a1 * qBdPrev - a2 * st.mQbdPrev2[m]! + b1 * st.mIbdPrev[m]!);
+      st.mIbsPrev[m] = a0 * c.qbs - (a1 * qBsPrev - a2 * st.mQbsPrev2[m]! + b1 * st.mIbsPrev[m]!);
+      st.mQbdPrev2[m] = qBdPrev;
+      st.mQbsPrev2[m] = qBsPrev;
       st.mQbdPrev[m] = c.qbd;
       st.mQbsPrev[m] = c.qbs;
     }
@@ -1473,12 +1541,17 @@ export class NativeCircuit {
         const vgVal = dev.g >= 0 ? curX[dev.g]! : 0;
         const vsVal = dev.s >= 0 ? curX[dev.s]! : 0;
         const jc = evalJfetCaps(dev, vgVal - vsVal, vdVal - vsVal);
-        st.jIgsPrev[ji] = alpha * (jc.qgs - st.jQgsPrev[ji]!) - (isTrap ? st.jIgsPrev[ji]! : 0);
-        st.jIgdPrev[ji] = alpha * (jc.qgd - st.jQgdPrev[ji]!) - (isTrap ? st.jIgdPrev[ji]! : 0);
+        const qGsPrev = st.jQgsPrev[ji]!;
+        const qGdPrev = st.jQgdPrev[ji]!;
+        st.jIgsPrev[ji] = a0 * jc.qgs - (a1 * qGsPrev - a2 * st.jQgsPrev2[ji]! + b1 * st.jIgsPrev[ji]!);
+        st.jIgdPrev[ji] = a0 * jc.qgd - (a1 * qGdPrev - a2 * st.jQgdPrev2[ji]! + b1 * st.jIgdPrev[ji]!);
+        st.jQgsPrev2[ji] = qGsPrev;
+        st.jQgdPrev2[ji] = qGdPrev;
         st.jQgsPrev[ji] = jc.qgs;
         st.jQgdPrev[ji] = jc.qgd;
       }
     }
+    void prevVm;
   }
 
   /**
@@ -1497,15 +1570,17 @@ export class NativeCircuit {
     prevVd?: Float64Array,
     prevVb?: Float64Array,
     prevVm?: Float64Array,
-    method: 'be' | 'trap' = 'be',
+    method: StepIntegrator = 'be',
     capState?: NonlinearCapState,
     curX?: Float64Array,
     vj?: Float64Array,
+    dtPrev = 0,
   ): void {
     const data = plan.pattern.data;
-    const isTrap = method === 'trap';
-    const capKey = dt > 0 ? (isTrap ? -dt : dt) : 0;
-    const alpha = dt > 0 ? (isTrap ? 2 / dt : 1 / dt) : 0;
+    const ic = stepIntegratorCoeffs(method, dt, dtPrev);
+    const { a0: alpha, a1, a2, b1 } = ic;
+    const isMultiStep = method === 'trap' || method === 'gear';
+    const capKey = dt > 0 ? (method === 'trap' ? -dt : method === 'gear' ? -2 * dt : dt) : 0;
 
     // 1. Diodes (with bypass)
     const diodes = this.compiledDiodes;
@@ -1518,7 +1593,7 @@ export class NativeCircuit {
       let ieq: number;
       if (
         plan.dCacheValid[d] === 1 &&
-        !(dev.hasCap && isTrap && capState !== undefined) &&
+        !(dev.hasCap && isMultiStep && capState !== undefined) &&
         Math.abs(vdi - plan.dCacheV[d]!) <= 1e-5 * Math.max(Math.abs(vdi), Math.abs(plan.dCacheV[d]!)) + 1e-7 &&
         (!dev.hasCap || (capKey === plan.dCacheDt[d]! && pv === plan.dCachePrevV[d]!))
       ) {
@@ -1565,17 +1640,19 @@ export class NativeCircuit {
         if (dt > 0 && dev.hasCap && (capState !== undefined || prevVd !== undefined)) {
           const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);
           let qPrev: number;
+          let qPrev2 = 0;
           let iPrev: number;
           if (capState !== undefined) {
             qPrev = capState.dQPrev[d]!;
-            iPrev = isTrap ? capState.dIPrev[d]! : 0;
+            qPrev2 = capState.dQPrev2[d]!;
+            iPrev = b1 * capState.dIPrev[d]!;
           } else {
             const pArg = pv / nvt;
             const pEx = pArg > 80 ? Math.exp(80) * (1 + pArg - 80) : pArg < -80 ? Math.exp(-80) : Math.exp(pArg);
             qPrev = diodeChargeAndCap(dev, pv, dev.isat * (pEx - 1), 0).q;
             iPrev = 0;
           }
-          idd += alpha * (nowQC.q - qPrev) - iPrev;
+          idd += alpha * nowQC.q - (a1 * qPrev - a2 * qPrev2 + iPrev);
           gd += alpha * nowQC.cap;
         }
         ieq = idd - gd * vdi;
@@ -1614,7 +1691,7 @@ export class NativeCircuit {
       let ieqCe: number;
       if (
         plan.bCacheValid[q] === 1 &&
-        !(dev.hasCap && isTrap && capState !== undefined) &&
+        !(dev.hasCap && isMultiStep && capState !== undefined) &&
         Math.abs(vbe - plan.bCacheV[2 * q]!) <= 1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7 &&
         Math.abs(vbc - plan.bCacheV[2 * q + 1]!) <= 1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7 &&
         (!dev.hasCap || (capKey === plan.bCacheDt[q]! && pVbe === plan.bCachePrevV[2 * q]! && pVbc === plan.bCachePrevV[2 * q + 1]!))
@@ -1642,13 +1719,17 @@ export class NativeCircuit {
           );
           let qbePrev: number;
           let qbcPrev: number;
+          let qbePrev2 = 0;
+          let qbcPrev2 = 0;
           let ibePrev: number;
           let ibcPrev: number;
           if (capState !== undefined) {
             qbePrev = capState.bQbePrev[q]!;
             qbcPrev = capState.bQbcPrev[q]!;
-            ibePrev = isTrap ? capState.bIbePrev[q]! : 0;
-            ibcPrev = isTrap ? capState.bIbcPrev[q]! : 0;
+            qbePrev2 = capState.bQbePrev2[q]!;
+            qbcPrev2 = capState.bQbcPrev2[q]!;
+            ibePrev = b1 * capState.bIbePrev[q]!;
+            ibcPrev = b1 * capState.bIbcPrev[q]!;
           } else {
             let peb = pVbe / dev.vtf;
             if (peb > 50) peb = 50;
@@ -1665,9 +1746,9 @@ export class NativeCircuit {
             ibcPrev = 0;
           }
           const gCapBe = alpha * nowQC.cbe;
-          const iCapBe = alpha * (nowQC.qbe - qbePrev) - ibePrev;
+          const iCapBe = alpha * nowQC.qbe - (a1 * qbePrev - a2 * qbePrev2 + ibePrev);
           const gCapBc = alpha * nowQC.cbc;
-          const iCapBc = alpha * (nowQC.qbc - qbcPrev) - ibcPrev;
+          const iCapBc = alpha * nowQC.qbc - (a1 * qbcPrev - a2 * qbcPrev2 + ibcPrev);
           gbe += gCapBe;
           gbc += gCapBc;
           ieqBe += pol * (iCapBe - gCapBe * vbe);
@@ -1851,7 +1932,7 @@ export class NativeCircuit {
         let ieqGb = 0;
         if (
           plan.mCacheValid[m] === 1 &&
-          !(hasCap && isTrap && capState !== undefined) &&
+          !(hasCap && isMultiStep && capState !== undefined) &&
           Math.abs(vgs - plan.mCacheV[baseM]!) <= 1e-5 * Math.max(Math.abs(vgs), Math.abs(plan.mCacheV[baseM]!)) + 1e-7 &&
           Math.abs(vds - plan.mCacheV[baseM + 1]!) <= 1e-5 * Math.max(Math.abs(vds), Math.abs(plan.mCacheV[baseM + 1]!)) + 1e-7 &&
           Math.abs(vsb - plan.mCacheV[baseM + 2]!) <= 1e-5 * Math.max(Math.abs(vsb), Math.abs(plan.mCacheV[baseM + 2]!)) + 1e-7 &&
@@ -1946,34 +2027,43 @@ export class NativeCircuit {
             const cgbEff = 0.5 * (nowC.cgb + cgbPrev);
             if (cgsEff > 0) {
               gGs = cgsEff * alpha;
-              ieqGs = -gGs * (dev.pol * pVgs) - (isTrap && capState !== undefined ? capState.mIgsPrev[m]! : 0);
+              const vGsPrev = capState !== undefined ? capState.mVgsPrev[m]! : dev.pol * pVgs;
+              const dqGsPrev = capState !== undefined ? capState.mDqGsPrev[m]! : 0;
+              ieqGs = -gGs * vGsPrev - a2 * dqGsPrev - (capState !== undefined ? b1 * capState.mIgsPrev[m]! : 0);
             }
             if (dev.isVdmos) {
               if (nowC.cgd > 0 || dev.cgdmax > 0 || dev.cgdmin > 0) {
                 gGd = nowC.cgd * alpha;
                 const qGdPrev = capState !== undefined ? capState.mQgdPrev[m]! : prevC!.qgd;
-                const iGdCap = alpha * (nowC.qgd - qGdPrev) - (isTrap && capState !== undefined ? dev.pol * capState.mIgdPrev[m]! : 0);
+                const qGdPrev2 = capState !== undefined ? capState.mQgdPrev2[m]! : qGdPrev;
+                const iGdCap = alpha * nowC.qgd - (a1 * qGdPrev - a2 * qGdPrev2 + (capState !== undefined ? b1 * dev.pol * capState.mIgdPrev[m]! : 0));
                 ieqGd = dev.pol * (iGdCap - gGd * (vgs - vds));
               }
             } else if (cgdEff > 0) {
               gGd = cgdEff * alpha;
-              ieqGd = -gGd * (dev.pol * (pVgs - pVds)) - (isTrap && capState !== undefined ? capState.mIgdPrev[m]! : 0);
+              const vGdPrev = capState !== undefined ? capState.mVgdPrev[m]! : dev.pol * (pVgs - pVds);
+              const dqGdPrev = capState !== undefined ? capState.mDqGdPrev[m]! : 0;
+              ieqGd = -gGd * vGdPrev - a2 * dqGdPrev - (capState !== undefined ? b1 * capState.mIgdPrev[m]! : 0);
             }
             if (cgbEff > 0) {
               gGb = cgbEff * alpha;
-              ieqGb = -gGb * (dev.pol * (pVgs - pVbs)) - (isTrap && capState !== undefined ? capState.mIgbPrev[m]! : 0);
+              const vGbPrev = capState !== undefined ? capState.mVgbPrev[m]! : dev.pol * (pVgs - pVbs);
+              const dqGbPrev = capState !== undefined ? capState.mDqGbPrev[m]! : 0;
+              ieqGb = -gGb * vGbPrev - a2 * dqGbPrev - (capState !== undefined ? b1 * capState.mIgbPrev[m]! : 0);
             }
             if (nowC.cbd > 0 || dev.czbd > 0) {
               const gBdCap = nowC.cbd * alpha;
               const qBdPrev = capState !== undefined ? capState.mQbdPrev[m]! : prevC!.qbd;
-              const iBdCap = alpha * (nowC.qbd - qBdPrev) - (isTrap && capState !== undefined ? capState.mIbdPrev[m]! : 0);
+              const qBdPrev2 = capState !== undefined ? capState.mQbdPrev2[m]! : qBdPrev;
+              const iBdCap = alpha * nowC.qbd - (a1 * qBdPrev - a2 * qBdPrev2 + (capState !== undefined ? b1 * capState.mIbdPrev[m]! : 0));
               gbd += gBdCap;
               ieqBd += dev.pol * (iBdCap - gBdCap * vbd);
             }
             if (nowC.cbs > 0 || dev.czbs > 0) {
               const gBsCap = nowC.cbs * alpha;
               const qBsPrev = capState !== undefined ? capState.mQbsPrev[m]! : prevC!.qbs;
-              const iBsCap = alpha * (nowC.qbs - qBsPrev) - (isTrap && capState !== undefined ? capState.mIbsPrev[m]! : 0);
+              const qBsPrev2 = capState !== undefined ? capState.mQbsPrev2[m]! : qBsPrev;
+              const iBsCap = alpha * nowC.qbs - (a1 * qBsPrev - a2 * qBsPrev2 + (capState !== undefined ? b1 * capState.mIbsPrev[m]! : 0));
               gbs += gBsCap;
               ieqBs += dev.pol * (iBsCap - gBsCap * vbs);
             }
@@ -2063,13 +2153,13 @@ export class NativeCircuit {
           const nowC = evalJfetCaps(dev, vgs, vds);
           if (nowC.cgs > 0) {
             const gGsCap = nowC.cgs * alpha;
-            const iGsCap = alpha * (nowC.qgs - capState.jQgsPrev[ji]!) - (isTrap ? capState.jIgsPrev[ji]! : 0);
+            const iGsCap = alpha * nowC.qgs - (a1 * capState.jQgsPrev[ji]! - a2 * capState.jQgsPrev2[ji]! + b1 * capState.jIgsPrev[ji]!);
             gGsTot += gGsCap;
             ieqGsTot += dev.pol * iGsCap - gGsCap * vgs;
           }
           if (nowC.cgd > 0) {
             const gGdCap = nowC.cgd * alpha;
-            const iGdCap = alpha * (nowC.qgd - capState.jQgdPrev[ji]!) - (isTrap ? capState.jIgdPrev[ji]! : 0);
+            const iGdCap = alpha * nowC.qgd - (a1 * capState.jQgdPrev[ji]! - a2 * capState.jQgdPrev2[ji]! + b1 * capState.jIgdPrev[ji]!);
             gGdTot += gGdCap;
             ieqGdTot += dev.pol * iGdCap - gGdCap * vgd;
           }
@@ -2177,7 +2267,7 @@ export class NativeCircuit {
     bidx: Map<string, number>,
     n: number,
     dt: number,
-    method: 'be' | 'trap',
+    method: StepIntegrator,
     time: number,
     stateV?: Float64Array,
     stateI?: Float64Array,
@@ -2185,12 +2275,16 @@ export class NativeCircuit {
     stateVl?: Float64Array,
     sourceOverride?: SourceOverride,
     sourceScale?: number,
+    dtPrev = 0,
+    stateVPrev2?: Float64Array,
+    stateIPrev2?: Float64Array,
   ): void {
     z.fill(0);
     const plan = this.getRhsPlan(mode, bidx, n);
-    const isTrap = method === 'trap';
-    const invDt = dt > 0 ? 1 / dt : 0;
-    const scaleTrap = isTrap ? 2 * invDt : invDt;
+    const ic = mode === 'tran' ? stepIntegratorCoeffs(method, dt, dtPrev) : undefined;
+    const a1 = ic?.a1 ?? 0;
+    const a2 = ic?.a2 ?? 0;
+    const b1 = ic?.b1 ?? 0;
     for (let idx = 0; idx < plan.length; idx++) {
       const entry = plan[idx]!;
       const item = entry.item;
@@ -2207,10 +2301,12 @@ export class NativeCircuit {
         if (mode === 'init') {
           z[entry.branchRow]! += item.icVcap;
         } else if (stateV) {
-          const y = scaleTrap * value;
           const vprev = (i >= 0 ? stateV[i]! : 0) - (j >= 0 ? stateV[j]! : 0);
-          const iprev = isTrap && stateIc ? stateIc[item.capIdx]! : 0;
-          const cur = -(y * vprev + iprev);
+          const vprev2 = a2 !== 0 && stateVPrev2
+            ? (i >= 0 ? stateVPrev2[i]! : 0) - (j >= 0 ? stateVPrev2[j]! : 0)
+            : 0;
+          const iprev = b1 !== 0 && stateIc ? stateIc[item.capIdx]! : 0;
+          const cur = -(value * (a1 * vprev - a2 * vprev2) + b1 * iprev);
           if (i >= 0) z[i]! -= cur;
           if (j >= 0) z[j]! += cur;
         }
@@ -2222,11 +2318,9 @@ export class NativeCircuit {
           }
         } else if (stateI) {
           const iprev = stateI[entry.indBranchOffset]!;
-          if (isTrap) {
-            z[entry.branchRow]! += -(2 * value * invDt) * iprev - (stateVl ? stateVl[item.indIdx]! : 0);
-          } else {
-            z[entry.branchRow]! += -(value * invDt) * iprev;
-          }
+          const iprev2 = a2 !== 0 && stateIPrev2 ? stateIPrev2[entry.indBranchOffset]! : 0;
+          const vprev = b1 !== 0 && stateVl ? stateVl[item.indIdx]! : 0;
+          z[entry.branchRow]! += -(value * (a1 * iprev - a2 * iprev2) + b1 * vprev);
         }
       } else {
         // kind === 'I'
@@ -2266,12 +2360,13 @@ export class NativeCircuit {
     bidx?: Map<string, number>,
     prevVb?: Float64Array,
     prevVm?: Float64Array,
-    method: 'be' | 'trap' = 'be',
+    method: StepIntegrator = 'be',
     capState?: NonlinearCapState,
     vj?: Float64Array,
+    dtPrev = 0,
   ): void {
-    const isTrap = method === 'trap';
-    const alpha = dt > 0 ? (isTrap ? 2 / dt : 1 / dt) : 0;
+    const ic = stepIntegratorCoeffs(method, dt, dtPrev);
+    const { a0: alpha, a1, a2, b1 } = ic;
     const diodes = this.compiledDiodes;
     for (let d = 0; d < diodes.length; d++) {
       const dev = diodes[d]!;
@@ -2314,10 +2409,12 @@ export class NativeCircuit {
       if (dt > 0 && dev.hasCap && (capState !== undefined || prevVd !== undefined)) {
         const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);
         let qPrev: number;
+        let qPrev2 = 0;
         let iPrev: number;
         if (capState !== undefined) {
           qPrev = capState.dQPrev[d]!;
-          iPrev = isTrap ? capState.dIPrev[d]! : 0;
+          qPrev2 = capState.dQPrev2[d]!;
+          iPrev = b1 * capState.dIPrev[d]!;
         } else {
           const vPrev = prevVd![d]!;
           const pArg = vPrev / nvt;
@@ -2325,7 +2422,7 @@ export class NativeCircuit {
           qPrev = diodeChargeAndCap(dev, vPrev, dev.isat * (pEx - 1), 0).q;
           iPrev = 0;
         }
-        idd += alpha * (nowQC.q - qPrev) - iPrev;
+        idd += alpha * nowQC.q - (a1 * qPrev - a2 * qPrev2 + iPrev);
         gd += alpha * nowQC.cap;
       }
       const a = dev.a;
@@ -2368,13 +2465,17 @@ export class NativeCircuit {
         );
         let qbePrev: number;
         let qbcPrev: number;
+        let qbePrev2 = 0;
+        let qbcPrev2 = 0;
         let ibePrev: number;
         let ibcPrev: number;
         if (capState !== undefined) {
           qbePrev = capState.bQbePrev[q]!;
           qbcPrev = capState.bQbcPrev[q]!;
-          ibePrev = isTrap ? capState.bIbePrev[q]! : 0;
-          ibcPrev = isTrap ? capState.bIbcPrev[q]! : 0;
+          qbePrev2 = capState.bQbePrev2[q]!;
+          qbcPrev2 = capState.bQbcPrev2[q]!;
+          ibePrev = b1 * capState.bIbePrev[q]!;
+          ibcPrev = b1 * capState.bIbcPrev[q]!;
         } else {
           const pVbe = prevVb![2 * q]!;
           const pVbc = prevVb![2 * q + 1]!;
@@ -2393,9 +2494,9 @@ export class NativeCircuit {
           ibcPrev = 0;
         }
         const gCapBe = alpha * nowQC.cbe;
-        const iCapBe = alpha * (nowQC.qbe - qbePrev) - ibePrev;
+        const iCapBe = alpha * nowQC.qbe - (a1 * qbePrev - a2 * qbePrev2 + ibePrev);
         const gCapBc = alpha * nowQC.cbc;
-        const iCapBc = alpha * (nowQC.qbc - qbcPrev) - ibcPrev;
+        const iCapBc = alpha * nowQC.qbc - (a1 * qbcPrev - a2 * qbcPrev2 + ibcPrev);
         gbe += gCapBe;
         gbc += gCapBc;
         ieqBe += pol * (iCapBe - gCapBe * vbe);
@@ -2539,13 +2640,16 @@ export class NativeCircuit {
         const cgsEff = 0.5 * (nowC.cgs + cgsPrev);
         if (cgsEff > 0) {
           const gGs = cgsEff * alpha;
-          stampPair(g, s, gGs, -gGs * (dev.pol * pVgs) - (isTrap && capState !== undefined ? capState.mIgsPrev[m]! : 0));
+          const vGsPrev = capState !== undefined ? capState.mVgsPrev[m]! : dev.pol * pVgs;
+          const dqGsPrev = capState !== undefined ? capState.mDqGsPrev[m]! : 0;
+          stampPair(g, s, gGs, -gGs * vGsPrev - a2 * dqGsPrev - (capState !== undefined ? b1 * capState.mIgsPrev[m]! : 0));
         }
         if (dev.isVdmos) {
           if (nowC.cgd > 0 || dev.cgdmax > 0 || dev.cgdmin > 0) {
             const gGd = nowC.cgd * alpha;
             const qGdPrev = capState !== undefined ? capState.mQgdPrev[m]! : prevC!.qgd;
-            const iGdCap = alpha * (nowC.qgd - qGdPrev) - (isTrap && capState !== undefined ? dev.pol * capState.mIgdPrev[m]! : 0);
+            const qGdPrev2 = capState !== undefined ? capState.mQgdPrev2[m]! : qGdPrev;
+            const iGdCap = alpha * nowC.qgd - (a1 * qGdPrev - a2 * qGdPrev2 + (capState !== undefined ? b1 * dev.pol * capState.mIgdPrev[m]! : 0));
             stampPair(g, d, gGd, dev.pol * (iGdCap - gGd * (vgs - vds)));
           }
         } else {
@@ -2553,25 +2657,31 @@ export class NativeCircuit {
           const cgdEff = 0.5 * (nowC.cgd + cgdPrev);
           if (cgdEff > 0) {
             const gGd = cgdEff * alpha;
-            stampPair(g, d, gGd, -gGd * (dev.pol * (pVgs - pVds)) - (isTrap && capState !== undefined ? capState.mIgdPrev[m]! : 0));
+            const vGdPrev = capState !== undefined ? capState.mVgdPrev[m]! : dev.pol * (pVgs - pVds);
+            const dqGdPrev = capState !== undefined ? capState.mDqGdPrev[m]! : 0;
+            stampPair(g, d, gGd, -gGd * vGdPrev - a2 * dqGdPrev - (capState !== undefined ? b1 * capState.mIgdPrev[m]! : 0));
           }
         }
         const cgbPrev = capState !== undefined ? capState.mCgbPrev[m]! : prevC!.cgb;
         const cgbEff = 0.5 * (nowC.cgb + cgbPrev);
         if (cgbEff > 0) {
           const gGb = cgbEff * alpha;
-          stampPair(g, b, gGb, -gGb * (dev.pol * (pVgs - pVbs)) - (isTrap && capState !== undefined ? capState.mIgbPrev[m]! : 0));
+          const vGbPrev = capState !== undefined ? capState.mVgbPrev[m]! : dev.pol * (pVgs - pVbs);
+          const dqGbPrev = capState !== undefined ? capState.mDqGbPrev[m]! : 0;
+          stampPair(g, b, gGb, -gGb * vGbPrev - a2 * dqGbPrev - (capState !== undefined ? b1 * capState.mIgbPrev[m]! : 0));
         }
         if (nowC.cbd > 0 || dev.czbd > 0) {
           const gBdCap = nowC.cbd * alpha;
           const qBdPrev = capState !== undefined ? capState.mQbdPrev[m]! : prevC!.qbd;
-          const iBdCap = alpha * (nowC.qbd - qBdPrev) - (isTrap && capState !== undefined ? capState.mIbdPrev[m]! : 0);
+          const qBdPrev2 = capState !== undefined ? capState.mQbdPrev2[m]! : qBdPrev;
+          const iBdCap = alpha * nowC.qbd - (a1 * qBdPrev - a2 * qBdPrev2 + (capState !== undefined ? b1 * capState.mIbdPrev[m]! : 0));
           stampPair(b, d, gBdCap, dev.pol * (iBdCap - gBdCap * vbd));
         }
         if (nowC.cbs > 0 || dev.czbs > 0) {
           const gBsCap = nowC.cbs * alpha;
           const qBsPrev = capState !== undefined ? capState.mQbsPrev[m]! : prevC!.qbs;
-          const iBsCap = alpha * (nowC.qbs - qBsPrev) - (isTrap && capState !== undefined ? capState.mIbsPrev[m]! : 0);
+          const qBsPrev2 = capState !== undefined ? capState.mQbsPrev2[m]! : qBsPrev;
+          const iBsCap = alpha * nowC.qbs - (a1 * qBsPrev - a2 * qBsPrev2 + (capState !== undefined ? b1 * capState.mIbsPrev[m]! : 0));
           stampPair(b, s, gBsCap, dev.pol * (iBsCap - gBsCap * vbs));
         }
       }
@@ -2622,7 +2732,7 @@ export class NativeCircuit {
           const nowC = evalJfetCaps(dev, vgs, vds);
           if (nowC.cgs > 0 || dev.cgs > 0) {
             const gGsCap = nowC.cgs * alpha;
-            const iGsCap = alpha * (nowC.qgs - capState.jQgsPrev[ji]!) - (isTrap ? capState.jIgsPrev[ji]! : 0);
+            const iGsCap = alpha * nowC.qgs - (a1 * capState.jQgsPrev[ji]! - a2 * capState.jQgsPrev2[ji]! + b1 * capState.jIgsPrev[ji]!);
             const ieqGsCap = dev.pol * iGsCap - gGsCap * vgs;
             if (g >= 0) { A[g * size + g]! += gGsCap; z[g]! -= ieqGsCap; }
             if (s >= 0) { A[s * size + s]! += gGsCap; z[s]! += ieqGsCap; }
@@ -2630,7 +2740,7 @@ export class NativeCircuit {
           }
           if (nowC.cgd > 0 || dev.cgd > 0) {
             const gGdCap = nowC.cgd * alpha;
-            const iGdCap = alpha * (nowC.qgd - capState.jQgdPrev[ji]!) - (isTrap ? capState.jIgdPrev[ji]! : 0);
+            const iGdCap = alpha * nowC.qgd - (a1 * capState.jQgdPrev[ji]! - a2 * capState.jQgdPrev2[ji]! + b1 * capState.jIgdPrev[ji]!);
             const ieqGdCap = dev.pol * iGdCap - gGdCap * vgd;
             if (g >= 0) { A[g * size + g]! += gGdCap; z[g]! -= ieqGdCap; }
             if (d >= 0) { A[d * size + d]! += gGdCap; z[d]! += ieqGdCap; }
@@ -2874,9 +2984,12 @@ export class NativeCircuit {
     mode: 'dc' | 'tran' | 'init',
     o: {
       dt?: number;
-      method?: 'be' | 'trap';
+      dtPrev?: number;
+      method?: StepIntegrator;
       stateV?: Float64Array;
       stateI?: Float64Array;
+      stateVPrev2?: Float64Array;
+      stateIPrev2?: Float64Array;
       stateIc?: Float64Array;
       stateVl?: Float64Array;
       vd?: Float64Array;
@@ -2955,8 +3068,11 @@ export class NativeCircuit {
 
     const dt = o.dt ?? 0;
     const method = o.method ?? 'be';
+    const tranIc = mode === 'tran' ? stepIntegratorCoeffs(method, dt, o.dtPrev ?? 0) : undefined;
     const stateV = o.stateV;
     const stateI = o.stateI;
+    const stateVPrev2 = o.stateVPrev2;
+    const stateIPrev2 = o.stateIPrev2;
 
     for (const e of this.elements) {
       if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M' || e.kind === 'S' || e.kind === 'W' || e.kind === 'B' || e.behavioral !== undefined) continue;
@@ -2985,11 +3101,14 @@ export class NativeCircuit {
             branch(i, j, k, vcap);
           } else if (mode === 'tran') {
             if (!(dt > 0)) throw new Error('transient step dt must be positive');
-            const y = (method === 'trap' ? 2 : 1) * e.value / dt;
+            const { a0, a1, a2, b1 } = tranIc!;
             const vprev = (stateV ? this.nodeVoltage(stateV, i) : 0) - (stateV ? this.nodeVoltage(stateV, j) : 0);
-            const iprev = method === 'trap' ? (o.stateIc?.[this.capIdx.get(e)!] ?? 0) : 0;
-            g(i, j, y);
-            cur(i, j, -(y * vprev + iprev));
+            const vprev2 = a2 !== 0 && stateVPrev2
+              ? this.nodeVoltage(stateVPrev2, i) - this.nodeVoltage(stateVPrev2, j)
+              : 0;
+            const iprev = b1 !== 0 ? (o.stateIc?.[this.capIdx.get(e)!] ?? 0) : 0;
+            g(i, j, a0 * e.value);
+            cur(i, j, -(e.value * (a1 * vprev - a2 * vprev2) + b1 * iprev));
           }
           break;
         case 'L': {
@@ -3006,15 +3125,13 @@ export class NativeCircuit {
           if (mode === 'dc') {
             branch(i, j, k, 0);
             if (o.indRser !== undefined && o.indRser > 0) A.add(k, k, -o.indRser);
-          } else if (method === 'trap') {
-            const iprev = stateI?.[k - n] ?? 0;
-            const vprev = o.stateVl?.[this.indIdx.get(e)!] ?? 0;
-            branch(i, j, k, -(2 * e.value / dt) * iprev - vprev);
-            A.add(k, k, -2 * e.value / dt);
           } else {
+            const { a0, a1, a2, b1 } = tranIc!;
             const iprev = stateI?.[k - n] ?? 0;
-            branch(i, j, k, -(e.value / dt) * iprev);
-            A.add(k, k, -e.value / dt);
+            const iprev2 = a2 !== 0 && stateIPrev2 ? (stateIPrev2[k - n] ?? 0) : 0;
+            const vprev = b1 !== 0 ? (o.stateVl?.[this.indIdx.get(e)!] ?? 0) : 0;
+            branch(i, j, k, -(e.value * (a1 * iprev - a2 * iprev2) + b1 * vprev));
+            A.add(k, k, -a0 * e.value);
           }
           break;
         }
@@ -3065,17 +3182,20 @@ export class NativeCircuit {
     }
 
     if (mode === 'tran' && this.compiledCouplings.length > 0) {
-      const mScale = method === 'trap' ? 2 / dt : 1 / dt;
+      const { a0, a1, a2 } = tranIc!;
       for (const cp of this.compiledCouplings) {
         const k1 = bidx.get(cp.l1Name);
         const k2 = bidx.get(cp.l2Name);
         if (k1 === undefined || k2 === undefined) continue;
-        const meq = cp.m * mScale;
-        A.add(k1, k2, -meq);
-        A.add(k2, k1, -meq);
+        A.add(k1, k2, -cp.m * a0);
+        A.add(k2, k1, -cp.m * a0);
         if (stateI) {
-          z[k1]! += -meq * (stateI[k2 - n] ?? 0);
-          z[k2]! += -meq * (stateI[k1 - n] ?? 0);
+          const i1Prev = stateI[k1 - n] ?? 0;
+          const i2Prev = stateI[k2 - n] ?? 0;
+          const i1Prev2 = a2 !== 0 && stateIPrev2 ? (stateIPrev2[k1 - n] ?? 0) : 0;
+          const i2Prev2 = a2 !== 0 && stateIPrev2 ? (stateIPrev2[k2 - n] ?? 0) : 0;
+          z[k1]! += -cp.m * (a1 * i2Prev - a2 * i2Prev2);
+          z[k2]! += -cp.m * (a1 * i1Prev - a2 * i1Prev2);
         }
       }
     }
@@ -3112,8 +3232,9 @@ export class NativeCircuit {
     // Nonlinear devices (linearized around the state passed in).
     if (mode === 'dc' || mode === 'tran' || mode === 'init') {
       const dtTran = mode === 'tran' ? (o.dt ?? 0) : 0;
-      const isTrap = (o.method ?? 'be') === 'trap';
-      const alphaCap = dtTran > 0 ? (isTrap ? 2 / dtTran : 1 / dtTran) : 0;
+      const tranMethod: StepIntegrator = o.method ?? 'be';
+      const tranIc = dtTran > 0 ? stepIntegratorCoeffs(tranMethod, dtTran, o.dtPrev ?? 0) : { a0: 0, a1: 0, a2: 0, b1: 0 };
+      const { a0: alphaCap, a1: capA1, a2: capA2, b1: capB1 } = tranIc;
       const capState = o.capState;
       for (let d = 0; d < this.diodes.length; d++) {
         const e = this.diodes[d]!;
@@ -3149,18 +3270,21 @@ export class NativeCircuit {
         if (dtTran > 0 && dev.hasCap && (capState !== undefined || o.prevVd !== undefined)) {
           const nowQC = diodeChargeAndCap(dev, vdi, idFwd, gdFwd);
           let qPrev: number;
+          let qPrev2: number;
           let iPrev: number;
           if (capState !== undefined) {
             qPrev = capState.dQPrev[d]!;
-            iPrev = isTrap ? capState.dIPrev[d]! : 0;
+            qPrev2 = capState.dQPrev2[d]!;
+            iPrev = capB1 * capState.dIPrev[d]!;
           } else {
             const vPrev = o.prevVd![d]!;
             const pArg = vPrev / nvt;
             const pEx = pArg > 80 ? Math.exp(80) * (1 + pArg - 80) : pArg < -80 ? Math.exp(-80) : Math.exp(pArg);
             qPrev = diodeChargeAndCap(dev, vPrev, dev.isat * (pEx - 1), 0).q;
+            qPrev2 = qPrev;
             iPrev = 0;
           }
-          idd += alphaCap * (nowQC.q - qPrev) - iPrev;
+          idd += alphaCap * nowQC.q - capA1 * qPrev + capA2 * qPrev2 - iPrev;
           gd += alphaCap * nowQC.cap;
         }
         g(i, j, gd);
@@ -3186,14 +3310,18 @@ export class NativeCircuit {
             dev, vbe, vbc, gp.ifwd, gp.irev, gp.gmfRaw, gp.gmrRaw,
           );
           let qbePrev: number;
+          let qbePrev2: number;
           let qbcPrev: number;
+          let qbcPrev2: number;
           let ibePrev: number;
           let ibcPrev: number;
           if (capState !== undefined) {
             qbePrev = capState.bQbePrev[q]!;
+            qbePrev2 = capState.bQbePrev2[q]!;
             qbcPrev = capState.bQbcPrev[q]!;
-            ibePrev = isTrap ? capState.bIbePrev[q]! : 0;
-            ibcPrev = isTrap ? capState.bIbcPrev[q]! : 0;
+            qbcPrev2 = capState.bQbcPrev2[q]!;
+            ibePrev = capB1 * capState.bIbePrev[q]!;
+            ibcPrev = capB1 * capState.bIbcPrev[q]!;
           } else {
             const pVbe = o.prevVb![2 * q]!;
             const pVbc = o.prevVb![2 * q + 1]!;
@@ -3203,14 +3331,16 @@ export class NativeCircuit {
               dev, pVbe, pVbc, dev.isat * (pExb - 1), dev.isat * (pExc - 1), 0, 0,
             );
             qbePrev = prevQC.qbe;
+            qbePrev2 = qbePrev;
             qbcPrev = prevQC.qbc;
+            qbcPrev2 = qbcPrev;
             ibePrev = 0;
             ibcPrev = 0;
           }
           const gCapBe = alphaCap * nowQC.cbe;
-          const iCapBe = alphaCap * (nowQC.qbe - qbePrev) - ibePrev;
+          const iCapBe = alphaCap * nowQC.qbe - capA1 * qbePrev + capA2 * qbePrev2 - ibePrev;
           const gCapBc = alphaCap * nowQC.cbc;
-          const iCapBc = alphaCap * (nowQC.qbc - qbcPrev) - ibcPrev;
+          const iCapBc = alphaCap * nowQC.qbc - capA1 * qbcPrev + capA2 * qbcPrev2 - ibcPrev;
           gbe += gCapBe;
           gbc += gCapBc;
           ieqBe += pol * (iCapBe - gCapBe * vbe);
@@ -3271,14 +3401,17 @@ export class NativeCircuit {
           const cgsEff = 0.5 * (nowC.cgs + cgsPrev);
           if (cgsEff > 0) {
             const gGs = cgsEff * alphaCap;
+            const vgsP1 = capState !== undefined ? capState.mVgsPrev[m]! : dev.pol * pVgs;
+            const dqGsPrev = capState !== undefined ? capState.mDqGsPrev[m]! : 0;
             g(gate, s, gGs);
-            cur(gate, s, -gGs * (dev.pol * pVgs) - (isTrap && capState !== undefined ? capState.mIgsPrev[m]! : 0));
+            cur(gate, s, -gGs * vgsP1 - capA2 * dqGsPrev - (capState !== undefined ? capB1 * capState.mIgsPrev[m]! : 0));
           }
           if (dev.isVdmos) {
             if (nowC.cgd > 0 || dev.cgdmax > 0 || dev.cgdmin > 0) {
               const gGd = nowC.cgd * alphaCap;
               const qGdPrev = capState !== undefined ? capState.mQgdPrev[m]! : prevC!.qgd;
-              const iGdCap = alphaCap * (nowC.qgd - qGdPrev) - (isTrap && capState !== undefined ? dev.pol * capState.mIgdPrev[m]! : 0);
+              const qGdPrev2 = capState !== undefined ? capState.mQgdPrev2[m]! : qGdPrev;
+              const iGdCap = alphaCap * nowC.qgd - capA1 * qGdPrev + capA2 * qGdPrev2 - (capState !== undefined ? capB1 * dev.pol * capState.mIgdPrev[m]! : 0);
               g(gate, d, gGd);
               cur(gate, d, dev.pol * (iGdCap - gGd * (vgs - vds)));
             }
@@ -3287,28 +3420,34 @@ export class NativeCircuit {
             const cgdEff = 0.5 * (nowC.cgd + cgdPrev);
             if (cgdEff > 0) {
               const gGd = cgdEff * alphaCap;
+              const vgdP1 = capState !== undefined ? capState.mVgdPrev[m]! : dev.pol * (pVgs - pVds);
+              const dqGdPrev = capState !== undefined ? capState.mDqGdPrev[m]! : 0;
               g(gate, d, gGd);
-              cur(gate, d, -gGd * (dev.pol * (pVgs - pVds)) - (isTrap && capState !== undefined ? capState.mIgdPrev[m]! : 0));
+              cur(gate, d, -gGd * vgdP1 - capA2 * dqGdPrev - (capState !== undefined ? capB1 * capState.mIgdPrev[m]! : 0));
             }
           }
           const cgbPrev = capState !== undefined ? capState.mCgbPrev[m]! : prevC!.cgb;
           const cgbEff = 0.5 * (nowC.cgb + cgbPrev);
           if (cgbEff > 0) {
             const gGb = cgbEff * alphaCap;
+            const vgbP1 = capState !== undefined ? capState.mVgbPrev[m]! : dev.pol * (pVgs - pVbs);
+            const dqGbPrev = capState !== undefined ? capState.mDqGbPrev[m]! : 0;
             g(gate, bulk, gGb);
-            cur(gate, bulk, -gGb * (dev.pol * (pVgs - pVbs)) - (isTrap && capState !== undefined ? capState.mIgbPrev[m]! : 0));
+            cur(gate, bulk, -gGb * vgbP1 - capA2 * dqGbPrev - (capState !== undefined ? capB1 * capState.mIgbPrev[m]! : 0));
           }
           if (nowC.cbd > 0 || dev.czbd > 0) {
             const gBdCap = nowC.cbd * alphaCap;
             const qBdPrev = capState !== undefined ? capState.mQbdPrev[m]! : prevC!.qbd;
-            const iBdCap = alphaCap * (nowC.qbd - qBdPrev) - (isTrap && capState !== undefined ? capState.mIbdPrev[m]! : 0);
+            const qBdPrev2 = capState !== undefined ? capState.mQbdPrev2[m]! : qBdPrev;
+            const iBdCap = alphaCap * nowC.qbd - capA1 * qBdPrev + capA2 * qBdPrev2 - (capState !== undefined ? capB1 * capState.mIbdPrev[m]! : 0);
             g(bulk, d, gBdCap);
             cur(bulk, d, dev.pol * (iBdCap - gBdCap * vbd));
           }
           if (nowC.cbs > 0 || dev.czbs > 0) {
             const gBsCap = nowC.cbs * alphaCap;
             const qBsPrev = capState !== undefined ? capState.mQbsPrev[m]! : prevC!.qbs;
-            const iBsCap = alphaCap * (nowC.qbs - qBsPrev) - (isTrap && capState !== undefined ? capState.mIbsPrev[m]! : 0);
+            const qBsPrev2 = capState !== undefined ? capState.mQbsPrev2[m]! : qBsPrev;
+            const iBsCap = alphaCap * nowC.qbs - capA1 * qBsPrev + capA2 * qBsPrev2 - (capState !== undefined ? capB1 * capState.mIbsPrev[m]! : 0);
             g(bulk, s, gBsCap);
             cur(bulk, s, dev.pol * (iBsCap - gBsCap * vbs));
           }
@@ -3360,7 +3499,7 @@ export class NativeCircuit {
           const nowC = evalJfetCaps(dev, vgs, vds);
           if (nowC.cgs > 0 || dev.cgs > 0) {
             const gGsCap = nowC.cgs * alphaCap;
-            const iGsCap = alphaCap * (nowC.qgs - capState.jQgsPrev[ji]!) - (isTrap ? capState.jIgsPrev[ji]! : 0);
+            const iGsCap = alphaCap * nowC.qgs - capA1 * capState.jQgsPrev[ji]! + capA2 * capState.jQgsPrev2[ji]! - capB1 * capState.jIgsPrev[ji]!;
             const ieqGsCap = dev.pol * iGsCap - gGsCap * vgs;
             if (gn >= 0) { A.add(gn, gn, gGsCap); z[gn]! -= ieqGsCap; }
             if (sn >= 0) { A.add(sn, sn, gGsCap); z[sn]! += ieqGsCap; }
@@ -3368,7 +3507,7 @@ export class NativeCircuit {
           }
           if (nowC.cgd > 0 || dev.cgd > 0) {
             const gGdCap = nowC.cgd * alphaCap;
-            const iGdCap = alphaCap * (nowC.qgd - capState.jQgdPrev[ji]!) - (isTrap ? capState.jIgdPrev[ji]! : 0);
+            const iGdCap = alphaCap * nowC.qgd - capA1 * capState.jQgdPrev[ji]! + capA2 * capState.jQgdPrev2[ji]! - capB1 * capState.jIgdPrev[ji]!;
             const ieqGdCap = dev.pol * iGdCap - gGdCap * vgd;
             if (gn >= 0) { A.add(gn, gn, gGdCap); z[gn]! -= ieqGdCap; }
             if (d >= 0) { A.add(d, d, gGdCap); z[d]! += ieqGdCap; }
@@ -3467,9 +3606,12 @@ export class NativeCircuit {
   /** @internal */ assembleRhsReal(
     o: {
       dt: number;
-      method: 'be' | 'trap';
+      dtPrev?: number;
+      method: StepIntegrator;
       stateV: Float64Array;
       stateI: Float64Array;
+      stateVPrev2?: Float64Array;
+      stateIPrev2?: Float64Array;
       stateIc: Float64Array;
       stateVl: Float64Array;
       time: number;
@@ -3487,6 +3629,8 @@ export class NativeCircuit {
     const z = new Float64Array(n + branches.length);
     const dt = o.dt;
     const method = o.method;
+    const ic = stepIntegratorCoeffs(method, dt, o.dtPrev ?? 0);
+    const { a1, a2, b1 } = ic;
     const idx = o.nodeIdx;
 
     const cur = (ii: number, jj: number, value: number): void => {
@@ -3507,34 +3651,35 @@ export class NativeCircuit {
           z[o.bidx.get(e.name)!]! = this.sourceAt(e, o.time);
           break;
         case 'C': {
-          const y = (method === 'trap' ? 2 : 1) * e.value / dt;
           const vprev = (ii >= 0 ? o.stateV[ii]! : 0) - (jj >= 0 ? o.stateV[jj]! : 0);
-          const iprev = method === 'trap' ? (o.stateIc[this.capIdx.get(e)!] ?? 0) : 0;
-          cur(ii, jj, -(y * vprev + iprev));
+          const vprev2 = a2 !== 0 && o.stateVPrev2
+            ? (ii >= 0 ? o.stateVPrev2[ii]! : 0) - (jj >= 0 ? o.stateVPrev2[jj]! : 0)
+            : 0;
+          const iprev = b1 !== 0 ? (o.stateIc[this.capIdx.get(e)!] ?? 0) : 0;
+          cur(ii, jj, -(e.value * (a1 * vprev - a2 * vprev2) + b1 * iprev));
           break;
         }
         case 'L': {
           const k = o.bidx.get(e.name)!;
           const iprev = o.stateI[k - n] ?? 0;
-          if (method === 'trap') {
-            const vprev = o.stateVl[this.indIdx.get(e)!] ?? 0;
-            z[k]! += -(2 * e.value / dt) * iprev - vprev;
-          } else {
-            z[k]! += -(e.value / dt) * iprev;
-          }
+          const iprev2 = a2 !== 0 && o.stateIPrev2 ? (o.stateIPrev2[k - n] ?? 0) : 0;
+          const vprev = b1 !== 0 ? (o.stateVl[this.indIdx.get(e)!] ?? 0) : 0;
+          z[k]! += -(e.value * (a1 * iprev - a2 * iprev2) + b1 * vprev);
           break;
         }
       }
     }
     if (this.compiledCouplings.length > 0) {
-      const mScale = method === 'trap' ? 2 / dt : 1 / dt;
       for (const cp of this.compiledCouplings) {
         const k1 = o.bidx.get(cp.l1Name);
         const k2 = o.bidx.get(cp.l2Name);
         if (k1 === undefined || k2 === undefined) continue;
-        const meq = cp.m * mScale;
-        z[k1]! += -meq * (o.stateI[k2 - n] ?? 0);
-        z[k2]! += -meq * (o.stateI[k1 - n] ?? 0);
+        const i1Prev = o.stateI[k1 - n] ?? 0;
+        const i2Prev = o.stateI[k2 - n] ?? 0;
+        const i1Prev2 = a2 !== 0 && o.stateIPrev2 ? (o.stateIPrev2[k1 - n] ?? 0) : 0;
+        const i2Prev2 = a2 !== 0 && o.stateIPrev2 ? (o.stateIPrev2[k2 - n] ?? 0) : 0;
+        z[k1]! += -cp.m * (a1 * i2Prev - a2 * i2Prev2);
+        z[k2]! += -cp.m * (a1 * i1Prev - a2 * i1Prev2);
       }
     }
     if (this.compiledTlines.length > 0) {
@@ -3712,8 +3857,8 @@ export class NativeCircuit {
   solveTran(
     tstop: number,
     dt: number,
-    method: 'be' | 'trap' = 'be',
-    opts: { uic?: boolean; tstart?: number; tmax?: number } = {},
+    method: NativeTranMethod = 'be',
+    opts: { uic?: boolean; tstart?: number; tmax?: number; deferModTrap?: boolean } = {},
   ): TranResult {
     const dtEff = opts.tmax !== undefined ? Math.min(dt, opts.tmax) : dt;
     const prevDefaultEdge = this.tranDefaultEdge;

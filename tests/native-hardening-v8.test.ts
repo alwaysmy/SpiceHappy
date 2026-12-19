@@ -5,10 +5,12 @@ import os from 'node:os';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { parseNativeAnalysis, runNativeAnalysis } from '../src/core/native/analyze.js';
+import { NativeCircuit } from '../src/core/native/circuit.js';
+import { runMonteCarloPreSampled } from '../src/core/native/montecarlo.js';
 import { evaluateSpiceExpr, preprocessNativeNetlist } from '../src/core/native/preprocess.js';
 import { parseNativeNetlist } from '../src/core/native/netlist.js';
 import { importDialectNetlist } from '../src/core/native/dialect.js';
-import { evalMosLevel1, type CompiledMos } from '../src/core/native/devices.js';
+import { evalMosCaps, evalMosLevel1, stepIntegratorCoeffs, type CompiledMos } from '../src/core/native/devices.js';
 import { createWasmSolver, DenseSolver } from '../src/core/sim/sparse-solver.js';
 import { comparisonWarnings } from '../src/core/sim/execute.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES } from '../src/core/validate/compare.js';
@@ -1939,6 +1941,326 @@ describe('native-hardening-v8 regressions', () => {
         }
         expect(cmp.verdict, `${tc.name} comparison verdict`).toBe('pass');
       }
+    });
+  });
+
+  describe('Phase 1: Gear2 (BDF2) and Modified Trap (.options method=...)', () => {
+    it('parses .options method=trap|modtrap|gear|be aliases and fails closed on unknown method', () => {
+      for (const [opt, expected] of [
+        ['trap', 'trap'],
+        ['trapezoidal', 'trap'],
+        ['modtrap', 'modtrap'],
+        ['modifiedtrap', 'modtrap'],
+        ['modified-trap', 'modtrap'],
+        ['gear', 'gear'],
+        ['gear2', 'gear'],
+        ['bdf2', 'gear'],
+        ['be', 'be'],
+        ['euler', 'be'],
+        ['backward-euler', 'be'],
+      ] as const) {
+        const parsed = parseNativeNetlist(`* method parse\n.options method=${opt}\nV1 in 0 1\nR1 in 0 1k\n.end`);
+        expect(parsed.tranMethod).toBe(expected);
+      }
+      expect(() =>
+        parseNativeNetlist(`* invalid method\n.options method=rk4\nV1 in 0 1\nR1 in 0 1k\n.end`),
+      ).toThrow(/invalid \.options method/i);
+    });
+
+    it('achieves 2nd-order O(h^2) convergence with Gear2 on RC exponential decay', () => {
+      const rcNet = [
+        '* RC decay Gear2 convergence',
+        '.options method=gear',
+        'R1 out 0 1k',
+        'C1 out 0 1u IC=1',
+        '.end',
+      ].join('\n');
+      const runAtDt = (dtStr: string): number => {
+        const res = runNativeAnalysis(rcNet, `.tran ${dtStr} 2m uic`);
+        const plot = res.raw.plots[0]!;
+        const vSeries = plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array };
+        const tSeries = plot.series[0] as { kind: 'real'; data: Float64Array };
+        let maxErr = 0;
+        for (let k = 0; k < tSeries.data.length; k++) {
+          const exact = Math.exp(-tSeries.data[k]! / 1e-3);
+          const err = Math.abs(vSeries.data[k]! - exact);
+          if (err > maxErr) maxErr = err;
+        }
+        return maxErr;
+      };
+      const errCoarse = runAtDt('50u');
+      const errFine = runAtDt('25u');
+      // 2nd-order BDF2 (with BE startup step of O(h^2) local error): halving dt reduces error by ~4x
+      expect(errFine).toBeLessThan(5e-4);
+      expect(errCoarse / errFine).toBeGreaterThan(3.5);
+    });
+
+    it('suppresses trapezoidal numerical ringing with gear and modtrap on stiff LC step while preserving steady state', () => {
+      // Stiff step into lightly damped RL/RC network: pure trap rings at +/-dt on coarse grid;
+      // modtrap smooths alternating trap oscillations and gear strongly damps them.
+      const baseNet = (method: string) => [
+        `* Stiff step ${method}`,
+        `.options method=${method}`,
+        'V1 in 0 1',
+        'R1 in out 10',
+        'C1 out 0 1u IC=0',
+        '.end',
+      ].join('\n');
+      // tau = 10u, dt = 50u (h/tau = 5 >> 2 -> pure trap oscillates around 1V!)
+      const getOut = (method: string) => {
+        const res = runNativeAnalysis(baseNet(method), '.tran 50u 1m uic');
+        const plot = res.raw.plots[0]!;
+        return (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+      };
+      const vTrap = getOut('trap');
+      const vMod = getOut('modtrap');
+      const vGear = getOut('gear');
+      const tailOsc = (arr: Float64Array): number => {
+        let sum = 0;
+        for (let k = 4; k < arr.length - 1; k++) sum += Math.abs(arr[k]! - 1.0);
+        return sum / (arr.length - 5);
+      };
+      const oscTrap = tailOsc(vTrap);
+      const oscMod = tailOsc(vMod);
+      const oscGear = tailOsc(vGear);
+      expect(oscTrap).toBeGreaterThan(1e-3);
+      expect(oscMod).toBeLessThan(oscTrap * 0.25);
+      expect(oscGear).toBeLessThan(oscTrap * 0.25);
+      // Endpoints of modtrap match trap exactly (never alters t=0 or t=tstop)
+      expect(vMod[0]).toBeCloseTo(vTrap[0]!, 12);
+      expect(vMod[vMod.length - 1]).toBeCloseTo(vTrap[vTrap.length - 1]!, 12);
+      // Steady state converges to 1.0V
+      expect(vGear[vGear.length - 1]).toBeCloseTo(1.0, 4);
+    });
+
+    it('handles coupled inductors (K) and preserves KCL under method=gear', () => {
+      const kNet = (method: string) => [
+        `* Coupled inductor ${method}`,
+        `.options method=${method}`,
+        'V1 in 0 SIN(0 5 10k)',
+        'R1 in p1 10',
+        'L1 p1 0 1m',
+        'L2 s1 0 1m',
+        'K1 L1 L2 0.95',
+        'R2 s1 0 100',
+        '.end',
+      ].join('\n');
+      const rTrap = runNativeAnalysis(kNet('trap'), '.tran 1u 200u').raw.plots[0]!;
+      const rGear = runNativeAnalysis(kNet('gear'), '.tran 1u 200u').raw.plots[0]!;
+      const vTrap = (rTrap.series[rTrap.variables.findIndex((v) => v.name.toLowerCase() === 'v(s1)')] as { kind: 'real'; data: Float64Array }).data;
+      const vGear = (rGear.series[rGear.variables.findIndex((v) => v.name.toLowerCase() === 'v(s1)')] as { kind: 'real'; data: Float64Array }).data;
+      let maxDiff = 0;
+      let peak = 0;
+      for (let k = 0; k < vTrap.length; k++) {
+        peak = Math.max(peak, Math.abs(vTrap[k]!));
+        maxDiff = Math.max(maxDiff, Math.abs(vTrap[k]! - vGear[k]!));
+      }
+      expect(peak).toBeGreaterThan(0.5);
+      expect(maxDiff / peak).toBeLessThan(0.02);
+    });
+
+    it('matches ngspice method=gear on nonlinear Diode, BJT, and MOSFET capacitive transients', async () => {
+      const { simulate } = await import('../src/core/sim/execute.js');
+      const cases = [
+        {
+          name: 'Diode CJO+TT rectifier',
+          netlist: [
+            '* Diode cap gear parity',
+            '.options method=gear',
+            'V1 in 0 SIN(0 5 100k)',
+            'R1 in d 100',
+            'D1 d out DM',
+            'C1 out 0 10n',
+            'R2 out 0 1k',
+            '.model DM D(IS=1e-14 N=1 CJO=20p TT=5n)',
+            '.tran 0.2u 40u',
+            '.end',
+          ].join('\n'),
+        },
+        {
+          name: 'BJT CE switching with CJE/CJC/TF',
+          netlist: [
+            '* BJT switching gear parity',
+            '.options method=gear',
+            'Vcc cc 0 5',
+            'Rc cc out 1k',
+            'Vin in 0 PULSE(0 3 5u 0.5u 0.5u 10u 20u)',
+            'Rb in b 10k',
+            'Q1 out b 0 QN',
+            '.model QN NPN(IS=1e-14 BF=100 CJE=20p CJC=10p TF=2n)',
+            '.tran 0.2u 40u',
+            '.end',
+          ].join('\n'),
+        },
+        {
+          name: 'MOSFET inverter with CGSO/CGDO/CBD/CBS',
+          netlist: [
+            '* MOS inverter gear parity',
+            '.options method=gear',
+            'Vdd dd 0 5',
+            'Rd dd out 2k',
+            'Vin in 0 PULSE(0 5 5u 0.5u 0.5u 10u 20u)',
+            'Rg in g 500',
+            'M1 out g 0 0 MN W=20u L=1u',
+            '.model MN NMOS(LEVEL=1 VTO=0.8 KP=2e-4 CGSO=1n CGDO=0.5n CBD=5p CBS=5p)',
+            '.tran 0.2u 40u',
+            '.end',
+          ].join('\n'),
+        },
+      ];
+
+      for (const tc of cases) {
+        const res = await simulate({
+          circuit: { kind: 'netlist-text', text: tc.netlist },
+          solvers: ['ngspice', 'native'],
+        });
+        const ngRun = res.runs.find((r) => r.solver === 'ngspice');
+        expect(ngRun?.ok, `${tc.name} ngspice failed: ${ngRun?.error ?? 'missing'}`).toBe(true);
+        const natRun = res.runs.find((r) => r.solver === 'native');
+        expect(natRun?.ok, `${tc.name} native failed: ${natRun?.error ?? 'missing'}`).toBe(true);
+        const cmp = compareSolverMetrics('ngspice', 'native', ngRun!.metrics!, natRun!.metrics!, DEFAULT_TOLERANCES);
+        expect(cmp.verdict, `${tc.name} verdict (metrics: ${JSON.stringify(cmp.metrics.filter((m) => m.verdict !== 'pass'))})`).toBe('pass');
+      }
+    });
+
+    it('runs sparse adaptive transient (forced denseFastThreshold=0) matching dense for gear and modtrap', () => {
+      const lines = [
+        '* 70-node sparse diode-RC ladder',
+        'V1 n0 0 PULSE(0 5 1u 0.2u 0.2u 10u 20u)',
+      ];
+      for (let i = 0; i < 70; i++) {
+        lines.push(`R${i} n${i} n${i + 1} 100`);
+        lines.push(`C${i} n${i + 1} 0 100p`);
+      }
+      lines.push('D1 n70 0 DM');
+      lines.push('.model DM D(IS=1e-14 N=1 CJO=10p TT=1n)');
+      lines.push('.end');
+      const net = lines.join('\n');
+      const getN70 = (p: RawPlot) =>
+        (p.series[p.variables.findIndex((v) => v.name.toLowerCase() === 'v(n70)')] as { kind: 'real'; data: Float64Array }).data;
+      for (const m of ['gear', 'modtrap'] as const) {
+        const densePlot = runNativeAnalysis(`.options method=${m}\n${net}`, '.tran 0.2u 20u').raw.plots[0]!;
+        const sparsePlot = runNativeAnalysis(`.options method=${m}\n${net}`, '.tran 0.2u 20u', { denseFastThreshold: 0 }).raw.plots[0]!;
+        const vDense = getN70(densePlot);
+        const vSparse = getN70(sparsePlot);
+        let maxDiff = 0;
+        for (let k = 0; k < vDense.length; k++) {
+          maxDiff = Math.max(maxDiff, Math.abs(vDense[k]! - vSparse[k]!));
+        }
+        expect(Math.max(...Array.from(vDense))).toBeGreaterThan(0.4);
+        expect(maxDiff).toBeLessThan(1e-11);
+      }
+    });
+
+    it('preserves PMOS polarity under Gear2 in general assembleReal path (with K coupling)', () => {
+      const net = [
+        '* PMOS constant gate voltage + K coupling forces assembleReal',
+        '.options method=gear',
+        'Vg g 0 -1',
+        'M1 0 g 0 0 MP W=1m L=1u',
+        '.model MP PMOS(LEVEL=1 VTO=-2 CGSO=1n)',
+        'L1 a 0 1m',
+        'L2 b 0 1m',
+        'K1 L1 L2 0.5',
+        '.tran 1u 4u',
+        '.end',
+      ].join('\n');
+      const plot = runNativeAnalysis(net, '.tran 1u 4u').raw.plots[0]!;
+      const iVg = (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'i(vg)')] as { kind: 'real'; data: Float64Array }).data;
+      for (let k = 0; k < iVg.length; k++) {
+        expect(Math.abs(iVg[k]!)).toBeLessThan(1e-12);
+      }
+    });
+
+    it('preserves 2nd-order Gear2 accuracy on voltage-dependent Meyer gate capacitance', () => {
+      const parsed = parseNativeNetlist([
+        '* Meyer gate cap Gear2 ramp',
+        'M1 d g 0 0 MN W=100u L=10u',
+        '.model MN NMOS(LEVEL=1 VTO=1 PHI=0.6 TOX=10n)',
+        '.end',
+      ].join('\n'));
+      const c = new NativeCircuit(parsed);
+      const dev = (c as unknown as { compiledMos: CompiledMos[] }).compiledMos[0]!;
+      // 1) Affine Meyer transition region (vgs < VTO): quadratic Q(t) => Gear2 exact to ~1e-14
+      const vmAffine = (v: number) => Float64Array.of(v, 2, 0, -2, 0);
+      {
+        const h = 0.01;
+        const vEnd = 0.9;
+        const st = c.initNonlinearCapState(new Float64Array(), new Float64Array(), vmAffine(vEnd - 2 * h), new Float64Array())!;
+        for (const z of [vEnd - h, vEnd]) {
+          c.commitNonlinearCapState(st, 'gear', h, new Float64Array(), new Float64Array(), vmAffine(z), vmAffine(z - h), new Float64Array(), h);
+        }
+        const cap = evalMosCaps(dev, vEnd, 2, 0, -2, 0);
+        expect(Math.abs(st.mIgsPrev[0]! / cap.cgs - 1)).toBeLessThan(1e-13);
+      }
+      // 2) Nonlinear triode Meyer region (vgs > VTO, 0 < vds < vdsat): genuine O(h^2) 4x error reduction per halving
+      const vmTriode = (v: number) => Float64Array.of(v, 0.05, 0, 0, 0);
+      const relErrs: number[] = [];
+      for (const h of [0.004, 0.002, 0.001]) {
+        const vEnd = 1.1;
+        const st = c.initNonlinearCapState(new Float64Array(), new Float64Array(), vmTriode(vEnd - 2 * h), new Float64Array())!;
+        for (const z of [vEnd - h, vEnd]) {
+          c.commitNonlinearCapState(st, 'gear', h, new Float64Array(), new Float64Array(), vmTriode(z), vmTriode(z - h), new Float64Array(), h);
+        }
+        const cap = evalMosCaps(dev, vEnd, 0.05, 0, 0, 0);
+        relErrs.push(Math.abs(st.mIgsPrev[0]! / cap.cgs - 1));
+      }
+      expect(relErrs[2]!).toBeLessThan(1e-3);
+      expect(relErrs[0]! / relErrs[1]!).toBeGreaterThan(3.5);
+      expect(relErrs[1]! / relErrs[2]!).toBeGreaterThan(3.5);
+    });
+
+    it('preserves nonlinear diode KCL under method=modtrap', () => {
+      const net = [
+        '* Diode modtrap KCL',
+        '.options method=modtrap',
+        'V1 d 0 PWL(0 0 1u 0.6 2u 0)',
+        'D1 d 0 DM',
+        '.model DM D(IS=1e-14 N=1)',
+        '.tran 1u 2u',
+        '.end',
+      ].join('\n');
+      const plot = runNativeAnalysis(net, '.tran 1u 2u').raw.plots[0]!;
+      const iV1 = (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'i(v1)')] as { kind: 'real'; data: Float64Array }).data;
+      const iD1 = (plot.series[plot.variables.findIndex((v) => v.name.toLowerCase() === 'i(d1)')] as { kind: 'real'; data: Float64Array }).data;
+      for (let k = 0; k < iV1.length; k++) {
+        expect(Math.abs(iV1[k]! + iD1[k]!)).toBeLessThan(1e-12);
+      }
+    });
+
+    it('propagates .options method through Monte Carlo cloneNetlist', () => {
+      const baseNet = [
+        '* RC decay MC method propagation',
+        'R1 out 0 1k',
+        'C1 out 0 1u IC=1',
+        '.tran 1m 2m uic',
+        '.end',
+      ].join('\n');
+      for (const m of ['gear', 'be', 'trap'] as const) {
+        const net = `.options method=${m}\n${baseNet}`;
+        const directPlot = runNativeAnalysis(net, '.tran 1m 2m uic').raw.plots[0]!;
+        const directV = (directPlot.series[directPlot.variables.findIndex((v) => v.name.toLowerCase() === 'v(out)')] as { kind: 'real'; data: Float64Array }).data;
+        const directFinal = directV[directV.length - 1]!;
+        const mc = runMonteCarloPreSampled({
+          netlist: net,
+          analysis: '.tran 1m 2m uic',
+          measure: { node: 'v(out)', mode: 'final' },
+          variations: [{ element: 'R1', tolerance: 0.05 }],
+          devs: [[0]],
+        });
+        expect(mc.failed).toBe(0);
+        expect(Math.abs(mc.samples[0]! - directFinal)).toBeLessThan(1e-12);
+      }
+    });
+
+    it('fails closed on empty .options method= and avoids overflow in stepIntegratorCoeffs', () => {
+      expect(() => parseNativeNetlist('* empty method\n.options method=\nR1 a 0 1k\n.end')).toThrow(/invalid \.options method/i);
+      expect(() => parseNativeNetlist('* bare method\n.options method\nR1 a 0 1k\n.end')).toThrow(/invalid \.options method/i);
+      expect(parseNativeNetlist('* m3avg alias\n.options method=m3avg\nR1 a 0 1k\n.end').tranMethod).toBe('modtrap');
+      const extreme = stepIntegratorCoeffs('gear', 1, 1e-200);
+      expect(Number.isFinite(extreme.a0)).toBe(true);
+      expect(Number.isFinite(extreme.a1)).toBe(true);
+      expect(Number.isFinite(extreme.a2)).toBe(true);
     });
   });
 });

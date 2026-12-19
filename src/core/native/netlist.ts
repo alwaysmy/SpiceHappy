@@ -8,6 +8,7 @@
  */
 
 import { preprocessNativeNetlist } from './preprocess.js';
+import type { NativeTranMethod } from './devices.js';
 
 export type NativeElementKind = 'R' | 'C' | 'L' | 'V' | 'I' | 'E' | 'G' | 'F' | 'H' | 'D' | 'Q' | 'M' | 'S' | 'W' | 'B' | 'K' | 'J' | 'Z' | 'T';
 
@@ -159,6 +160,8 @@ export interface NativeNetlist {
   four: string[];
   /** Circuit temperature from `.temp` / `.options temp` (default 27 °C). */
   temperatureC: number;
+  /** Transient integration method from `.options method=trap|modtrap|gear|be`. */
+  tranMethod?: NativeTranMethod;
   ic: NativeInitialConditions;
   nodeset: Map<string, number>;
   /** Exact mapping from J/Z instance name to its synthetic parasitic RD/RS resistor names. */
@@ -438,6 +441,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   const meas: string[] = [];
   const four: string[] = [];
   let temperatureC = 27;
+  let tranMethod: NativeTranMethod | undefined;
   const ic: NativeInitialConditions = { nodeVoltages: new Map(), inductorCurrents: new Map() };
   const nodeset = new Map<string, number>();
 
@@ -540,10 +544,18 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
         const opts = tokenize(line.replace(/^\.(options|option)\b/i, '').replace(/\s*=\s*/g, '='));
         let ignored = false;
         for (const opt of opts) {
-          const kv = /^([^=]+)=(.+)$/.exec(opt);
+          const kv = /^([^=]+)=(.*)$/.exec(opt);
           if (kv && kv[1]!.toLowerCase() === 'temp') {
+            if (kv[2] === '') throw new Error(`invalid .options temp value: ${line}`);
             temperatureC = parseSpiceNumber(kv[2]!);
             if (!Number.isFinite(temperatureC)) throw new Error(`invalid .options temp value: ${line}`);
+          } else if ((kv && kv[1]!.toLowerCase() === 'method') || opt.toLowerCase() === 'method') {
+            const rawMethod = (kv ? kv[2]! : '').toLowerCase();
+            if (rawMethod === 'trap' || rawMethod === 'trapezoidal') tranMethod = 'trap';
+            else if (rawMethod === 'modtrap' || rawMethod === 'modifiedtrap' || rawMethod === 'modified-trap' || rawMethod === 'm3avg') tranMethod = 'modtrap';
+            else if (rawMethod === 'gear' || rawMethod === 'gear2' || rawMethod === 'bdf2') tranMethod = 'gear';
+            else if (rawMethod === 'be' || rawMethod === 'euler' || rawMethod === 'backward-euler') tranMethod = 'be';
+            else throw new Error(`invalid .options method value '${kv ? kv[2] : ''}': expected trap, modtrap, gear, or be`);
           } else {
             ignored = true;
           }
@@ -1241,7 +1253,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(formatUnsupportedModelParamsError(errorIssues));
     }
   }
-  return { elements, models, warnings, modelParamIssues, meas, four, temperatureC, ic, nodeset, jfetParasiticResistors };
+  return { elements, models, warnings, modelParamIssues, meas, four, temperatureC, ...(tranMethod ? { tranMethod } : {}), ic, nodeset, jfetParasiticResistors };
 }
 
 /**

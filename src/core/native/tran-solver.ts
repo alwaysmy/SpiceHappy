@@ -7,8 +7,57 @@
 
 import { denseLuFactorInPlace, denseLuSolveInPlace, denseRealSolveInPlace } from './dense-fast.js';
 import type { NativeElement } from './netlist.js';
-import type { DcResult, NonlinearCapCurrents, NonlinearCapState, TranResult } from './devices.js';
+import {
+  stepIntegratorCoeffs,
+  type DcResult,
+  type NativeTranMethod,
+  type NonlinearCapCurrents,
+  type NonlinearCapState,
+  type StepIntegrator,
+  type TranResult,
+} from './devices.js';
 import type { NativeCircuit } from './circuit.js';
+
+/**
+ * 3-point binomial anti-ringing post-filter (Modified Trap / `m3avg`) applied strictly
+ * to interior output waveform samples after integration completes. Never fed back into
+ * Newton iterations, LTE estimation, or device history.
+ */
+export function applyModTrapFilter(arr: Float64Array, len: number): void {
+  const n = Math.min(len, arr.length);
+  if (n < 3) return;
+  let prev = arr[0]!;
+  for (let k = 1; k < n - 1; k++) {
+    const cur = arr[k]!;
+    const next = arr[k + 1]!;
+    arr[k] = 0.25 * prev + 0.5 * cur + 0.25 * next;
+    prev = cur;
+  }
+}
+
+function applyModTrapToOutputs(
+  outLen: number,
+  nodeSamples: Float64Array[],
+  branchSamples: Float64Array[],
+  capSamples: Float64Array[],
+  nlCapSamples?: NonlinearCapCurrents,
+): void {
+  for (let i = 0; i < nodeSamples.length; i++) applyModTrapFilter(nodeSamples[i]!, outLen);
+  for (let i = 0; i < branchSamples.length; i++) applyModTrapFilter(branchSamples[i]!, outLen);
+  for (let i = 0; i < capSamples.length; i++) applyModTrapFilter(capSamples[i]!, outLen);
+  if (nlCapSamples !== undefined) {
+    for (const arr of nlCapSamples.diodeI) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.bjtIbe) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.bjtIbc) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.mosIgs) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.mosIgd) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.mosIgb) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.mosIbd) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.mosIbs) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.jfetIgs) applyModTrapFilter(arr, outLen);
+    for (const arr of nlCapSamples.jfetIgd) applyModTrapFilter(arr, outLen);
+  }
+}
 
 function solveInitialStateUic(this: NativeCircuit, dt: number, warnings: string[]): DcResult {
   try {
@@ -62,9 +111,11 @@ export function solveTranImpl(
   this: NativeCircuit,
   tstop: number,
   dt: number,
-  method: 'be' | 'trap' = 'be',
-  opts: { uic?: boolean; tstart?: number; tmax?: number } = {},
+  method: NativeTranMethod = 'be',
+  opts: { uic?: boolean; tstart?: number; tmax?: number; deferModTrap?: boolean } = {},
 ): TranResult {
+  const baseIntegrator: StepIntegrator = method === 'modtrap' ? 'trap' : method;
+  const applyModTrap = method === 'modtrap' && !opts.deferModTrap;
   if (!(tstop > 0)) throw new Error('transient stop time must be positive');
   if (!(dt > 0)) throw new Error('transient step must be positive');
   if (opts.tstart !== undefined && !(opts.tstart >= 0)) throw new Error('transient tstart must be >= 0');
@@ -226,6 +277,7 @@ export function solveTranImpl(
   // Dense fast-path prebuilt linear bases & scratch buffers
   let denseBaseBe: Float64Array | undefined;
   let denseBaseTrap: Float64Array | undefined;
+  let denseBaseGear: Float64Array | undefined;
   let denseLuIpiv: Int32Array | undefined;
   let denseWorkA: Float64Array | undefined;
   let denseStepZ: Float64Array | undefined;
@@ -233,8 +285,10 @@ export function solveTranImpl(
   const denseSubBaseCache = new Map<number, Float64Array>();
   if (useDense) {
     denseBaseBe = this.buildDenseLinearBase('tran', size, dtEff, 'be').baseA;
-    if (method === 'trap') {
+    if (baseIntegrator === 'trap') {
       denseBaseTrap = this.buildDenseLinearBase('tran', size, dtEff, 'trap').baseA;
+    } else if (baseIntegrator === 'gear') {
+      denseBaseGear = this.buildDenseLinearBase('tran', size, dtEff, 'gear', 0, dtEff).baseA;
     }
     denseWorkA = new Float64Array(size * size);
     denseStepZ = new Float64Array(size);
@@ -256,6 +310,13 @@ export function solveTranImpl(
       throw new Error('matrix factorization failed: singular matrix');
     }
   }
+  let denseGearIpiv: Int32Array | undefined;
+  if (useDense && !nonlinear && denseBaseGear) {
+    denseGearIpiv = new Int32Array(size);
+    if (!denseLuFactorInPlace(denseBaseGear, size, denseGearIpiv)) {
+      throw new Error('matrix factorization failed: singular matrix');
+    }
+  }
 
   // Reusable Newton double buffers for nonlinear transient
   const tmpVdA = new Float64Array(stateVd.length);
@@ -268,7 +329,7 @@ export function solveTranImpl(
   const solveNonlinearSubstep = (
     subDt: number,
     subTime: number,
-    subMethod: 'be' | 'trap',
+    subMethod: StepIntegrator,
     baseV: Float64Array,
     baseI: Float64Array,
     baseIc: Float64Array,
@@ -281,6 +342,9 @@ export function solveTranImpl(
     preBuiltBaseA?: Float64Array,
     cmin = 0,
     stepCapState?: NonlinearCapState,
+    subDtPrev = 0,
+    baseVPrev2?: Float64Array,
+    baseIPrev2?: Float64Array,
   ): { ok: boolean; x: Float64Array; vd: Float64Array; vb: Float64Array; vm: Float64Array } => {
     let curVd: Float64Array = tmpVdA;
     let curVb: Float64Array = tmpVbA;
@@ -294,10 +358,10 @@ export function solveTranImpl(
 
     let sol: Float64Array = useDense ? denseWorkZ! : new Float64Array(size);
     const baseA = useDense
-      ? (preBuiltBaseA ?? (subMethod === 'trap' ? denseBaseTrap! : denseBaseBe!))
+      ? (preBuiltBaseA ?? (subMethod === 'trap' ? denseBaseTrap! : subMethod === 'gear' ? denseBaseGear! : denseBaseBe!))
       : undefined;
     if (useDense) {
-      this.fillDenseLinearRhs('tran', denseStepZ!, tranBidx, n, subDt, subMethod, subTime, baseV, baseI, baseIc, baseVl);
+      this.fillDenseLinearRhs('tran', denseStepZ!, tranBidx, n, subDt, subMethod, subTime, baseV, baseI, baseIc, baseVl, undefined, undefined, subDtPrev, baseVPrev2, baseIPrev2);
     }
 
     const conservativeBjt = gmin > 0;
@@ -319,7 +383,7 @@ export function solveTranImpl(
             denseWorkZ![ni]! += gC * baseV[ni]!;
           }
         }
-        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState, curVj);
+        this.stampNonlinearDense(denseWorkA!, denseWorkZ!, size, n, curVd, curVb, curVm, gmin, subDt, initVd, stepPrevX, tranBidx, initVb, initVm, subMethod, stepCapState, curVj, subDtPrev);
         if (!denseRealSolveInPlace(denseWorkA!, size, denseWorkZ!)) {
           return { ok: false, x: sol, vd: curVd, vb: curVb, vm: curVm };
         }
@@ -327,9 +391,12 @@ export function solveTranImpl(
       } else {
         const { A, z } = this.assembleReal('tran', {
           dt: subDt,
+          dtPrev: subDtPrev,
           method: subMethod,
           stateV: baseV,
           stateI: baseI,
+          ...(baseVPrev2 !== undefined ? { stateVPrev2: baseVPrev2 } : {}),
+          ...(baseIPrev2 !== undefined ? { stateIPrev2: baseIPrev2 } : {}),
           stateIc: baseIc,
           stateVl: baseVl,
           vd: curVd,
@@ -401,31 +468,37 @@ export function solveTranImpl(
       }
     : undefined;
   const copyCapState = (dst: NonlinearCapState, src: NonlinearCapState): void => {
-    dst.dQPrev.set(src.dQPrev); dst.dIPrev.set(src.dIPrev);
-    dst.bQbePrev.set(src.bQbePrev); dst.bIbePrev.set(src.bIbePrev);
-    dst.bQbcPrev.set(src.bQbcPrev); dst.bIbcPrev.set(src.bIbcPrev);
-    dst.mQbdPrev.set(src.mQbdPrev); dst.mIbdPrev.set(src.mIbdPrev);
-    dst.mQbsPrev.set(src.mQbsPrev); dst.mIbsPrev.set(src.mIbsPrev);
+    dst.dQPrev.set(src.dQPrev); dst.dQPrev2.set(src.dQPrev2); dst.dIPrev.set(src.dIPrev);
+    dst.bQbePrev.set(src.bQbePrev); dst.bQbePrev2.set(src.bQbePrev2); dst.bIbePrev.set(src.bIbePrev);
+    dst.bQbcPrev.set(src.bQbcPrev); dst.bQbcPrev2.set(src.bQbcPrev2); dst.bIbcPrev.set(src.bIbcPrev);
+    dst.mQbdPrev.set(src.mQbdPrev); dst.mQbdPrev2.set(src.mQbdPrev2); dst.mIbdPrev.set(src.mIbdPrev);
+    dst.mQbsPrev.set(src.mQbsPrev); dst.mQbsPrev2.set(src.mQbsPrev2); dst.mIbsPrev.set(src.mIbsPrev);
     dst.mCgsPrev.set(src.mCgsPrev); dst.mIgsPrev.set(src.mIgsPrev);
     dst.mCgdPrev.set(src.mCgdPrev); dst.mIgdPrev.set(src.mIgdPrev);
-    dst.mQgdPrev.set(src.mQgdPrev);
+    dst.mQgdPrev.set(src.mQgdPrev); dst.mQgdPrev2.set(src.mQgdPrev2);
     dst.mCgbPrev.set(src.mCgbPrev); dst.mIgbPrev.set(src.mIgbPrev);
-    dst.jQgsPrev.set(src.jQgsPrev); dst.jIgsPrev.set(src.jIgsPrev);
-    dst.jQgdPrev.set(src.jQgdPrev); dst.jIgdPrev.set(src.jIgdPrev);
+    dst.mVgsPrev.set(src.mVgsPrev); dst.mDqGsPrev.set(src.mDqGsPrev);
+    dst.mVgdPrev.set(src.mVgdPrev); dst.mDqGdPrev.set(src.mDqGdPrev);
+    dst.mVgbPrev.set(src.mVgbPrev); dst.mDqGbPrev.set(src.mDqGbPrev);
+    dst.jQgsPrev.set(src.jQgsPrev); dst.jQgsPrev2.set(src.jQgsPrev2); dst.jIgsPrev.set(src.jIgsPrev);
+    dst.jQgdPrev.set(src.jQgdPrev); dst.jQgdPrev2.set(src.jQgdPrev2); dst.jIgdPrev.set(src.jIgdPrev);
   };
   const subCapState: NonlinearCapState | undefined = capState
     ? {
-        dQPrev: new Float64Array(capState.dQPrev.length), dIPrev: new Float64Array(capState.dIPrev.length),
-        bQbePrev: new Float64Array(capState.bQbePrev.length), bIbePrev: new Float64Array(capState.bIbePrev.length),
-        bQbcPrev: new Float64Array(capState.bQbcPrev.length), bIbcPrev: new Float64Array(capState.bIbcPrev.length),
-        mQbdPrev: new Float64Array(capState.mQbdPrev.length), mIbdPrev: new Float64Array(capState.mIbdPrev.length),
-        mQbsPrev: new Float64Array(capState.mQbsPrev.length), mIbsPrev: new Float64Array(capState.mIbsPrev.length),
-        mQgdPrev: new Float64Array(capState.mQgdPrev.length),
+        dQPrev: new Float64Array(capState.dQPrev.length), dQPrev2: new Float64Array(capState.dQPrev2.length), dIPrev: new Float64Array(capState.dIPrev.length),
+        bQbePrev: new Float64Array(capState.bQbePrev.length), bQbePrev2: new Float64Array(capState.bQbePrev2.length), bIbePrev: new Float64Array(capState.bIbePrev.length),
+        bQbcPrev: new Float64Array(capState.bQbcPrev.length), bQbcPrev2: new Float64Array(capState.bQbcPrev2.length), bIbcPrev: new Float64Array(capState.bIbcPrev.length),
+        mQbdPrev: new Float64Array(capState.mQbdPrev.length), mQbdPrev2: new Float64Array(capState.mQbdPrev2.length), mIbdPrev: new Float64Array(capState.mIbdPrev.length),
+        mQbsPrev: new Float64Array(capState.mQbsPrev.length), mQbsPrev2: new Float64Array(capState.mQbsPrev2.length), mIbsPrev: new Float64Array(capState.mIbsPrev.length),
+        mQgdPrev: new Float64Array(capState.mQgdPrev.length), mQgdPrev2: new Float64Array(capState.mQgdPrev2.length),
         mCgsPrev: new Float64Array(capState.mCgsPrev.length), mIgsPrev: new Float64Array(capState.mIgsPrev.length),
         mCgdPrev: new Float64Array(capState.mCgdPrev.length), mIgdPrev: new Float64Array(capState.mIgdPrev.length),
         mCgbPrev: new Float64Array(capState.mCgbPrev.length), mIgbPrev: new Float64Array(capState.mIgbPrev.length),
-        jQgsPrev: new Float64Array(capState.jQgsPrev.length), jIgsPrev: new Float64Array(capState.jIgsPrev.length),
-        jQgdPrev: new Float64Array(capState.jQgdPrev.length), jIgdPrev: new Float64Array(capState.jIgdPrev.length),
+        mVgsPrev: new Float64Array(capState.mVgsPrev.length), mDqGsPrev: new Float64Array(capState.mDqGsPrev.length),
+        mVgdPrev: new Float64Array(capState.mVgdPrev.length), mDqGdPrev: new Float64Array(capState.mDqGdPrev.length),
+        mVgbPrev: new Float64Array(capState.mVgbPrev.length), mDqGbPrev: new Float64Array(capState.mDqGbPrev.length),
+        jQgsPrev: new Float64Array(capState.jQgsPrev.length), jQgsPrev2: new Float64Array(capState.jQgsPrev2.length), jIgsPrev: new Float64Array(capState.jIgsPrev.length),
+        jQgdPrev: new Float64Array(capState.jQgdPrev.length), jQgdPrev2: new Float64Array(capState.jQgdPrev2.length), jIgdPrev: new Float64Array(capState.jIgdPrev.length),
       }
     : undefined;
   const subPrevVm = capState ? new Float64Array(stateVm.length) : undefined;
@@ -465,9 +538,11 @@ export function solveTranImpl(
     const vLtePred = new Float64Array(n);
     const vBeforePrev = new Float64Array(n);
     const vPrev2 = new Float64Array(n);
+    const iBeforePrev = new Float64Array(nb);
     const adPrevX = new Float64Array(size);
     vBeforePrev.set(stateV);
     vPrev2.set(stateV);
+    iBeforePrev.set(stateI);
 
     let hMax = opts.tmax !== undefined ? opts.tmax : Math.min(tstop / 50, dtEff * 8);
     if (Number.isFinite(minPulsePeriod) && minPulsePeriod > 0) {
@@ -498,7 +573,8 @@ export function solveTranImpl(
     const adLinearLu = useDense && !nonlinear ? new Float64Array(size * size) : undefined;
     const adLinearIpiv = useDense && !nonlinear ? new Int32Array(size) : undefined;
     let cachedLinearH = -1;
-    let cachedLinearMethod: 'be' | 'trap' | '' = '';
+    let cachedLinearDtPrev = -1;
+    let cachedLinearMethod: StepIntegrator | '' = '';
 
     // Scratch state arrays for Newton inside adaptive loop
     let adCurVd: Float64Array = tmpVdA;
@@ -537,13 +613,20 @@ export function solveTranImpl(
       let gmin = 0;
       let cmin = 0;
       let lteRejects = 0;
-      let tryMethod: 'be' | 'trap' = method === 'be' || forceBe ? 'be' : 'trap';
+      let tryMethod: StepIntegrator =
+        baseIntegrator === 'be' || forceBe
+          ? 'be'
+          : baseIntegrator === 'gear'
+            ? (hPrev > 0 && hTry <= 2.4 * hPrev ? 'gear' : 'be')
+            : 'trap';
 
       for (let attempt = 0; attempt < 36; attempt++) {
         const tNext = t + hTry;
-        const scale = (tryMethod === 'trap' ? 2 : 1) / hTry;
+        const dtPrev = tryMethod === 'gear' ? hPrev : 0;
+        const stepIc = stepIntegratorCoeffs(tryMethod, hTry, dtPrev);
+        const scale = stepIc.a0;
         const reuseLinearDenseLu =
-          useDense && !nonlinear && cmin === 0 && hTry === cachedLinearH && tryMethod === cachedLinearMethod;
+          useDense && !nonlinear && cmin === 0 && hTry === cachedLinearH && dtPrev === cachedLinearDtPrev && tryMethod === cachedLinearMethod;
         if (useDense) {
           if (!reuseLinearDenseLu) {
             // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
@@ -587,7 +670,7 @@ export function solveTranImpl(
           }
         }
 
-        this.fillDenseLinearRhs('tran', adStepZ, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl);
+        this.fillDenseLinearRhs('tran', adStepZ, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl, undefined, undefined, dtPrev, vBeforePrev, iBeforePrev);
         if (cmin > 0 && hTry > 0) {
           const gC = cmin / hTry;
           if (useDense) {
@@ -643,16 +726,18 @@ export function solveTranImpl(
                 adLinearLu!.set(stepBaseA!);
                 if (!denseLuFactorInPlace(adLinearLu!, size, adLinearIpiv!)) {
                   cachedLinearH = -1;
+                  cachedLinearDtPrev = -1;
                   break;
                 }
                 cachedLinearH = hTry;
+                cachedLinearDtPrev = dtPrev;
                 cachedLinearMethod = tryMethod;
               }
               denseLuSolveInPlace(adLinearLu!, size, adLinearIpiv!, adWorkZ);
             } else {
               denseWorkA!.set(stepBaseA!);
               if (nonlinear) {
-                this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj);
+                this.stampNonlinearDense(denseWorkA!, adWorkZ, size, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, adPrevX, tranBidx, stateVb, stateVm, tryMethod, capState, adCurVj, dtPrev);
               }
               if (!denseRealSolveInPlace(denseWorkA!, size, adWorkZ)) break;
             }
@@ -662,7 +747,7 @@ export function solveTranImpl(
             sp.pattern.resetWorkFromStep();
             adWorkZ.set(adStepZ);
             if (nonlinear) {
-              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX, adCurVj);
+              this.stampNonlinearSparse(sp, adWorkZ, n, adCurVd, adCurVb, adCurVm, gmin, hTry, stateVd, stateVb, stateVm, tryMethod, capState, adPrevX, adCurVj, dtPrev);
             }
             try {
               solVec = this.solveRealCsc(sp.pattern.csc, adWorkZ, false, true);
@@ -743,13 +828,15 @@ export function solveTranImpl(
 
         // SPICE3 divided-difference LTE check (skip on BE damping steps or very small steps)
         let maxErr = 0;
-        if (tryMethod === 'trap' && hPrev > 0 && hTry > hMin * 2) {
+        if ((tryMethod === 'trap' || tryMethod === 'gear') && hPrev > 0 && hTry > hMin * 2) {
           if (hPrev2 > 0 && !forceBe) {
-            // 2nd-order quadratic divided-difference predictor (matches O(h^3) Trap LTE)
+            // 2nd-order quadratic divided-difference predictor (matches O(h^3) Trap/Gear2 LTE)
             const invH1 = 1 / hPrev;
             const invH2 = 1 / hPrev2;
             const quadCoeff = (hTry * (hTry + hPrev)) / (hPrev + hPrev2);
-            const lteFactor = hTry / (2 * (hTry + hPrev + hPrev2));
+            const lteFactor = tryMethod === 'gear'
+              ? (hTry * (hTry + hPrev)) / ((2 * hTry + hPrev) * (hTry + hPrev + hPrev2))
+              : hTry / (2 * (hTry + hPrev + hPrev2));
             for (let i = 0; i < n; i++) {
               const vn = stateV[i]!;
               const vn1 = vBeforePrev[i]!;
@@ -796,6 +883,7 @@ export function solveTranImpl(
         iPrev.set(stateI);
         icPrev.set(stateIc);
         vBeforePrev.set(stateV);
+        iBeforePrev.set(stateI);
         for (let i = 0; i < n; i++) stateV[i] = solVec[i]!;
         for (let b = 0; b < nb; b++) stateI[b] = solVec[n + b]!;
         if (adPrevVm !== undefined) adPrevVm.set(stateVm);
@@ -813,22 +901,21 @@ export function solveTranImpl(
           nlPrevMIbs!.set(capState.mIbsPrev);
           nlPrevJIgs!.set(capState.jIgsPrev);
           nlPrevJIgd!.set(capState.jIgdPrev);
-          this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!, stateV);
+          this.commitNonlinearCapState(capState, tryMethod, hTry, stateVd, stateVb, stateVm, adPrevVm!, stateV, dtPrev);
         }
 
         for (let c = 0; c < nc; c++) {
           const ci = capI[c]!;
           const cj = capJ[c]!;
-          const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
-            - ((ci >= 0 ? vPrev[ci]! : 0) - (cj >= 0 ? vPrev[cj]! : 0));
+          const vNow = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0);
+          const vP1 = (ci >= 0 ? vPrev[ci]! : 0) - (cj >= 0 ? vPrev[cj]! : 0);
+          const vP2 = (ci >= 0 ? vPrev2[ci]! : 0) - (cj >= 0 ? vPrev2[cj]! : 0);
           stateIc[c] =
             capVal[c] === 0
               ? 0
-              : tryMethod === 'be'
-                ? (capVal[c]! / hTry) * dv
-                : (2 * capVal[c]! / hTry) * dv - stateIc[c]!;
+              : capVal[c]! * (stepIc.a0 * vNow - stepIc.a1 * vP1 + stepIc.a2 * vP2) - stepIc.b1 * stateIc[c]!;
         }
-        if (method === 'trap') {
+        if (baseIntegrator === 'trap') {
           for (let l = 0; l < this.inds.length; l++) {
             const li = indI[l]!;
             const lj = indJ[l]!;
@@ -879,14 +966,15 @@ export function solveTranImpl(
         // Update next step size
         if (hitBp && t < tstop - tTol) {
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
-          // and fast edges are resolved accurately before resuming 2nd-order Trap
+          // and fast edges are resolved accurately before resuming 2nd-order Trap/Gear2
           forceBe = true;
           const nextEdge = bpIdx + 1 < bps.length ? bps[bpIdx + 1]! - t : dtEff;
           const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
           h = Math.max(hMin, Math.min(dtEff * 0.25, edgeStep));
         } else {
           forceBe = false;
-          const stepCap = method === 'be' || !nonlinear ? Math.min(hMax, dtEff) : hMax;
+          const rawStepCap = baseIntegrator === 'be' || !nonlinear ? Math.min(hMax, dtEff) : hMax;
+          const stepCap = baseIntegrator === 'gear' && hPrev > 0 ? Math.min(rawStepCap, 2.0 * hPrev) : rawStepCap;
           if (itersUsed <= 6 && maxErr < 0.5) {
             h = Math.min(stepCap, Math.max(hTry * 1.6, hMin));
           } else if (itersUsed > 14 || maxErr > 2.0) {
@@ -942,6 +1030,10 @@ export function solveTranImpl(
       nextOutStep++;
     }
 
+    if (applyModTrap) {
+      applyModTrapToOutputs(outLen, nodeSamples, branchSamples, capSamples, nlCapSamples);
+    }
+
     const voltages: Record<string, Float64Array> = {};
     this.nodes.forEach((name, i) => (voltages[name] = nodeSamples[i]!));
     const branchCurrents: Record<string, Float64Array> = {};
@@ -971,7 +1063,13 @@ export function solveTranImpl(
   const prevSrcVals = new Float64Array(pulseSources.length);
   for (let p = 0; p < pulseSources.length; p++) prevSrcVals[p] = this.sourceAt(pulseSources[p]!, 0);
   let dampNextStep = false;
-  let lastMatrixMethod: 'be' | 'trap' | undefined;
+  let lastMatrixMethod: StepIntegrator | undefined;
+  const prevV2 = new Float64Array(n);
+  prevV2.set(stateV);
+  const prevI = new Float64Array(nb);
+  prevI.set(stateI);
+  const prevI2 = new Float64Array(nb);
+  prevI2.set(stateI);
   const fixedPrevVm = capState !== undefined ? new Float64Array(stateVm.length) : undefined;
   let fixedGminFallbackSteps = 0;
   let fixedCminFallbackSteps = 0;
@@ -992,18 +1090,24 @@ export function solveTranImpl(
         prevSrcVals[p] = curVal;
       }
     }
-    const useBeStep = method === 'be' || step === 0 || isTransition || dampNextStep;
-    const stepMethod: 'be' | 'trap' = useBeStep ? 'be' : 'trap';
+    const useBeStep = baseIntegrator === 'be' || step === 0 || isTransition || dampNextStep;
+    const stepMethod: StepIntegrator = useBeStep ? 'be' : baseIntegrator;
+    const stepDtPrev = stepMethod === 'gear' ? dtEff : 0;
     dampNextStep = isTransition;
+    prevV2.set(prevV);
     prevV.set(stateV);
+    prevI2.set(prevI);
+    prevI.set(stateI);
 
     let x: Float64Array;
     let usedStepHalving = false;
     if (!nonlinear) {
       if (useDense) {
-        this.fillDenseLinearRhs('tran', denseWorkZ!, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl);
+        this.fillDenseLinearRhs('tran', denseWorkZ!, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl, undefined, undefined, stepDtPrev, prevV2, prevI2);
         if (stepMethod === 'trap') {
           denseLuSolveInPlace(denseBaseTrap!, size, denseTrapIpiv!, denseWorkZ!);
+        } else if (stepMethod === 'gear') {
+          denseLuSolveInPlace(denseBaseGear!, size, denseGearIpiv!, denseWorkZ!);
         } else {
           denseLuSolveInPlace(denseBaseBe!, size, denseLuIpiv!, denseWorkZ!);
         }
@@ -1013,9 +1117,12 @@ export function solveTranImpl(
         if (needMatrix) {
           const { A, z } = this.assembleReal('tran', {
             dt: dtEff,
+            dtPrev: stepDtPrev,
             method: stepMethod,
             stateV,
             stateI,
+            stateVPrev2: prevV2,
+            stateIPrev2: prevI2,
             stateIc,
             stateVl,
             time: tTarget,
@@ -1025,14 +1132,17 @@ export function solveTranImpl(
           luReady = true;
           lastMatrixMethod = stepMethod;
         } else if (sparseFastRhsZ !== undefined) {
-          this.fillDenseLinearRhs('tran', sparseFastRhsZ, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl);
+          this.fillDenseLinearRhs('tran', sparseFastRhsZ, tranBidx, n, dtEff, stepMethod, tTarget, stateV, stateI, stateIc, stateVl, undefined, undefined, stepDtPrev, prevV2, prevI2);
           x = this.solveRealCsc(linearCsc!, sparseFastRhsZ, luReady && (step & 63) !== 0);
         } else {
           const z = this.assembleRhsReal({
             dt: dtEff,
+            dtPrev: stepDtPrev,
             method: stepMethod,
             stateV,
             stateI,
+            stateVPrev2: prevV2,
+            stateIPrev2: prevI2,
             stateIc,
             stateVl,
             time: tTarget,
@@ -1060,6 +1170,9 @@ export function solveTranImpl(
         undefined,
         0,
         capState,
+        stepDtPrev,
+        prevV2,
+        prevI2,
       );
       if (primary.ok) {
         x = primary.x;
@@ -1068,7 +1181,7 @@ export function solveTranImpl(
         stateVb.set(primary.vb);
         stateVm.set(primary.vm);
         if (capState !== undefined) {
-          this.commitNonlinearCapState(capState, stepMethod, dtEff, stateVd, stateVb, stateVm, fixedPrevVm!, x);
+          this.commitNonlinearCapState(capState, stepMethod, dtEff, stateVd, stateVb, stateVm, fixedPrevVm!, x, stepDtPrev);
         }
       } else {
         // Adaptive step-halving retry (up to 64 substeps with Backward Euler damping)
@@ -1221,22 +1334,22 @@ export function solveTranImpl(
     }
     if (usedStepHalving) {
       stateIc.set(subCurIc);
-      if (method === 'trap') dampNextStep = true;
+      if (baseIntegrator !== 'be') dampNextStep = true;
     } else {
+      const stepIc = stepIntegratorCoeffs(stepMethod, dtEff, stepDtPrev);
       for (let c = 0; c < nc; c++) {
         const ci = capI[c]!;
         const cj = capJ[c]!;
-        const dv = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0)
-          - ((ci >= 0 ? prevV[ci]! : 0) - (cj >= 0 ? prevV[cj]! : 0));
+        const vNow = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0);
+        const vP1 = (ci >= 0 ? prevV[ci]! : 0) - (cj >= 0 ? prevV[cj]! : 0);
+        const vP2 = (ci >= 0 ? prevV2[ci]! : 0) - (cj >= 0 ? prevV2[cj]! : 0);
         stateIc[c] =
           capVal[c] === 0
             ? 0
-            : stepMethod === 'be'
-              ? (capVal[c]! / dtEff) * dv
-              : (2 * capVal[c]! / dtEff) * dv - stateIc[c]!;
+            : capVal[c]! * (stepIc.a0 * vNow - stepIc.a1 * vP1 + stepIc.a2 * vP2) - stepIc.b1 * stateIc[c]!;
       }
     }
-    if (method === 'trap') {
+    if (baseIntegrator === 'trap') {
       for (let l = 0; l < this.inds.length; l++) {
         const li = indI[l]!;
         const lj = indJ[l]!;
@@ -1294,6 +1407,10 @@ export function solveTranImpl(
     warnings.push(
       `TRAN_CMIN_RECOVERY: injected up to cmin=${fixedMaxCminUsed.toExponential(1)} F across ${fixedCminFallbackSteps} step(s)`,
     );
+  }
+
+  if (applyModTrap) {
+    applyModTrapToOutputs(outLen, nodeSamples, branchSamples, capSamples, nlCapSamples);
   }
 
   const voltages: Record<string, Float64Array> = {};
