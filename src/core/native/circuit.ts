@@ -89,6 +89,14 @@ function getSourceOverride(override: SourceOverride | undefined, name: string): 
 }
 import { acSweep as acSweepImpl, factorizeAndSolveComplex, solveAc as solveAcImpl } from './ac-solver.js';
 import { solveDcSweep as solveDcSweepImpl, solveOperatingPoint as solveOperatingPointImpl } from './dc-solver.js';
+import {
+  buildFrequencyGrid,
+  solveNoise as solveNoiseImpl,
+  solveTf as solveTfImpl,
+  type NoiseResult,
+  type TfOutVar,
+  type TfResult,
+} from './tf-noise-solver.js';
 import { solveTranImpl } from './tran-solver.js';
 
 const EXP_80 = Math.exp(80);
@@ -275,6 +283,8 @@ export class NativeCircuit {
         mj,
         fc,
         tt,
+        kf: Math.max(0, params['kf'] ?? 0),
+        af: params['af'] ?? 1,
         hasCap: cjo > 0 || tt > 0,
       };
     });
@@ -345,6 +355,8 @@ export class NativeCircuit {
         itf,
         vtfCap,
         xtf,
+        kf: Math.max(0, params['kf'] ?? 0),
+        af: params['af'] ?? 1,
         hasCap: cje > 0 || cjc > 0 || tf > 0 || tr > 0,
       };
     });
@@ -407,6 +419,9 @@ export class NativeCircuit {
         isat,
         vt: vtTemp,
         vcrit: isat > 0 ? diodeVcrit(vtTemp, isat) : 0.7,
+        lEff,
+        cox: tox > 0 ? EPS_OX / tox : EPS_OX / 1e-7,
+        noiseOxideCap: (tox > 0 ? EPS_OX / tox : EPS_OX / 1e-7) * w * lEff,
         oxideCap,
         cgsOvl,
         cgdOvl,
@@ -424,6 +439,8 @@ export class NativeCircuit {
         f1,
         f2,
         f3,
+        kf: Math.max(0, params['kf'] ?? 0),
+        af: params['af'] ?? 1,
         hasCap,
       };
     });
@@ -571,6 +588,8 @@ export class NativeCircuit {
           cgd,
           pb,
           fc,
+          kf: Math.max(0, params['kf'] ?? 0),
+          af: params['af'] ?? 1,
           hasCap: cgs > 0 || cgd > 0,
         };
       });
@@ -3712,5 +3731,26 @@ export class NativeCircuit {
 
   acSweep(fmin: number, fmax: number, ppd = 10, scale: 'dec' | 'oct' | 'lin' = 'dec'): AcResult {
     return acSweepImpl.call(this, fmin, fmax, ppd, scale);
+  }
+
+  solveTf(outVar: TfOutVar, inSrcName: string): TfResult {
+    return solveTfImpl.call(this, outVar, inSrcName);
+  }
+
+  solveNoise(outPosName: string, outNegName: string, inSrcName: string, freqs: Float64Array): NoiseResult {
+    return solveNoiseImpl.call(this, outPosName, outNegName, inSrcName, freqs);
+  }
+
+  noiseSweep(
+    outPosName: string,
+    outNegName: string,
+    inSrcName: string,
+    fstart: number,
+    fstop: number,
+    ppd = 10,
+    scale: 'dec' | 'oct' | 'lin' = 'dec',
+  ): NoiseResult {
+    const freqs = buildFrequencyGrid(fstart, fstop, ppd, scale);
+    return solveNoiseImpl.call(this, outPosName, outNegName, inSrcName, freqs);
   }
 }

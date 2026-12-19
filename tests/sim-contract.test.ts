@@ -150,11 +150,11 @@ C1 out 0 1u
 
   it('rejects analyses the native backend does not implement', async () => {
     const result = await simulate({
-      circuit: { kind: 'netlist-text', text: 'V1 in 0 1\nR1 in 0 1k\n.noise V(out) V1 dec 10 1 1meg\n.end\n' },
+      circuit: { kind: 'netlist-text', text: 'V1 in 0 1\nR1 in 0 1k\n.pz in 0 in 0 vol pz\n.end\n' },
       solvers: ['native'],
     });
     expect(result.status).toBe('fail');
-    expect(result.runs[0]!.error).toMatch(/does not support \.noise/);
+    expect(result.runs[0]!.error).toMatch(/does not support \.pz/);
   });
 
   it('reports unsupported devices as a failed run', async () => {

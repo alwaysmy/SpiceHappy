@@ -1704,4 +1704,177 @@ describe('native-hardening-v8 regressions', () => {
       expect(maxDiff).toBeLessThan(1e-4);
     });
   });
+
+  describe('Batch 5: native .tf & .noise (adjoint + thermal/shot/flicker + ngspice parity)', () => {
+    it('computes exact .tf transfer_function, input_impedance, and output_impedance for V/I sources and nonlinear BJT', () => {
+      // 1) Voltage divider: Vout/Vin = 2/3, Zin = 3k, Zout = 2k || 1k = 666.6667 Ohm
+      const divNet = [
+        '* Divider TF',
+        'Vin in 0 DC 5',
+        'R1 in out 1k',
+        'R2 out 0 2k',
+        '.tf v(out) Vin',
+        '.end',
+      ].join('\n');
+      const divRes = runNativeAnalysis(divNet, '.tf v(out) Vin');
+      const divPlot = divRes.raw.plots[0]!;
+      expect(divPlot.plotname).toBe('Transfer Function');
+      expect(getOpVal(divPlot, 'transfer_function')).toBeCloseTo(2 / 3, 12);
+      expect(getOpVal(divPlot, 'input_impedance_at_vin')).toBeCloseTo(3000, 9);
+      expect(getOpVal(divPlot, 'output_impedance_at_v(out)')).toBeCloseTo(2000 / 3, 9);
+
+      // 2) Current source input & current output (Norton divider: Iin=1m -> R1=2k || R2=1k -> Vout=0)
+      const curNet = [
+        '* Current TF',
+        'Iin 0 n1 DC 1m',
+        'R1 n1 0 2k',
+        'R2 n1 n2 1k',
+        'Vout n2 0 DC 0',
+        '.tf i(Vout) Iin',
+        '.end',
+      ].join('\n');
+      const curRes = runNativeAnalysis(curNet, '.tf i(Vout) Iin');
+      const curPlot = curRes.raw.plots[0]!;
+      // Current into Vout: I(R2) = Iin * 2k/(2k+1k) = 2/3; MNA branch i(Vout) enters Vout+ so +2/3
+      expect(Math.abs(getOpVal(curPlot, 'transfer_function'))).toBeCloseTo(2 / 3, 12);
+      expect(getOpVal(curPlot, 'input_impedance_at_iin')).toBeCloseTo(2000 / 3, 9);
+      expect(getOpVal(curPlot, 'output_impedance_at_i(vout)')).toBeCloseTo(3000, 9);
+
+      // 3) Nonlinear BJT common-emitter amplifier: verify .tf gain matches finite-difference dV(c)/dVin
+      const bjtNet = [
+        '* BJT CE TF',
+        'Vcc cc 0 DC 12',
+        'Rc cc out 2k',
+        'Vin in 0 DC 0.72',
+        'Rb in b 10k',
+        'Q1 out b 0 QN',
+        '.model QN NPN(IS=1e-14 BF=100 VAF=80)',
+        '.end',
+      ].join('\n');
+      const tfRes = runNativeAnalysis(bjtNet, '.tf v(out) Vin');
+      const tfPlot = tfRes.raw.plots[0]!;
+      const gain = getOpVal(tfPlot, 'transfer_function');
+      const zin = getOpVal(tfPlot, 'input_impedance_at_vin');
+      const zout = getOpVal(tfPlot, 'output_impedance_at_v(out)');
+      const opHi = runNativeAnalysis(bjtNet.replace('DC 0.72', 'DC 0.72001'), '.op').raw.plots[0]!;
+      const opLo = runNativeAnalysis(bjtNet.replace('DC 0.72', 'DC 0.71999'), '.op').raw.plots[0]!;
+      const fdGain = (getOpVal(opHi, 'v(out)') - getOpVal(opLo, 'v(out)')) / 2e-5;
+      const fdZin = 2e-5 / (-(getOpVal(opHi, 'i(vin)') - getOpVal(opLo, 'i(vin)')));
+      expect(gain).toBeLessThan(-10);
+      expect(Math.abs(gain - fdGain) / Math.abs(fdGain)).toBeLessThan(1e-4);
+      expect(Math.abs(zin - fdZin) / Math.abs(fdZin)).toBeLessThan(1e-4);
+      expect(zout).toBeGreaterThan(1500);
+      expect(zout).toBeLessThan(2000);
+    });
+
+    it('computes exact RC thermal .noise PSD, kT/C integrated RMS, noiseless exclusion, and dense==sparse parity', async () => {
+      const { loadNativeBackend } = await import('../src/core/native/backend.js');
+      const backend = await loadNativeBackend();
+      const rcNet = [
+        '* RC low-pass thermal noise',
+        'V1 in 0 DC 0',
+        'R1 in out 1k',
+        'C1 out 0 1u',
+        '.noise v(out) V1 dec 20 1 1meg',
+        '.end',
+      ].join('\n');
+      const denseRes = runNativeAnalysis(rcNet, '.noise v(out) V1 dec 20 1 1meg', { ...backend.options, denseFastThreshold: 128 });
+      const sparseRes = runNativeAnalysis(rcNet, '.noise v(out) V1 dec 20 1 1meg', { ...backend.options, denseFastThreshold: 0 });
+      expect(denseRes.raw.plots.length).toBe(2);
+      expect(denseRes.raw.plots[0]!.plotname).toBe('Noise Spectral Density Curves');
+      expect(denseRes.raw.plots[1]!.plotname).toBe('Integrated Noise');
+
+      const freqs = (denseRes.raw.plots[0]!.series[0] as { kind: 'real'; data: Float64Array }).data;
+      const onoiseD = (denseRes.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
+      const inoiseD = (denseRes.raw.plots[0]!.series[2] as { kind: 'real'; data: Float64Array }).data;
+      const onoiseS = (sparseRes.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
+      const inoiseS = (sparseRes.raw.plots[0]!.series[2] as { kind: 'real'; data: Float64Array }).data;
+
+      const kT = 1.380649e-23 * 300.15;
+      const white = Math.sqrt(4 * kT * 1000);
+      for (let i = 0; i < freqs.length; i++) {
+        const w = 2 * Math.PI * freqs[i]!;
+        const expectedOut = white / Math.hypot(1, w * 1000 * 1e-6);
+        expect(Math.abs(onoiseD[i]! - expectedOut) / expectedOut).toBeLessThan(1e-12);
+        expect(Math.abs(inoiseD[i]! - white) / white).toBeLessThan(1e-12);
+        expect(Math.abs(onoiseD[i]! - onoiseS[i]!) / expectedOut).toBeLessThan(1e-12);
+        expect(Math.abs(inoiseD[i]! - inoiseS[i]!) / white).toBeLessThan(1e-12);
+      }
+
+      // Integrated RMS matches theoretical sqrt(kT/C) within ~0.5% (finite [1 Hz, 1 MHz] band + log trap)
+      const ktcRms = Math.sqrt(kT / 1e-6);
+      const onoiseTotal = (denseRes.raw.plots[1]!.series[0] as { kind: 'real'; data: Float64Array }).data[0]!;
+      expect(Math.abs(onoiseTotal - ktcRms) / ktcRms).toBeLessThan(0.01);
+
+      // Noiseless resistor produces zero noise
+      const quietNet = rcNet.replace('R1 in out 1k', 'R1 in out 1k noiseless=1');
+      const quietRes = runNativeAnalysis(quietNet, '.noise v(out) V1 dec 5 10 10k');
+      const qOut = (quietRes.raw.plots[0]!.series[1] as { kind: 'real'; data: Float64Array }).data;
+      for (let i = 0; i < qOut.length; i++) expect(qOut[i]).toBe(0);
+    });
+
+    it('matches ngspice on RC thermal, BJT shot+flicker, and MOSFET thermal+flicker .noise analyses', async () => {
+      const { simulate } = await import('../src/core/sim/execute.js');
+      const cases = [
+        {
+          name: 'RC thermal',
+          netlist: [
+            '* RC noise parity',
+            'V1 in 0 DC 0 AC 1',
+            'R1 in out 10k',
+            'C1 out 0 10n',
+            '.noise v(out) V1 dec 20 10 1meg',
+            '.end',
+          ].join('\n'),
+        },
+        {
+          name: 'BJT CE shot+flicker',
+          netlist: [
+            '* BJT CE noise parity',
+            'Vcc cc 0 DC 12',
+            'Rc cc out 2k',
+            'Vin in 0 DC 0.72 AC 1',
+            'Rb in b 10k',
+            'Q1 out b 0 QN',
+            '.model QN NPN(IS=1e-14 BF=100 VAF=80 RB=50 KF=1e-12 AF=1)',
+            '.noise v(out) Vin dec 20 10 1meg',
+            '.end',
+          ].join('\n'),
+        },
+        {
+          name: 'MOSFET CS thermal+flicker',
+          netlist: [
+            '* MOSFET CS noise parity',
+            'Vdd dd 0 DC 5',
+            'Rd dd out 2k',
+            'Vg g 0 DC 1.8 AC 1',
+            'M1 out g 0 0 MN W=20u L=1u',
+            '.model MN NMOS(LEVEL=1 VTO=0.7 KP=2e-4 LAMBDA=0.02 TOX=50n KF=1e-24 AF=1)',
+            '.noise v(out) Vg dec 20 10 1meg',
+            '.end',
+          ].join('\n'),
+        },
+      ];
+
+      for (const tc of cases) {
+        const res = await simulate({
+          circuit: { kind: 'netlist-text', text: tc.netlist },
+          solvers: ['ngspice', 'native'],
+        });
+        const ngRun = res.runs.find((r) => r.solver === 'ngspice');
+        expect(ngRun?.ok, `${tc.name} ngspice run failed: ${ngRun?.error ?? 'missing'}`).toBe(true);
+        const natRun = res.runs.find((r) => r.solver === 'native');
+        expect(natRun?.ok, `${tc.name} native run failed: ${natRun?.error ?? 'missing'}`).toBe(true);
+        const cmp = compareSolverMetrics('ngspice', 'native', ngRun!.metrics!, natRun!.metrics!, DEFAULT_TOLERANCES);
+        expect(cmp.metrics.length, `${tc.name} compared noise metrics`).toBeGreaterThan(0);
+        for (const item of cmp.metrics) {
+          expect(item.verdict, `${tc.name} ${item.variable}.${item.metric} (ref=${item.ref}, nat=${item.other}, diff=${item.diff}%)`).toBe('pass');
+          if (item.diff !== null) {
+            expect(item.diff, `${tc.name} ${item.variable}.${item.metric} relDiff% (ref=${item.ref}, nat=${item.other})`).toBeLessThan(1.0);
+          }
+        }
+        expect(cmp.verdict, `${tc.name} comparison verdict`).toBe('pass');
+      }
+    });
+  });
 });

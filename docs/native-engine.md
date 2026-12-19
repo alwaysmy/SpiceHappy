@@ -42,7 +42,9 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含 D `Cjo/Vj/M/Fc/Tt`、Q `Cje/Cjc/Tf/Tr`、M Meyer/结电容、J/Z `Cgs/Cgd/Pb/Fc`） |
 | `.four freq [var …]` | ✅ | 瞬态最后一整周期的 1–9 次谐波/THD 后处理，结果进 `measurements`（`four(v(out))_dc/_h1../_thd`）；不是通用 FFT 分析卡 |
 | `.dc [lin] src1 start stop step [src2 start2 stop2 step2]` | ✅ | 单源、`TEMP` 温度扫描与 2D 嵌套线性扫描（支持 `source×source`、`source×TEMP`、`TEMP×source`）；指标 kind=`dc`（final/min/max/mean/rms），不产出 AC 指标 |
-| `.noise/.tf/.pz` | ❌ | 明确报错，请用外部求解器 |
+| `.tf outVar inSrc` | ✅ | DC 小信号传递函数（`transfer_function`、输入阻抗 `input_impedance`、输出阻抗 `output_impedance`，支持电压/电流输入输出与差分 `v(a,b)`） |
+| `.noise v(out[,ref]) inSrc dec|oct|lin N fstart fstop [pts_per_summary]` | ✅ | 伴随 AC 噪声分析（输出/等效输入噪声谱密度 `onoise_spectrum`/`inoise_spectrum` 与梯形积分 RMS 总噪声，含电阻热噪声、`noiseless` 排除及 D/Q/M/J/Z 散粒与 `KF`/`AF` 闪烁噪声） |
+| `.pz` | ❌ | 明确报错，请用外部求解器 |
 | `.control` | ❌ | 明确报错 |
 | `.meas` | ✅ 常用子集 | tran/ac/dc 的 `MAX/MIN/AVG/RMS/FINAL/WHEN/FIND/TRIG-TARG`（含 `CROSS`/`LAST`），结果进 `SimResult.measurements`；不支持的类型 fail-closed，详见 §1.1 |
 | `.subckt / X / .param / .func / .include` | ✅ | 递归子电路展平（局部节点/器件/F/H/局部 `.model`/`PARAMS:`）、`.func` 内联与 `{expr}` 求值；提供 `baseDir`（或通过网表路径运行）时支持 `.include`/`.lib` 外部库展开 |
@@ -159,12 +161,12 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 
 | 模型族 | 支持的 `.model` 参数 | 说明 |
 |---|---|---|
-| D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc`, `Tnom`, `Xti`, `Eg` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态）+ 温度缩放 |
-| Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Var`, `Ikf`, `Ikr`, `Ise`, `Ne`, `Isc`, `Nc`, `Nf`, `Nr`, `Rb`, `Rc`, `Re`, `Cje`, `Vje`, `Mje`, `Cjc`, `Vjc`, `Mjc`, `Fc`, `Tf`, `Tr`, `Itf`, `Vtf`, `Xtf`, `Tnom`, `Xti`, `Eg`, `Xtb` | Gummel-Poon（含 Early/大注入/非理想复合/`Rb`/`Rc`/`Re`/结电容与渡越时间/温度缩放）；完整支持 NPN & PNP 极性 |
-| M（**NMOS & PMOS / VDMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Ld`, `Gamma`, `Phi`, `Tox`, `Cgso`, `Cgdo`, `Cgbo`, `Cbd`, `Cbs`, `Pb`, `Mj`, `Fc`, `Is`, `Tnom`（及 VDMOS 参数） | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ Meyer/结电容 + 温度缩放 + LTspice VDMOS |
-| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Alpha`, `B`, `Is`, `Rd`, `Rs`, `Pb`, `Cgs`, `Cgd`, `Fc`, `Tnom`, `Betatce`, `Vtotc` | Shichman-Hodges JFET / Statz MESFET + `Rd`/`Rs` 寄生电阻 + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态）+ 全量温度缩放（`Vto`/`Beta`/`Is`/`Pb`/`Cgs`/`Cgd`）+ 实例 `AREA`/`M` 缩放 |
+| D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc`, `Tnom`, `Xti`, `Eg`, `Kf`, `Af` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态）+ 温度缩放 + 散粒/闪烁噪声 |
+| Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Var`, `Ikf`, `Ikr`, `Ise`, `Ne`, `Isc`, `Nc`, `Nf`, `Nr`, `Rb`, `Rc`, `Re`, `Cje`, `Vje`, `Mje`, `Cjc`, `Vjc`, `Mjc`, `Fc`, `Tf`, `Tr`, `Itf`, `Vtf`, `Xtf`, `Tnom`, `Xti`, `Eg`, `Xtb`, `Kf`, `Af` | Gummel-Poon（含 Early/大注入/非理想复合/`Rb`/`Rc`/`Re`/结电容与渡越时间/温度缩放/散粒与闪烁噪声）；完整支持 NPN & PNP 极性 |
+| M（**NMOS & PMOS / VDMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Ld`, `Gamma`, `Phi`, `Tox`, `Cgso`, `Cgdo`, `Cgbo`, `Cbd`, `Cbs`, `Pb`, `Mj`, `Fc`, `Is`, `Tnom`, `Kf`, `Af`（及 VDMOS 参数） | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ Meyer/结电容 + 温度缩放 + 沟道热/闪烁噪声（NLEV=2）+ LTspice VDMOS |
+| J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Alpha`, `B`, `Is`, `Rd`, `Rs`, `Pb`, `Cgs`, `Cgd`, `Fc`, `Tnom`, `Betatce`, `Vtotc`, `Kf`, `Af` | Shichman-Hodges JFET / Statz MESFET + `Rd`/`Rs` 寄生电阻 + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态）+ 全量温度缩放（`Vto`/`Beta`/`Is`/`Pb`/`Cgs`/`Cgd`）+ 沟道热/闪烁噪声 + 实例 `AREA`/`M` 缩放 |
 
-**默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` 一致处理；错误信息列出
+**默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` / `.tf` / `.noise` 一致处理；错误信息列出
 模型名、参数名、影响类别、分析类型，并指路 LTspice/ngspice 与离线开关）：
 
 | 未支持参数（示例，非全部） | 所属 | 影响 | 默认行为 |
@@ -173,7 +175,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 | `RD`/`RS`/`RSH` | M | MOS 源漏寄生串联电阻（D `Rs`、Q `Rb/Rc/Re` 与 J/Z `Rd/Rs` 已支持） | **error** |
 | `LEVEL ≠ 1`（如 Level 2/3、BSIM） | M | 高阶 MOSFET 紧凑模型（未启用 `importCompactModels` 时） | **error** |
 | 实例级 `TEMP`/`DTEMP`/`off`；非 J/Z 的 `m`/`area` | 实例 | 实例温度/面积/并联数（注：J/Z 已支持正数 `AREA`/`M`，D/Q/M 实例级 `m`/`area` 仍 error） | **error** |
-| `KF`/`AF`/`VCEO`/`ICRATING`/`MFG`/`VPK`/`IAVE`/`TYPE` | D/Q/M/J/Z | 闪烁噪声与器件手册标注（不影响 DC/AC/TRAN 方程） | **warning**（列入本矩阵，不改变结果） |
+| `VCEO`/`ICRATING`/`MFG`/`VPK`/`IAVE`/`TYPE` | D/Q/M/J/Z | 器件手册标注（不影响 DC/AC/TRAN/NOISE 方程） | **warning**（列入本矩阵，不改变结果） |
 | 其他未知参数 / 未知模型类型 | — | 无法判断语义 | **error** |
 
 - **实例级参数**：允许白名单参数（含 MOS `W`/`L` 与 J/Z 正数 `AREA`/`M`）的实例覆盖；其余实例参数（`TEMP`/`DTEMP`/`off`、非正 `AREA`/`M` 等）默认 error。

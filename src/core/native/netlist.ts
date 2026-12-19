@@ -90,23 +90,23 @@ export type NativeModelFamily = 'd' | 'q' | 'm' | 'vdmos' | 's' | 'w' | 'r' | 'j
 
 /** Parameters the native device equations consume (whitelist, lower-case). */
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
-  d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc', 'tnom', 'xti', 'eg'],
-  q: ['is', 'bf', 'br', 'vaf', 'var', 'ikf', 'ikr', 'ise', 'ne', 'isc', 'nc', 'nf', 'nr', 'rb', 'rc', 're', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr', 'itf', 'vtf', 'xtf', 'tnom', 'xti', 'eg', 'xtb'],
-  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc', 'tnom'],
-  vdmos: ['nchan', 'pchan', 'vto', 'kp', 'lambda', 'mtriode', 'rd', 'rs', 'rg', 'rb', 'is', 'n', 'bv', 'ibv', 'cjo', 'vj', 'm', 'fc', 'tt', 'cgdmax', 'cgdmin', 'a', 'cgs', 'tnom', 'xti', 'eg'],
+  d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc', 'tnom', 'xti', 'eg', 'kf', 'af'],
+  q: ['is', 'bf', 'br', 'vaf', 'var', 'ikf', 'ikr', 'ise', 'ne', 'isc', 'nc', 'nf', 'nr', 'rb', 'rc', 're', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr', 'itf', 'vtf', 'xtf', 'tnom', 'xti', 'eg', 'xtb', 'kf', 'af'],
+  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc', 'tnom', 'kf', 'af'],
+  vdmos: ['nchan', 'pchan', 'vto', 'kp', 'lambda', 'mtriode', 'rd', 'rs', 'rg', 'rb', 'is', 'n', 'bv', 'ibv', 'cjo', 'vj', 'm', 'fc', 'tt', 'cgdmax', 'cgdmin', 'a', 'cgs', 'tnom', 'xti', 'eg', 'kf', 'af'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
   r: ['noiseless', 't_abs', 'tc1', 'tc2', 'tc', 'tce', 'tnom'],
-  j: ['vto', 'beta', 'lambda', 'is', 'rd', 'rs', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
-  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'rd', 'rs', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc'],
+  j: ['vto', 'beta', 'lambda', 'is', 'rd', 'rs', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc', 'kf', 'af'],
+  z: ['vto', 'beta', 'lambda', 'alpha', 'b', 'is', 'rd', 'rs', 'cgs', 'cgd', 'pb', 'fc', 'tnom', 'betatce', 'vtotc', 'kf', 'af'],
 };
 
 /**
- * Annotation-only model parameters: they do not change the DC/AC/transient
- * operating equations (flicker noise coefficients and LTspice datasheet tags).
+ * Annotation-only model parameters: they do not change the DC/AC/transient/noise
+ * operating equations (LTspice datasheet tags).
  * Listed in docs/native-engine.md §1.3 and downgrade to a visible warning.
  */
-export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['kf', 'af', 'vceo', 'icrating', 'mfg', 'vpk', 'iave', 'type'];
+export const NATIVE_ANNOTATION_MODEL_PARAMS: readonly string[] = ['vceo', 'icrating', 'mfg', 'vpk', 'iave', 'type'];
 
 const STRING_ANNOTATION_PARAMS = new Set(['mfg', 'type']);
 

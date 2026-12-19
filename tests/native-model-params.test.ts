@@ -99,12 +99,16 @@ describe('native model-parameter support matrix (fail-closed default)', () => {
     expect(run.raw.plots.length).toBeGreaterThan(0);
   });
 
-  it('annotation-only parameters (KF/AF) warn but do not fail', () => {
-    const parsed = parseNativeNetlist(
-      '* annotation\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 KF=1e-12 AF=1)\n.op\n.end\n',
+  it('annotation-only parameters (VCEO/ICRATING) warn but do not fail, while KF/AF are supported for .noise', () => {
+    const parsedAnnot = parseNativeNetlist(
+      '* annotation\nV1 in 0 5\nR1 in c 1k\nQ1 c in 0 QM\n.model QM NPN(Is=1e-14 Bf=100 Vceo=40 Icrating=200m)\n.op\n.end\n',
     );
-    expect(parsed.warnings.join('\n')).toMatch(/annotation-only model parameter.*af, kf/i);
-    expect(() => runNativeAnalysis('* annotation\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 KF=1e-12 AF=1)\n.op\n.end\n', '.op')).not.toThrow();
+    expect(parsedAnnot.warnings.join('\n')).toMatch(/annotation-only model parameter.*icrating, vceo/i);
+    const parsedNoise = parseNativeNetlist(
+      '* noise params\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 KF=1e-12 AF=1)\n.op\n.end\n',
+    );
+    expect(parsedNoise.warnings).toEqual([]);
+    expect(() => runNativeAnalysis('* noise params\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(Is=1e-14 N=1 KF=1e-12 AF=1)\n.op\n.end\n', '.op')).not.toThrow();
   });
 
   it('temperature parameters (TNOM/XTI/EG/XTB) are supported without annotation warnings', () => {

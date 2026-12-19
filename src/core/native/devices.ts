@@ -484,6 +484,8 @@ export interface CompiledDiode {
   mj: number;
   fc: number;
   tt: number;
+  kf: number;
+  af: number;
   hasCap: boolean;
 }
 
@@ -520,6 +522,8 @@ export interface CompiledBjt {
   itf: number;
   vtfCap: number;
   xtf: number;
+  kf: number;
+  af: number;
   hasCap: boolean;
 }
 
@@ -539,6 +543,9 @@ export interface CompiledMos {
   isat: number;
   vt: number;
   vcrit: number;
+  lEff: number;
+  cox: number;
+  noiseOxideCap: number;
   oxideCap: number;
   cgsOvl: number;
   cgdOvl: number;
@@ -556,6 +563,8 @@ export interface CompiledMos {
   f1: number;
   f2: number;
   f3: number;
+  kf: number;
+  af: number;
   hasCap: boolean;
 }
 
@@ -1248,6 +1257,8 @@ export interface CompiledJfet {
   cgd: number;
   pb: number;
   fc: number;
+  kf: number;
+  af: number;
   hasCap: boolean;
 }
 

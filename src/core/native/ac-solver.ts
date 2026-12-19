@@ -27,7 +27,7 @@ import {
   type AcSmallSignal,
   type AcVaryingElement,
 } from './devices.js';
-import type { AcResult } from './devices.js';
+import type { AcResult, DcResult } from './devices.js';
 import type { NativeCircuit } from './circuit.js';
 
 // ---- complex assembly (AC) ---------------------------------------------
@@ -38,7 +38,7 @@ import type { NativeCircuit } from './circuit.js';
  * change with frequency — so the per-frequency loop no longer does a Map
  * lookup per element (and no longer rebuilds the branch index map).
  */
-function acAssemblyPlan(this: NativeCircuit): { branches: NativeElement[]; entries: AcPlanEntry[] } {
+export function acAssemblyPlan(this: NativeCircuit): { branches: NativeElement[]; entries: AcPlanEntry[] } {
   if (this.acPlan) return this.acPlan;
   const branches = this.branchList('ac');
   const bidx = new Map<string, number>();
@@ -76,9 +76,9 @@ function acAssemblyPlan(this: NativeCircuit): { branches: NativeElement[]; entri
  * including real conductances/transconductances and frequency-dependent
  * junction/diffusion/Meyer capacitances (j*omega*C).
  */
-function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
+export function acSmallSignalStamps(this: NativeCircuit, precomputedOp?: DcResult): AcSmallSignal | undefined {
   if (!this.hasAnyNonlinear) return undefined;
-  const op = this.solveOperatingPoint('dc');
+  const op = precomputedOp ?? this.solveOperatingPoint('dc');
   const v = (name: string): number => (name === '' ? 0 : (op.voltages[name] ?? 0));
   const idx = (name: string): number => (name === '' ? -1 : (this.index.get(name) ?? -1));
   const diodes: AcSmallSignal['diodes'] = [];
@@ -273,7 +273,7 @@ function acSmallSignalStamps(this: NativeCircuit): AcSmallSignal | undefined {
   return { diodes, bjts, mosfets, jfetCaps, triplets };
 }
 
-function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: AcSmallSignal): {
+export function assembleAc(this: NativeCircuit, s: { re: number; im: number }, small?: AcSmallSignal): {
   A: ComplexCscBuilder;
   zRe: Float64Array;
   zIm: Float64Array;

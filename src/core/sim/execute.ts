@@ -362,7 +362,7 @@ interface ExecuteTask {
   text: string;
 }
 
-const NATIVE_ANALYSES = new Set(['none', 'op', 'tran', 'ac', 'dc']);
+const NATIVE_ANALYSES = new Set(['none', 'op', 'tran', 'ac', 'dc', 'tf', 'noise']);
 
 export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Promise<SimResult> {
   const config = opts.config ?? {};

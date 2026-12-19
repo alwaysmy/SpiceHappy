@@ -10,6 +10,7 @@ import type { RawFile, RawPlot, Series } from '../raw/types.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
+import type { TfOutVar } from './tf-noise-solver.js';
 import { extractComplexDeviceCurrents, extractRealDeviceCurrents } from './device-currents.js';
 import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber, rescaleParsedForTemp, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
@@ -18,19 +19,19 @@ import { preprocessNativeNetlist, substituteNativeCardExprs } from './preprocess
 /** Single source of truth for native engine capabilities (consumed by MCP inspect). */
 export const NATIVE_CAPABILITIES = {
   devices: ['R', 'C', 'L', 'K', 'T', 'V', 'I', 'E', 'G', 'F', 'H', 'D', 'Q', 'M (NMOS/PMOS/VDMOS)', 'J', 'Z', 'S', 'W', 'B', 'A (LTspice digital)', 'X (.subckt / .include / .lib)'],
-  analyses: ['.op', '.tran', '.ac', '.dc'],
+  analyses: ['.op', '.tran', '.ac', '.dc', '.tf', '.noise'],
   sources: ['DC', 'AC', 'PULSE', 'SIN', 'PWL', 'EXP', 'SFFM'],
   features: [
     'recursive .include/.lib/.subckt expansion (UTF-8 & UTF-16LE), .param/{expr} evaluation (incl. mc/flat/gauss), .step param sweeps, nonlinear behavioral E/G/B (VALUE/TABLE/IF/LIMIT) with exact AD Jacobian, smooth VSWITCH/ISWITCH',
-    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M(NMOS/PMOS Level=1 + LTspice VDMOS), J/Z(NJF/PJF/NMF/PMF: Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc + AREA/M)',
+    'real discrete device parameters: D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg,Kf,Af), Q(NPN/PNP Gummel-Poon: Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb,Kf,Af), M(NMOS/PMOS Level=1 + LTspice VDMOS + Kf,Af), J/Z(NJF/PJF/NMF/PMF: Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc,Kf,Af + AREA/M)',
     '.meas evaluation (tran/ac/dc/op) and .four harmonic & THD analysis',
-    'AC small-signal linearization around DC operating point (D/Q/M/J/Z including junction & Meyer capacitances)',
+    'AC small-signal linearization around DC operating point (D/Q/M/J/Z including junction & Meyer capacitances), .tf DC small-signal transfer function & Z_in/Z_out, and .noise adjoint spectral density + integrated RMS (thermal, shot, 1/f flicker)',
     '.temp / .options temp=<T> temperature scaling & .dc TEMP / 2D nested .dc sweeps for diodes, BJTs, MOSFETs, JFET/MESFET (Vto/Beta/Is/Cgs/Cgd/Pb) and resistors (TC1/TC2)',
     '4-stage DC convergence chain (Newton + pnjlim/fetlim -> Gmin stepping -> Source stepping -> PTC)',
     'LTE adaptive transient with breakpoint locking & step-halving retry',
   ],
   unsupported: [
-    '.noise/.tf/.pz/.control',
+    '.pz/.control',
     'MOSFET Level>=2 / BSIM3/4 without dialect import',
   ],
 } as const;
@@ -46,7 +47,18 @@ export type NativeAnalysis =
   | { kind: 'op' }
   | { kind: 'tran'; tstep: number; tstop: number; tstart: number; tmax: number | null; uic: boolean }
   | { kind: 'ac'; scale: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number }
-  | { kind: 'dc'; source: string; start: number; stop: number; step: number; outer?: NativeDcSweepAxis };
+  | { kind: 'dc'; source: string; start: number; stop: number; step: number; outer?: NativeDcSweepAxis }
+  | { kind: 'tf'; outVar: TfOutVar; inSrc: string }
+  | {
+      kind: 'noise';
+      outPos: string;
+      outNeg: string;
+      inSrc: string;
+      scale: 'dec' | 'oct' | 'lin';
+      points: number;
+      fstart: number;
+      fstop: number;
+    };
 
 export interface NativeRunResult {
   analysis: NativeAnalysis;
@@ -150,6 +162,52 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
       stop: first.axis.stop,
       step: first.axis.step,
     };
+  }
+
+  if (kind === 'tf') {
+    const rawRest = m[2]!.trim();
+    const vMatch = /^v\(\s*([^,\s)]+)\s*(?:,\s*([^,\s)]+)\s*)?\)\s+(\S+)\s*$/i.exec(rawRest);
+    if (vMatch) {
+      const n1 = vMatch[1]!.toLowerCase();
+      const n2 = (vMatch[2] ?? '').toLowerCase();
+      const pos = n1 === '0' || n1 === 'gnd' ? '' : n1;
+      const neg = n2 === '0' || n2 === 'gnd' ? '' : n2;
+      const label = neg ? `v(${pos || '0'},${neg})` : `v(${pos || '0'})`;
+      return { kind: 'tf', outVar: { kind: 'v', pos, neg, label }, inSrc: vMatch[3]!.toUpperCase() };
+    }
+    const iMatch = /^i\(\s*([^\s)]+)\s*\)\s+(\S+)\s*$/i.exec(rawRest);
+    if (iMatch) {
+      const src = iMatch[1]!.toUpperCase();
+      return { kind: 'tf', outVar: { kind: 'i', source: src, label: `i(${src.toLowerCase()})` }, inSrc: iMatch[2]!.toUpperCase() };
+    }
+    throw new Error(`.tf needs <v(out[,ref])|i(Vsrc)> <inSrc>: ${trimmed}`);
+  }
+
+  if (kind === 'noise') {
+    const rawRest = m[2]!.trim();
+    const vMatch = /^v\(\s*([^,\s)]+)\s*(?:,\s*([^,\s)]+)\s*)?\)\s+(.*)$/i.exec(rawRest);
+    if (!vMatch) {
+      throw new Error(`.noise needs v(out[,ref]) <inSrc> <dec|oct|lin> <pts> <fstart> <fstop>: ${trimmed}`);
+    }
+    const n1 = vMatch[1]!.toLowerCase();
+    const n2 = (vMatch[2] ?? '').toLowerCase();
+    const outPos = n1 === '0' || n1 === 'gnd' ? '' : n1;
+    const outNeg = n2 === '0' || n2 === 'gnd' ? '' : n2;
+    const restToks = tokens(vMatch[3]!);
+    if (restToks.length < 5) {
+      throw new Error(`.noise needs v(out[,ref]) <inSrc> <dec|oct|lin> <pts> <fstart> <fstop>: ${trimmed}`);
+    }
+    const inSrc = restToks[0]!.toUpperCase();
+    const scale = restToks[1]!.toLowerCase();
+    if (scale !== 'dec' && scale !== 'oct' && scale !== 'lin') {
+      throw new Error(`.noise scale must be dec, oct or lin: ${trimmed}`);
+    }
+    const points = Number.parseInt(restToks[2]!, 10);
+    const fstart = parseNativeNumber(restToks[3]!);
+    const fstop = parseNativeNumber(restToks[4]!);
+    if (!Number.isFinite(points) || points < 1) throw new Error(`.noise points must be a positive integer: ${trimmed}`);
+    if (!(fstart > 0) || !(fstop >= fstart)) throw new Error(`.noise needs 0 < fstart <= fstop: ${trimmed}`);
+    return { kind: 'noise', outPos, outNeg, inSrc, scale, points, fstart, fstop };
   }
 
   throw new Error(`native backend does not support .${kind} yet — use an external solver`);
@@ -459,6 +517,75 @@ export function runNativeAnalysisOn(
         'frequency',
       );
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+    } else if (analysis.kind === 'tf') {
+      const tf = circuit.solveTf(analysis.outVar, analysis.inSrc);
+      const tfVars = [
+        { name: 'transfer_function', type: 'notype' },
+        { name: `output_impedance_at_${tf.outVarLabel}`, type: 'impedance' },
+        { name: `input_impedance_at_${tf.inSrcLabel}`, type: 'impedance' },
+      ];
+      const plot: RawPlot = {
+        title: 'Transfer Function',
+        plotname: 'Transfer Function',
+        command: card,
+        flags: ['real'],
+        rawParams: {},
+        variables: tfVars,
+        nPoints: 1,
+        series: [
+          { kind: 'real', data: Float64Array.of(tf.transferFunction) },
+          { kind: 'real', data: Float64Array.of(tf.outputImpedance) },
+          { kind: 'real', data: Float64Array.of(tf.inputImpedance) },
+        ],
+      };
+      raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+    } else if (analysis.kind === 'noise') {
+      const noise = circuit.noiseSweep(
+        analysis.outPos,
+        analysis.outNeg,
+        analysis.inSrc,
+        analysis.fstart,
+        analysis.fstop,
+        analysis.points,
+        analysis.scale,
+      );
+      const inDensType = noise.inSrcIsCurrent ? 'current-density' : 'voltage-density';
+      const inTotType = noise.inSrcIsCurrent ? 'current' : 'voltage';
+      const specPlot: RawPlot = {
+        title: 'Noise Spectral Density Curves',
+        plotname: 'Noise Spectral Density Curves',
+        command: card,
+        flags: ['real'],
+        rawParams: {},
+        variables: [
+          { name: 'frequency', type: 'frequency' },
+          { name: 'onoise_spectrum', type: 'voltage-density' },
+          { name: 'inoise_spectrum', type: inDensType },
+        ],
+        nPoints: noise.freqs.length,
+        series: [
+          { kind: 'real', data: noise.freqs },
+          { kind: 'real', data: noise.onoiseSpectrum },
+          { kind: 'real', data: noise.inoiseSpectrum },
+        ],
+      };
+      const integPlot: RawPlot = {
+        title: 'Integrated Noise',
+        plotname: 'Integrated Noise',
+        command: card,
+        flags: ['real'],
+        rawParams: {},
+        variables: [
+          { name: 'onoise_total', type: 'voltage' },
+          { name: 'inoise_total', type: inTotType },
+        ],
+        nPoints: 1,
+        series: [
+          { kind: 'real', data: Float64Array.of(noise.onoiseTotal) },
+          { kind: 'real', data: Float64Array.of(noise.inoiseTotal) },
+        ],
+      };
+      raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [specPlot, integPlot] };
     } else {
       // DC sweep: 1D or 2D nested linear sweep over independent V/I sources and/or TEMP
       const buildDcAxis = (spec: NativeDcSweepAxis): Float64Array => {
@@ -667,7 +794,10 @@ export function runNativeAnalysisOn(
     // `.meas` cards are part of the netlist text; evaluate them on this plot.
     // Unsupported syntax throws (fail-closed); a valid measure whose event is
     // absent becomes a warning and is omitted (see native/meas.ts).
-    const measurements = evaluateNativeMeasCards(parsed.meas, raw.plots[0]!, analysis.kind, warnings);
+    const measurements =
+      analysis.kind === 'tf' || analysis.kind === 'noise'
+        ? []
+        : evaluateNativeMeasCards(parsed.meas, raw.plots[0]!, analysis.kind, warnings);
     if (parsed.four.length > 0) {
       if (analysis.kind !== 'tran') {
         warnings.push('.four ignored: only transient analyses are supported');

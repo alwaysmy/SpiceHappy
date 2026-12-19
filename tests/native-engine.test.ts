@@ -396,8 +396,7 @@ describe('native analysis cards', () => {
   });
 
   it('rejects unsupported analyses explicitly', () => {
-    expect(() => parseNativeAnalysis('.noise V(out) V1 dec 10 1 1meg')).toThrow(/does not support/);
-    expect(() => parseNativeAnalysis('.tf V(out) V1')).toThrow(/does not support/);
+    expect(() => parseNativeAnalysis('.pz in 0 out 0 vol pz')).toThrow(/does not support/);
   });
 
   it('produces comparable metrics for .op and .tran', () => {
