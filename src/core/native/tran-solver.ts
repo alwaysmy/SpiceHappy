@@ -648,6 +648,39 @@ export function solveTranImpl(
     let cachedLinearH = -1;
     let cachedLinearDtPrev = -1;
     let cachedLinearMethod: StepIntegrator | '' = '';
+    // Sparse step-matrix cache: avoid re-stamping static C/L/K/cmin when (scale, gC) unchanged
+    let lastSparseScale = Number.NaN;
+    let lastSparseGc = Number.NaN;
+    // Flat typed-array RHS descriptors for fast tran RHS assembly (zero rhsPlan object iteration)
+    const useFastTranRhs = this.compiledCouplings.length === 0 && this.compiledTlines.length === 0;
+    const rhsPlan = useFastTranRhs ? this.getRhsPlan('tran', tranBidx, n) : [];
+    const vSrcEls: NativeElement[] = [];
+    const vBranchRowList: number[] = [];
+    const iSrcEls: NativeElement[] = [];
+    const iSrcIList: number[] = [];
+    const iSrcJList: number[] = [];
+    for (let idx = 0; idx < rhsPlan.length; idx++) {
+      const entry = rhsPlan[idx]!;
+      const item = entry.item;
+      if (item.kind === 'V') {
+        vSrcEls.push(item.e);
+        vBranchRowList.push(entry.branchRow);
+      } else if (item.kind === 'I') {
+        iSrcEls.push(item.e);
+        iSrcIList.push(item.i);
+        iSrcJList.push(item.j);
+      }
+    }
+    const vBranchRows = Int32Array.from(vBranchRowList);
+    const iSrcI = Int32Array.from(iSrcIList);
+    const iSrcJ = Int32Array.from(iSrcJList);
+    const indBranchRows = new Int32Array(this.inds.length);
+    const indBranchOffs = new Int32Array(this.inds.length);
+    for (let li = 0; li < this.inds.length; li++) {
+      const k = tranBidx.get(this.inds[li]!.name)!;
+      indBranchRows[li] = k;
+      indBranchOffs[li] = k - n;
+    }
 
     // Scratch state arrays for Newton inside adaptive loop
     let adCurVd: Float64Array = tmpVdA;
@@ -704,6 +737,7 @@ export function solveTranImpl(
         const scale = stepIc.a0;
         const reuseLinearDenseLu =
           useDense && !nonlinear && cmin === 0 && hTry === cachedLinearH && dtPrev === cachedLinearDtPrev && tryMethod === cachedLinearMethod;
+        const gC = cmin > 0 && hTry > 0 ? cmin / hTry : 0;
         if (useDense) {
           if (!reuseLinearDenseLu) {
             // Build stepBaseA = staticBaseA + C/L(hTry, tryMethod)
@@ -725,8 +759,13 @@ export function solveTranImpl(
               stepBaseA![ls.k * size + ls.k]! -= scale * ls.val;
             }
           }
-        } else {
-          // Stamp dynamic C/L directly into pre-compiled sparse pattern stepData
+          if (gC > 0) {
+            for (let ni = 0; ni < n; ni++) {
+              stepBaseA![ni * size + ni]! += gC;
+            }
+          }
+        } else if (scale !== lastSparseScale || gC !== lastSparseGc) {
+          // Stamp dynamic C/L/K/cmin directly into pre-compiled sparse pattern stepData
           const sp = sparsePlan!;
           sp.pattern.resetStepFromBase();
           const sData = sp.pattern.stepData;
@@ -753,23 +792,75 @@ export function solveTranImpl(
             sData[couplingSlots[o]!]! -= mScale;
             sData[couplingSlots[o + 1]!]! -= mScale;
           }
-        }
-
-        this.fillDenseLinearRhs('tran', adStepZ, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl, undefined, undefined, dtPrev, vBeforePrev, iBeforePrev);
-        if (cmin > 0 && hTry > 0) {
-          const gC = cmin / hTry;
-          if (useDense) {
-            for (let ni = 0; ni < n; ni++) {
-              stepBaseA![ni * size + ni]! += gC;
-              adStepZ[ni]! += gC * stateV[ni]!;
-            }
-          } else {
-            const sData = sparsePlan!.pattern.stepData;
-            const diag = sparsePlan!.diagSlots;
+          if (gC > 0) {
+            const diag = sp.diagSlots;
             for (let ni = 0; ni < n; ni++) {
               sData[diag[ni]!]! += gC;
-              adStepZ[ni]! += gC * stateV[ni]!;
             }
+          }
+          lastSparseScale = scale;
+          lastSparseGc = gC;
+        }
+
+        if (useFastTranRhs) {
+          adStepZ.fill(0);
+          const a1 = stepIc.a1;
+          const a2 = stepIc.a2;
+          const b1 = stepIc.b1;
+          for (let vi = 0; vi < vSrcEls.length; vi++) {
+            adStepZ[vBranchRows[vi]!]! += this.sourceAt(vSrcEls[vi]!, tNext);
+          }
+          for (let ii = 0; ii < iSrcEls.length; ii++) {
+            const val = this.sourceAt(iSrcEls[ii]!, tNext);
+            const ci = iSrcI[ii]!;
+            const cj = iSrcJ[ii]!;
+            if (ci >= 0) adStepZ[ci]! -= val;
+            if (cj >= 0) adStepZ[cj]! += val;
+          }
+          if (a2 !== 0) {
+            for (let c = 0; c < nc; c++) {
+              const ci = capI[c]!;
+              const cj = capJ[c]!;
+              const vprev = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0);
+              const vprev2 = (ci >= 0 ? vBeforePrev[ci]! : 0) - (cj >= 0 ? vBeforePrev[cj]! : 0);
+              const iprev = b1 !== 0 ? stateIc[c]! : 0;
+              const cur = -(capVal[c]! * (a1 * vprev - a2 * vprev2) + b1 * iprev);
+              if (ci >= 0) adStepZ[ci]! -= cur;
+              if (cj >= 0) adStepZ[cj]! += cur;
+            }
+          } else if (b1 !== 0) {
+            for (let c = 0; c < nc; c++) {
+              const ci = capI[c]!;
+              const cj = capJ[c]!;
+              const vprev = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0);
+              const cur = -(capVal[c]! * a1 * vprev + b1 * stateIc[c]!);
+              if (ci >= 0) adStepZ[ci]! -= cur;
+              if (cj >= 0) adStepZ[cj]! += cur;
+            }
+          } else {
+            for (let c = 0; c < nc; c++) {
+              const ci = capI[c]!;
+              const cj = capJ[c]!;
+              const vprev = (ci >= 0 ? stateV[ci]! : 0) - (cj >= 0 ? stateV[cj]! : 0);
+              const cur = -(capVal[c]! * a1 * vprev);
+              if (ci >= 0) adStepZ[ci]! -= cur;
+              if (cj >= 0) adStepZ[cj]! += cur;
+            }
+          }
+          const inds = this.inds;
+          for (let l = 0; l < inds.length; l++) {
+            const off = indBranchOffs[l]!;
+            const iprev = stateI[off]!;
+            const iprev2 = a2 !== 0 ? iBeforePrev[off]! : 0;
+            const vprev = b1 !== 0 ? stateVl[l]! : 0;
+            adStepZ[indBranchRows[l]!]! += -(inds[l]!.value * (a1 * iprev - a2 * iprev2) + b1 * vprev);
+          }
+        } else {
+          this.fillDenseLinearRhs('tran', adStepZ, tranBidx, n, hTry, tryMethod, tNext, stateV, stateI, stateIc, stateVl, undefined, undefined, dtPrev, vBeforePrev, iBeforePrev);
+        }
+        if (gC > 0) {
+          for (let ni = 0; ni < n; ni++) {
+            adStepZ[ni]! += gC * stateV[ni]!;
           }
         }
 
@@ -1231,12 +1322,26 @@ export function solveTranImpl(
                 ? Math.min(hMax, dtEff)
                 : hMax;
           const stepCap = baseIntegrator === 'gear' && hPrev > 0 ? Math.min(rawStepCap, 2.0 * hPrev) : rawStepCap;
-          if (itersUsed <= 6 && maxErr < 0.5) {
+          if (maxErr > 0 && (tryMethod === 'trap' || tryMethod === 'gear')) {
+            // Optimal cubic/quadratic LTE step-size controller (Hairer-Wanner / SPICE3)
+            // with deadband hysteresis [0.92, 1.12] to prevent sawtooth rejections and
+            // maximize sparse step-matrix cache hits without relaxing lteLimit.
+            const rawFactor = hPrev2 > 0
+              ? 0.9 * Math.cbrt(1.8 / maxErr)
+              : 0.9 * Math.sqrt(2.5 / maxErr);
+            const maxGrow = itersUsed > 14 ? 0.85 : itersUsed > 10 ? 1.2 : 1.8;
+            const factor = Math.max(0.7, Math.min(maxGrow, rawFactor));
+            if (factor >= 0.92 && factor <= 1.12 && hTry <= stepCap) {
+              h = Math.max(hMin, hTry);
+            } else {
+              h = Math.min(stepCap, Math.max(hTry * factor, hMin));
+            }
+          } else if (itersUsed <= 6) {
             h = Math.min(stepCap, Math.max(hTry * 1.6, hMin));
-          } else if (itersUsed > 14 || maxErr > 2.0) {
+          } else if (itersUsed > 14) {
             h = Math.max(hMin, hTry * 0.75);
           } else {
-            h = Math.min(stepCap, Math.max(hTry * 1.25, hMin));
+            h = Math.min(stepCap, Math.max(hTry * 1.2, hMin));
           }
         }
         accepted = true;

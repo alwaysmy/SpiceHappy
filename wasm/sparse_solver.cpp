@@ -44,6 +44,7 @@ struct CanonicalRealCSC {
   // caller CSC position -> Ax index (-1 if explicit zero at analyze time)
   std::vector<int> pos_map;
   bool had_duplicates = false;
+  bool is_identity_map = false;
 };
 
 static bool build_canonical_real(int n, int nnz, const int* indptr, const int* indices,
@@ -53,6 +54,7 @@ static bool build_canonical_real(int n, int nnz, const int* indptr, const int* i
   out.Ai.clear();
   out.Ax.clear();
   out.had_duplicates = false;
+  out.is_identity_map = false;
   if (build_map) out.pos_map.assign(static_cast<size_t>(nnz), -1);
   else out.pos_map.clear();
 
@@ -87,6 +89,13 @@ static bool build_canonical_real(int n, int nnz, const int* indptr, const int* i
     }
   }
   out.Ap[static_cast<size_t>(n)] = static_cast<int>(out.Ai.size());
+  if (build_map && !out.had_duplicates && static_cast<int>(out.Ai.size()) == nnz) {
+    bool ident = true;
+    for (int k = 0; k < nnz; ++k) {
+      if (out.pos_map[static_cast<size_t>(k)] != k) { ident = false; break; }
+    }
+    out.is_identity_map = ident;
+  }
   return true;
 }
 
@@ -275,13 +284,17 @@ int slu_solve(const double* b, double* x) {
 int slu_factor_solve_r(const double* data, const double* b, double* x, double tol_ratio) {
   if (!data || !b || !x || !(tol_ratio > 0.0) || g_n <= 0 || g_nnz_r <= 0 || !g_sym_r) return 2;
   if (static_cast<int>(g_kr.pos_map.size()) != g_nnz_r) { g_status = 5; return 5; }
-  for (int k = 0; k < g_nnz_r; ++k) {
-    const int pos = g_kr.pos_map[static_cast<size_t>(k)];
-    if (pos < 0) {
-      if (data[k] != 0.0) { g_status = 5; return 5; }
-      continue;
+  if (g_kr.is_identity_map) {
+    std::memcpy(g_kr.Ax.data(), data, static_cast<size_t>(g_nnz_r) * sizeof(double));
+  } else {
+    for (int k = 0; k < g_nnz_r; ++k) {
+      const int pos = g_kr.pos_map[static_cast<size_t>(k)];
+      if (pos < 0) {
+        if (data[k] != 0.0) { g_status = 5; return 5; }
+        continue;
+      }
+      g_kr.Ax[static_cast<size_t>(pos)] = data[k];
     }
-    g_kr.Ax[static_cast<size_t>(pos)] = data[k];
   }
 
   auto check_residual = [&](const double* sol) -> bool {
@@ -560,13 +573,17 @@ int slu_nr_mos_solve(
   const size_t ax_len = g_kr.Ax.size();
   if (g_nr_mos.step_ax.size() != ax_len) g_nr_mos.step_ax.resize(ax_len);
   double* step_ax = g_nr_mos.step_ax.data();
-  for (int k = 0; k < g_nnz_r; ++k) {
-    const int pos = g_kr.pos_map[static_cast<size_t>(k)];
-    if (pos < 0) {
-      if (step_data[k] != 0.0) { g_status = 5; return -2; }
-      continue;
+  if (g_kr.is_identity_map) {
+    std::memcpy(step_ax, step_data, static_cast<size_t>(g_nnz_r) * sizeof(double));
+  } else {
+    for (int k = 0; k < g_nnz_r; ++k) {
+      const int pos = g_kr.pos_map[static_cast<size_t>(k)];
+      if (pos < 0) {
+        if (step_data[k] != 0.0) { g_status = 5; return -2; }
+        continue;
+      }
+      step_ax[pos] = step_data[k];
     }
-    step_ax[pos] = step_data[k];
   }
 
   const int n_nodes = g_nr_mos.n_nodes;
@@ -633,8 +650,11 @@ int slu_nr_mos_solve(
   for (int iter = 0; iter < max_iters; ++iter) {
     *out_iters = iter + 1;
     double* Ax = g_kr.Ax.data();
-    std::memcpy(Ax, step_ax, ax_len * sizeof(double));
-    std::memcpy(work_z, step_z, static_cast<size_t>(n_size) * sizeof(double));
+    const bool fullRestamp = (iter == 0) || ((iter & 7) == 0);
+    if (fullRestamp) {
+      std::memcpy(Ax, step_ax, ax_len * sizeof(double));
+      std::memcpy(work_z, step_z, static_cast<size_t>(n_size) * sizeof(double));
+    }
 
     for (int m = 0, baseM = 0, mo = 0, o = 0; m < n_mos; ++m, baseM += 5, mo += 8, o += 11) {
       const double vgsIn = cur_vm[baseM];
@@ -676,6 +696,7 @@ int slu_nr_mos_solve(
         }
       }
       if (canBypass) {
+        if (!fullRestamp) continue;
         gm = cStamp[mo];
         gds = cStamp[mo + 1];
         gmb = cStamp[mo + 2];
@@ -685,6 +706,15 @@ int slu_nr_mos_solve(
         gbs = cStamp[mo + 6];
         ieqBs = cStamp[mo + 7];
       } else {
+        const double oldGm = fullRestamp ? 0.0 : cStamp[mo];
+        const double oldGds = fullRestamp ? 0.0 : cStamp[mo + 1];
+        const double oldGmb = fullRestamp ? 0.0 : cStamp[mo + 2];
+        const double oldIeq = fullRestamp ? 0.0 : cStamp[mo + 3];
+        const double oldGbd = fullRestamp ? 0.0 : cStamp[mo + 4];
+        const double oldIeqBd = fullRestamp ? 0.0 : cStamp[mo + 5];
+        const double oldGbs = fullRestamp ? 0.0 : cStamp[mo + 6];
+        const double oldIeqBs = fullRestamp ? 0.0 : cStamp[mo + 7];
+
         const bool rev = vdsIn < 0.0;
         const double vds = rev ? -vdsIn : vdsIn;
         const double vgs = rev ? vgsIn - vdsIn : vgsIn;
@@ -738,12 +768,12 @@ int slu_nr_mos_solve(
           const double vtM = mVt[m];
           const double argBd = vbd / vtM;
           double exBd;
-          if (argBd > 80.0) {
+          if (argBd < -40.0) {
+            exBd = 0.0;
+            gbd = 1e-12;
+          } else if (argBd > 80.0) {
             exBd = EXP_P80 * (1.0 + argBd - 80.0);
             gbd = (isat / vtM) * EXP_P80 + 1e-12;
-          } else if (argBd < -80.0) {
-            exBd = EXP_M80;
-            gbd = 1e-12;
           } else {
             exBd = std::exp(argBd);
             gbd = (isat / vtM) * exBd + 1e-12;
@@ -756,12 +786,12 @@ int slu_nr_mos_solve(
           const double vtM = mVt[m];
           const double argBs = vbs / vtM;
           double exBs;
-          if (argBs > 80.0) {
+          if (argBs < -40.0) {
+            exBs = 0.0;
+            gbs = 1e-12;
+          } else if (argBs > 80.0) {
             exBs = EXP_P80 * (1.0 + argBs - 80.0);
             gbs = (isat / vtM) * EXP_P80 + 1e-12;
-          } else if (argBs < -80.0) {
-            exBs = EXP_M80;
-            gbs = 1e-12;
           } else {
             exBs = std::exp(argBs);
             gbs = (isat / vtM) * exBs + 1e-12;
@@ -775,6 +805,17 @@ int slu_nr_mos_solve(
         cStamp[mo + 4] = gbd; cStamp[mo + 5] = ieqBd; cStamp[mo + 6] = gbs; cStamp[mo + 7] = ieqBs;
         cVovArr[m] = vov;
         cIddArr[m] = idd;
+
+        if (!fullRestamp) {
+          gm -= oldGm;
+          gds -= oldGds;
+          gmb -= oldGmb;
+          ieq -= oldIeq;
+          gbd -= oldGbd;
+          ieqBd -= oldIeqBd;
+          gbs -= oldGbs;
+          ieqBs -= oldIeqBs;
+        }
       }
 
       const double gSum = gm + gds + gmb;
@@ -799,7 +840,7 @@ int slu_nr_mos_solve(
       if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0)) work_z[bIdx] -= ieqBd + ieqBs;
     }
 
-    if (gmin > 0.0) {
+    if (fullRestamp && gmin > 0.0) {
       for (int i = 0; i < n_nodes; ++i) {
         if (diagSlots[i] >= 0) Ax[diagSlots[i]] += gmin;
       }
