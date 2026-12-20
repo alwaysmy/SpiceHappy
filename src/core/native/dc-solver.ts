@@ -304,6 +304,67 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
     this.lastBranches = branches;
   }
 
+  // Sparse WASM resident NR fast path for DC OP (alpha = 0): reuses KLU symbolic pattern
+  // across direct Newton, Gmin stepping, source stepping, and subsequent transient solve.
+  const canUseWasmDcSemi =
+    mode === 'dc' &&
+    !useDense &&
+    hasNonlinear &&
+    !this.hasBehavioralOrSwitch &&
+    this.compiledCouplings.length === 0 &&
+    this.compiledTlines.length === 0 &&
+    this.compiledJfets.length === 0 &&
+    (this.compiledDiodes.length > 0 || this.compiledBjts.length > 0 || this.mosSoa.count > 0) &&
+    (this.mosSoa.count === 0 || this.mosSoa.allSimpleLevel1) &&
+    !process.env['SPICEHAPPY_NATIVE_DEBUG'];
+  let dcSparsePlan: ReturnType<NativeCircuit['buildSparseTranPattern']> | undefined;
+  let dcStepZ: Float64Array | undefined;
+  let dcSolVec: Float64Array | undefined;
+  let dcZeroDCap: Float64Array | null = null;
+  let dcZeroBCap: Float64Array | null = null;
+  let dcStepDataUploaded = false;
+  let dcUploadedIndRser = -1;
+  if (canUseWasmDcSemi) {
+    const sp = this.getOrBuildSparsePlan(size);
+    if (!sp.hasAnyMosCap && this.ensureRealSymbolicForPattern(sp)) {
+      const rc = this.realCache;
+      if (
+        rc !== undefined &&
+        rc.solver.supportsNrSemiStepKernel === true &&
+        rc.solver.setupNrSemi !== undefined &&
+        rc.solver.setNrSemiState !== undefined &&
+        rc.solver.solveNrSemiStep !== undefined
+      ) {
+        let semiReady = rc.solver.nrSemiPatternToken === this.realSymbolicToken;
+        if (!semiReady) {
+          const packed = this.packWasmNrSemiParams(sp);
+          semiReady = rc.solver.setupNrSemi({
+            nNodes: n,
+            nSize: size,
+            nDiodes: this.compiledDiodes.length,
+            nBjts: this.compiledBjts.length,
+            nMos: this.mosSoa.count,
+            dInt: packed.dInt,
+            dDbl: packed.dDbl,
+            bInt: packed.bInt,
+            bDbl: packed.bDbl,
+            mInt: packed.mInt,
+            mDbl: packed.mDbl,
+            diagSlots: sp.diagSlots,
+          });
+        }
+        if (semiReady) {
+          dcSparsePlan = sp;
+          dcStepZ = new Float64Array(size);
+          dcSolVec = new Float64Array(size);
+          dcZeroDCap = this.compiledDiodes.length > 0 ? new Float64Array(this.compiledDiodes.length * 3) : null;
+          dcZeroBCap = this.compiledBjts.length > 0 ? new Float64Array(this.compiledBjts.length * 6) : null;
+          this.lastBranches = branches;
+        }
+      }
+    }
+  }
+
   const runNewton = (
     initVd: Float64Array,
     initVb: Float64Array,
@@ -353,6 +414,121 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
 
     const gminVal = gmin ?? 0;
     const prevX = initX && initX.length === size ? initX.slice() : new Float64Array(size);
+
+    if (dcSparsePlan !== undefined) {
+      const rc = this.realCache;
+      if (
+        rc !== undefined &&
+        this.realSymbolicToken > 0 &&
+        rc.solver.realPatternToken === this.realSymbolicToken &&
+        rc.solver.nrSemiPatternToken === this.realSymbolicToken &&
+        rc.solver.setNrSemiState !== undefined &&
+        rc.solver.solveNrSemiStep !== undefined
+      ) {
+        const needUpload = !dcStepDataUploaded || indRser !== dcUploadedIndRser;
+        if (needUpload) {
+          dcSparsePlan.pattern.stepData.set(dcSparsePlan.pattern.baseData);
+          if (indRser > 0) {
+            for (let l = 0; l < dcSparsePlan.indSlots.length; l++) {
+              const sl = dcSparsePlan.indSlots[l]!;
+              if (sl >= 0) dcSparsePlan.pattern.stepData[sl]! -= indRser;
+            }
+          }
+          if (hasIcClamp) {
+            for (let ci = 0; ci < icClamps.length; ci++) {
+              const sl = dcSparsePlan.diagSlots[icClamps[ci]!.idx]!;
+              if (sl >= 0) dcSparsePlan.pattern.stepData[sl]! += IC_CLAMP_G;
+            }
+          }
+        }
+        this.fillDenseLinearRhs(
+          'dc',
+          dcStepZ!,
+          dcSparsePlan.bidx,
+          n,
+          0,
+          'be',
+          0,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          override,
+          sourceScale,
+        );
+        if (hasIcClamp) {
+          const clampScale = sourceScale ?? 1;
+          for (let ci = 0; ci < icClamps.length; ci++) {
+            const cl = icClamps[ci]!;
+            dcStepZ![cl.idx]! += IC_CLAMP_G * cl.val * clampScale;
+          }
+        }
+        const seeded = rc.solver.setNrSemiState(
+          this.compiledDiodes.length > 0 ? initVd : null,
+          this.compiledBjts.length > 0 ? initVb : null,
+          this.mosSoa.count > 0 ? initVm : null,
+          dcZeroDCap,
+          dcZeroBCap,
+        );
+        if (seeded) {
+          const nrRes = rc.solver.solveNrSemiStep(
+            needUpload ? dcSparsePlan.pattern.stepData : null,
+            dcStepZ!,
+            prevX,
+            null,
+            gminVal,
+            maxIters,
+            false,
+            0,
+            0,
+            0,
+            0,
+            dcSolVec!,
+            1e-8,
+          );
+          if (nrRes !== null) {
+            dcStepDataUploaded = true;
+            dcUploadedIndRser = indRser;
+            if (nrRes.converged) {
+              const outX = dcSolVec!.slice();
+              const outVd = new Float64Array(this.compiledDiodes.length);
+              for (let d = 0; d < this.compiledDiodes.length; d++) {
+                const dev = this.compiledDiodes[d]!;
+                outVd[d] = (dev.a >= 0 ? outX[dev.a]! : 0) - (dev.c >= 0 ? outX[dev.c]! : 0);
+              }
+              const outVb = new Float64Array(this.compiledBjts.length * 2);
+              for (let q = 0; q < this.compiledBjts.length; q++) {
+                const dev = this.compiledBjts[q]!;
+                const vbNode = dev.b >= 0 ? outX[dev.b]! : 0;
+                outVb[2 * q] = dev.pol * (vbNode - (dev.e >= 0 ? outX[dev.e]! : 0));
+                outVb[2 * q + 1] = dev.pol * (vbNode - (dev.c >= 0 ? outX[dev.c]! : 0));
+              }
+              const outVm = new Float64Array(this.mosSoa.count * 5);
+              const ms = this.mosSoa;
+              for (let m = 0, baseM = 0; m < ms.count; m++, baseM += 5) {
+                const vdVal = ms.d[m]! >= 0 ? outX[ms.d[m]!]! : 0;
+                const vgVal = ms.g[m]! >= 0 ? outX[ms.g[m]!]! : 0;
+                const vsVal = ms.s[m]! >= 0 ? outX[ms.s[m]!]! : 0;
+                const vbVal = ms.b[m]! >= 0 ? outX[ms.b[m]!]! : 0;
+                const pol = ms.pol[m]!;
+                outVm[baseM] = pol * (vgVal - vsVal);
+                outVm[baseM + 1] = pol * (vdVal - vsVal);
+                outVm[baseM + 2] = pol * (vsVal - vbVal);
+                outVm[baseM + 3] = pol * (vbVal - vdVal);
+                outVm[baseM + 4] = pol * (vbVal - vsVal);
+              }
+              return { ok: true, x: outX, vd: outVd, vb: outVb, vm: outVm, iterations: nrRes.iters };
+            }
+            if (nrRes.singular) {
+              throw new Error('matrix factorization failed: singular matrix');
+            }
+            return { ok: false, x: curX, vd: curVd, vb: curVb, vm: curVm, iterations: nrRes.iters };
+          }
+          dcStepDataUploaded = false;
+        }
+      }
+    }
+
     const hasBeh = this.hasBehavioralOrSwitch;
     for (let iter = 0; iter < maxIters; iter++) {
       iters = iter + 1;

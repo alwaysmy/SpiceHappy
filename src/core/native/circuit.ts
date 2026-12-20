@@ -202,6 +202,15 @@ export class NativeCircuit {
 
   /** @internal */ realCache: { indptr: Int32Array; indices: Int32Array; data: Float64Array; solver: SparseSolver; factorEpoch: number } | undefined;
   /** @internal */ realSymbolicToken = 0;
+  /** @internal */ sparsePlanCache: ReturnType<NativeCircuit['buildSparseTranPattern']> | undefined;
+  /** @internal */ wasmNrSemiPackedCache: {
+    dInt: Int32Array;
+    dDbl: Float64Array;
+    bInt: Int32Array;
+    bDbl: Float64Array;
+    mInt: Int32Array;
+    mDbl: Float64Array;
+  } | undefined;
   /** @internal */ needsAcInductorBranches = false;
   /** @internal */ tranDcInit = false;
   /** @internal */ residualScratch: Float64Array = new Float64Array(0);
@@ -814,8 +823,10 @@ export class NativeCircuit {
   }
 
   dispose(): void {
+    this.sparsePlanCache = undefined;
+    this.wasmNrSemiPackedCache = undefined;
     if (!this.ownsSolvers) return;
-    if (this.ownsSolvers) this.realCache?.solver.dispose();
+    this.realCache?.solver.dispose();
     this.realCache = undefined;
     this.realSymbolicToken = 0;
     this.complexCache?.dispose();
@@ -1145,6 +1156,174 @@ export class NativeCircuit {
       }
     }
     return { staticBaseA, bidx, capStamps, indDiagStamps };
+  }
+
+  /** @internal */ getOrBuildSparsePlan(size: number): ReturnType<NativeCircuit['buildSparseTranPattern']> {
+    if (this.sparsePlanCache && this.sparsePlanCache.pattern.csc.indptr.length === size + 1) {
+      this.sparsePlanCache.dCacheValid.fill(0);
+      this.sparsePlanCache.bCacheValid.fill(0);
+      this.sparsePlanCache.mCacheValid.fill(0);
+      return this.sparsePlanCache;
+    }
+    const plan = this.buildSparseTranPattern(size);
+    this.sparsePlanCache = plan;
+    this.wasmNrSemiPackedCache = undefined;
+    return plan;
+  }
+
+  /** @internal */ packWasmNrSemiParams(sp: ReturnType<NativeCircuit['buildSparseTranPattern']>): {
+    dInt: Int32Array;
+    dDbl: Float64Array;
+    bInt: Int32Array;
+    bDbl: Float64Array;
+    mInt: Int32Array;
+    mDbl: Float64Array;
+  } {
+    if (this.wasmNrSemiPackedCache !== undefined && this.sparsePlanCache === sp) {
+      return this.wasmNrSemiPackedCache;
+    }
+    const nd = this.compiledDiodes.length;
+    const nb = this.compiledBjts.length;
+    const nm = this.mosSoa.count;
+    const dInt = new Int32Array(nd * 6);
+    const dDbl = new Float64Array(nd * 12);
+    for (let i = 0; i < nd; i++) {
+      const dev = this.compiledDiodes[i]!;
+      const io = 6 * i;
+      const doff = 12 * i;
+      const so = 4 * i;
+      dInt[io] = dev.a;
+      dInt[io + 1] = dev.c;
+      dInt[io + 2] = sp.diodeSlots[so]!;
+      dInt[io + 3] = sp.diodeSlots[so + 1]!;
+      dInt[io + 4] = sp.diodeSlots[so + 2]!;
+      dInt[io + 5] = sp.diodeSlots[so + 3]!;
+      dDbl[doff] = dev.isat;
+      dDbl[doff + 1] = dev.nvt;
+      dDbl[doff + 2] = dev.vcrit;
+      dDbl[doff + 3] = Number.isFinite(dev.bv) ? dev.bv : 0;
+      dDbl[doff + 4] = dev.ibv;
+      dDbl[doff + 5] = dev.vcritBv;
+      dDbl[doff + 6] = dev.hasCap ? 1 : 0;
+      dDbl[doff + 7] = dev.cjo;
+      dDbl[doff + 8] = dev.vj;
+      dDbl[doff + 9] = dev.mj;
+      dDbl[doff + 10] = dev.fc;
+      dDbl[doff + 11] = dev.tt;
+    }
+    const bInt = new Int32Array(nb * 12);
+    const bDbl = new Float64Array(nb * 28);
+    for (let i = 0; i < nb; i++) {
+      const dev = this.compiledBjts[i]!;
+      const io = 12 * i;
+      const doff = 28 * i;
+      const so = 9 * i;
+      bInt[io] = dev.c;
+      bInt[io + 1] = dev.b;
+      bInt[io + 2] = dev.e;
+      for (let k = 0; k < 9; k++) bInt[io + 3 + k] = sp.bjtSlots[so + k]!;
+      bDbl[doff] = dev.pol;
+      bDbl[doff + 1] = dev.isat;
+      bDbl[doff + 2] = dev.bf;
+      bDbl[doff + 3] = dev.br;
+      bDbl[doff + 4] = dev.vtf;
+      bDbl[doff + 5] = dev.vtr;
+      bDbl[doff + 6] = dev.vcrit;
+      bDbl[doff + 7] = Number.isFinite(dev.vaf) ? dev.vaf : 0;
+      bDbl[doff + 8] = Number.isFinite(dev.varEarly) ? dev.varEarly : 0;
+      bDbl[doff + 9] = Number.isFinite(dev.ikf) ? dev.ikf : 0;
+      bDbl[doff + 10] = Number.isFinite(dev.ikr) ? dev.ikr : 0;
+      bDbl[doff + 11] = dev.ise;
+      bDbl[doff + 12] = dev.vte;
+      bDbl[doff + 13] = dev.isc;
+      bDbl[doff + 14] = dev.vtc;
+      bDbl[doff + 15] = dev.hasCap ? 1 : 0;
+      bDbl[doff + 16] = dev.cje;
+      bDbl[doff + 17] = dev.vje;
+      bDbl[doff + 18] = dev.mje;
+      bDbl[doff + 19] = dev.cjc;
+      bDbl[doff + 20] = dev.vjc;
+      bDbl[doff + 21] = dev.mjc;
+      bDbl[doff + 22] = dev.fc;
+      bDbl[doff + 23] = dev.tf;
+      bDbl[doff + 24] = dev.tr;
+      bDbl[doff + 25] = dev.itf;
+      bDbl[doff + 26] = Number.isFinite(dev.vtfCap) ? dev.vtfCap : 0;
+      bDbl[doff + 27] = dev.xtf;
+    }
+    const mInt = new Int32Array(nm * 15);
+    const mDbl = new Float64Array(nm * 10);
+    const ms = this.mosSoa;
+    for (let i = 0; i < nm; i++) {
+      const io = 15 * i;
+      const doff = 10 * i;
+      const so = 16 * i;
+      mInt[io] = ms.d[i]!;
+      mInt[io + 1] = ms.g[i]!;
+      mInt[io + 2] = ms.s[i]!;
+      mInt[io + 3] = ms.b[i]!;
+      for (let k = 0; k < 11; k++) mInt[io + 4 + k] = sp.mosSlots[so + k]!;
+      mDbl[doff] = ms.pol[i]!;
+      mDbl[doff + 1] = ms.vto0[i]!;
+      mDbl[doff + 2] = ms.beta[i]!;
+      mDbl[doff + 3] = ms.lam[i]!;
+      mDbl[doff + 4] = ms.gamma[i]!;
+      mDbl[doff + 5] = ms.phi[i]!;
+      mDbl[doff + 6] = ms.isat[i]!;
+      mDbl[doff + 7] = ms.vt[i]!;
+      mDbl[doff + 8] = ms.vcrit[i]!;
+      mDbl[doff + 9] = 0;
+    }
+    const packed = { dInt, dDbl, bInt, bDbl, mInt, mDbl };
+    if (this.sparsePlanCache === sp) this.wasmNrSemiPackedCache = packed;
+    return packed;
+  }
+
+  /** @internal */ ensureRealSymbolicForPattern(sp: ReturnType<NativeCircuit['buildSparseTranPattern']>): boolean {
+    const { indptr, indices, data } = sp.pattern.csc;
+    const size = indptr.length - 1;
+    const prev = this.realCache;
+    if (
+      prev !== undefined &&
+      this.realSymbolicToken > 0 &&
+      prev.solver.realPatternToken === this.realSymbolicToken &&
+      prev.indptr === indptr &&
+      prev.indices === indices
+    ) {
+      return true;
+    }
+    const canReuseSolver = Boolean(prev && prev.solver.supportsRealSymbolicReuse);
+    const solver = canReuseSolver ? prev!.solver : this.realFactory();
+    if (!solver.supportsRealSymbolicReuse || !solver.analyzePattern) {
+      if (!canReuseSolver && this.ownsSolvers) solver.dispose();
+      return false;
+    }
+    if (!canReuseSolver && this.ownsSolvers && prev) {
+      prev.solver.dispose();
+      this.realCache = undefined;
+    }
+    // Seed symbolic analysis with a lightly regularized copy so floating cap nodes
+    // or parallel ideal inductor loops never fail the initial symbolic+numeric analyze.
+    const seedData = sp.pattern.baseData.slice();
+    for (let i = 0; i < sp.diagSlots.length; i++) {
+      const sl = sp.diagSlots[i]!;
+      if (sl >= 0) seedData[sl]! += 1e-6;
+    }
+    for (let l = 0; l < sp.indSlots.length; l++) {
+      const sl = sp.indSlots[l]!;
+      if (sl >= 0) seedData[sl]! -= 1e-6;
+    }
+    try {
+      solver.analyzePattern(size, indptr, indices, seedData);
+      this.realSymbolicToken = solver.realPatternToken ?? 0;
+      this.realCache = { indptr, indices, data, solver, factorEpoch: -1 };
+      return this.realSymbolicToken > 0;
+    } catch {
+      if (this.ownsSolvers) solver.dispose();
+      this.realCache = undefined;
+      this.realSymbolicToken = 0;
+      return false;
+    }
   }
 
   /**

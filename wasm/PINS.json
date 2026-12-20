@@ -53,8 +53,8 @@
     },
     {
       "path": "wasm/dist/sparse_solver.wasm",
-      "bytes": 208634,
-      "sha256": "d5b386842bb02710c15cd63acdd8fffe02d2c6526fd59c222e099f6406b6ff31"
+      "bytes": 211264,
+      "sha256": "483818559d2cc46e9fbaad3fc4a5fd3037cd6781304b1d9a7405ea4f945b43fa"
     },
     {
       "path": "wasm/dist/sparse_solver_scalar.mjs",
@@ -63,8 +63,8 @@
     },
     {
       "path": "wasm/dist/sparse_solver_scalar.wasm",
-      "bytes": 199619,
-      "sha256": "fae6b2e60b0f7389620e71d2a445c907955b430f1d036c94e1ff5728eb52ed28"
+      "bytes": 202245,
+      "sha256": "9b46ec659708fbced0eba3eb8e817d7061fd21254765151cd8d2725e72888d43"
     }
   ],
   "suitesparse": {

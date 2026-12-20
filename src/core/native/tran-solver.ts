@@ -598,7 +598,7 @@ export function solveTranImpl(
   }
   if ((useDense && (nonlinear || hasDiscontinuousSrc)) || useSparseFastAdaptive) {
     const denseStatic = useDense ? this.buildDenseStaticTranBase(size) : undefined;
-    const sparsePlan = useSparseFastAdaptive ? this.buildSparseTranPattern(size) : undefined;
+    const sparsePlan = useSparseFastAdaptive ? this.getOrBuildSparsePlan(size) : undefined;
     const { points: bps, minPulsePeriod, maxSinFreq, tlineSrcBps } = this.collectBreakpoints(
       tstop,
       opts.fraHook?.extraBreakpoints,
@@ -831,114 +831,7 @@ export function solveTranImpl(
         throw new Error('Failed to synchronize resident semiconductor capacitor history from WASM solver on fallback');
       }
     };
-    let semiPackedParams:
-      | {
-          dInt: Int32Array;
-          dDbl: Float64Array;
-          bInt: Int32Array;
-          bDbl: Float64Array;
-          mInt: Int32Array;
-          mDbl: Float64Array;
-        }
-      | undefined;
-    const getSemiPackedParams = () => {
-      if (semiPackedParams !== undefined) return semiPackedParams;
-      const sp = sparsePlan!;
-      const nd = this.compiledDiodes.length;
-      const nb = this.compiledBjts.length;
-      const nm = this.mosSoa.count;
-      const dInt = new Int32Array(nd * 6);
-      const dDbl = new Float64Array(nd * 12);
-      for (let i = 0; i < nd; i++) {
-        const dev = this.compiledDiodes[i]!;
-        const io = 6 * i;
-        const doff = 12 * i;
-        const so = 4 * i;
-        dInt[io] = dev.a;
-        dInt[io + 1] = dev.c;
-        dInt[io + 2] = sp.diodeSlots[so]!;
-        dInt[io + 3] = sp.diodeSlots[so + 1]!;
-        dInt[io + 4] = sp.diodeSlots[so + 2]!;
-        dInt[io + 5] = sp.diodeSlots[so + 3]!;
-        dDbl[doff] = dev.isat;
-        dDbl[doff + 1] = dev.nvt;
-        dDbl[doff + 2] = dev.vcrit;
-        dDbl[doff + 3] = Number.isFinite(dev.bv) ? dev.bv : 0;
-        dDbl[doff + 4] = dev.ibv;
-        dDbl[doff + 5] = dev.vcritBv;
-        dDbl[doff + 6] = dev.hasCap ? 1 : 0;
-        dDbl[doff + 7] = dev.cjo;
-        dDbl[doff + 8] = dev.vj;
-        dDbl[doff + 9] = dev.mj;
-        dDbl[doff + 10] = dev.fc;
-        dDbl[doff + 11] = dev.tt;
-      }
-      const bInt = new Int32Array(nb * 12);
-      const bDbl = new Float64Array(nb * 28);
-      for (let i = 0; i < nb; i++) {
-        const dev = this.compiledBjts[i]!;
-        const io = 12 * i;
-        const doff = 28 * i;
-        const so = 9 * i;
-        bInt[io] = dev.c;
-        bInt[io + 1] = dev.b;
-        bInt[io + 2] = dev.e;
-        for (let k = 0; k < 9; k++) bInt[io + 3 + k] = sp.bjtSlots[so + k]!;
-        bDbl[doff] = dev.pol;
-        bDbl[doff + 1] = dev.isat;
-        bDbl[doff + 2] = dev.bf;
-        bDbl[doff + 3] = dev.br;
-        bDbl[doff + 4] = dev.vtf;
-        bDbl[doff + 5] = dev.vtr;
-        bDbl[doff + 6] = dev.vcrit;
-        bDbl[doff + 7] = Number.isFinite(dev.vaf) ? dev.vaf : 0;
-        bDbl[doff + 8] = Number.isFinite(dev.varEarly) ? dev.varEarly : 0;
-        bDbl[doff + 9] = Number.isFinite(dev.ikf) ? dev.ikf : 0;
-        bDbl[doff + 10] = Number.isFinite(dev.ikr) ? dev.ikr : 0;
-        bDbl[doff + 11] = dev.ise;
-        bDbl[doff + 12] = dev.vte;
-        bDbl[doff + 13] = dev.isc;
-        bDbl[doff + 14] = dev.vtc;
-        bDbl[doff + 15] = dev.hasCap ? 1 : 0;
-        bDbl[doff + 16] = dev.cje;
-        bDbl[doff + 17] = dev.vje;
-        bDbl[doff + 18] = dev.mje;
-        bDbl[doff + 19] = dev.cjc;
-        bDbl[doff + 20] = dev.vjc;
-        bDbl[doff + 21] = dev.mjc;
-        bDbl[doff + 22] = dev.fc;
-        bDbl[doff + 23] = dev.tf;
-        bDbl[doff + 24] = dev.tr;
-        bDbl[doff + 25] = dev.itf;
-        bDbl[doff + 26] = Number.isFinite(dev.vtfCap) ? dev.vtfCap : 0;
-        bDbl[doff + 27] = dev.xtf;
-      }
-      const mInt = new Int32Array(nm * 15);
-      const mDbl = new Float64Array(nm * 10);
-      const ms = this.mosSoa;
-      for (let i = 0; i < nm; i++) {
-        const io = 15 * i;
-        const doff = 10 * i;
-        const so = 16 * i;
-        mInt[io] = ms.d[i]!;
-        mInt[io + 1] = ms.g[i]!;
-        mInt[io + 2] = ms.s[i]!;
-        mInt[io + 3] = ms.b[i]!;
-        for (let k = 0; k < 11; k++) mInt[io + 4 + k] = sp.mosSlots[so + k]!;
-        mDbl[doff] = ms.pol[i]!;
-        mDbl[doff + 1] = ms.vto0[i]!;
-        mDbl[doff + 2] = ms.beta[i]!;
-        mDbl[doff + 3] = ms.lam[i]!;
-        mDbl[doff + 4] = ms.gamma[i]!;
-        mDbl[doff + 5] = ms.phi[i]!;
-        mDbl[doff + 6] = ms.isat[i]!;
-        mDbl[doff + 7] = ms.vt[i]!;
-        mDbl[doff + 8] = ms.vcrit[i]!;
-        mDbl[doff + 9] = 0;
-      }
-      semiPackedParams = { dInt, dDbl, bInt, bDbl, mInt, mDbl };
-      return semiPackedParams;
-    };
+    const getSemiPackedParams = () => this.packWasmNrSemiParams(sparsePlan!);
     let wasmNrVmSeededToken = 0;
     let wasmNrStepDataUploaded = false;
     let wasmNrStepActive = false;
@@ -1015,6 +908,8 @@ export function solveTranImpl(
       }
       return fromSrc;
     };
+
+    let deadbandKeepCount = 0;
 
     while (t < tstop - tTol) {
       const effectiveMaxAdaptiveSteps = Math.min(
@@ -1997,8 +1892,10 @@ export function solveTranImpl(
           const nextEdge = nextAfter < tstop ? nextAfter - t : dtEff;
           const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
           h = Math.max(hMin, Math.min(localHMax, dtEff * 0.25, edgeStep));
+          deadbandKeepCount = 0;
         } else {
           forceBe = false;
+          if (attempt > 0) deadbandKeepCount = 0;
           const rawStepCap =
             opts.fraHook?.segmentHMax
               ? localHMax
@@ -2008,24 +1905,30 @@ export function solveTranImpl(
           const stepCap = baseIntegrator === 'gear' && hPrev > 0 ? Math.min(rawStepCap, 2.0 * hPrev) : rawStepCap;
           if (maxErr > 0 && (tryMethod === 'trap' || tryMethod === 'gear')) {
             // Optimal cubic/quadratic LTE step-size controller (Hairer-Wanner / SPICE3)
-            // with deadband hysteresis [0.92, 1.12] to prevent sawtooth rejections and
-            // maximize sparse step-matrix cache hits without relaxing lteLimit.
+            // with asymmetric growth-only deadband [1.0, 1.25] (capped at 3 consecutive keeps):
+            // step shrinks always apply immediately to preserve LTE margin, while modest growth
+            // avoids needless sparse step-matrix rebuilds and slow decay cannot stall.
             const rawFactor = ltePrevHPrev2 > 0
               ? 0.9 * Math.cbrt(1.8 / maxErr)
               : 0.9 * Math.sqrt(2.5 / maxErr);
             const maxGrow = itersUsed > 14 ? 0.85 : itersUsed > 10 ? 1.2 : 1.8;
             const factor = Math.max(0.7, Math.min(maxGrow, rawFactor));
-            if (factor >= 0.92 && factor <= 1.12 && hTry <= stepCap) {
-              h = Math.max(hMin, hTry);
+            if (factor >= 1.0 && factor <= 1.25 && hTry <= stepCap && hTry >= hMin && deadbandKeepCount < 3) {
+              h = hTry;
+              deadbandKeepCount++;
             } else {
               h = Math.min(stepCap, Math.max(hTry * factor, hMin));
+              deadbandKeepCount = 0;
             }
           } else if (itersUsed <= 6) {
             h = Math.min(stepCap, Math.max(hTry * 1.6, hMin));
+            deadbandKeepCount = 0;
           } else if (itersUsed > 14) {
             h = Math.max(hMin, hTry * 0.75);
+            deadbandKeepCount = 0;
           } else {
             h = Math.min(stepCap, Math.max(hTry * 1.2, hMin));
+            deadbandKeepCount = 0;
           }
         }
         accepted = true;

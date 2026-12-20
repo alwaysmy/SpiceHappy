@@ -2573,6 +2573,7 @@ static int nr_semi_solve_core(
       if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
       g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, &g_common_r);
       if (!klu_r_ok()) {
+        const bool isSingular = (g_common_r.status == KLU_SINGULAR);
         if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
         if (axDirtyIncremental) {
           forceFullRestamp = true;
@@ -2580,7 +2581,7 @@ static int nr_semi_solve_core(
           continue;
         }
         clear_all_caches();
-        g_status = 1;
+        g_status = isSingular ? 1 : 6;
         return 0;
       }
     }
@@ -2591,6 +2592,7 @@ static int nr_semi_solve_core(
       if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
       g_num_r = klu_factor(g_kr.Ap.data(), g_kr.Ai.data(), Ax, g_sym_r, &g_common_r);
       if (!klu_r_ok()) {
+        const bool isSingular = (g_common_r.status == KLU_SINGULAR);
         if (g_num_r) { klu_free_numeric(&g_num_r, &g_common_r); g_num_r = nullptr; }
         if (axDirtyIncremental) {
           forceFullRestamp = true;
@@ -2598,7 +2600,7 @@ static int nr_semi_solve_core(
           continue;
         }
         clear_all_caches();
-        g_status = 1;
+        g_status = isSingular ? 1 : 6;
         return 0;
       }
       std::memcpy(out_x, work_z, static_cast<size_t>(n_size) * sizeof(double));
@@ -2612,7 +2614,7 @@ static int nr_semi_solve_core(
         continue;
       }
       clear_all_caches();
-      g_status = 1;
+      g_status = 6;
       return 0;
     }
 
@@ -2737,7 +2739,8 @@ static int nr_semi_solve_core(
       }
     }
 
-    bool nodeConverged = !regionChanged && std::isfinite(jDelta) && (jDelta < 1e-6);
+    const double jTol = (alpha == 0.0 && a1 == 0.0 && a2 == 0.0 && b1 == 0.0) ? 1e-8 : 1e-6;
+    bool nodeConverged = !regionChanged && std::isfinite(jDelta) && (jDelta < jTol);
     if (nodeConverged) {
       for (int k = 0; k < n_nodes; ++k) {
         const double xNew = out_x[k];
@@ -2888,9 +2891,123 @@ static int nr_semi_solve_core(
 
     if (nodeConverged) {
       if (axDirtyIncremental) {
-        forceFullRestamp = true;
-        if (iter + 1 >= iterLimit && iterLimit == max_iters) iterLimit = max_iters + 1;
-        continue;
+        // Guard against shared-slot catastrophic cancellation without paying for an extra KLU refactor+solve:
+        // rebuild exact Ax and work_z from step_ax/step_z + exact cached CStamp values and verify ||Ax*x - z||_inf.
+        std::memcpy(Ax, step_ax, ax_len * sizeof(double));
+        std::memcpy(work_z, step_z, static_cast<size_t>(n_size) * sizeof(double));
+        for (int d = 0, o = 0; d < nd; ++d, o += 4) {
+          const double gd = dCStamp[2 * d];
+          const double ieq = dCStamp[2 * d + 1];
+          const int* ds = g_nr_semi.d_ax_slots.data() + o;
+          if (ds[0] >= 0) Ax[ds[0]] += gd;
+          if (ds[1] >= 0) Ax[ds[1]] += gd;
+          if (ds[2] >= 0) Ax[ds[2]] -= gd;
+          if (ds[3] >= 0) Ax[ds[3]] -= gd;
+          const int aIdx = g_nr_semi.d_a[d];
+          const int cIdx = g_nr_semi.d_c[d];
+          if (aIdx >= 0) work_z[aIdx] -= ieq;
+          if (cIdx >= 0) work_z[cIdx] += ieq;
+        }
+        for (int q = 0, bo = 0, o = 0; q < nb; ++q, bo += 8, o += 9) {
+          const double gbe = bCStamp[bo];
+          const double gbc = bCStamp[bo + 1];
+          const double gm = bCStamp[bo + 2];
+          const double gmr = bCStamp[bo + 3];
+          const double ieqBe = bCStamp[bo + 4];
+          const double ieqBc = bCStamp[bo + 5];
+          const double ieqCe = bCStamp[bo + 6];
+          const double gbeBc = bCStamp[bo + 7];
+          const int* bs = g_nr_semi.b_ax_slots.data() + o;
+          const double gmNet = gm - gmr;
+          if (bs[0] >= 0) Ax[bs[0]] += gbe + gbc + gbeBc;
+          if (bs[1] >= 0) Ax[bs[1]] += gbe + gm;
+          if (bs[2] >= 0) Ax[bs[2]] += gbc + gmr;
+          if (bs[3] >= 0) Ax[bs[3]] -= gbe;
+          if (bs[4] >= 0) Ax[bs[4]] -= gbe + gmNet + gbeBc;
+          if (bs[5] >= 0) Ax[bs[5]] -= gbc + gbeBc;
+          if (bs[6] >= 0) Ax[bs[6]] += gmNet - gbc;
+          if (bs[7] >= 0) Ax[bs[7]] -= gm;
+          if (bs[8] >= 0) Ax[bs[8]] += gbeBc - gmr;
+          const int bIdx = g_nr_semi.b_b[q];
+          const int eIdx = g_nr_semi.b_e[q];
+          const int cIdx = g_nr_semi.b_c[q];
+          if (bIdx >= 0) work_z[bIdx] -= ieqBe + ieqBc;
+          if (eIdx >= 0) work_z[eIdx] += ieqBe + ieqCe;
+          if (cIdx >= 0) work_z[cIdx] += ieqBc - ieqCe;
+        }
+        for (int m = 0, mo = 0, o = 0; m < nm; ++m, mo += 8, o += 11) {
+          const double gm = mCStamp[mo];
+          const double gds = mCStamp[mo + 1];
+          const double gmb = mCStamp[mo + 2];
+          const double ieq = mCStamp[mo + 3];
+          const double gbd = mCStamp[mo + 4];
+          const double ieqBd = mCStamp[mo + 5];
+          const double gbs = mCStamp[mo + 6];
+          const double ieqBs = mCStamp[mo + 7];
+          const int* ms = g_nr_semi.m_ax_slots.data() + o;
+          const double gSum = gm + gds + gmb;
+          if (ms[0] >= 0) Ax[ms[0]] += gds + gbd;
+          if (ms[1] >= 0) Ax[ms[1]] += gm;
+          if (ms[3] >= 0) Ax[ms[3]] -= gSum;
+          if (ms[4] >= 0) Ax[ms[4]] += gSum + gbs;
+          if (ms[5] >= 0) Ax[ms[5]] -= gm;
+          if (ms[7] >= 0) Ax[ms[7]] -= gds;
+          if (gmb != 0.0 || gbd != 0.0 || gbs != 0.0) {
+            if (ms[2] >= 0) Ax[ms[2]] += gmb - gbd;
+            if (ms[6] >= 0) Ax[ms[6]] -= gmb + gbs;
+            if (ms[8] >= 0) Ax[ms[8]] += gbd + gbs;
+            if (ms[9] >= 0) Ax[ms[9]] -= gbd;
+            if (ms[10] >= 0) Ax[ms[10]] -= gbs;
+          }
+          const int dIdx = g_nr_semi.m_d[m];
+          const int sIdx = g_nr_semi.m_s[m];
+          const int bIdx = g_nr_semi.m_b[m];
+          if (dIdx >= 0) work_z[dIdx] += ieqBd - ieq;
+          if (sIdx >= 0) work_z[sIdx] += ieq + ieqBs;
+          if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0)) work_z[bIdx] -= ieqBd + ieqBs;
+        }
+        if (gmin > 0.0) {
+          for (int i = 0; i < n_nodes; ++i) {
+            if (diagSlots[i] >= 0) Ax[diagSlots[i]] += gmin;
+          }
+        }
+        axDirtyIncremental = false;
+        // Row-wise component residual check: |Ax - b|_i <= abstol_i + tol_ratio * (|A||x| + |b|)_i
+        // so low-current / high-impedance KCL rows (abstol=1e-12 A) cannot hide behind ||b||_inf.
+        if (static_cast<int>(g_res_acc.size()) < n_size * 2) g_res_acc.resize(static_cast<size_t>(n_size) * 2);
+        double* acc = g_res_acc.data();
+        double* abs_acc = g_res_acc.data() + n_size;
+        std::fill_n(acc, n_size, 0.0);
+        std::fill_n(abs_acc, n_size, 0.0);
+        const int* Ap = g_kr.Ap.data();
+        const int* Ai = g_kr.Ai.data();
+        bool exactRowOk = true;
+        for (int j = 0; j < n_size; ++j) {
+          const double xj = out_x[j];
+          if (!std::isfinite(xj)) { exactRowOk = false; break; }
+          const double axj = std::fabs(xj);
+          const int end = Ap[j + 1];
+          for (int k = Ap[j]; k < end; ++k) {
+            const int row = Ai[k];
+            const double v = Ax[k];
+            acc[row] += v * xj;
+            abs_acc[row] += std::fabs(v) * axj;
+          }
+        }
+        if (exactRowOk) {
+          for (int i = 0; i < n_size; ++i) {
+            const double r = std::fabs(acc[i] - work_z[i]);
+            if (!std::isfinite(r)) { exactRowOk = false; break; }
+            const double abstol = (i < n_nodes) ? 1e-12 : 1e-9;
+            const double row_scale = abs_acc[i] + std::fabs(work_z[i]);
+            if (r > abstol + tol_ratio * row_scale) { exactRowOk = false; break; }
+          }
+        }
+        if (!exactRowOk) {
+          forceFullRestamp = true;
+          if (iter + 1 >= iterLimit && iterLimit == max_iters) iterLimit = max_iters + 1;
+          continue;
+        }
       }
       g_status = 0;
       return 1;

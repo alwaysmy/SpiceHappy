@@ -104,7 +104,7 @@ export interface SparseSolver {
     b1: number,
     outX: Float64Array,
     tolRatio?: number,
-  ): { converged: boolean; iters: number } | null;
+  ): { converged: boolean; iters: number; singular?: boolean } | null;
   commitNrSemiState?(
     a0: number,
     a1: number,
@@ -1040,7 +1040,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     b1: number,
     outX: Float64Array,
     tolRatio = 1e-8,
-  ): { converged: boolean; iters: number } | null {
+  ): { converged: boolean; iters: number; singular?: boolean } | null {
     if (this.disposed) throw new Error('solver disposed');
     this.hasResidentTrial = false;
     this.hasSemiResidentTrial = false;
@@ -1105,7 +1105,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       this.hasSemiResidentTrial = true;
       return { converged: true, iters };
     }
-    return { converged: false, iters };
+    return { converged: false, iters, singular: this.mod._slu_last_error() === 1 };
   }
 
   commitNrSemiState(
