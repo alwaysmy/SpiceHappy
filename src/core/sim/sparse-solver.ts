@@ -89,6 +89,7 @@ export interface SparseSolver {
     vm: Float64Array | null,
     dCap: Float64Array | null,
     bCap: Float64Array | null,
+    mCap?: Float64Array | null,
   ): boolean;
   solveNrSemiStep?(
     stepData: Float64Array | null,
@@ -113,8 +114,13 @@ export interface SparseSolver {
     outDI: Float64Array | null,
     outBIbe: Float64Array | null,
     outBIbc: Float64Array | null,
+    outMCapsI?: Float64Array | null,
   ): boolean;
-  getNrSemiCapState?(outDCap: Float64Array | null, outBCap: Float64Array | null): boolean;
+  getNrSemiCapState?(
+    outDCap: Float64Array | null,
+    outBCap: Float64Array | null,
+    outMCap?: Float64Array | null,
+  ): boolean;
   readonly supportsRealSymbolicReuse?: boolean;
   readonly supportsFusedRealSolve?: boolean;
   readonly supportsNrMosKernel?: boolean;
@@ -202,7 +208,7 @@ interface EmscriptenModule {
     diagSlots: number,
   ): number;
   _slu_nr_semi_set_state?(
-    vdIn: number, vbIn: number, vmIn: number, dCapIn: number, bCapIn: number,
+    vdIn: number, vbIn: number, vmIn: number, dCapIn: number, bCapIn: number, mCapIn: number,
   ): number;
   _slu_nr_semi_solve_step?(
     stepDataOrNull: number, stepZ: number, initPrevX: number,
@@ -212,9 +218,9 @@ interface EmscriptenModule {
   ): number;
   _slu_nr_semi_commit_state?(
     a0: number, a1: number, a2: number, b1: number,
-    outDI: number, outBIbe: number, outBIbc: number,
+    outDI: number, outBIbe: number, outBIbc: number, outMCapsI: number,
   ): number;
-  _slu_nr_semi_get_cap_state?(outDCap: number, outBCap: number): number;
+  _slu_nr_semi_get_cap_state?(outDCap: number, outBCap: number, outMCap: number): number;
   _slu_pattern_n_r?(): number;
   _slu_pattern_nnz_r?(): number;
   _slu_factorize_c(n: number, nnz: number, indptr: number, indices: number, dataRe: number, dataIm: number): number;
@@ -285,13 +291,16 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
   private hasResidentTrial = false;
   private capNrSemiD = 0;
   private capNrSemiB = 0;
+  private capNrSemiM = 0;
   private pNrSemiVd = 0;
   private pNrSemiVb = 0;
   private pNrSemiDCap = 0;
   private pNrSemiBCap = 0;
+  private pNrSemiMCap = 0;
   private pNrSemiOutDI = 0;
   private pNrSemiOutBIbe = 0;
   private pNrSemiOutBIbc = 0;
+  private pNrSemiOutMCapsI = 0;
   private nrSemiToken = 0;
   private nrSemiNodes = 0;
   private nrSemiDiodes = 0;
@@ -427,6 +436,22 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
         throw err;
       }
     }
+    if (nMos > this.capNrSemiM) {
+      if (this.pNrSemiMCap) this.mod._free(this.pNrSemiMCap);
+      if (this.pNrSemiOutMCapsI) this.mod._free(this.pNrSemiOutMCapsI);
+      this.pNrSemiMCap = this.pNrSemiOutMCapsI = 0;
+      this.capNrSemiM = 0;
+      try {
+        this.pNrSemiMCap = this.allocChecked(nMos * 18 * 8);
+        this.pNrSemiOutMCapsI = this.allocChecked(nMos * 5 * 8);
+        this.capNrSemiM = nMos;
+      } catch (err) {
+        if (this.pNrSemiMCap) this.mod._free(this.pNrSemiMCap);
+        if (this.pNrSemiOutMCapsI) this.mod._free(this.pNrSemiOutMCapsI);
+        this.pNrSemiMCap = this.pNrSemiOutMCapsI = 0;
+        throw err;
+      }
+    }
   }
 
   private freeNr(): void {
@@ -438,13 +463,15 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (this.pNrSemiVb) this.mod._free(this.pNrSemiVb);
     if (this.pNrSemiDCap) this.mod._free(this.pNrSemiDCap);
     if (this.pNrSemiBCap) this.mod._free(this.pNrSemiBCap);
+    if (this.pNrSemiMCap) this.mod._free(this.pNrSemiMCap);
     if (this.pNrSemiOutDI) this.mod._free(this.pNrSemiOutDI);
     if (this.pNrSemiOutBIbe) this.mod._free(this.pNrSemiOutBIbe);
     if (this.pNrSemiOutBIbc) this.mod._free(this.pNrSemiOutBIbc);
+    if (this.pNrSemiOutMCapsI) this.mod._free(this.pNrSemiOutMCapsI);
     this.pNrPrevX = this.pNrVPred = this.pNrVm = this.pNrOutIters = 0;
-    this.pNrSemiVd = this.pNrSemiVb = this.pNrSemiDCap = this.pNrSemiBCap = 0;
-    this.pNrSemiOutDI = this.pNrSemiOutBIbe = this.pNrSemiOutBIbc = 0;
-    this.capNrN = this.capNrMos = this.capNrSemiD = this.capNrSemiB = 0;
+    this.pNrSemiVd = this.pNrSemiVb = this.pNrSemiDCap = this.pNrSemiBCap = this.pNrSemiMCap = 0;
+    this.pNrSemiOutDI = this.pNrSemiOutBIbe = this.pNrSemiOutBIbc = this.pNrSemiOutMCapsI = 0;
+    this.capNrN = this.capNrMos = this.capNrSemiD = this.capNrSemiB = this.capNrSemiM = 0;
     this.nrMosToken = 0;
     this.nrMosCount = 0;
     this.nrMosNodes = 0;
@@ -904,8 +931,8 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       params.dDbl.length < params.nDiodes * 12 ||
       params.bInt.length < params.nBjts * 12 ||
       params.bDbl.length < params.nBjts * 28 ||
-      params.mInt.length < params.nMos * 15 ||
-      params.mDbl.length < params.nMos * 10 ||
+      params.mInt.length < params.nMos * 20 ||
+      params.mDbl.length < params.nMos * 20 ||
       params.diagSlots.length < params.nNodes
     ) {
       this.nrSemiToken = 0;
@@ -935,8 +962,8 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       const pDDbl = pushF64(params.dDbl, params.nDiodes * 12);
       const pBInt = pushI32(params.bInt, params.nBjts * 12);
       const pBDbl = pushF64(params.bDbl, params.nBjts * 28);
-      const pMInt = pushI32(params.mInt, params.nMos * 15);
-      const pMDbl = pushF64(params.mDbl, params.nMos * 10);
+      const pMInt = pushI32(params.mInt, params.nMos * 20);
+      const pMDbl = pushF64(params.mDbl, params.nMos * 20);
       const pDiag = pushI32(params.diagSlots, params.nNodes);
       const rc = this.mod._slu_nr_semi_setup!(
         params.nNodes,
@@ -977,6 +1004,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     vm: Float64Array | null,
     dCap: Float64Array | null,
     bCap: Float64Array | null,
+    mCap: Float64Array | null = null,
   ): boolean {
     if (this.disposed) throw new Error('solver disposed');
     this.hasResidentTrial = false;
@@ -991,12 +1019,14 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (nm > 0 && (vm === null || vm.length < nm * 5)) return false;
     if (nd > 0 && dCap !== null && dCap.length < nd * 3) return false;
     if (nb > 0 && bCap !== null && bCap.length < nb * 6) return false;
+    if (nm > 0 && mCap !== null && mCap.length < nm * 18) return false;
     this.ensureNrSemi(sym.n, nd, nb, nm);
     let pVd = 0;
     let pVb = 0;
     let pVm = 0;
     let pDCap = 0;
     let pBCap = 0;
+    let pMCap = 0;
     if (nd > 0 && vd !== null) {
       this.mod.HEAPF64.set(vd.length === nd ? vd : vd.subarray(0, nd), this.pNrSemiVd >> 3);
       pVd = this.pNrSemiVd;
@@ -1020,8 +1050,13 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       const len = nm * 5;
       this.mod.HEAPF64.set(vm.length === len ? vm : vm.subarray(0, len), this.pNrVm >> 3);
       pVm = this.pNrVm;
+      if (mCap !== null) {
+        const clen = nm * 18;
+        this.mod.HEAPF64.set(mCap.length === clen ? mCap : mCap.subarray(0, clen), this.pNrSemiMCap >> 3);
+        pMCap = this.pNrSemiMCap;
+      }
     }
-    const ok = this.mod._slu_nr_semi_set_state!(pVd, pVb, pVm, pDCap, pBCap) === 0;
+    const ok = this.mod._slu_nr_semi_set_state!(pVd, pVb, pVm, pDCap, pBCap, pMCap) === 0;
     if (ok) this.hasSemiCommittedState = true;
     return ok;
   }
@@ -1116,6 +1151,7 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     outDI: Float64Array | null,
     outBIbe: Float64Array | null,
     outBIbc: Float64Array | null,
+    outMCapsI: Float64Array | null = null,
   ): boolean {
     if (this.disposed) throw new Error('solver disposed');
     if (!this.hasSemiResidentTrial) return false;
@@ -1126,17 +1162,21 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     }
     const nd = this.nrSemiDiodes;
     const nb = this.nrSemiBjts;
+    const nm = this.nrSemiMos;
     if (nd > 0 && outDI !== null && outDI.length < nd) return false;
     if (nb > 0 && outBIbe !== null && outBIbe.length < nb) return false;
     if (nb > 0 && outBIbc !== null && outBIbc.length < nb) return false;
-    this.ensureNrSemi(sym.n, nd, nb, this.nrSemiMos);
+    if (nm > 0 && outMCapsI !== null && outMCapsI.length < nm * 5) return false;
+    this.ensureNrSemi(sym.n, nd, nb, nm);
     const pDI = nd > 0 && outDI !== null ? this.pNrSemiOutDI : 0;
     const pBIbe = nb > 0 && outBIbe !== null ? this.pNrSemiOutBIbe : 0;
     const pBIbc = nb > 0 && outBIbc !== null ? this.pNrSemiOutBIbc : 0;
+    const pMCapsI = nm > 0 && outMCapsI !== null ? this.pNrSemiOutMCapsI : 0;
     if (pDI) this.mod.HEAPF64.fill(0, pDI >> 3, (pDI >> 3) + nd);
     if (pBIbe) this.mod.HEAPF64.fill(0, pBIbe >> 3, (pBIbe >> 3) + nb);
     if (pBIbc) this.mod.HEAPF64.fill(0, pBIbc >> 3, (pBIbc >> 3) + nb);
-    const rc = this.mod._slu_nr_semi_commit_state!(a0, a1, a2, b1, pDI, pBIbe, pBIbc);
+    if (pMCapsI) this.mod.HEAPF64.fill(0, pMCapsI >> 3, (pMCapsI >> 3) + nm * 5);
+    const rc = this.mod._slu_nr_semi_commit_state!(a0, a1, a2, b1, pDI, pBIbe, pBIbc, pMCapsI);
     if (rc !== 0) return false;
     this.hasSemiResidentTrial = false;
     this.hasSemiCommittedState = true;
@@ -1152,20 +1192,31 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
       const base = pBIbc >> 3;
       outBIbc.set(this.mod.HEAPF64.subarray(base, base + nb));
     }
+    if (pMCapsI && outMCapsI !== null) {
+      const base = pMCapsI >> 3;
+      outMCapsI.set(this.mod.HEAPF64.subarray(base, base + nm * 5));
+    }
     return true;
   }
 
-  getNrSemiCapState(outDCap: Float64Array | null, outBCap: Float64Array | null): boolean {
+  getNrSemiCapState(
+    outDCap: Float64Array | null,
+    outBCap: Float64Array | null,
+    outMCap: Float64Array | null = null,
+  ): boolean {
     if (this.disposed) throw new Error('solver disposed');
     if (!this.supportsNrSemiStepKernel || !this.hasSemiCommittedState) return false;
     const nd = this.nrSemiDiodes;
     const nb = this.nrSemiBjts;
+    const nm = this.nrSemiMos;
     if (nd > 0 && outDCap !== null && outDCap.length < nd * 3) return false;
     if (nb > 0 && outBCap !== null && outBCap.length < nb * 6) return false;
-    this.ensureNrSemi(Math.max(1, this.n), nd, nb, this.nrSemiMos);
+    if (nm > 0 && outMCap !== null && outMCap.length < nm * 18) return false;
+    this.ensureNrSemi(Math.max(1, this.n), nd, nb, nm);
     const pDCap = nd > 0 && outDCap !== null ? this.pNrSemiDCap : 0;
     const pBCap = nb > 0 && outBCap !== null ? this.pNrSemiBCap : 0;
-    const rc = this.mod._slu_nr_semi_get_cap_state!(pDCap, pBCap);
+    const pMCap = nm > 0 && outMCap !== null ? this.pNrSemiMCap : 0;
+    const rc = this.mod._slu_nr_semi_get_cap_state!(pDCap, pBCap, pMCap);
     if (rc !== 0) return false;
     if (pDCap && outDCap !== null) {
       const base = pDCap >> 3;
@@ -1174,6 +1225,10 @@ export class WasmSparseSolver implements SparseSolver, ComplexSparseSolver {
     if (pBCap && outBCap !== null) {
       const base = pBCap >> 3;
       outBCap.set(this.mod.HEAPF64.subarray(base, base + nb * 6));
+    }
+    if (pMCap && outMCap !== null) {
+      const base = pMCap >> 3;
+      outMCap.set(this.mod.HEAPF64.subarray(base, base + nm * 18));
     }
     return true;
   }

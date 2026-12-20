@@ -4552,5 +4552,105 @@ describe('native-hardening-v8 regressions', () => {
         }
       }
     });
+
+    it('Phase 5B-2C: WASM resident nr_semi MOSFET dynamic caps (Meyer + overlap + Cbd/Cbs + reverse Vds + gamma + DC OP) matches dense reference under trap & gear', async () => {
+      // Build a 16-stage CMOS chain + bidirectional pass-transistor (reverse Vds) + independent bulk (gamma>0) + Diode
+      // with full Meyer (tox), overlap (cgso/cgdo/cgbo), and depletion (cbd/cbs/pb/mj/fc) capacitances.
+      const lines = [
+        '* Phase 5B-2C MOSFET dynamic cap parity test',
+        '.model NMOD NMOS (LEVEL=1 VTO=0.7 KP=120u LAMBDA=0.02 GAMMA=0.4 PHI=0.65 TOX=20n CGSO=2e-10 CGDO=2e-10 CGBO=1e-10 CBD=30f CBS=30f PB=0.8 MJ=0.5 FC=0.5 IS=1e-14)',
+        '.model PMOD PMOS (LEVEL=1 VTO=-0.7 KP=60u LAMBDA=0.02 GAMMA=0.4 PHI=0.65 TOX=20n CGSO=2e-10 CGDO=2e-10 CGBO=1e-10 CBD=30f CBS=30f PB=0.8 MJ=0.5 FC=0.5 IS=1e-14)',
+        '.model NOCAP NMOS (LEVEL=1 VTO=0.7 KP=100u LAMBDA=0.01)',
+        '.model D1 D (IS=1e-14 CJO=20f TT=1n)',
+        'Vdd vdd 0 5',
+        'Vbulk_n bkn 0 -0.5',
+        'Vbulk_p bkp 0 5.5',
+        'Vin n0 0 PULSE(0 5 5n 1n 1n 20n 40n)',
+      ];
+      for (let i = 0; i < 16; i++) {
+        lines.push(`Mp${i} n${i + 1} n${i} vdd bkp PMOD W=20u L=1u`);
+        lines.push(`Mn${i} n${i + 1} n${i} 0 bkn NMOD W=10u L=1u`);
+        lines.push(`Cl${i} n${i + 1} 0 40f`);
+      }
+      // Bidirectional NMOS pass gate (experiences both forward and reverse Vds) + no-cap MOSFET + clamp diode
+      lines.push('Mpass n16 vdd pass_out bkn NMOD W=15u L=1u');
+      lines.push('Cpass pass_out 0 80f');
+      lines.push('Mnocap n_nc n0 0 0 NOCAP W=10u L=1u');
+      lines.push('Rnc vdd n_nc 10k');
+      lines.push('Dclamp pass_out vdd D1');
+
+      for (const method of ['trap', 'gear'] as const) {
+        const netlist = [...lines, '.end'].join('\n');
+        const ast = parseNativeNetlist(netlist);
+        const rawDense = new NativeCircuit(ast, { denseFastThreshold: 10000 }).solveTran(55e-9, 0.5e-9, method);
+
+        let simdWave: Float64Array | undefined;
+        for (const forceScalar of [false, true]) {
+          let semiSolveCalls = 0;
+          const solver = await createWasmSolver(undefined, { forceScalar });
+          const origSolve = solver.solveNrSemiStep!.bind(solver);
+          solver.solveNrSemiStep = (...args) => {
+            semiSolveCalls++;
+            return origSolve(...args);
+          };
+          try {
+            const rawSparse = new NativeCircuit(ast, {
+              denseFastThreshold: 0,
+              createRealSolver: () => solver,
+              ownsSolvers: false,
+            }).solveTran(55e-9, 0.5e-9, method);
+
+            expect(semiSolveCalls).toBeGreaterThan(20);
+            for (const node of ['n16', 'pass_out', 'n_nc']) {
+              const dArr = rawDense.voltages[node]!;
+              const sArr = rawSparse.voltages[node]!;
+              expect(sArr.length).toBe(dArr.length);
+              let maxDiff = 0;
+              for (let k = 0; k < dArr.length; k++) {
+                expect(Number.isFinite(sArr[k]!)).toBe(true);
+                const diff = Math.abs(dArr[k]! - sArr[k]!);
+                if (diff > maxDiff) maxDiff = diff;
+              }
+              expect(maxDiff).toBeLessThan(2e-3);
+            }
+            const passWave = rawSparse.voltages['pass_out']!;
+            if (!forceScalar) {
+              simdWave = Float64Array.from(passWave);
+            } else if (simdWave) {
+              for (let k = 0; k < simdWave.length; k++) {
+                expect(Math.abs(simdWave[k]! - passWave[k]!)).toBeLessThan(1e-11);
+              }
+            }
+          } finally {
+            solver.dispose();
+          }
+        }
+      }
+
+      // DC OP parity (alpha = 0) on the same capacitive CMOS circuit
+      const opNet = [...lines, '.end'].join('\n');
+      const opAst = parseNativeNetlist(opNet);
+      const opDense = new NativeCircuit(opAst, { denseFastThreshold: 10000 }).solveDc('dc');
+      let dcSemiCalls = 0;
+      const dcSolver = await createWasmSolver();
+      const origDcSolve = dcSolver.solveNrSemiStep!.bind(dcSolver);
+      dcSolver.solveNrSemiStep = (...args) => {
+        dcSemiCalls++;
+        return origDcSolve(...args);
+      };
+      try {
+        const opSparse = new NativeCircuit(opAst, {
+          denseFastThreshold: 0,
+          createRealSolver: () => dcSolver,
+          ownsSolvers: false,
+        }).solveDc('dc');
+        expect(dcSemiCalls).toBeGreaterThan(0);
+        for (const node of ['n16', 'pass_out', 'n_nc']) {
+          expect(Math.abs(opDense.voltages[node]! - opSparse.voltages[node]!)).toBeLessThan(1e-6);
+        }
+      } finally {
+        dcSolver.dispose();
+      }
+    });
   });
 });

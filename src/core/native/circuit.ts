@@ -530,7 +530,7 @@ export class NativeCircuit {
         hasBsDiode[m] = dev.isat > 0 && dev.b !== dev.s ? 1 : 0;
         if (dev.gamma > 0) hasAnyGamma = true;
         if (dev.hasCap) hasAnyCap = true;
-        if (dev.hasCap || dev.isVdmos || dev.mtriode !== 1) allSimpleLevel1 = false;
+        if (dev.isVdmos || dev.mtriode !== 1) allSimpleLevel1 = false;
       }
       this.mosSoa = {
         count: nm,
@@ -1251,18 +1251,19 @@ export class NativeCircuit {
       bDbl[doff + 26] = Number.isFinite(dev.vtfCap) ? dev.vtfCap : 0;
       bDbl[doff + 27] = dev.xtf;
     }
-    const mInt = new Int32Array(nm * 15);
-    const mDbl = new Float64Array(nm * 10);
+    const mInt = new Int32Array(nm * 20);
+    const mDbl = new Float64Array(nm * 20);
     const ms = this.mosSoa;
     for (let i = 0; i < nm; i++) {
-      const io = 15 * i;
-      const doff = 10 * i;
+      const dev = this.compiledMos[i]!;
+      const io = 20 * i;
+      const doff = 20 * i;
       const so = 16 * i;
       mInt[io] = ms.d[i]!;
       mInt[io + 1] = ms.g[i]!;
       mInt[io + 2] = ms.s[i]!;
       mInt[io + 3] = ms.b[i]!;
-      for (let k = 0; k < 11; k++) mInt[io + 4 + k] = sp.mosSlots[so + k]!;
+      for (let k = 0; k < 16; k++) mInt[io + 4 + k] = sp.mosSlots[so + k]!;
       mDbl[doff] = ms.pol[i]!;
       mDbl[doff + 1] = ms.vto0[i]!;
       mDbl[doff + 2] = ms.beta[i]!;
@@ -1272,7 +1273,17 @@ export class NativeCircuit {
       mDbl[doff + 6] = ms.isat[i]!;
       mDbl[doff + 7] = ms.vt[i]!;
       mDbl[doff + 8] = ms.vcrit[i]!;
-      mDbl[doff + 9] = 0;
+      mDbl[doff + 9] = dev.hasCap ? 1 : 0;
+      mDbl[doff + 10] = dev.oxideCap;
+      mDbl[doff + 11] = dev.cgsOvl;
+      mDbl[doff + 12] = dev.cgdOvl;
+      mDbl[doff + 13] = dev.cgbOvl;
+      mDbl[doff + 14] = dev.czbd;
+      mDbl[doff + 15] = dev.czbs;
+      mDbl[doff + 16] = dev.pb;
+      mDbl[doff + 17] = dev.mj;
+      mDbl[doff + 18] = dev.fc;
+      mDbl[doff + 19] = 0;
     }
     const packed = { dInt, dDbl, bInt, bDbl, mInt, mDbl };
     if (this.sparsePlanCache === sp) this.wasmNrSemiPackedCache = packed;

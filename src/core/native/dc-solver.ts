@@ -322,11 +322,12 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
   let dcSolVec: Float64Array | undefined;
   let dcZeroDCap: Float64Array | null = null;
   let dcZeroBCap: Float64Array | null = null;
+  let dcZeroMCap: Float64Array | null = null;
   let dcStepDataUploaded = false;
   let dcUploadedIndRser = -1;
   if (canUseWasmDcSemi) {
     const sp = this.getOrBuildSparsePlan(size);
-    if (!sp.hasAnyMosCap && this.ensureRealSymbolicForPattern(sp)) {
+    if (this.ensureRealSymbolicForPattern(sp)) {
       const rc = this.realCache;
       if (
         rc !== undefined &&
@@ -359,6 +360,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           dcSolVec = new Float64Array(size);
           dcZeroDCap = this.compiledDiodes.length > 0 ? new Float64Array(this.compiledDiodes.length * 3) : null;
           dcZeroBCap = this.compiledBjts.length > 0 ? new Float64Array(this.compiledBjts.length * 6) : null;
+          dcZeroMCap = this.mosSoa.count > 0 ? new Float64Array(this.mosSoa.count * 18) : null;
           this.lastBranches = branches;
         }
       }
@@ -469,6 +471,7 @@ export function solveOperatingPoint(this: NativeCircuit, mode: 'dc' | 'init', ov
           this.mosSoa.count > 0 ? initVm : null,
           dcZeroDCap,
           dcZeroBCap,
+          dcZeroMCap,
         );
         if (seeded) {
           const nrRes = rc.solver.solveNrSemiStep(

@@ -1334,6 +1334,7 @@ struct NrSemiState {
   int n_mos = 0;
   bool d_has_any_cap = false;
   bool b_has_any_cap = false;
+  bool m_has_any_cap = false;
   bool has_any_cap = false;
   bool m_has_any_gamma = false;
 
@@ -1356,11 +1357,13 @@ struct NrSemiState {
   std::vector<double> b_be_fcpb, b_be_f1, b_be_qfcpb, b_be_f2, b_be_f3;
   std::vector<double> b_bc_fcpb, b_bc_f1, b_bc_qfcpb, b_bc_f2, b_bc_f3;
 
-  // Level-1 MOSFETs (no dynamic MOS cap)
+  // Level-1 MOSFETs (including SPICE3 Meyer + overlap + body-diode depletion dynamic caps)
   std::vector<int> m_d, m_g, m_s, m_b;
-  std::vector<int> m_ax_slots; // 11 per MOS
+  std::vector<int> m_ax_slots; // 16 per MOS
   std::vector<double> m_pol, m_vto0, m_beta, m_lam, m_gamma, m_phi, m_sqrt_phi, m_isat, m_vt, m_vcrit;
-  std::vector<uint8_t> m_has_bd, m_has_bs;
+  std::vector<uint8_t> m_has_bd, m_has_bs, m_has_cap;
+  std::vector<double> m_oxide_cap, m_cgs_ovl, m_cgd_ovl, m_cgb_ovl, m_czbd, m_czbs, m_pb, m_mj, m_fc;
+  std::vector<double> m_fcpb, m_f1, m_f2, m_f3;
 
   // Diagonal slots
   std::vector<int> diag_ax_slots;
@@ -1378,14 +1381,25 @@ struct NrSemiState {
   std::vector<double> state_vb, trial_vb, nxt_vb;
   std::vector<double> state_vm, trial_vm, nxt_vm;
 
-  // Resident Diode/BJT cap history (committed on accepted step only)
+  // Resident Diode/BJT/MOSFET cap history (committed on accepted step only)
   std::vector<double> d_q_prev, d_q_prev2, d_i_prev;
   std::vector<double> b_qbe_prev, b_qbe_prev2, b_ibe_prev;
   std::vector<double> b_qbc_prev, b_qbc_prev2, b_ibc_prev;
+  std::vector<double> m_qbd_prev, m_qbd_prev2, m_ibd_prev;
+  std::vector<double> m_qbs_prev, m_qbs_prev2, m_ibs_prev;
+  std::vector<double> m_cgs_prev, m_cgd_prev, m_cgb_prev;
+  std::vector<double> m_igs_prev, m_igd_prev, m_igb_prev;
+  std::vector<double> m_vgs_prev, m_vgd_prev, m_vgb_prev;
+  std::vector<double> m_dqgs_prev, m_dqgd_prev, m_dqgb_prev;
 
   // Scratch buffers for atomic commit validation
   std::vector<double> tmp_d_q, tmp_d_i;
   std::vector<double> tmp_b_qbe, tmp_b_qbc, tmp_b_ibe, tmp_b_ibc;
+  std::vector<double> tmp_m_qbd, tmp_m_ibd, tmp_m_qbs, tmp_m_ibs;
+  std::vector<double> tmp_m_cgs, tmp_m_cgd, tmp_m_cgb;
+  std::vector<double> tmp_m_igs, tmp_m_igd, tmp_m_igb;
+  std::vector<double> tmp_m_vgs, tmp_m_vgd, tmp_m_vgb;
+  std::vector<double> tmp_m_dqgs, tmp_m_dqgd, tmp_m_dqgb;
   double trial_alpha = 0.0;
   double trial_a1 = 0.0;
   double trial_a2 = 0.0;
@@ -1402,7 +1416,7 @@ struct NrSemiState {
 
   std::vector<uint8_t> m_cache_valid;
   std::vector<double> m_cache_v;     // 5 * n_mos
-  std::vector<double> m_cache_stamp; // 8 * n_mos
+  std::vector<double> m_cache_stamp; // 14 * n_mos: gm,gds,gmb,ieq,gbd,ieqBd,gbs,ieqBs,gGs,ieqGs,gGd,ieqGd,gGb,ieqGb
   std::vector<double> m_cache_vov;
   std::vector<double> m_cache_idd;
 };
@@ -1411,6 +1425,83 @@ static NrSemiState g_nr_semi;
 
 static void nr_semi_clear_trial() {
   g_nr_semi.has_trial = false;
+}
+
+static inline void nr_eval_mos_meyer(
+    double vgs, double vds, double von, double phi, double cox,
+    double& cgs_out, double& cgd_out, double& cgb_out) {
+  if (cox <= 0.0) { cgs_out = 0.0; cgd_out = 0.0; cgb_out = 0.0; return; }
+  const double vgst = vgs - von;
+  if (vgst <= -phi) { cgs_out = 0.0; cgd_out = 0.0; cgb_out = cox; return; }
+  if (vgst <= -0.5 * phi) { cgs_out = 0.0; cgd_out = 0.0; cgb_out = (-vgst / phi) * cox; return; }
+  if (vgst <= 0.0) {
+    cgs_out = (2.0 / 3.0) * cox * (1.0 + (2.0 * vgst) / phi);
+    cgd_out = 0.0;
+    cgb_out = (-vgst / phi) * cox;
+    return;
+  }
+  const double vdsat = vgst;
+  if (vds >= vdsat) { cgs_out = (2.0 / 3.0) * cox; cgd_out = 0.0; cgb_out = 0.0; return; }
+  const double vddif = 2.0 * vdsat - vds;
+  const double vddif1 = vdsat - vds;
+  const double vddif2 = vddif * vddif;
+  cgs_out = (2.0 / 3.0) * cox * (1.0 - (vddif1 * vddif1) / vddif2);
+  cgd_out = (2.0 / 3.0) * cox * (1.0 - (vdsat * vdsat) / vddif2);
+  cgb_out = 0.0;
+}
+
+static inline void nr_eval_mos_junc(
+    double v, double cz, double pb, double mj, double fcpb, double f1, double f2, double f3,
+    double& cap_out, double& q_out) {
+  if (cz <= 0.0) { cap_out = 0.0; q_out = 0.0; return; }
+  if (v < fcpb) {
+    const double arg = std::max(1e-6, 1.0 - v / pb);
+    const double sarg = std::pow(arg, -mj);
+    cap_out = cz * sarg;
+    q_out = std::fabs(1.0 - mj) > 1e-6
+      ? (cz * pb * (1.0 - arg * sarg)) / (1.0 - mj)
+      : -cz * pb * std::log(arg);
+    return;
+  }
+  cap_out = (cz / f2) * (f3 + (mj * v) / pb);
+  q_out = cz * f1 + (cz / f2) * (f3 * (v - fcpb) + (0.5 * mj * (v * v - fcpb * fcpb)) / pb);
+}
+
+struct MosCapEval {
+  double cgs, cgd, cgb, cbd, cbs, qbd, qbs;
+};
+
+static inline MosCapEval nr_eval_mos_caps(int m, double vgs, double vds, double vsb, double vbd, double vbs) {
+  MosCapEval out{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  if (g_nr_semi.m_has_cap[m] == 0) return out;
+  double cgsI = 0.0, cgdI = 0.0, cgbI = 0.0;
+  const double oxideCap = g_nr_semi.m_oxide_cap[m];
+  if (oxideCap > 0.0) {
+    const double gam = g_nr_semi.m_gamma[m];
+    const double phi = g_nr_semi.m_phi[m];
+    auto eval_von = [&](double vsbEff) -> double {
+      if (gam <= 0.0 || vsbEff == 0.0) return g_nr_semi.m_vto0[m];
+      const double arg = std::max(0.01, phi + vsbEff);
+      return g_nr_semi.m_vto0[m] + gam * (std::sqrt(arg) - g_nr_semi.m_sqrt_phi[m]);
+    };
+    if (vds >= 0.0) {
+      nr_eval_mos_meyer(vgs, vds, eval_von(vsb), phi, oxideCap, cgsI, cgdI, cgbI);
+    } else {
+      double effGs = 0.0, effGd = 0.0, effGb = 0.0;
+      nr_eval_mos_meyer(vgs - vds, -vds, eval_von(vsb + vds), phi, oxideCap, effGs, effGd, effGb);
+      cgsI = effGd;
+      cgdI = effGs;
+      cgbI = effGb;
+    }
+  }
+  nr_eval_mos_junc(vbd, g_nr_semi.m_czbd[m], g_nr_semi.m_pb[m], g_nr_semi.m_mj[m],
+      g_nr_semi.m_fcpb[m], g_nr_semi.m_f1[m], g_nr_semi.m_f2[m], g_nr_semi.m_f3[m], out.cbd, out.qbd);
+  nr_eval_mos_junc(vbs, g_nr_semi.m_czbs[m], g_nr_semi.m_pb[m], g_nr_semi.m_mj[m],
+      g_nr_semi.m_fcpb[m], g_nr_semi.m_f1[m], g_nr_semi.m_f2[m], g_nr_semi.m_f3[m], out.cbs, out.qbs);
+  out.cgs = cgsI + g_nr_semi.m_cgs_ovl[m];
+  out.cgd = cgdI + g_nr_semi.m_cgd_ovl[m];
+  out.cgb = cgbI + g_nr_semi.m_cgb_ovl[m];
+  return out;
 }
 
 static inline double nr_limit_diode(double vnew, double vold, double nvt, double vcrit, double bv, double vcrit_bv) {
@@ -1767,13 +1858,17 @@ int slu_nr_semi_setup(
   }
 
   const size_t nm = static_cast<size_t>(n_mos);
-  std::vector<int> m_d(nm), m_g(nm), m_s(nm), m_b(nm), m_ax_slots(nm * 11, -1);
+  std::vector<int> m_d(nm), m_g(nm), m_s(nm), m_b(nm), m_ax_slots(nm * 16, -1);
   std::vector<double> m_pol(nm), m_vto0(nm), m_beta(nm), m_lam(nm), m_gamma(nm), m_phi(nm), m_sqrt_phi(nm), m_isat(nm), m_vt(nm), m_vcrit(nm);
-  std::vector<uint8_t> m_has_bd(nm, 0), m_has_bs(nm, 0);
+  std::vector<uint8_t> m_has_bd(nm, 0), m_has_bs(nm, 0), m_has_cap(nm, 0);
+  std::vector<double> m_oxide_cap(nm, 0.0), m_cgs_ovl(nm, 0.0), m_cgd_ovl(nm, 0.0), m_cgb_ovl(nm, 0.0);
+  std::vector<double> m_czbd(nm, 0.0), m_czbs(nm, 0.0), m_pb(nm, 0.8), m_mj(nm, 0.5), m_fc(nm, 0.5);
+  std::vector<double> m_fcpb(nm, 0.4), m_f1(nm, 0.0), m_f2(nm, 1.0), m_f3(nm, 0.25);
   bool m_has_any_gamma = false;
+  bool m_has_any_cap = false;
   for (int i = 0; i < n_mos; ++i) {
-    const int* mi = m_int + i * 15;
-    const double* md = m_dbl + i * 10;
+    const int* mi = m_int + i * 20;
+    const double* md = m_dbl + i * 20;
     if (mi[0] < -1 || mi[0] >= n_nodes || mi[1] < -1 || mi[1] >= n_nodes ||
         mi[2] < -1 || mi[2] >= n_nodes || mi[3] < -1 || mi[3] >= n_nodes) return 2;
     if ((md[0] != 1.0 && md[0] != -1.0) ||
@@ -1785,14 +1880,27 @@ int slu_nr_semi_setup(
         !std::isfinite(md[6]) || md[6] < 0.0 ||
         !std::isfinite(md[7]) || md[7] <= 0.0 ||
         !std::isfinite(md[8])) return 2;
+    const bool hcap = (md[9] != 0.0);
+    if (hcap) {
+      if (!std::isfinite(md[10]) || md[10] < 0.0 ||
+          !std::isfinite(md[11]) || md[11] < 0.0 ||
+          !std::isfinite(md[12]) || md[12] < 0.0 ||
+          !std::isfinite(md[13]) || md[13] < 0.0 ||
+          !std::isfinite(md[14]) || md[14] < 0.0 ||
+          !std::isfinite(md[15]) || md[15] < 0.0 ||
+          !std::isfinite(md[16]) || md[16] <= 0.0 ||
+          !std::isfinite(md[17]) || md[17] < 0.0 || md[17] > 0.99 ||
+          !std::isfinite(md[18]) || md[18] <= 0.0 || md[18] >= 1.0) return 2;
+      m_has_any_cap = true;
+    }
     m_d[i] = mi[0]; m_g[i] = mi[1]; m_s[i] = mi[2]; m_b[i] = mi[3];
-    for (int k = 0; k < 11; ++k) {
+    for (int k = 0; k < 16; ++k) {
       const int csc_pos = mi[4 + k];
       if (csc_pos < -1 || csc_pos >= g_nnz_r) return 2;
       if (csc_pos >= 0) {
         const int ax_pos = g_kr.pos_map[static_cast<size_t>(csc_pos)];
         if (ax_pos < 0) return 5;
-        m_ax_slots[static_cast<size_t>(i) * 11 + k] = ax_pos;
+        m_ax_slots[static_cast<size_t>(i) * 16 + k] = ax_pos;
       }
     }
     m_pol[i] = md[0]; m_vto0[i] = md[1]; m_beta[i] = md[2]; m_lam[i] = md[3];
@@ -1801,6 +1909,27 @@ int slu_nr_semi_setup(
     if (md[4] > 0.0) m_has_any_gamma = true;
     m_has_bd[i] = (md[6] > 0.0 && mi[3] != mi[0]) ? 1 : 0;
     m_has_bs[i] = (md[6] > 0.0 && mi[3] != mi[2]) ? 1 : 0;
+    m_has_cap[i] = hcap ? 1 : 0;
+    if (hcap) {
+      m_oxide_cap[i] = md[10];
+      m_cgs_ovl[i] = md[11];
+      m_cgd_ovl[i] = md[12];
+      m_cgb_ovl[i] = md[13];
+      m_czbd[i] = md[14];
+      m_czbs[i] = md[15];
+      const double pb = md[16];
+      const double mj = md[17];
+      const double fc = md[18];
+      m_pb[i] = pb;
+      m_mj[i] = mj;
+      m_fc[i] = fc;
+      m_fcpb[i] = fc * pb;
+      m_f1[i] = std::fabs(1.0 - mj) > 1e-6
+        ? (pb * (1.0 - std::pow(1.0 - fc, 1.0 - mj))) / (1.0 - mj)
+        : -pb * std::log(1.0 - fc);
+      m_f2[i] = std::pow(1.0 - fc, 1.0 + mj);
+      m_f3[i] = 1.0 - fc * (1.0 + mj);
+    }
   }
 
   std::vector<int> diag_ax_slots(static_cast<size_t>(n_nodes), -1);
@@ -1822,7 +1951,8 @@ int slu_nr_semi_setup(
   g_nr_semi.n_mos = n_mos;
   g_nr_semi.d_has_any_cap = d_has_any_cap;
   g_nr_semi.b_has_any_cap = b_has_any_cap;
-  g_nr_semi.has_any_cap = d_has_any_cap || b_has_any_cap;
+  g_nr_semi.m_has_any_cap = m_has_any_cap;
+  g_nr_semi.has_any_cap = d_has_any_cap || b_has_any_cap || m_has_any_cap;
   g_nr_semi.m_has_any_gamma = m_has_any_gamma;
 
   g_nr_semi.d_a = std::move(d_a); g_nr_semi.d_c = std::move(d_c); g_nr_semi.d_ax_slots = std::move(d_ax_slots);
@@ -1857,6 +1987,13 @@ int slu_nr_semi_setup(
   g_nr_semi.m_lam = std::move(m_lam); g_nr_semi.m_gamma = std::move(m_gamma); g_nr_semi.m_phi = std::move(m_phi);
   g_nr_semi.m_sqrt_phi = std::move(m_sqrt_phi); g_nr_semi.m_isat = std::move(m_isat); g_nr_semi.m_vt = std::move(m_vt);
   g_nr_semi.m_vcrit = std::move(m_vcrit); g_nr_semi.m_has_bd = std::move(m_has_bd); g_nr_semi.m_has_bs = std::move(m_has_bs);
+  g_nr_semi.m_has_cap = std::move(m_has_cap);
+  g_nr_semi.m_oxide_cap = std::move(m_oxide_cap); g_nr_semi.m_cgs_ovl = std::move(m_cgs_ovl);
+  g_nr_semi.m_cgd_ovl = std::move(m_cgd_ovl); g_nr_semi.m_cgb_ovl = std::move(m_cgb_ovl);
+  g_nr_semi.m_czbd = std::move(m_czbd); g_nr_semi.m_czbs = std::move(m_czbs);
+  g_nr_semi.m_pb = std::move(m_pb); g_nr_semi.m_mj = std::move(m_mj); g_nr_semi.m_fc = std::move(m_fc);
+  g_nr_semi.m_fcpb = std::move(m_fcpb); g_nr_semi.m_f1 = std::move(m_f1);
+  g_nr_semi.m_f2 = std::move(m_f2); g_nr_semi.m_f3 = std::move(m_f3);
   g_nr_semi.diag_ax_slots = std::move(diag_ax_slots);
 
   g_nr_semi.step_ax.resize(g_kr.Ax.size());
@@ -1873,9 +2010,21 @@ int slu_nr_semi_setup(
   g_nr_semi.d_q_prev.assign(nd, 0.0); g_nr_semi.d_q_prev2.assign(nd, 0.0); g_nr_semi.d_i_prev.assign(nd, 0.0);
   g_nr_semi.b_qbe_prev.assign(nb, 0.0); g_nr_semi.b_qbe_prev2.assign(nb, 0.0); g_nr_semi.b_ibe_prev.assign(nb, 0.0);
   g_nr_semi.b_qbc_prev.assign(nb, 0.0); g_nr_semi.b_qbc_prev2.assign(nb, 0.0); g_nr_semi.b_ibc_prev.assign(nb, 0.0);
+  g_nr_semi.m_qbd_prev.assign(nm, 0.0); g_nr_semi.m_qbd_prev2.assign(nm, 0.0); g_nr_semi.m_ibd_prev.assign(nm, 0.0);
+  g_nr_semi.m_qbs_prev.assign(nm, 0.0); g_nr_semi.m_qbs_prev2.assign(nm, 0.0); g_nr_semi.m_ibs_prev.assign(nm, 0.0);
+  g_nr_semi.m_cgs_prev.assign(nm, 0.0); g_nr_semi.m_cgd_prev.assign(nm, 0.0); g_nr_semi.m_cgb_prev.assign(nm, 0.0);
+  g_nr_semi.m_igs_prev.assign(nm, 0.0); g_nr_semi.m_igd_prev.assign(nm, 0.0); g_nr_semi.m_igb_prev.assign(nm, 0.0);
+  g_nr_semi.m_vgs_prev.assign(nm, 0.0); g_nr_semi.m_vgd_prev.assign(nm, 0.0); g_nr_semi.m_vgb_prev.assign(nm, 0.0);
+  g_nr_semi.m_dqgs_prev.assign(nm, 0.0); g_nr_semi.m_dqgd_prev.assign(nm, 0.0); g_nr_semi.m_dqgb_prev.assign(nm, 0.0);
   g_nr_semi.tmp_d_q.assign(nd, 0.0); g_nr_semi.tmp_d_i.assign(nd, 0.0);
   g_nr_semi.tmp_b_qbe.assign(nb, 0.0); g_nr_semi.tmp_b_qbc.assign(nb, 0.0);
   g_nr_semi.tmp_b_ibe.assign(nb, 0.0); g_nr_semi.tmp_b_ibc.assign(nb, 0.0);
+  g_nr_semi.tmp_m_qbd.assign(nm, 0.0); g_nr_semi.tmp_m_ibd.assign(nm, 0.0);
+  g_nr_semi.tmp_m_qbs.assign(nm, 0.0); g_nr_semi.tmp_m_ibs.assign(nm, 0.0);
+  g_nr_semi.tmp_m_cgs.assign(nm, 0.0); g_nr_semi.tmp_m_cgd.assign(nm, 0.0); g_nr_semi.tmp_m_cgb.assign(nm, 0.0);
+  g_nr_semi.tmp_m_igs.assign(nm, 0.0); g_nr_semi.tmp_m_igd.assign(nm, 0.0); g_nr_semi.tmp_m_igb.assign(nm, 0.0);
+  g_nr_semi.tmp_m_vgs.assign(nm, 0.0); g_nr_semi.tmp_m_vgd.assign(nm, 0.0); g_nr_semi.tmp_m_vgb.assign(nm, 0.0);
+  g_nr_semi.tmp_m_dqgs.assign(nm, 0.0); g_nr_semi.tmp_m_dqgd.assign(nm, 0.0); g_nr_semi.tmp_m_dqgb.assign(nm, 0.0);
 
   g_nr_semi.d_cache_valid.assign(nd, 0);
   g_nr_semi.d_cache_v.assign(nd, 0.0);
@@ -1887,7 +2036,7 @@ int slu_nr_semi_setup(
 
   g_nr_semi.m_cache_valid.assign(nm, 0);
   g_nr_semi.m_cache_v.assign(nm * 5, 0.0);
-  g_nr_semi.m_cache_stamp.assign(nm * 8, 0.0);
+  g_nr_semi.m_cache_stamp.assign(nm * 14, 0.0);
   g_nr_semi.m_cache_vov.assign(nm, 0.0);
   g_nr_semi.m_cache_idd.assign(nm, 0.0);
 
@@ -1901,13 +2050,14 @@ int slu_nr_semi_setup(
 
 int slu_nr_semi_set_state(
     const double* vd_in, const double* vb_in, const double* vm_in,
-    const double* d_cap_in, const double* b_cap_in) {
+    const double* d_cap_in, const double* b_cap_in, const double* m_cap_in) {
   if (!g_nr_semi.ready || g_nr_semi.pattern_epoch != g_pattern_epoch) return -1;
   if (g_nr_semi.n_diodes > 0 && !vd_in) return -1;
   if (g_nr_semi.n_bjts > 0 && !vb_in) return -1;
   if (g_nr_semi.n_mos > 0 && !vm_in) return -1;
   if (g_nr_semi.d_has_any_cap && !d_cap_in) return -1;
   if (g_nr_semi.b_has_any_cap && !b_cap_in) return -1;
+  if (g_nr_semi.m_has_any_cap && !m_cap_in) return -1;
 
   for (int d = 0; d < g_nr_semi.n_diodes; ++d) {
     if (!std::isfinite(vd_in[d])) return -1;
@@ -1926,6 +2076,11 @@ int slu_nr_semi_set_state(
   if (g_nr_semi.b_has_any_cap) {
     for (int i = 0; i < g_nr_semi.n_bjts * 6; ++i) {
       if (!std::isfinite(b_cap_in[i])) return -1;
+    }
+  }
+  if (g_nr_semi.m_has_any_cap) {
+    for (int i = 0; i < g_nr_semi.n_mos * 18; ++i) {
+      if (!std::isfinite(m_cap_in[i])) return -1;
     }
   }
 
@@ -1957,12 +2112,23 @@ int slu_nr_semi_set_state(
       g_nr_semi.b_ibc_prev[q] = b_cap_in[6 * q + 5];
     }
   }
+  if (g_nr_semi.m_has_any_cap) {
+    for (int m = 0; m < g_nr_semi.n_mos; ++m) {
+      const double* mc = m_cap_in + 18 * m;
+      g_nr_semi.m_qbd_prev[m] = mc[0]; g_nr_semi.m_qbd_prev2[m] = mc[1]; g_nr_semi.m_ibd_prev[m] = mc[2];
+      g_nr_semi.m_qbs_prev[m] = mc[3]; g_nr_semi.m_qbs_prev2[m] = mc[4]; g_nr_semi.m_ibs_prev[m] = mc[5];
+      g_nr_semi.m_cgs_prev[m] = mc[6]; g_nr_semi.m_cgd_prev[m] = mc[7]; g_nr_semi.m_cgb_prev[m] = mc[8];
+      g_nr_semi.m_igs_prev[m] = mc[9]; g_nr_semi.m_igd_prev[m] = mc[10]; g_nr_semi.m_igb_prev[m] = mc[11];
+      g_nr_semi.m_vgs_prev[m] = mc[12]; g_nr_semi.m_vgd_prev[m] = mc[13]; g_nr_semi.m_vgb_prev[m] = mc[14];
+      g_nr_semi.m_dqgs_prev[m] = mc[15]; g_nr_semi.m_dqgd_prev[m] = mc[16]; g_nr_semi.m_dqgb_prev[m] = mc[17];
+    }
+  }
   g_nr_semi.cap_epoch++;
   g_nr_semi.has_state = true;
   return 0;
 }
 
-int slu_nr_semi_get_cap_state(double* out_d_cap, double* out_b_cap) {
+int slu_nr_semi_get_cap_state(double* out_d_cap, double* out_b_cap, double* out_m_cap) {
   if (!g_nr_semi.ready || !g_nr_semi.has_state) return -1;
   if (g_nr_semi.d_has_any_cap && out_d_cap) {
     for (int d = 0; d < g_nr_semi.n_diodes; ++d) {
@@ -1981,12 +2147,23 @@ int slu_nr_semi_get_cap_state(double* out_d_cap, double* out_b_cap) {
       out_b_cap[6 * q + 5] = g_nr_semi.b_ibc_prev[q];
     }
   }
+  if (g_nr_semi.m_has_any_cap && out_m_cap) {
+    for (int m = 0; m < g_nr_semi.n_mos; ++m) {
+      double* mc = out_m_cap + 18 * m;
+      mc[0] = g_nr_semi.m_qbd_prev[m]; mc[1] = g_nr_semi.m_qbd_prev2[m]; mc[2] = g_nr_semi.m_ibd_prev[m];
+      mc[3] = g_nr_semi.m_qbs_prev[m]; mc[4] = g_nr_semi.m_qbs_prev2[m]; mc[5] = g_nr_semi.m_ibs_prev[m];
+      mc[6] = g_nr_semi.m_cgs_prev[m]; mc[7] = g_nr_semi.m_cgd_prev[m]; mc[8] = g_nr_semi.m_cgb_prev[m];
+      mc[9] = g_nr_semi.m_igs_prev[m]; mc[10] = g_nr_semi.m_igd_prev[m]; mc[11] = g_nr_semi.m_igb_prev[m];
+      mc[12] = g_nr_semi.m_vgs_prev[m]; mc[13] = g_nr_semi.m_vgd_prev[m]; mc[14] = g_nr_semi.m_vgb_prev[m];
+      mc[15] = g_nr_semi.m_dqgs_prev[m]; mc[16] = g_nr_semi.m_dqgd_prev[m]; mc[17] = g_nr_semi.m_dqgb_prev[m];
+    }
+  }
   return 0;
 }
 
 int slu_nr_semi_commit_state(
     double a0, double a1, double a2, double b1,
-    double* out_di, double* out_bibe, double* out_bibc) {
+    double* out_di, double* out_bibe, double* out_bibc, double* out_m_caps_i) {
   if (!g_nr_semi.ready || g_nr_semi.pattern_epoch != g_pattern_epoch || !g_nr_semi.has_trial) return -1;
   if (!std::isfinite(a0) || !std::isfinite(a1) || !std::isfinite(a2) || !std::isfinite(b1)) return -1;
   if (g_nr_semi.has_any_cap) {
@@ -1996,6 +2173,7 @@ int slu_nr_semi_commit_state(
 
   const int nd = g_nr_semi.n_diodes;
   const int nb = g_nr_semi.n_bjts;
+  const int nm = g_nr_semi.n_mos;
   const double EXP_P80 = std::exp(80.0);
   const double EXP_M80 = std::exp(-80.0);
   const double BJT_E_MAX = std::exp(50.0);
@@ -2045,6 +2223,48 @@ int slu_nr_semi_commit_state(
       g_nr_semi.tmp_b_ibc[q] = ibcNow;
     }
   }
+  if (g_nr_semi.m_has_any_cap) {
+    for (int m = 0, b = 0; m < nm; ++m, b += 5) {
+      if (g_nr_semi.m_has_cap[m] == 0) {
+        g_nr_semi.tmp_m_cgs[m] = 0.0; g_nr_semi.tmp_m_cgd[m] = 0.0; g_nr_semi.tmp_m_cgb[m] = 0.0;
+        g_nr_semi.tmp_m_igs[m] = 0.0; g_nr_semi.tmp_m_igd[m] = 0.0; g_nr_semi.tmp_m_igb[m] = 0.0;
+        g_nr_semi.tmp_m_vgs[m] = 0.0; g_nr_semi.tmp_m_vgd[m] = 0.0; g_nr_semi.tmp_m_vgb[m] = 0.0;
+        g_nr_semi.tmp_m_dqgs[m] = 0.0; g_nr_semi.tmp_m_dqgd[m] = 0.0; g_nr_semi.tmp_m_dqgb[m] = 0.0;
+        g_nr_semi.tmp_m_qbd[m] = 0.0; g_nr_semi.tmp_m_ibd[m] = 0.0;
+        g_nr_semi.tmp_m_qbs[m] = 0.0; g_nr_semi.tmp_m_ibs[m] = 0.0;
+        continue;
+      }
+      const double vgs = g_nr_semi.trial_vm[b];
+      const double vds = g_nr_semi.trial_vm[b + 1];
+      const double vsb = g_nr_semi.trial_vm[b + 2];
+      const double vbd = g_nr_semi.trial_vm[b + 3];
+      const double vbs = g_nr_semi.trial_vm[b + 4];
+      const double pol = g_nr_semi.m_pol[m];
+      const MosCapEval c = nr_eval_mos_caps(m, vgs, vds, vsb, vbd, vbs);
+      const double vgsExt = pol * vgs;
+      const double vgdExt = pol * (vgs - vds);
+      const double vgbExt = pol * (vgs - vbs);
+      const double cgsEff = 0.5 * (c.cgs + g_nr_semi.m_cgs_prev[m]);
+      const double cgdEff = 0.5 * (c.cgd + g_nr_semi.m_cgd_prev[m]);
+      const double cgbEff = 0.5 * (c.cgb + g_nr_semi.m_cgb_prev[m]);
+      const double dqGs = cgsEff * (vgsExt - g_nr_semi.m_vgs_prev[m]);
+      const double dqGd = cgdEff * (vgdExt - g_nr_semi.m_vgd_prev[m]);
+      const double dqGb = cgbEff * (vgbExt - g_nr_semi.m_vgb_prev[m]);
+      const double igsNow = a0 * dqGs - a2 * g_nr_semi.m_dqgs_prev[m] - b1 * g_nr_semi.m_igs_prev[m];
+      const double igdNow = a0 * dqGd - a2 * g_nr_semi.m_dqgd_prev[m] - b1 * g_nr_semi.m_igd_prev[m];
+      const double igbNow = a0 * dqGb - a2 * g_nr_semi.m_dqgb_prev[m] - b1 * g_nr_semi.m_igb_prev[m];
+      const double ibdNow = a0 * c.qbd - (a1 * g_nr_semi.m_qbd_prev[m] - a2 * g_nr_semi.m_qbd_prev2[m] + b1 * g_nr_semi.m_ibd_prev[m]);
+      const double ibsNow = a0 * c.qbs - (a1 * g_nr_semi.m_qbs_prev[m] - a2 * g_nr_semi.m_qbs_prev2[m] + b1 * g_nr_semi.m_ibs_prev[m]);
+      if (!std::isfinite(igsNow) || !std::isfinite(igdNow) || !std::isfinite(igbNow) ||
+          !std::isfinite(ibdNow) || !std::isfinite(ibsNow) || !std::isfinite(c.qbd) || !std::isfinite(c.qbs)) return -1;
+      g_nr_semi.tmp_m_cgs[m] = c.cgs; g_nr_semi.tmp_m_cgd[m] = c.cgd; g_nr_semi.tmp_m_cgb[m] = c.cgb;
+      g_nr_semi.tmp_m_igs[m] = igsNow; g_nr_semi.tmp_m_igd[m] = igdNow; g_nr_semi.tmp_m_igb[m] = igbNow;
+      g_nr_semi.tmp_m_vgs[m] = vgsExt; g_nr_semi.tmp_m_vgd[m] = vgdExt; g_nr_semi.tmp_m_vgb[m] = vgbExt;
+      g_nr_semi.tmp_m_dqgs[m] = dqGs; g_nr_semi.tmp_m_dqgd[m] = dqGd; g_nr_semi.tmp_m_dqgb[m] = dqGb;
+      g_nr_semi.tmp_m_qbd[m] = c.qbd; g_nr_semi.tmp_m_ibd[m] = ibdNow;
+      g_nr_semi.tmp_m_qbs[m] = c.qbs; g_nr_semi.tmp_m_ibs[m] = ibsNow;
+    }
+  }
 
   std::swap(g_nr_semi.state_vd, g_nr_semi.trial_vd);
   std::swap(g_nr_semi.state_vb, g_nr_semi.trial_vb);
@@ -2082,6 +2302,42 @@ int slu_nr_semi_commit_state(
       if (out_bibc) out_bibc[q] = g_nr_semi.tmp_b_ibc[q];
     }
   }
+  if (g_nr_semi.m_has_any_cap) {
+    for (int m = 0; m < nm; ++m) {
+      if (g_nr_semi.m_has_cap[m] == 0) {
+        if (out_m_caps_i) {
+          out_m_caps_i[5 * m] = 0.0; out_m_caps_i[5 * m + 1] = 0.0; out_m_caps_i[5 * m + 2] = 0.0;
+          out_m_caps_i[5 * m + 3] = 0.0; out_m_caps_i[5 * m + 4] = 0.0;
+        }
+        continue;
+      }
+      g_nr_semi.m_cgs_prev[m] = g_nr_semi.tmp_m_cgs[m];
+      g_nr_semi.m_cgd_prev[m] = g_nr_semi.tmp_m_cgd[m];
+      g_nr_semi.m_cgb_prev[m] = g_nr_semi.tmp_m_cgb[m];
+      g_nr_semi.m_igs_prev[m] = g_nr_semi.tmp_m_igs[m];
+      g_nr_semi.m_igd_prev[m] = g_nr_semi.tmp_m_igd[m];
+      g_nr_semi.m_igb_prev[m] = g_nr_semi.tmp_m_igb[m];
+      g_nr_semi.m_vgs_prev[m] = g_nr_semi.tmp_m_vgs[m];
+      g_nr_semi.m_vgd_prev[m] = g_nr_semi.tmp_m_vgd[m];
+      g_nr_semi.m_vgb_prev[m] = g_nr_semi.tmp_m_vgb[m];
+      g_nr_semi.m_dqgs_prev[m] = g_nr_semi.tmp_m_dqgs[m];
+      g_nr_semi.m_dqgd_prev[m] = g_nr_semi.tmp_m_dqgd[m];
+      g_nr_semi.m_dqgb_prev[m] = g_nr_semi.tmp_m_dqgb[m];
+      g_nr_semi.m_ibd_prev[m] = g_nr_semi.tmp_m_ibd[m];
+      g_nr_semi.m_ibs_prev[m] = g_nr_semi.tmp_m_ibs[m];
+      g_nr_semi.m_qbd_prev2[m] = g_nr_semi.m_qbd_prev[m];
+      g_nr_semi.m_qbs_prev2[m] = g_nr_semi.m_qbs_prev[m];
+      g_nr_semi.m_qbd_prev[m] = g_nr_semi.tmp_m_qbd[m];
+      g_nr_semi.m_qbs_prev[m] = g_nr_semi.tmp_m_qbs[m];
+      if (out_m_caps_i) {
+        out_m_caps_i[5 * m] = g_nr_semi.tmp_m_igs[m];
+        out_m_caps_i[5 * m + 1] = g_nr_semi.tmp_m_igd[m];
+        out_m_caps_i[5 * m + 2] = g_nr_semi.tmp_m_igb[m];
+        out_m_caps_i[5 * m + 3] = g_nr_semi.tmp_m_ibd[m];
+        out_m_caps_i[5 * m + 4] = g_nr_semi.tmp_m_ibs[m];
+      }
+    }
+  }
   return 0;
 }
 
@@ -2099,7 +2355,9 @@ static int nr_semi_solve_core(
   const int nm = g_nr_semi.n_mos;
   const bool d_has_any_cap = g_nr_semi.d_has_any_cap;
   const bool b_has_any_cap = g_nr_semi.b_has_any_cap;
+  const bool m_has_any_cap = g_nr_semi.m_has_any_cap;
   const bool has_gamma = g_nr_semi.m_has_any_gamma;
+  const bool need_sb = has_gamma || m_has_any_cap;
   const int* diagSlots = g_nr_semi.diag_ax_slots.data();
 
   double* cur_vd = g_nr_semi.trial_vd.data();
@@ -2137,6 +2395,11 @@ static int nr_semi_solve_core(
     if (b_has_any_cap) {
       for (int q = 0; q < nb; ++q) {
         if (g_nr_semi.b_has_cap[q]) bValid[q] = 0;
+      }
+    }
+    if (m_has_any_cap) {
+      for (int m = 0; m < nm; ++m) {
+        if (g_nr_semi.m_has_cap[m]) mValid[m] = 0;
       }
     }
     g_nr_semi.last_cap_epoch = g_nr_semi.cap_epoch;
@@ -2385,29 +2648,34 @@ static int nr_semi_solve_core(
       if (cIdx >= 0) work_z[cIdx] += ieqBc - ieqCe;
     }
 
-    // 3. Level-1 MOSFETs (identical physics & bypass guards to slu_nr_mos)
-    for (int m = 0, baseM = 0, mo = 0, o = 0; m < nm; ++m, baseM += 5, mo += 8, o += 11) {
+    // 3. Level-1 MOSFETs (DC + Meyer/overlap/depletion dynamic caps)
+    for (int m = 0, baseM = 0, mo = 0, o = 0; m < nm; ++m, baseM += 5, mo += 14, o += 16) {
+      const bool hasCap = g_nr_semi.m_has_cap[m] == 1;
       const double vgsIn = cur_vm[baseM];
       const double vdsIn = cur_vm[baseM + 1];
-      const double vsbIn = has_gamma ? cur_vm[baseM + 2] : 0.0;
+      const double vsbIn = (has_gamma || hasCap) ? cur_vm[baseM + 2] : 0.0;
       const bool hasBd = g_nr_semi.m_has_bd[m] == 1;
       const bool hasBs = g_nr_semi.m_has_bs[m] == 1;
-      const double vbd = hasBd ? cur_vm[baseM + 3] : 0.0;
-      const double vbs = hasBs ? cur_vm[baseM + 4] : 0.0;
+      const double vbd = (hasBd || hasCap) ? cur_vm[baseM + 3] : 0.0;
+      const double vbs = (hasBs || hasCap) ? cur_vm[baseM + 4] : 0.0;
 
       double gm, gds, gmb, ieq, gbd, ieqBd, gbs, ieqBs;
+      double gGs, ieqGs, gGd, ieqGd, gGb, ieqGb;
       bool canBypass = false;
       if (mValid[m] == 1) {
+        const bool checkSb = has_gamma || hasCap;
+        const bool checkBd = hasBd || hasCap;
+        const bool checkBs = hasBs || hasCap;
         const double dvgs = vgsIn - mCV[baseM];
         const double dvds = vdsIn - mCV[baseM + 1];
-        const double dvsb = has_gamma ? (vsbIn - mCV[baseM + 2]) : 0.0;
-        const double dvbd = hasBd ? (vbd - mCV[baseM + 3]) : 0.0;
-        const double dvbs = hasBs ? (vbs - mCV[baseM + 4]) : 0.0;
+        const double dvsb = checkSb ? (vsbIn - mCV[baseM + 2]) : 0.0;
+        const double dvbd = checkBd ? (vbd - mCV[baseM + 3]) : 0.0;
+        const double dvbs = checkBs ? (vbs - mCV[baseM + 4]) : 0.0;
         if (std::fabs(dvgs) <= 1e-5 * std::max(std::fabs(vgsIn), std::fabs(mCV[baseM])) + 1e-7 &&
             std::fabs(dvds) <= 1e-5 * std::max(std::fabs(vdsIn), std::fabs(mCV[baseM + 1])) + 1e-7 &&
-            (!has_gamma || std::fabs(dvsb) <= 1e-5 * std::max(std::fabs(vsbIn), std::fabs(mCV[baseM + 2])) + 1e-7) &&
-            (!hasBd || std::fabs(dvbd) <= 1e-5 * std::max(std::fabs(vbd), std::fabs(mCV[baseM + 3])) + 1e-7) &&
-            (!hasBs || std::fabs(dvbs) <= 1e-5 * std::max(std::fabs(vbs), std::fabs(mCV[baseM + 4])) + 1e-7) &&
+            (!checkSb || std::fabs(dvsb) <= 1e-5 * std::max(std::fabs(vsbIn), std::fabs(mCV[baseM + 2])) + 1e-7) &&
+            (!checkBd || std::fabs(dvbd) <= 1e-5 * std::max(std::fabs(vbd), std::fabs(mCV[baseM + 3])) + 1e-7) &&
+            (!checkBs || std::fabs(dvbs) <= 1e-5 * std::max(std::fabs(vbs), std::fabs(mCV[baseM + 4])) + 1e-7) &&
             ((vdsIn < 0.0) == (mCV[baseM + 1] < 0.0))) {
           const double cVov = mCVov[m];
           const double gam = has_gamma ? g_nr_semi.m_gamma[m] : 0.0;
@@ -2434,9 +2702,18 @@ static int nr_semi_solve_core(
           if (safeVov && safeSat) {
             const double dIdEst = std::fabs(mCStamp[mo] * dvgs + mCStamp[mo + 1] * dvds - mCStamp[mo + 2] * dvsb);
             const double idTol = 1e-5 * std::fabs(mCIdd[m]) + 1e-12;
-            const bool safeBd = !hasBd || (std::fabs(mCStamp[mo + 4] * dvbd) <= 1e-12);
-            const bool safeBs = !hasBs || (std::fabs(mCStamp[mo + 6] * dvbs) <= 1e-12);
-            if (dIdEst <= idTol && safeBd && safeBs) canBypass = true;
+            const bool safeBd = !(hasBd || (hasCap && alpha > 0.0)) || (std::fabs(mCStamp[mo + 4] * dvbd) <= 1e-12);
+            const bool safeBs = !(hasBs || (hasCap && alpha > 0.0)) || (std::fabs(mCStamp[mo + 6] * dvbs) <= 1e-12);
+            bool safeGateCaps = true;
+            if (hasCap && alpha > 0.0) {
+              const double dvgd = dvgs - dvds;
+              const double dvgb = dvgs - dvbs;
+              safeGateCaps =
+                (std::fabs(mCStamp[mo + 8] * dvgs) <= 1e-12) &&
+                (std::fabs(mCStamp[mo + 10] * dvgd) <= 1e-12) &&
+                (std::fabs(mCStamp[mo + 12] * dvgb) <= 1e-12);
+            }
+            if (dIdEst <= idTol && safeBd && safeBs && safeGateCaps) canBypass = true;
           }
         }
       }
@@ -2444,6 +2721,8 @@ static int nr_semi_solve_core(
         if (!fullRestamp) continue;
         gm = mCStamp[mo]; gds = mCStamp[mo + 1]; gmb = mCStamp[mo + 2]; ieq = mCStamp[mo + 3];
         gbd = mCStamp[mo + 4]; ieqBd = mCStamp[mo + 5]; gbs = mCStamp[mo + 6]; ieqBs = mCStamp[mo + 7];
+        gGs = mCStamp[mo + 8]; ieqGs = mCStamp[mo + 9]; gGd = mCStamp[mo + 10]; ieqGd = mCStamp[mo + 11];
+        gGb = mCStamp[mo + 12]; ieqGb = mCStamp[mo + 13];
       } else {
         if (!fullRestamp) axDirtyIncremental = true;
         const double oldGm = fullRestamp ? 0.0 : mCStamp[mo];
@@ -2454,6 +2733,12 @@ static int nr_semi_solve_core(
         const double oldIeqBd = fullRestamp ? 0.0 : mCStamp[mo + 5];
         const double oldGbs = fullRestamp ? 0.0 : mCStamp[mo + 6];
         const double oldIeqBs = fullRestamp ? 0.0 : mCStamp[mo + 7];
+        const double oldGGs = fullRestamp ? 0.0 : mCStamp[mo + 8];
+        const double oldIeqGs = fullRestamp ? 0.0 : mCStamp[mo + 9];
+        const double oldGGd = fullRestamp ? 0.0 : mCStamp[mo + 10];
+        const double oldIeqGd = fullRestamp ? 0.0 : mCStamp[mo + 11];
+        const double oldGGb = fullRestamp ? 0.0 : mCStamp[mo + 12];
+        const double oldIeqGb = fullRestamp ? 0.0 : mCStamp[mo + 13];
 
         const bool rev = vdsIn < 0.0;
         const double vds = rev ? -vdsIn : vdsIn;
@@ -2517,37 +2802,71 @@ static int nr_semi_solve_core(
           else { exBs = std::exp(argBs); gbs = (isat / vtM) * exBs + 1e-12; }
           ieqBs = pol * (isat * (exBs - 1.0) + 1e-12 * vbs - gbs * vbs);
         }
+        gGs = 0.0; ieqGs = 0.0; gGd = 0.0; ieqGd = 0.0; gGb = 0.0; ieqGb = 0.0;
+        if (alpha > 0.0 && hasCap) {
+          const MosCapEval nowC = nr_eval_mos_caps(m, vgsIn, vdsIn, vsbIn, vbd, vbs);
+          const double cgsEff = 0.5 * (nowC.cgs + g_nr_semi.m_cgs_prev[m]);
+          const double cgdEff = 0.5 * (nowC.cgd + g_nr_semi.m_cgd_prev[m]);
+          const double cgbEff = 0.5 * (nowC.cgb + g_nr_semi.m_cgb_prev[m]);
+          gGs = cgsEff * alpha;
+          ieqGs = -gGs * g_nr_semi.m_vgs_prev[m] - a2 * g_nr_semi.m_dqgs_prev[m] - b1 * g_nr_semi.m_igs_prev[m];
+          gGd = cgdEff * alpha;
+          ieqGd = -gGd * g_nr_semi.m_vgd_prev[m] - a2 * g_nr_semi.m_dqgd_prev[m] - b1 * g_nr_semi.m_igd_prev[m];
+          gGb = cgbEff * alpha;
+          ieqGb = -gGb * g_nr_semi.m_vgb_prev[m] - a2 * g_nr_semi.m_dqgb_prev[m] - b1 * g_nr_semi.m_igb_prev[m];
+          const double gBdCap = nowC.cbd * alpha;
+          const double iBdCap = alpha * nowC.qbd - (a1 * g_nr_semi.m_qbd_prev[m] - a2 * g_nr_semi.m_qbd_prev2[m] + b1 * g_nr_semi.m_ibd_prev[m]);
+          gbd += gBdCap;
+          ieqBd += pol * (iBdCap - gBdCap * vbd);
+          const double gBsCap = nowC.cbs * alpha;
+          const double iBsCap = alpha * nowC.qbs - (a1 * g_nr_semi.m_qbs_prev[m] - a2 * g_nr_semi.m_qbs_prev2[m] + b1 * g_nr_semi.m_ibs_prev[m]);
+          gbs += gBsCap;
+          ieqBs += pol * (iBsCap - gBsCap * vbs);
+        }
         mValid[m] = 1;
         mCV[baseM] = vgsIn; mCV[baseM + 1] = vdsIn; mCV[baseM + 2] = vsbIn; mCV[baseM + 3] = vbd; mCV[baseM + 4] = vbs;
         mCStamp[mo] = gm; mCStamp[mo + 1] = gds; mCStamp[mo + 2] = gmb; mCStamp[mo + 3] = ieq;
         mCStamp[mo + 4] = gbd; mCStamp[mo + 5] = ieqBd; mCStamp[mo + 6] = gbs; mCStamp[mo + 7] = ieqBs;
+        mCStamp[mo + 8] = gGs; mCStamp[mo + 9] = ieqGs; mCStamp[mo + 10] = gGd; mCStamp[mo + 11] = ieqGd;
+        mCStamp[mo + 12] = gGb; mCStamp[mo + 13] = ieqGb;
         mCVov[m] = vov; mCIdd[m] = idd;
         if (!fullRestamp) {
           gm -= oldGm; gds -= oldGds; gmb -= oldGmb; ieq -= oldIeq;
           gbd -= oldGbd; ieqBd -= oldIeqBd; gbs -= oldGbs; ieqBs -= oldIeqBs;
+          gGs -= oldGGs; ieqGs -= oldIeqGs; gGd -= oldGGd; ieqGd -= oldIeqGd;
+          gGb -= oldGGb; ieqGb -= oldIeqGb;
         }
       }
       const int* ms = g_nr_semi.m_ax_slots.data() + o;
       const double gSum = gm + gds + gmb;
-      if (ms[0] >= 0) Ax[ms[0]] += gds + gbd;
-      if (ms[1] >= 0) Ax[ms[1]] += gm;
+      if (ms[0] >= 0) Ax[ms[0]] += gds + gbd + gGd;
+      if (ms[1] >= 0) Ax[ms[1]] += gm - gGd;
       if (ms[3] >= 0) Ax[ms[3]] -= gSum;
-      if (ms[4] >= 0) Ax[ms[4]] += gSum + gbs;
-      if (ms[5] >= 0) Ax[ms[5]] -= gm;
+      if (ms[4] >= 0) Ax[ms[4]] += gSum + gbs + gGs;
+      if (ms[5] >= 0) Ax[ms[5]] -= gm + gGs;
       if (ms[7] >= 0) Ax[ms[7]] -= gds;
-      if (gmb != 0.0 || gbd != 0.0 || gbs != 0.0) {
+      if (gmb != 0.0 || gbd != 0.0 || gbs != 0.0 || gGb != 0.0) {
         if (ms[2] >= 0) Ax[ms[2]] += gmb - gbd;
         if (ms[6] >= 0) Ax[ms[6]] -= gmb + gbs;
-        if (ms[8] >= 0) Ax[ms[8]] += gbd + gbs;
+        if (ms[8] >= 0) Ax[ms[8]] += gbd + gbs + gGb;
         if (ms[9] >= 0) Ax[ms[9]] -= gbd;
         if (ms[10] >= 0) Ax[ms[10]] -= gbs;
       }
+      if (hasCap) {
+        if (ms[11] >= 0) Ax[ms[11]] += gGs + gGd + gGb;
+        if (ms[12] >= 0) Ax[ms[12]] -= gGd;
+        if (ms[13] >= 0) Ax[ms[13]] -= gGs;
+        if (ms[14] >= 0) Ax[ms[14]] -= gGb;
+        if (ms[15] >= 0) Ax[ms[15]] -= gGb;
+      }
+      const int gIdx = g_nr_semi.m_g[m];
       const int dIdx = g_nr_semi.m_d[m];
       const int sIdx = g_nr_semi.m_s[m];
       const int bIdx = g_nr_semi.m_b[m];
-      if (dIdx >= 0) work_z[dIdx] += ieqBd - ieq;
-      if (sIdx >= 0) work_z[sIdx] += ieq + ieqBs;
-      if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0)) work_z[bIdx] -= ieqBd + ieqBs;
+      if (hasCap && gIdx >= 0) work_z[gIdx] -= ieqGs + ieqGd + ieqGb;
+      if (dIdx >= 0) work_z[dIdx] += ieqBd - ieq + ieqGd;
+      if (sIdx >= 0) work_z[sIdx] += ieq + ieqBs + ieqGs;
+      if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0 || ieqGb != 0.0)) work_z[bIdx] += ieqGb - ieqBd - ieqBs;
     }
 
     if (fullRestamp && gmin > 0.0) {
@@ -2688,10 +3007,10 @@ static int nr_semi_solve_core(
       const bool hasBd = g_nr_semi.m_has_bd[m] == 1;
       const bool hasBs = g_nr_semi.m_has_bs[m] == 1;
       double limSb = cur_vm[baseM + 2];
-      if (has_gamma || hasBd || hasBs) {
+      if (need_sb || hasBd || hasBs) {
         const int bIdx = g_nr_semi.m_b[m];
         const double vbVal = bIdx >= 0 ? out_x[bIdx] : 0.0;
-        if (has_gamma) {
+        if (need_sb) {
           limSb = nr_limit(pol * (vsVal - vbVal), cur_vm[baseM + 2], 1.0);
           nxt_vm[baseM + 2] = limSb;
           if (g_nr_semi.m_gamma[m] > 0.0) {
@@ -2707,6 +3026,8 @@ static int nr_semi_solve_core(
           const double d4 = std::fabs(limBd - cur_vm[baseM + 3]);
           if (!std::isfinite(d4)) jDelta = INFINITY;
           else if (d4 > jDelta) jDelta = d4;
+        } else if (m_has_any_cap) {
+          nxt_vm[baseM + 3] = pol * (vbVal - vdVal);
         } else nxt_vm[baseM + 3] = cur_vm[baseM + 3];
         if (hasBs) {
           double limBs = nr_pnjlim(pol * (vbVal - vsVal), cur_vm[baseM + 4], g_nr_semi.m_vt[m], g_nr_semi.m_vcrit[m]);
@@ -2715,6 +3036,8 @@ static int nr_semi_solve_core(
           const double d5 = std::fabs(limBs - cur_vm[baseM + 4]);
           if (!std::isfinite(d5)) jDelta = INFINITY;
           else if (d5 > jDelta) jDelta = d5;
+        } else if (m_has_any_cap) {
+          nxt_vm[baseM + 4] = pol * (vbVal - vsVal);
         } else nxt_vm[baseM + 4] = cur_vm[baseM + 4];
       } else {
         nxt_vm[baseM + 2] = cur_vm[baseM + 2];
@@ -2827,15 +3150,18 @@ static int nr_semi_solve_core(
       }
     }
     if (nodeConverged) {
-      for (int m = 0, baseM = 0, mo = 0; m < nm; ++m, baseM += 5, mo += 8) {
+      for (int m = 0, baseM = 0, mo = 0; m < nm; ++m, baseM += 5, mo += 14) {
         const double vgsNew = nxt_vm[baseM];
         const double vdsNew = nxt_vm[baseM + 1];
         const double vsbNew = nxt_vm[baseM + 2];
         const double vbdNew = nxt_vm[baseM + 3];
         const double vbsNew = nxt_vm[baseM + 4];
+        const bool hasCap = g_nr_semi.m_has_cap[m] == 1;
+        const bool hasBdCap = alpha > 0.0 && hasCap && g_nr_semi.m_czbd[m] > 0.0;
+        const bool hasBsCap = alpha > 0.0 && hasCap && g_nr_semi.m_czbs[m] > 0.0;
         const bool chChanged = (mValid[m] != 1) || (vgsNew != mCV[baseM] || vdsNew != mCV[baseM + 1] || vsbNew != mCV[baseM + 2]);
-        const bool bdChanged = (g_nr_semi.m_has_bd[m] != 0) && ((mValid[m] != 1) || vbdNew != mCV[baseM + 3]);
-        const bool bsChanged = (g_nr_semi.m_has_bs[m] != 0) && ((mValid[m] != 1) || vbsNew != mCV[baseM + 4]);
+        const bool bdChanged = (g_nr_semi.m_has_bd[m] != 0 || hasBdCap) && ((mValid[m] != 1) || vbdNew != mCV[baseM + 3]);
+        const bool bsChanged = (g_nr_semi.m_has_bs[m] != 0 || hasBsCap) && ((mValid[m] != 1) || vbsNew != mCV[baseM + 4]);
         if (!chChanged && !bdChanged && !bsChanged) continue;
         const double pol = g_nr_semi.m_pol[m];
         if (chChanged) {
@@ -2863,9 +3189,18 @@ static int nr_semi_solve_core(
         }
         if (bdChanged) {
           const double ibdPred = mCStamp[mo + 4] * vbdNew + pol * mCStamp[mo + 5];
-          const double argBd = vbdNew / g_nr_semi.m_vt[m];
-          const double exBd = argBd < -40.0 ? 0.0 : (argBd > 80.0 ? (EXP_P80 * (1.0 + argBd - 80.0)) : std::exp(argBd));
-          const double ibdActual = g_nr_semi.m_isat[m] * (exBd - 1.0) + 1e-12 * vbdNew;
+          double ibdActual = 0.0;
+          if (g_nr_semi.m_has_bd[m] != 0) {
+            const double argBd = vbdNew / g_nr_semi.m_vt[m];
+            const double exBd = argBd < -40.0 ? 0.0 : (argBd > 80.0 ? (EXP_P80 * (1.0 + argBd - 80.0)) : std::exp(argBd));
+            ibdActual = g_nr_semi.m_isat[m] * (exBd - 1.0) + 1e-12 * vbdNew;
+          }
+          if (hasBdCap) {
+            double cbd = 0.0, qbd = 0.0;
+            nr_eval_mos_junc(vbdNew, g_nr_semi.m_czbd[m], g_nr_semi.m_pb[m], g_nr_semi.m_mj[m],
+                g_nr_semi.m_fcpb[m], g_nr_semi.m_f1[m], g_nr_semi.m_f2[m], g_nr_semi.m_f3[m], cbd, qbd);
+            ibdActual += alpha * qbd - (a1 * g_nr_semi.m_qbd_prev[m] - a2 * g_nr_semi.m_qbd_prev2[m] + b1 * g_nr_semi.m_ibd_prev[m]);
+          }
           const double err = std::fabs(ibdActual - ibdPred);
           if (!std::isfinite(err) || err > 1e-3 * std::max(std::fabs(ibdActual), std::fabs(ibdPred)) + 1e-12) {
             mValid[m] = 0; nodeConverged = false; break;
@@ -2873,9 +3208,18 @@ static int nr_semi_solve_core(
         }
         if (bsChanged) {
           const double ibsPred = mCStamp[mo + 6] * vbsNew + pol * mCStamp[mo + 7];
-          const double argBs = vbsNew / g_nr_semi.m_vt[m];
-          const double exBs = argBs < -40.0 ? 0.0 : (argBs > 80.0 ? (EXP_P80 * (1.0 + argBs - 80.0)) : std::exp(argBs));
-          const double ibsActual = g_nr_semi.m_isat[m] * (exBs - 1.0) + 1e-12 * vbsNew;
+          double ibsActual = 0.0;
+          if (g_nr_semi.m_has_bs[m] != 0) {
+            const double argBs = vbsNew / g_nr_semi.m_vt[m];
+            const double exBs = argBs < -40.0 ? 0.0 : (argBs > 80.0 ? (EXP_P80 * (1.0 + argBs - 80.0)) : std::exp(argBs));
+            ibsActual = g_nr_semi.m_isat[m] * (exBs - 1.0) + 1e-12 * vbsNew;
+          }
+          if (hasBsCap) {
+            double cbs = 0.0, qbs = 0.0;
+            nr_eval_mos_junc(vbsNew, g_nr_semi.m_czbs[m], g_nr_semi.m_pb[m], g_nr_semi.m_mj[m],
+                g_nr_semi.m_fcpb[m], g_nr_semi.m_f1[m], g_nr_semi.m_f2[m], g_nr_semi.m_f3[m], cbs, qbs);
+            ibsActual += alpha * qbs - (a1 * g_nr_semi.m_qbs_prev[m] - a2 * g_nr_semi.m_qbs_prev2[m] + b1 * g_nr_semi.m_ibs_prev[m]);
+          }
           const double err = std::fabs(ibsActual - ibsPred);
           if (!std::isfinite(err) || err > 1e-3 * std::max(std::fabs(ibsActual), std::fabs(ibsPred)) + 1e-12) {
             mValid[m] = 0; nodeConverged = false; break;
@@ -2935,7 +3279,8 @@ static int nr_semi_solve_core(
           if (eIdx >= 0) work_z[eIdx] += ieqBe + ieqCe;
           if (cIdx >= 0) work_z[cIdx] += ieqBc - ieqCe;
         }
-        for (int m = 0, mo = 0, o = 0; m < nm; ++m, mo += 8, o += 11) {
+        for (int m = 0, mo = 0, o = 0; m < nm; ++m, mo += 14, o += 16) {
+          const bool hasCap = g_nr_semi.m_has_cap[m] == 1;
           const double gm = mCStamp[mo];
           const double gds = mCStamp[mo + 1];
           const double gmb = mCStamp[mo + 2];
@@ -2944,27 +3289,42 @@ static int nr_semi_solve_core(
           const double ieqBd = mCStamp[mo + 5];
           const double gbs = mCStamp[mo + 6];
           const double ieqBs = mCStamp[mo + 7];
+          const double gGs = mCStamp[mo + 8];
+          const double ieqGs = mCStamp[mo + 9];
+          const double gGd = mCStamp[mo + 10];
+          const double ieqGd = mCStamp[mo + 11];
+          const double gGb = mCStamp[mo + 12];
+          const double ieqGb = mCStamp[mo + 13];
           const int* ms = g_nr_semi.m_ax_slots.data() + o;
           const double gSum = gm + gds + gmb;
-          if (ms[0] >= 0) Ax[ms[0]] += gds + gbd;
-          if (ms[1] >= 0) Ax[ms[1]] += gm;
+          if (ms[0] >= 0) Ax[ms[0]] += gds + gbd + gGd;
+          if (ms[1] >= 0) Ax[ms[1]] += gm - gGd;
           if (ms[3] >= 0) Ax[ms[3]] -= gSum;
-          if (ms[4] >= 0) Ax[ms[4]] += gSum + gbs;
-          if (ms[5] >= 0) Ax[ms[5]] -= gm;
+          if (ms[4] >= 0) Ax[ms[4]] += gSum + gbs + gGs;
+          if (ms[5] >= 0) Ax[ms[5]] -= gm + gGs;
           if (ms[7] >= 0) Ax[ms[7]] -= gds;
-          if (gmb != 0.0 || gbd != 0.0 || gbs != 0.0) {
+          if (gmb != 0.0 || gbd != 0.0 || gbs != 0.0 || gGb != 0.0) {
             if (ms[2] >= 0) Ax[ms[2]] += gmb - gbd;
             if (ms[6] >= 0) Ax[ms[6]] -= gmb + gbs;
-            if (ms[8] >= 0) Ax[ms[8]] += gbd + gbs;
+            if (ms[8] >= 0) Ax[ms[8]] += gbd + gbs + gGb;
             if (ms[9] >= 0) Ax[ms[9]] -= gbd;
             if (ms[10] >= 0) Ax[ms[10]] -= gbs;
           }
+          if (hasCap) {
+            if (ms[11] >= 0) Ax[ms[11]] += gGs + gGd + gGb;
+            if (ms[12] >= 0) Ax[ms[12]] -= gGd;
+            if (ms[13] >= 0) Ax[ms[13]] -= gGs;
+            if (ms[14] >= 0) Ax[ms[14]] -= gGb;
+            if (ms[15] >= 0) Ax[ms[15]] -= gGb;
+          }
+          const int gIdx = g_nr_semi.m_g[m];
           const int dIdx = g_nr_semi.m_d[m];
           const int sIdx = g_nr_semi.m_s[m];
           const int bIdx = g_nr_semi.m_b[m];
-          if (dIdx >= 0) work_z[dIdx] += ieqBd - ieq;
-          if (sIdx >= 0) work_z[sIdx] += ieq + ieqBs;
-          if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0)) work_z[bIdx] -= ieqBd + ieqBs;
+          if (hasCap && gIdx >= 0) work_z[gIdx] -= ieqGs + ieqGd + ieqGb;
+          if (dIdx >= 0) work_z[dIdx] += ieqBd - ieq + ieqGd;
+          if (sIdx >= 0) work_z[sIdx] += ieq + ieqBs + ieqGs;
+          if (bIdx >= 0 && (ieqBd != 0.0 || ieqBs != 0.0 || ieqGb != 0.0)) work_z[bIdx] += ieqGb - ieqBd - ieqBs;
         }
         if (gmin > 0.0) {
           for (int i = 0; i < n_nodes; ++i) {
@@ -3057,6 +3417,8 @@ int slu_nr_semi_solve_step(
       g_nr_semi.trial_vb[2 * q + 1] = nr_pnjlim(pol * (vbVal - (cIdx >= 0 ? v_pred_or_null[cIdx] : 0.0)), g_nr_semi.state_vb[2 * q + 1], g_nr_semi.b_vtr[q], g_nr_semi.b_vcrit[q]);
     }
     const bool has_gamma = g_nr_semi.m_has_any_gamma;
+    const bool m_has_any_cap = g_nr_semi.m_has_any_cap;
+    const bool need_sb = has_gamma || m_has_any_cap;
     for (int m = 0, baseM = 0; m < nm; ++m, baseM += 5) {
       const int sIdx = g_nr_semi.m_s[m];
       const int dIdx = g_nr_semi.m_d[m];
@@ -3068,12 +3430,14 @@ int slu_nr_semi_solve_step(
       g_nr_semi.trial_vm[baseM + 1] = nr_limit_vds(pol * (vdVal - vsVal), g_nr_semi.state_vm[baseM + 1]);
       const bool hasBd = g_nr_semi.m_has_bd[m] == 1;
       const bool hasBs = g_nr_semi.m_has_bs[m] == 1;
-      if (has_gamma || hasBd || hasBs) {
+      if (need_sb || hasBd || hasBs) {
         const int bIdx = g_nr_semi.m_b[m];
         const double vbVal = bIdx >= 0 ? v_pred_or_null[bIdx] : 0.0;
-        g_nr_semi.trial_vm[baseM + 2] = has_gamma ? nr_limit(pol * (vsVal - vbVal), g_nr_semi.state_vm[baseM + 2], 1.0) : g_nr_semi.state_vm[baseM + 2];
-        g_nr_semi.trial_vm[baseM + 3] = hasBd ? nr_pnjlim(pol * (vbVal - vdVal), g_nr_semi.state_vm[baseM + 3], g_nr_semi.m_vt[m], g_nr_semi.m_vcrit[m]) : g_nr_semi.state_vm[baseM + 3];
-        g_nr_semi.trial_vm[baseM + 4] = hasBs ? nr_pnjlim(pol * (vbVal - vsVal), g_nr_semi.state_vm[baseM + 4], g_nr_semi.m_vt[m], g_nr_semi.m_vcrit[m]) : g_nr_semi.state_vm[baseM + 4];
+        g_nr_semi.trial_vm[baseM + 2] = need_sb ? nr_limit(pol * (vsVal - vbVal), g_nr_semi.state_vm[baseM + 2], 1.0) : g_nr_semi.state_vm[baseM + 2];
+        g_nr_semi.trial_vm[baseM + 3] = hasBd ? nr_pnjlim(pol * (vbVal - vdVal), g_nr_semi.state_vm[baseM + 3], g_nr_semi.m_vt[m], g_nr_semi.m_vcrit[m])
+          : (m_has_any_cap ? pol * (vbVal - vdVal) : g_nr_semi.state_vm[baseM + 3]);
+        g_nr_semi.trial_vm[baseM + 4] = hasBs ? nr_pnjlim(pol * (vbVal - vsVal), g_nr_semi.state_vm[baseM + 4], g_nr_semi.m_vt[m], g_nr_semi.m_vcrit[m])
+          : (m_has_any_cap ? pol * (vbVal - vsVal) : g_nr_semi.state_vm[baseM + 4]);
       } else {
         g_nr_semi.trial_vm[baseM + 2] = g_nr_semi.state_vm[baseM + 2];
         g_nr_semi.trial_vm[baseM + 3] = g_nr_semi.state_vm[baseM + 3];
@@ -3405,17 +3769,17 @@ int slu_nr_semi_setup(
 
 int slu_nr_semi_set_state(
     const double*, const double*, const double*,
-    const double*, const double*) {
+    const double*, const double*, const double*) {
   return -1;
 }
 
-int slu_nr_semi_get_cap_state(double*, double*) {
+int slu_nr_semi_get_cap_state(double*, double*, double*) {
   return -1;
 }
 
 int slu_nr_semi_commit_state(
     double, double, double, double,
-    double*, double*, double*) {
+    double*, double*, double*, double*) {
   return -1;
 }
 

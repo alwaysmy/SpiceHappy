@@ -738,7 +738,7 @@ export function solveTranImpl(
       this.compiledJfets.length === 0 &&
       sparsePlan !== undefined &&
       (this.compiledDiodes.length > 0 || this.compiledBjts.length > 0 || this.mosSoa.count > 0) &&
-      (this.mosSoa.count === 0 || (this.mosSoa.allSimpleLevel1 && !sparsePlan.hasAnyMosCap));
+      (this.mosSoa.count === 0 || this.mosSoa.allSimpleLevel1);
     const syncStateVmFromV = (): void => {
       const ms = this.mosSoa;
       for (let m = 0, baseM = 0; m < ms.count; m++, baseM += 5) {
@@ -783,6 +783,14 @@ export function solveTranImpl(
       canUseWasmNrSemiBase && capState !== undefined && this.compiledBjts.length > 0
         ? new Float64Array(this.compiledBjts.length * 6)
         : null;
+    const semiMCapBuf =
+      canUseWasmNrSemiBase && capState !== undefined && this.mosSoa.count > 0
+        ? new Float64Array(this.mosSoa.count * 18)
+        : null;
+    const semiOutMCapsI =
+      canUseWasmNrSemiBase && capState !== undefined && this.mosSoa.count > 0
+        ? new Float64Array(this.mosSoa.count * 5)
+        : null;
     const packSemiCapsToBuf = (): void => {
       if (capState === undefined) return;
       if (semiDCapBuf !== null) {
@@ -802,11 +810,34 @@ export function solveTranImpl(
           semiBCapBuf[6 * q + 5] = capState.bIbcPrev[q]!;
         }
       }
+      if (semiMCapBuf !== null) {
+        for (let m = 0; m < this.mosSoa.count; m++) {
+          const o = 18 * m;
+          semiMCapBuf[o] = capState.mQbdPrev[m]!;
+          semiMCapBuf[o + 1] = capState.mQbdPrev2[m]!;
+          semiMCapBuf[o + 2] = capState.mIbdPrev[m]!;
+          semiMCapBuf[o + 3] = capState.mQbsPrev[m]!;
+          semiMCapBuf[o + 4] = capState.mQbsPrev2[m]!;
+          semiMCapBuf[o + 5] = capState.mIbsPrev[m]!;
+          semiMCapBuf[o + 6] = capState.mCgsPrev[m]!;
+          semiMCapBuf[o + 7] = capState.mCgdPrev[m]!;
+          semiMCapBuf[o + 8] = capState.mCgbPrev[m]!;
+          semiMCapBuf[o + 9] = capState.mIgsPrev[m]!;
+          semiMCapBuf[o + 10] = capState.mIgdPrev[m]!;
+          semiMCapBuf[o + 11] = capState.mIgbPrev[m]!;
+          semiMCapBuf[o + 12] = capState.mVgsPrev[m]!;
+          semiMCapBuf[o + 13] = capState.mVgdPrev[m]!;
+          semiMCapBuf[o + 14] = capState.mVgbPrev[m]!;
+          semiMCapBuf[o + 15] = capState.mDqGsPrev[m]!;
+          semiMCapBuf[o + 16] = capState.mDqGdPrev[m]!;
+          semiMCapBuf[o + 17] = capState.mDqGbPrev[m]!;
+        }
+      }
     };
     const syncSemiCapFromWasm = (): boolean => {
       if (capState === undefined) return true;
       if (!this.realCache?.solver.getNrSemiCapState) return false;
-      if (!this.realCache.solver.getNrSemiCapState(semiDCapBuf, semiBCapBuf)) return false;
+      if (!this.realCache.solver.getNrSemiCapState(semiDCapBuf, semiBCapBuf, semiMCapBuf)) return false;
       if (semiDCapBuf !== null) {
         for (let d = 0; d < this.compiledDiodes.length; d++) {
           capState.dQPrev[d] = semiDCapBuf[3 * d]!;
@@ -822,6 +853,29 @@ export function solveTranImpl(
           capState.bQbcPrev[q] = semiBCapBuf[6 * q + 3]!;
           capState.bQbcPrev2[q] = semiBCapBuf[6 * q + 4]!;
           capState.bIbcPrev[q] = semiBCapBuf[6 * q + 5]!;
+        }
+      }
+      if (semiMCapBuf !== null) {
+        for (let m = 0; m < this.mosSoa.count; m++) {
+          const o = 18 * m;
+          capState.mQbdPrev[m] = semiMCapBuf[o]!;
+          capState.mQbdPrev2[m] = semiMCapBuf[o + 1]!;
+          capState.mIbdPrev[m] = semiMCapBuf[o + 2]!;
+          capState.mQbsPrev[m] = semiMCapBuf[o + 3]!;
+          capState.mQbsPrev2[m] = semiMCapBuf[o + 4]!;
+          capState.mIbsPrev[m] = semiMCapBuf[o + 5]!;
+          capState.mCgsPrev[m] = semiMCapBuf[o + 6]!;
+          capState.mCgdPrev[m] = semiMCapBuf[o + 7]!;
+          capState.mCgbPrev[m] = semiMCapBuf[o + 8]!;
+          capState.mIgsPrev[m] = semiMCapBuf[o + 9]!;
+          capState.mIgdPrev[m] = semiMCapBuf[o + 10]!;
+          capState.mIgbPrev[m] = semiMCapBuf[o + 11]!;
+          capState.mVgsPrev[m] = semiMCapBuf[o + 12]!;
+          capState.mVgdPrev[m] = semiMCapBuf[o + 13]!;
+          capState.mVgbPrev[m] = semiMCapBuf[o + 14]!;
+          capState.mDqGsPrev[m] = semiMCapBuf[o + 15]!;
+          capState.mDqGdPrev[m] = semiMCapBuf[o + 16]!;
+          capState.mDqGbPrev[m] = semiMCapBuf[o + 17]!;
         }
       }
       return true;
@@ -1244,6 +1298,7 @@ export function solveTranImpl(
                   this.mosSoa.count > 0 ? stateVm : null,
                   semiDCapBuf,
                   semiBCapBuf,
+                  semiMCapBuf,
                 )
               ) {
                 wasmNrSemiSeededToken = this.realSymbolicToken;
@@ -1611,6 +1666,11 @@ export function solveTranImpl(
             nlPrevDI!.set(capState.dIPrev);
             nlPrevBIbe!.set(capState.bIbePrev);
             nlPrevBIbc!.set(capState.bIbcPrev);
+            nlPrevMIgs!.set(capState.mIgsPrev);
+            nlPrevMIgd!.set(capState.mIgdPrev);
+            nlPrevMIgb!.set(capState.mIgbPrev);
+            nlPrevMIbd!.set(capState.mIbdPrev);
+            nlPrevMIbs!.set(capState.mIbsPrev);
           }
           const okCommit = this.realCache?.solver.commitNrSemiState?.(
             stepIc.a0,
@@ -1620,8 +1680,19 @@ export function solveTranImpl(
             capState !== undefined ? capState.dIPrev : null,
             capState !== undefined ? capState.bIbePrev : null,
             capState !== undefined ? capState.bIbcPrev : null,
+            semiOutMCapsI,
           );
           if (okCommit) {
+            if (capState !== undefined && semiOutMCapsI !== null) {
+              for (let m = 0; m < this.mosSoa.count; m++) {
+                const o = 5 * m;
+                capState.mIgsPrev[m] = semiOutMCapsI[o]!;
+                capState.mIgdPrev[m] = semiOutMCapsI[o + 1]!;
+                capState.mIgbPrev[m] = semiOutMCapsI[o + 2]!;
+                capState.mIbdPrev[m] = semiOutMCapsI[o + 3]!;
+                capState.mIbsPrev[m] = semiOutMCapsI[o + 4]!;
+              }
+            }
             committedSemiCapsInWasm = capState !== undefined;
           } else {
             mustSyncSemiCapFromWasm();
