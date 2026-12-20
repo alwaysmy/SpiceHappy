@@ -57,6 +57,7 @@ describe('MCP 渐进式发现：暴露面与 catalog', () => {
       'sim_compare',
       'sim_sweep',
       'inspect',
+      'netlist_lint',
       'schematic_import',
       'tsc_export',
       'models_inventory',
@@ -490,5 +491,50 @@ describe('MCP jobs（异步执行控制面）', () => {
 
     const cancelled = (await callCatalog('jobs_cancel', { jobId: started.jobId })) as { state: string };
     expect(cancelled.state).toBe('completed'); // 终态幂等
+  });
+});
+
+describe('MCP catalog: netlist_lint & sim_run diag', () => {
+  it('gateway search/describe/call 覆盖 netlist_lint 并检出引脚拼写错误', async () => {
+    const found = searchCatalog('lint');
+    expect(found.entries.map((e) => e.name)).toContain('netlist_lint');
+
+    const desc = describeCatalog('netlist_lint');
+    const schema = desc.inputSchema as { properties?: Record<string, unknown> };
+    expect(schema.properties?.['text']).toBeDefined();
+    expect(schema.properties?.['subckt']).toBeDefined();
+    expect(schema.properties?.['pins']).toBeDefined();
+
+    const report = (await callCatalog('netlist_lint', {
+      text: '.subckt inamp vip vim vout vcp ven gnd\nR1 vip vout 10k\n.ends\n.end\n',
+      subckt: 'inamp',
+      pins: ['vip', 'vim', 'vout', 'vcc', 'vee', 'gnd'],
+    })) as { ok: boolean; issues: Array<{ code: string }> };
+    expect(report.ok).toBe(false);
+    expect(report.issues.some((i) => i.code === 'SUBCKT_PIN_MISMATCH')).toBe(true);
+  });
+
+  it('sim_run 支持 diag: true 并返回 native 器件工作区诊断', async () => {
+    const result = (await callCatalog('sim_run', {
+      circuit: {
+        text: [
+          '* diag via mcp',
+          '.model D1 D(Is=1e-14 N=1)',
+          'V1 in 0 5',
+          'R1 in out 1k',
+          'D1 out 0 D1',
+          '.op',
+          '.end',
+        ].join('\n'),
+        name: 'mcp_diag.cir',
+      },
+      solvers: ['native'],
+      diag: true,
+    })) as SimResult;
+    expect(result.status).toBe('ok');
+    const diag = result.runs[0]!.diag;
+    expect(diag).toBeDefined();
+    expect(diag!.devices?.length).toBe(1);
+    expect(diag!.devices![0]!.region).toBe('FORWARD');
   });
 });

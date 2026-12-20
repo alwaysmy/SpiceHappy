@@ -18,6 +18,7 @@ import { isSolverEnabled } from '../../config.js';
 import { SOLVERS } from '../../solvers/registry.js';
 import { SOLVER_IDS, type SolverId } from '../../solvers/types.js';
 import { parseRaw } from '../raw/parse.js';
+import { diagnoseOperatingPoint, type OpDiagnostics } from '../diag/op-diag.js';
 import { parseNgspiceMeasLog, parseQspiceMeasLog, parseSweepLog } from '../sweep/stats.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
@@ -603,7 +604,11 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     if (task.solver === NATIVE_ID) {
       const started = Date.now();
       try {
-        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, { ...nativeBackend.options, ...(circuit.baseDir ? { baseDir: circuit.baseDir } : circuit.sourcePath ? { baseDir: path.dirname(circuit.sourcePath) } : {}) });
+        const native = runNativeAnalysis(task.analysis.text, task.analysis.card, {
+          ...nativeBackend.options,
+          ...(req.diag ? { diag: true } : {}),
+          ...(circuit.baseDir ? { baseDir: circuit.baseDir } : circuit.sourcePath ? { baseDir: path.dirname(circuit.sourcePath) } : {}),
+        });
         collectedMeasurements.set(runKey(task.solver, task.analysis.id), native.measurements);
         return {
           solver: task.solver,
@@ -619,6 +624,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
           timedOut: false,
           warnings: [...planWarningsForRun(plan), ...native.warnings],
           metrics: native.metrics,
+          ...(native.diag !== undefined ? { diag: native.diag } : {}),
         };
       } catch (err) {
         return {
@@ -724,10 +730,14 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
     }
 
     let metrics: SolverMetrics | undefined;
+    let diag: OpDiagnostics | null | undefined;
     if (ok && result.rawPath) {
       try {
         const raw = parseRaw(await readFile(result.rawPath), task.solver);
         metrics = extractMetrics(raw);
+        if (req.diag) {
+          diag = diagnoseOperatingPoint(raw);
+        }
       } catch (err) {
         const msg = `raw parse failed: ${(err as Error).message}`;
         warnings.push(msg);
@@ -751,6 +761,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       warnings,
       ...(error ? { error } : {}),
       ...(metrics ? { metrics } : {}),
+      ...(diag !== undefined ? { diag } : {}),
       artifacts: {
         workDir: runDir,
         netlistPath,

@@ -57,6 +57,7 @@ export const SIM_REQUEST_SCHEMA = {
     timeoutMs: { type: 'number', exclusiveMinimum: 0 },
     maxConcurrency: { type: 'integer', minimum: 1 },
     keepArtifacts: { type: 'boolean' },
+    diag: { type: 'boolean', description: 'Attach operating-point diagnostics (rail-clamped nodes, near-zero branches, and native device regions)' },
   },
 } as const;
 
@@ -99,6 +100,7 @@ export const SIM_RESULT_SCHEMA = {
           ok: { type: 'boolean' },
           durationMs: { type: 'number' },
           metrics: { type: 'object' },
+          diag: { type: ['object', 'null'] },
           warnings: { type: 'array', items: { type: 'string' } },
           artifacts: { type: ['object', 'null'] },
         },

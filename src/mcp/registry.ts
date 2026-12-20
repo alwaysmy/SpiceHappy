@@ -23,7 +23,7 @@ import { getZod } from './interop.js';
 // Type-only imports: the tool implementations (sim runner, TSC/model tooling,
 // jobs runner) are loaded on first use, so MCP `initialize`/`tools/list` do not
 // pay for the whole core at startup. `tools/list` still exposes the same 5 tools.
-import type { InspectArgs, SimRunArgs, SimSweepArgs } from './tools.js';
+import type { InspectArgs, NetlistLintArgs, SimRunArgs, SimSweepArgs } from './tools.js';
 import type { MeasureArgs } from './measure.js';
 import type { ModelsDecryptArgs, ModelsExtractArgs, ModelsFindArgs, ModelsInventoryArgs } from './models.js';
 import type { SchematicImportArgs, TscExportArgs } from './schematic.js';
@@ -102,6 +102,10 @@ const buildSimRunShape = (z: Zod): ZodRawShape => ({
   timeoutMs: z.number().int().positive().optional(),
   maxConcurrency: z.number().int().positive().optional(),
   keepArtifacts: z.boolean().optional(),
+  diag: z
+    .boolean()
+    .optional()
+    .describe('Attach operating-point diagnostics (rail-clamped nodes, near-zero branches, and native device regions)'),
   allowUnsupportedModelParams: z
     .boolean()
     .optional()
@@ -211,7 +215,7 @@ function defineEntry(spec: CatalogSpec): CatalogEntry {
   };
 }
 
-/** catalog 全量：4 sim + 2 schematic + 4 models + 1 measure + 5 jobs = 16 项内部能力。 */
+/** catalog 全量：5 sim + 2 schematic + 4 models + 1 measure + 5 jobs = 17 项内部能力。 */
 export const CATALOG: readonly CatalogEntry[] = [
   defineEntry({
     name: 'sim_run',
@@ -253,6 +257,27 @@ export const CATALOG: readonly CatalogEntry[] = [
       kind: z.enum(['solvers', 'limits', 'metrics', 'models']),
     })),
     handler: async (args) => (await toolsModule()).inspectTool(args as InspectArgs),
+  }),
+  defineEntry({
+    name: 'netlist_lint',
+    title: 'Static SPICE netlist lint',
+    description: 'Zero-simulation static check: subcircuit pin signatures, duplicate elements, undefined models/subckts, dangling nodes, and forbidden directives.',
+    category: 'sim',
+    details: 'Pass either `path` or inline `text`. Use `subckt` + `pins` to enforce exact DUT pin signatures before running long simulations.',
+    shape: lazyShape('netlist_lint', (z) => ({
+      path: z.string().optional().describe('Path to a SPICE netlist file on disk'),
+      text: z.string().optional().describe('Inline SPICE netlist source text'),
+      baseDir: z.string().optional().describe('Base directory for resolving .include/.lib when passing inline text'),
+      subckt: z.string().optional().describe('Expected .subckt name to verify'),
+      pins: z.array(z.string()).optional().describe('Expected ordered pin names for `subckt`'),
+      target: z.enum(['native', 'ngspice', 'ltspice']).optional().describe('Optional target solver for dialect checks'),
+      forbid: z.array(z.string()).optional().describe('Forbidden directive names (e.g. [".control", "wrdata"])'),
+    })),
+    examples: [
+      '{"path":"dut.cir","subckt":"inamp","pins":["vip","vim","vout","vcc","vee","gnd"]}',
+      '{"text":".subckt amp in out vcc gnd\\nR1 in out 1k\\n.ends\\n","subckt":"amp","pins":["in","out","vcc","gnd"]}',
+    ],
+    handler: async (args) => (await toolsModule()).netlistLintTool(args as NetlistLintArgs),
   }),
   defineEntry({
     name: 'schematic_import',

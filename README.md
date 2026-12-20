@@ -96,7 +96,7 @@ npm run spicehappy -- schema sim-request            # 打印机器可读 Schema�
 #   同文件多页自动平面化；层次图按 IOPIN 端口展开为 .subckt 块；未知符号、无法展开的总线、
 #   未连接引脚非零退出。符号默认读本机 LTspice lib/sym（递归），也可 --symbol-dir <dir> /
 #   --ltspice-dir <root>，--no-installed-syms 只用内置 pin map；--allow-unconnected 把未连接引脚降级为 warning
-npm run spicehappy -- sim circuit.cir -s "native,ngspice" --json   # 统一契约：按分析拆分并行
+npm run spicehappy -- sim circuit.cir -s "native,ngspice" [--diag] --json   # 统一契约：按分析拆分并行（--diag 输出 .op 工作点与器件工作区诊断）
 npm run spicehappy -- sim circuit.cir -s native --analysis ".ac dec 20 1 1meg" --meas ".meas ac f3db WHEN mag(v(out))=0.7079"
 npm run spicehappy -- sim hspice_circuit.cir -s hspice   # HSPICE 方言 → 自动预处理 → ngspice（结果标 routedFrom=hspice；不支持的指令 fail-closed）
 npm run spicehappy -- mc circuit.cir --mc "R1:0.01,C1:0.05" --runs 1000 --seed 7 --measure "v(out):final" --spec "4.8:5"
@@ -107,7 +107,7 @@ npm run spicehappy -- compare-raw --ltspice a.raw --ngspice b.raw   # 离线比�
 npm run spicehappy -- serve -p 8787                 # HTTP API（/health /sim /run /compare /compare-raw）
 #   HTTP 参数校验与 CLI 同源：非法参数 → 400 {code:'invalid_request', details:[{field,message}]}；
 #   disabled solver 显式报错（不静默过滤）；v0.3.0 没有 /sweep HTTP 路由（扫描走 CLI/MCP）
-npm run spicehappy -- mcp                           # MCP server（stdio：5 暴露 = sim_run/sim_compare/sim_sweep/inspect + spicehappy 网关；catalog 16 项按需 search/describe/call）
+npm run spicehappy -- mcp                           # MCP server（stdio：5 暴露 = sim_run/sim_compare/sim_sweep/inspect + spicehappy 网关；catalog 17 项按需 search/describe/call）
 # 仿真产物在 <项目>/.spicehappy/workspace/runs（默认报告后清理；--keep 保留目录）
 # （含 spicehappy-run.json 运行清单：退出码/时长/产物 sha256，见 docs/architecture.md §5.5）
 # solver 列表语义（run/compare/sweep 统一，见 docs/architecture.md §5.6）：
@@ -215,6 +215,6 @@ v1.1 支持 Prefix X 子电路、总线、同文件多页，跨文件层次图�
 - [x] **原生引擎 v0.1**：TS MNA + WASM Eigen SparseLU；DC/TRAN/AC、R/L/C/V/I/E/G/F/H/D/Q/M、PULSE/SIN/PWL；`sim -s native`，可与外部求解器同表对拍
 - [x] **TSC 纯静态导出（beta）**：`.TSC → 网表`（不依赖 TINA/Frida）；未覆盖项 fail-closed；Divider 全流程 LTspice/ngspice 一致
 - [x] **v0.3.0 集成**：多工作区成果合并 + 2026-10-19 审计 P0/P1 修复（TSC fail-closed、路径可移植、spice-crypt 分块边界、`.dc`/UIC、LTspice 24 哨兵、`--check` 强信号、QSPICE 探针）
-- [x] **M4 MCP server**：渐进式发现表面（5 个暴露工具 = 4 核心 + 网关；内部 catalog 16 项，含 `schematic_import` / `tsc_export` / `models_*` / `measure` / `jobs_*`）
+- [x] **M4 MCP server**：渐进式发现表面（5 个暴露工具 = 4 核心 + 网关；内部 catalog 17 项，含 `netlist_lint` / `schematic_import` / `tsc_export` / `models_*` / `measure` / `jobs_*`）
 - [x] **2026-10-20 硬化**：解密 `--baseline` 可信产物校验（`scripts/gen-tina-baseline.mjs`）、WASM 构建 pin（`wasm/PINS.json`）、HSPICE 路由（`sim -s hspice` → ngspice，fail-closed + `routedFrom`）
 

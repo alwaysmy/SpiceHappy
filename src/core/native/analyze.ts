@@ -7,9 +7,11 @@
  */
 
 import type { RawFile, RawPlot, Series } from '../raw/types.js';
+import { attachDeviceDiagnostics, diagnoseOperatingPoint, type OpDiagnostics } from '../diag/op-diag.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { NativeCircuit, type NativeEngineOptions } from './circuit.js';
+import { extractNativeDeviceOpDiag } from './device-diag.js';
 import { runNativeFraAnalysis } from './fra-solver.js';
 import type { TfOutVar } from './tf-noise-solver.js';
 import { applyModTrapFilter } from './tran-solver.js';
@@ -63,12 +65,19 @@ export type NativeAnalysis =
       fstop: number;
     };
 
+export interface NativeRunOptions extends NativeEngineOptions {
+  /** Compute operating-point diagnostics (including per-device regions) on `.op`. */
+  diag?: boolean;
+}
+
 export interface NativeRunResult {
   analysis: NativeAnalysis;
   raw: RawFile;
   metrics: SolverMetrics;
   /** Scalar `.meas` results evaluated on this analysis (tran/ac/dc/op subset). */
   measurements: NativeMeasurement[];
+  /** Operating-point diagnostics when `opts.diag === true` and `analysis.kind === 'op'`. */
+  diag?: OpDiagnostics | null;
   warnings: string[];
 }
 
@@ -462,7 +471,7 @@ export function validateNativeAnalysis(
 export function runNativeAnalysisOn(
   parsed: ReturnType<typeof parseNativeNetlist>,
   card: string,
-  opts: NativeEngineOptions = {},
+  opts: NativeRunOptions = {},
 ): NativeRunResult {
   const analysis = parseNativeAnalysis(card);
   const warnings = validateNativeAnalysis(parsed, analysis, opts);
@@ -522,6 +531,7 @@ export function runNativeAnalysisOn(
   const circuit = new NativeCircuit(parsed, opts);
   try {
     let raw: RawFile;
+    let diag: OpDiagnostics | null | undefined;
 
     if (analysis.kind === 'op') {
       const dc = circuit.solveDc();
@@ -548,6 +558,10 @@ export function runNativeAnalysisOn(
         series: series.map((s) => s.data),
       };
       raw = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: [plot] };
+      if (opts.diag === true) {
+        const base = diagnoseOperatingPoint(raw);
+        diag = base ? attachDeviceDiagnostics(base, extractNativeDeviceOpDiag(circuit, dc.voltages)) : null;
+      }
     } else if (analysis.kind === 'tran') {
       // SPICE .tran 语义：tmax 钳制固定步长（min(tstep,tmax)）；tstart 之后才输出采样。
       // 内部仍从 0 积分（固定步长没有稳态捷径），因此指标/波形只覆盖 [tstart, tstop]。
@@ -889,7 +903,7 @@ export function runNativeAnalysisOn(
         measurements.push(...evaluateNativeFourCards(parsed.four, raw.plots[0]!, warnings));
       }
     }
-    return { analysis, raw, metrics, measurements, warnings };
+    return { analysis, raw, metrics, measurements, warnings, ...(diag !== undefined ? { diag } : {}) };
   } finally {
     circuit.dispose();
   }
@@ -962,7 +976,7 @@ export function parseNativeStepCards(netlistText: string): NativeStepSpec[] {
 export function runNativeAnalysis(
   netlistText: string,
   card: string,
-  opts: NativeEngineOptions = {},
+  opts: NativeRunOptions = {},
 ): NativeRunResult {
   const stepSpecs = parseNativeStepCards(netlistText);
   if (stepSpecs.length === 0) {
@@ -998,6 +1012,7 @@ export function runNativeAnalysis(
   const allMeasurements: NativeMeasurement[] = [];
   const warningSet = new Set<string>();
   let firstAnalysis: NativeAnalysis | null = null;
+  let firstDiag: OpDiagnostics | null | undefined;
 
   for (let s = 0; s < combos.length; s++) {
     const overrides = new Map<string, number>(combos[s]!);
@@ -1015,6 +1030,7 @@ export function runNativeAnalysis(
     });
     const res = runNativeAnalysisOn(parsed, resolvedCard, opts);
     if (firstAnalysis === null) firstAnalysis = res.analysis;
+    if (firstDiag === undefined && res.diag !== undefined) firstDiag = res.diag;
     for (const p of res.raw.plots) {
       for (const [k, v] of overrides) p.rawParams[k] = String(v);
       allPlots.push(p);
@@ -1031,5 +1047,6 @@ export function runNativeAnalysis(
     metrics,
     measurements: allMeasurements,
     warnings: [...warningSet],
+    ...(firstDiag !== undefined ? { diag: firstDiag } : {}),
   };
 }

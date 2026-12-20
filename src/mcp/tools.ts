@@ -4,6 +4,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { loadConfig, isSolverEnabled, resolveDecryptedDir, resolveTinaInstallDir } from '../config.js';
+import { lintNetlistFile, lintNetlistText, type LintReport } from '../core/lint/lint.js';
 import { simulate } from '../core/sim/execute.js';
 import type { CircuitSource, SimRequest, SimRequestedSolverId, SimResult } from '../core/sim/contract.js';
 import { NATIVE_CAPABILITIES } from '../core/native/analyze.js';
@@ -29,8 +30,20 @@ export interface SimRunArgs {
   timeoutMs?: number | undefined;
   maxConcurrency?: number | undefined;
   keepArtifacts?: boolean | undefined;
+  /** Attach operating-point diagnostics (rail-clamped nodes, near-zero branches, native device regions). */
+  diag?: boolean | undefined;
   /** OFFLINE DIAGNOSTICS ONLY */
   allowUnsupportedModelParams?: boolean | undefined;
+}
+
+export interface NetlistLintArgs {
+  path?: string | undefined;
+  text?: string | undefined;
+  baseDir?: string | undefined;
+  subckt?: string | undefined;
+  pins?: string[] | undefined;
+  target?: 'native' | 'ngspice' | 'ltspice' | undefined;
+  forbid?: string[] | undefined;
 }
 
 export interface SweepArg {
@@ -89,10 +102,28 @@ export function buildSimRequest(args: SimRunArgs): SimRequest {
     ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
     ...(args.maxConcurrency !== undefined ? { maxConcurrency: args.maxConcurrency } : {}),
     ...(args.keepArtifacts !== undefined ? { keepArtifacts: args.keepArtifacts } : {}),
+    ...(args.diag !== undefined ? { diag: args.diag } : {}),
     ...(args.allowUnsupportedModelParams !== undefined
       ? { nativeOptions: { allowUnsupportedModelParams: args.allowUnsupportedModelParams } }
       : {}),
   };
+}
+
+export async function netlistLintTool(args: NetlistLintArgs): Promise<LintReport> {
+  const opts = {
+    ...(args.baseDir ? { baseDir: args.baseDir } : {}),
+    ...(args.subckt ? { subckt: args.subckt } : {}),
+    ...(args.pins && args.pins.length > 0 ? { pins: args.pins } : {}),
+    ...(args.target ? { target: args.target } : {}),
+    ...(args.forbid && args.forbid.length > 0 ? { forbid: args.forbid } : {}),
+  };
+  if (typeof args.text === 'string' && args.text.trim()) {
+    return lintNetlistText(args.text, opts);
+  }
+  if (typeof args.path === 'string' && args.path.trim()) {
+    return lintNetlistFile(args.path, opts);
+  }
+  throw new Error('netlist_lint needs either `path` (netlist file) or `text` (netlist source)');
 }
 
 export async function simRunTool(args: SimRunArgs): Promise<SimResult> {

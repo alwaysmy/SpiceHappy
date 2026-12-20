@@ -6,6 +6,7 @@
  */
 
 import type { SolverId } from '../../solvers/types.js';
+import type { OpDiagnostics } from '../diag/op-diag.js';
 import type { SolverComparison } from '../validate/compare.js';
 import type { SolverMetrics } from '../validate/metrics.js';
 import type { AnalysisType } from './split.js';
@@ -55,6 +56,8 @@ export interface SimRequest {
   timeoutMs?: number;
   maxConcurrency?: number;
   keepArtifacts?: boolean;
+  /** Attach operating-point diagnostics (rail-clamped nodes, near-zero branches, native device regions). */
+  diag?: boolean;
   /** Native-backend options (offline diagnostic overrides); ignored by external solvers. */
   nativeOptions?: SimNativeOptions;
 }
@@ -83,6 +86,8 @@ export interface SimRunResult {
   warnings: string[];
   error?: string;
   metrics?: SolverMetrics;
+  /** Operating-point diagnostics when `request.diag === true`. */
+  diag?: OpDiagnostics | null;
   artifacts?: SimArtifactPaths;
 }
 

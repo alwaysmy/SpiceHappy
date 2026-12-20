@@ -12,6 +12,7 @@ export interface SimCliOptions {
   jobs?: string;
   timeout?: string;
   keep?: boolean;
+  diag?: boolean;
   json?: boolean;
   config?: string;
   /**
@@ -84,6 +85,18 @@ function printHuman(result: SimResult): void {
         if (entries.length > 0) console.log(`         ${plot.kind}: ${entries.join(', ')}`);
       }
     }
+    if (run.diag) {
+      const s = run.diag.summary;
+      const devPart =
+        s.deviceCount !== undefined && s.deviceRegionCounts
+          ? `, devices=${s.deviceCount} (${Object.entries(s.deviceRegionCounts)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(' ')})`
+          : '';
+      console.log(
+        `         diag: clamped=${s.clampedCount}, nearZeroI=${s.nearZeroBranchCount}, nonFinite=${s.nonFiniteCount}${devPart}`,
+      );
+    }
     for (const w of run.warnings) console.log(`         ! ${w}`);
   }
   for (const cmp of result.comparisons ?? []) {
@@ -119,6 +132,7 @@ export async function simCommand(netlist: string, opts: SimCliOptions): Promise<
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
         keepArtifacts: opts.keep === true,
+        ...(opts.diag === true ? { diag: true } : {}),
         ...(opts.allowUnsupportedModelParams === true
           ? { nativeOptions: { allowUnsupportedModelParams: true } }
           : {}),

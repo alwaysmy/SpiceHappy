@@ -251,6 +251,7 @@ program
   .option('--jobs <n>', 'max concurrent runs (default: min(4, cpuCount))')
   .option('--timeout <ms>', 'per-run timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep per-run artifacts and report their paths', false)
+  .option('--diag', 'attach operating-point diagnostics (rail-clamped nodes, near-zero branches, native device regions)', false)
   .option('--json', 'emit a SimResult JSON document', false)
   .option('--allow-unsupported-model-params', 'OFFLINE DIAGNOSTICS ONLY: downgrade unsupported native model/instance parameters to non-deliverable warnings (never use for benchmarks/release)', false)
   .option('-c, --config <path>', 'path to spicehappy.json')

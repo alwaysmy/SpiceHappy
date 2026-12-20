@@ -18,18 +18,75 @@ export interface NearZeroBranchDiag {
   current: number;
 }
 
+export type DiodeRegion = 'FORWARD' | 'REVERSE' | 'BREAKDOWN' | 'ZERO';
+export type BjtRegion = 'CUTOFF' | 'ACTIVE' | 'SAT' | 'REVERSE_ACTIVE';
+export type MosRegion = 'CUTOFF' | 'LINEAR' | 'SAT';
+
+export type DeviceOpDiag =
+  | {
+      kind: 'D';
+      name: string;
+      region: DiodeRegion;
+      vd: number;
+      id: number;
+    }
+  | {
+      kind: 'Q';
+      name: string;
+      polarity: 'NPN' | 'PNP';
+      region: BjtRegion;
+      vbe: number;
+      vbc: number;
+      vce: number;
+      ic: number;
+      ib: number;
+    }
+  | {
+      kind: 'M';
+      name: string;
+      polarity: 'NMOS' | 'PMOS';
+      region: MosRegion;
+      vgs: number;
+      vds: number;
+      vth: number;
+      vov: number;
+      id: number;
+    };
+
 export interface OpDiagnostics {
   plotname: string;
   rails: OpRailInfo | null;
   clampedNodes: ClampedNodeDiag[];
   nearZeroBranches: NearZeroBranchDiag[];
   nonFinite: string[];
+  /** Exact per-device operating regions (populated by the native engine). */
+  devices?: DeviceOpDiag[];
   summary: {
     nodeCount: number;
     branchCount: number;
     clampedCount: number;
     nearZeroBranchCount: number;
     nonFiniteCount: number;
+    deviceCount?: number;
+    deviceRegionCounts?: Record<string, number>;
+  };
+}
+
+/** Attach per-device operating-point region diagnostics onto an OpDiagnostics report. */
+export function attachDeviceDiagnostics(base: OpDiagnostics, devices: DeviceOpDiag[]): OpDiagnostics {
+  const counts: Record<string, number> = {};
+  for (const d of devices) {
+    const key = `${d.kind}:${d.region}`;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return {
+    ...base,
+    devices,
+    summary: {
+      ...base.summary,
+      deviceCount: devices.length,
+      deviceRegionCounts: counts,
+    },
   };
 }
 

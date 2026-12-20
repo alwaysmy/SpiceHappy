@@ -312,7 +312,7 @@ async function loadServerConfig(explicitPath: string | undefined): Promise<Spice
  * 路由
  * ------------------------------------------------------------------ */
 
-const SIM_FIELDS = ['circuit', 'solvers', 'analyses', 'measures', 'timeoutMs', 'maxConcurrency', 'keepArtifacts', 'nativeOptions'] as const;
+const SIM_FIELDS = ['circuit', 'solvers', 'analyses', 'measures', 'timeoutMs', 'maxConcurrency', 'keepArtifacts', 'diag', 'nativeOptions'] as const;
 const RUN_FIELDS = ['netlist', 'solvers', 'timeoutMs'] as const;
 const COMPARE_FIELDS = ['netlist', 'solvers', 'reference', 'tolerances', 'timeoutMs'] as const;
 const COMPARE_RAW_FIELDS = ['files', 'reference', 'tolerances'] as const;
@@ -363,6 +363,7 @@ async function handleSim(
   const timeoutMs = fields.field('timeoutMs', () => parseTimeoutMs(body['timeoutMs'], { flag: 'timeoutMs' }));
   const maxConcurrency = fields.field('maxConcurrency', () => parsePositiveInt(body['maxConcurrency'], { flag: 'maxConcurrency' }));
   const keepArtifacts = fields.field('keepArtifacts', () => parseBooleanField(body['keepArtifacts'], { flag: 'keepArtifacts' }));
+  const diag = fields.field('diag', () => parseBooleanField(body['diag'], { flag: 'diag' }));
   const nativeOptions = fields.field('nativeOptions', () => parseSimNativeOptions(body['nativeOptions']));
   fields.throwIfAny();
 
@@ -374,6 +375,7 @@ async function handleSim(
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
     ...(keepArtifacts !== undefined ? { keepArtifacts } : {}),
+    ...(diag !== undefined ? { diag } : {}),
     ...(nativeOptions !== undefined ? { nativeOptions } : {}),
   };
   const result = await simulate(request, { config, signal });

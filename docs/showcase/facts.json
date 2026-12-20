@@ -3,8 +3,8 @@
   "ci": "Windows + Ubuntu 绿（v0.10.0）",
   "tests": {
     "files": 78,
-    "total": 876,
-    "passed": 875,
+    "total": 882,
+    "passed": 881,
     "skipped": 1,
     "executionEnvironment": "Windows x64 (Ryzen 9 7945HX + RTX 5070 Ti) / Node 24；本机 LTspice 24.1.3 + ngspice-46 + TINA9 + iverilog 全量实跑，仅 QSPICE beta 过期跳过"
   },
@@ -104,7 +104,7 @@
     {
       "capability": "MCP 渐进式发现 / 契约",
       "code": "src/mcp/；src/core/sim/contract.ts",
-      "proof": "5 暴露/16 catalog；MCP 34 项测试；schema 命令"
+      "proof": "5 暴露/17 catalog；MCP 36 项测试；schema 命令"
     },
     {
       "capability": "求解器算法对照 + native 引擎架构评审",
