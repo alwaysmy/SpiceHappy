@@ -258,12 +258,22 @@ export function solveTranImpl(
     this.compiledBehaviorals.length === 0 &&
     this.compiledCouplings.length === 0 &&
     this.compiledTlines.length === 0;
-  // For nonlinear/discontinuous adaptive transient with pooled WASM KLU, KLU symbolic-reuse
-  // (`klu_refactor`) overtakes O(N^3) dense LU well below N=128 (e.g. 2.27x faster at N=110).
-  // Keep dense threshold at denseFastThreshold for S/W/B/K/T (not on sparse adaptive path)
-  // and for JS-dense fallback (`ownsSolvers === true`).
-  const tranDenseThreshold =
-    sparseFastEligible && !this.ownsSolvers && (nonlinear || hasDiscontinuousSrc)
+  // For nonlinear circuits eligible for WASM resident NR (`nr_semi` / `nr_mos`) with a
+  // pooled WASM KLU solver, C++ device eval + KLU beats JS dense LU starting at N >= 5
+  // (e.g. 2.4x at N=5, 2.2x at N=14, 6.4x at N=23), while tiny N <= 4 diode circuits stay
+  // faster on JS dense. For other nonlinear/discontinuous circuits (JFET/VDMOS/linear PULSE),
+  // KLU symbolic-reuse overtakes JS dense around N ~ 64. Keep denseFastThreshold for
+  // S/W/B/K/T and JS-dense fallback (`ownsSolvers === true`).
+  const wasmNrEligible =
+    sparseFastEligible &&
+    !this.ownsSolvers &&
+    nonlinear &&
+    this.compiledJfets.length === 0 &&
+    (this.compiledDiodes.length > 0 || this.compiledBjts.length > 0 || this.mosSoa.count > 0) &&
+    (this.mosSoa.count === 0 || this.mosSoa.allSimpleLevel1);
+  const tranDenseThreshold = wasmNrEligible
+    ? Math.min(this.denseFastThreshold, 4)
+    : sparseFastEligible && !this.ownsSolvers && (nonlinear || hasDiscontinuousSrc)
       ? Math.min(this.denseFastThreshold, 64)
       : this.denseFastThreshold;
   const useDense = size > 0 && size <= tranDenseThreshold;
@@ -1955,14 +1965,17 @@ export function solveTranImpl(
             }
           }
           // Just landed on a breakpoint: damp next step with a short BE step so narrow pulses
-          // and fast edges are resolved accurately before resuming 2nd-order Trap/Gear2
+          // and fast edges are resolved accurately before resuming 2nd-order Trap/Gear2.
+          // Never jump `h` upward above the pre-breakpoint controller step size (matching SPICE3
+          // dctran.c): if an internal switching wave is already propagating at small `h`,
+          // jumping `h` up on a BE step (which skips LTE) would teleport the wave across stages.
           forceBe = true;
           const nextSrcAfter = bpIdx < bps.length ? bps[bpIdx]! : tstop;
           const nextTlAfter = tlineBpTimes.length > 0 ? tlineBpTimes[0]! : tstop;
           const nextAfter = nextSrcAfter < nextTlAfter ? nextSrcAfter : nextTlAfter;
-          const nextEdge = nextAfter < tstop ? nextAfter - t : dtEff;
+          const nextEdge = nextAfter > t ? nextAfter - t : dtEff;
           const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
-          h = Math.max(hMin, Math.min(localHMax, dtEff * 0.25, edgeStep));
+          h = Math.max(hMin, Math.min(h, localHMax, dtEff * 0.25, edgeStep));
           deadbandKeepCount = 0;
         } else {
           forceBe = false;

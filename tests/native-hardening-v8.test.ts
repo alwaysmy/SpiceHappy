@@ -1695,7 +1695,7 @@ describe('native-hardening-v8 regressions', () => {
       lines.push('Dclamp n62 0 D1');
       lines.push('.end');
       const net = lines.join('\n');
-      const resDense = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, denseFastThreshold: 128 });
+      const resDense = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, ownsSolvers: true, denseFastThreshold: 128 });
       const resSparse = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, denseFastThreshold: 0 });
       const pD = resDense.raw.plots[0]!;
       const pS = resSparse.raw.plots[0]!;
@@ -4650,6 +4650,116 @@ describe('native-hardening-v8 regressions', () => {
         }
       } finally {
         dcSolver.dispose();
+      }
+    });
+
+    it('routes small-N (>= 5) WASM-nr_semi-eligible nonlinear circuits to WASM instead of JS dense, while keeping N <= 4 on dense', async () => {
+      // 7-stage CMOS ring (N=9): default production denseFastThreshold=128 with ownsSolvers=false must hit WASM nr_semi
+      const ringLines = [
+        '* 7-stage CMOS ring',
+        '.model NMOD NMOS(Level=1 Vto=0.7 Kp=120u Gamma=0.4 Phi=0.6 Lambda=0.02 Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+        '.model PMOD PMOS(Level=1 Vto=-0.7 Kp=60u Gamma=0.4 Phi=0.6 Lambda=0.02 Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+        'Vdd vdd 0 3.3',
+        'Istart n0 0 PULSE(0 200u 0 1n 1n 5n 1)',
+      ];
+      for (let i = 0; i < 7; i++) {
+        const nxt = (i + 1) % 7;
+        ringLines.push(`Mn${i} n${nxt} n${i} 0 0 NMOD W=10u L=1u`);
+        ringLines.push(`Mp${i} n${nxt} n${i} vdd vdd PMOD W=20u L=1u`);
+        ringLines.push(`Cl${i} n${nxt} 0 80f`);
+      }
+      ringLines.push('.end');
+      const solver = await createWasmSolver();
+      let semiCallsRing = 0;
+      let semiCallsTiny = 0;
+      const origSolve = solver.solveNrSemiStep!.bind(solver);
+      let activeTag: 'ring' | 'tiny' = 'ring';
+      solver.solveNrSemiStep = (...args) => {
+        if (activeTag === 'ring') semiCallsRing++;
+        else semiCallsTiny++;
+        return origSolve(...args);
+      };
+      try {
+        activeTag = 'ring';
+        const ringCirc = new NativeCircuit(parseNativeNetlist(ringLines.join('\n')), {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        });
+        ringCirc.solveTran(40e-9, 1e-9, 'trap');
+        expect(semiCallsRing).toBeGreaterThan(0);
+
+        // Single diode half-wave rectifier (N=3 <= 4): stays on JS dense
+        activeTag = 'tiny';
+        const tinyNet = [
+          '* Single diode rectifier (size=3)',
+          '.model D1 D(Is=1e-14 N=1 Cjo=4p)',
+          'Vin in 0 SIN(0 5 10k)',
+          'D1 in out D1',
+          'R1 out 0 1k',
+          'C1 out 0 1u',
+          '.end',
+        ].join('\n');
+        const tinyCirc = new NativeCircuit(parseNativeNetlist(tinyNet), {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        });
+        tinyCirc.solveTran(100e-6, 1e-6, 'trap');
+        expect(semiCallsTiny).toBe(0);
+      } finally {
+        solver.dispose();
+      }
+    });
+
+    it('preserves pre-breakpoint timestep monotonicity and tstop-invariance on propagating CMOS inverter chain', async () => {
+      const makeInvChain = (stages: number) => {
+        const ls = [
+          `* CMOS ${stages}-stage inverter chain`,
+          '.model NMOD NMOS(Level=1 Vto=0.7 Kp=120u Gamma=0.4 Phi=0.6 Lambda=0.02 Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+          '.model PMOD PMOS(Level=1 Vto=-0.7 Kp=60u Gamma=0.4 Phi=0.6 Lambda=0.02 Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+          'Vdd vdd 0 3.3',
+          'Vin n0 0 PULSE(0 3.3 10n 2n 2n 80n 200n)',
+        ];
+        for (let i = 0; i < stages; i++) {
+          ls.push(`Mn${i} n${i + 1} n${i} 0 0 NMOD W=10u L=1u`);
+          ls.push(`Mp${i} n${i + 1} n${i} vdd vdd PMOD W=20u L=1u`);
+          ls.push(`Cl${i} n${i + 1} 0 50f`);
+        }
+        ls.push('.end');
+        return ls.join('\n');
+      };
+      const firstCross = (times: Float64Array, v: Float64Array, thr = 1.65): number => {
+        for (let i = 1; i < times.length; i++) {
+          if ((v[i - 1]! < thr && v[i]! >= thr) || (v[i - 1]! > thr && v[i]! <= thr)) {
+            const f = (thr - v[i - 1]!) / (v[i]! - v[i - 1]!);
+            return times[i - 1]! + f * (times[i]! - times[i - 1]!);
+          }
+        }
+        return Number.NaN;
+      };
+      const ast = parseNativeNetlist(makeInvChain(100));
+      const solver = await createWasmSolver();
+      try {
+        const r210 = new NativeCircuit(ast, {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        }).solveTran(210e-9, 2e-9, 'trap');
+        const r250 = new NativeCircuit(ast, {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        }).solveTran(250e-9, 2e-9, 'trap');
+        const c210 = firstCross(r210.times, r210.voltages['n100']!);
+        const c250 = firstCross(r250.times, r250.voltages['n100']!);
+        // Physical crossing is ~18.7ns (ngspice 18.75ns / LTspice 18.70ns; on 2ns grid ~19.0ns),
+        // NOT ~13ns from post-breakpoint h upward jump; and strictly invariant to tstop.
+        expect(c210).toBeGreaterThan(17.5e-9);
+        expect(c210).toBeLessThan(20.0e-9);
+        expect(Math.abs(c210 - c250)).toBeLessThan(1e-11);
+      } finally {
+        solver.dispose();
       }
     });
   });
