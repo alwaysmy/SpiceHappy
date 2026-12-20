@@ -1038,6 +1038,9 @@ export function runNativeAnalysis(
     allMeasurements.push(...res.measurements);
     for (const w of res.warnings) warningSet.add(w);
   }
+  if (opts.diag && combos.length > 1 && firstDiag !== undefined) {
+    warningSet.add(`diag reflects first .step combination only (${combos.length} total steps)`);
+  }
 
   const raw: RawFile = { dialect: 'ngspice', encoding: 'utf8', rawType: 'ascii', plots: allPlots };
   const metrics = extractMetrics(raw);

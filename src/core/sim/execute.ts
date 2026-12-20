@@ -166,7 +166,16 @@ async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit
     if (ext === '.asc') {
       // `.asc` is an LTspice schematic: import it to a netlist directly so both
       // CLI and agent/HTTP callers can pass a schematic without a manual export.
-      const imported = await importLtspiceAscFile(file, source.ascOptions);
+      const ascOpts = source.ascOptions
+        ? {
+            ...(source.ascOptions.symbolDirs !== undefined ? { symbolDirs: source.ascOptions.symbolDirs } : {}),
+            ...(source.ascOptions.ltspiceDir !== undefined ? { ltspiceDir: source.ascOptions.ltspiceDir } : {}),
+            ...(source.ascOptions.allowUnconnected !== undefined
+              ? { allowUnconnectedPins: source.ascOptions.allowUnconnected }
+              : {}),
+          }
+        : undefined;
+      const imported = await importLtspiceAscFile(file, ascOpts);
       const text = imported.netlist.replace(/^\uFEFF/, '');
       return {
         text,
@@ -235,15 +244,15 @@ async function loadCircuit(source: SimRequest['circuit']): Promise<LoadedCircuit
     if (!text.trim()) throw new Error('netlist-text is empty');
     const baseDir = source.baseDir?.trim() ? path.resolve(source.baseDir.trim()) : null;
     if (baseDir === null) {
-      // Relative .include/.lib cannot be resolved without a base directory; fail
+      // Relative .include/.inc/.lib cannot be resolved without a base directory; fail
       // closed instead of letting the solver emit a confusing "file not found".
       const rel = text
         .split(/\r?\n/)
-        .map((l) => /^\s*\.(?:include|lib)\s+(.+)$/i.exec(l)?.[1]?.trim().replace(/^["']|["']$/g, ''))
+        .map((l) => /^\s*\.(?:include|inc|lib)\s+(.+)$/i.exec(l)?.[1]?.trim().replace(/^["']|["']$/g, ''))
         .filter((v): v is string => !!v && !path.isAbsolute(v) && !v.startsWith('<'));
       if (rel.length > 0) {
         throw new Error(
-          `netlist-text has relative .include/.lib references (${rel.slice(0, 3).join(', ')}); provide circuit.baseDir or use circuit.kind='netlist-path' so dependencies can be resolved`,
+          `netlist-text has relative .include/.inc/.lib references (${rel.slice(0, 3).join(', ')}); provide circuit.baseDir or use circuit.kind='netlist-path' so dependencies can be resolved`,
         );
       }
     }
@@ -731,11 +740,27 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
 
     let metrics: SolverMetrics | undefined;
     let diag: OpDiagnostics | null | undefined;
-    if (ok && result.rawPath) {
+    if (ok && (result.rawStatus === 'missing' || !result.rawPath)) {
+      if (task.analysis.type === 'control') {
+        // ngspice ignores `-r` when a `.control` block is present; a `.control`
+        // netlist that prints to log without an explicit `write` exits 0 with no raw.
+        warnings.push('RAW_MISSING: .control run exited 0 without producing a raw file');
+      } else {
+        const msg = 'RAW_MISSING: solver exited 0 without producing a raw file';
+        warnings.push(msg);
+        ok = false;
+        error = error ? `${error} | ${msg}` : msg;
+      }
+    } else if (ok && result.rawStatus === 'empty') {
+      const msg = 'RAW_EMPTY: solver produced an empty raw file';
+      warnings.push(msg);
+      ok = false;
+      error = error ? `${error} | ${msg}` : msg;
+    } else if (ok && result.rawPath) {
       try {
         const raw = parseRaw(await readFile(result.rawPath), task.solver);
         metrics = extractMetrics(raw);
-        if (req.diag) {
+        if (req.diag && (task.analysis.type === 'op' || task.analysis.type === 'control')) {
           diag = diagnoseOperatingPoint(raw);
         }
       } catch (err) {

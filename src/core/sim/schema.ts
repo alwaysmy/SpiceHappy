@@ -43,6 +43,7 @@ export const SIM_REQUEST_SCHEMA = {
             kind: { const: 'netlist-text' },
             text: { type: 'string' },
             name: { type: 'string' },
+            baseDir: { type: 'string', description: 'Base directory for resolving relative .include/.lib files' },
           },
         },
       ],
@@ -50,7 +51,7 @@ export const SIM_REQUEST_SCHEMA = {
     solvers: {
       type: 'array',
       minItems: 1,
-      items: { enum: ['ltspice', 'ngspice', 'qspice', 'native', 'hspice'] },
+      items: { enum: ['ltspice', 'ngspice', 'qspice', 'native', 'hspice', 'auto'] },
     },
     analyses: { type: 'array', items: { type: 'string' } },
     measures: { type: 'array', items: { type: 'string' } },
@@ -58,6 +59,13 @@ export const SIM_REQUEST_SCHEMA = {
     maxConcurrency: { type: 'integer', minimum: 1 },
     keepArtifacts: { type: 'boolean' },
     diag: { type: 'boolean', description: 'Attach operating-point diagnostics (rail-clamped nodes, near-zero branches, and native device regions)' },
+    nativeOptions: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        allowUnsupportedModelParams: { type: 'boolean' },
+      },
+    },
   },
 } as const;
 
@@ -76,7 +84,7 @@ export const SIM_RESULT_SCHEMA = {
       required: ['kind', 'name', 'sha256', 'inlineAnalyses', 'inlineMeasures', 'externalAnalyses', 'externalMeasures'],
       properties: {
         kind: { enum: ['netlist-path', 'netlist-text'] },
-        importedFrom: { const: 'asc' },
+        importedFrom: { enum: ['asc', 'tsc'] },
         name: { type: 'string' },
         sha256: { type: 'string' },
         inlineAnalyses: { type: 'array', items: { type: 'string' } },
@@ -92,7 +100,7 @@ export const SIM_RESULT_SCHEMA = {
         required: ['solver', 'analysisId', 'ok', 'durationMs', 'warnings'],
         properties: {
           solver: { enum: ['ltspice', 'ngspice', 'qspice', 'native'] },
-          routedFrom: { const: 'hspice' },
+          routedFrom: { enum: ['hspice', 'auto'] },
           solverVersion: { type: ['string', 'null'] },
           analysisId: { type: 'string' },
           analysisType: { type: 'string' },
@@ -115,7 +123,7 @@ export const SIM_RESULT_SCHEMA = {
           analysisId: { type: 'string' },
           name: { type: 'string' },
           value: { type: 'number' },
-          source: { enum: ['inline-meas', 'external-meas'] },
+          source: { enum: ['inline-meas', 'external-meas', 'derived'] },
         },
       },
     },

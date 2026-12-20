@@ -97,11 +97,13 @@ export interface OpDiagOptions {
   zeroCurrentThresholdA?: number;
 }
 
-const SUPPLY_NAME_RE = /^v\((?:vdd|vcc|vee|vss|vp|vn|vpos|vneg|avdd|dvdd|pvdd|vsup|vbatt?|vin)\d*\)$/i;
+const SUPPLY_NAME_RE =
+  /^v\((?:0|gnd!?|ground|(?:[adp]?v(?:dd|cc|ee|ss)|vpos|vneg|vsup|vbatt?|vin)(?:[_a-z0-9]*)?)\)$/i;
+const CAP_CURRENT_RE = /^i\(c[^)]*\)$/i;
 
 function pickOpPlot(raw: RawFile): RawPlot | null {
   for (const p of raw.plots) {
-    if (/operating\s*point/i.test(p.plotname) || p.nPoints === 1) return p;
+    if (/operating\s*point/i.test(p.plotname)) return p;
   }
   return null;
 }
@@ -149,6 +151,11 @@ export function diagnoseOperatingPoint(raw: RawFile, opts: OpDiagOptions = {}): 
       if (value < vMin) vMin = value;
       if (value > vMax) vMax = value;
     }
+    // SPICE raw files omit ground node 0; include 0 V as the implicit reference rail
+    // for single-polarity supplies so healthy mid-rail nodes (e.g. 2.5 V in a 0..5 V
+    // divider) are not misclassified as low-rail clamped.
+    if (vMin > 0) vMin = 0;
+    if (vMax < 0) vMax = 0;
     const span = vMax - vMin;
     rails = { vMin, vMax, span };
     if (span > 0.5) {
@@ -167,6 +174,8 @@ export function diagnoseOperatingPoint(raw: RawFile, opts: OpDiagOptions = {}): 
 
   const nearZeroBranches: NearZeroBranchDiag[] = [];
   for (const { name, value } of branches) {
+    // Capacitors are physically open at DC operating point (I(C*) === 0).
+    if (CAP_CURRENT_RE.test(name)) continue;
     if (Math.abs(value) <= zeroCurrentThresholdA) {
       nearZeroBranches.push({ branch: name, current: value });
     }

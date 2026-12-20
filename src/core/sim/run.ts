@@ -103,9 +103,20 @@ export async function collectIncludeDeps(netlistPath: string, rootDir?: string, 
       continue;
     }
     for (const line of text.split(/\r?\n/)) {
-      const m = /^\s*\.(?:include|lib)\s+(.+)$/i.exec(line);
+      const m = /^\s*\.(?:include|inc|lib)\s+(.+)$/i.exec(line);
       if (!m) continue;
-      const ref = m[1]!.trim().replace(/^["']|["']$/g, '');
+      // Extract only the first path token (quoted or unquoted) so `.lib file.lib tt`
+      // and inline `;` / `$` comments do not corrupt the resolved path.
+      const rest = m[1]!.trim();
+      let ref = '';
+      if (rest.startsWith('"') || rest.startsWith("'")) {
+        const q = rest[0]!;
+        const end = rest.indexOf(q, 1);
+        ref = (end > 1 ? rest.slice(1, end) : rest.slice(1)).trim();
+      } else {
+        const clean = rest.split(/;|\s+\$(?:\s|$)/)[0]!.trim();
+        ref = clean.split(/\s+/)[0] ?? '';
+      }
       if (!ref || path.isAbsolute(ref)) continue;
       const depPath = path.resolve(dir, ref);
       const key = depPath.toLowerCase();
@@ -117,6 +128,53 @@ export async function collectIncludeDeps(netlistPath: string, rootDir?: string, 
     }
   }
   return deps;
+}
+
+/**
+ * Rewrite top-level `.include`/`.inc`/`.lib` directives whose resolved targets
+ * escape `includeRoot` (e.g., `../models/d.lib`) to absolute paths inside the
+ * copied `destNetlist`, avoiding both path traversal outside `workDir` and
+ * silent missing-dependency failures.
+ */
+function rewriteEscapedIncludes(
+  rawText: string,
+  includeRoot: string,
+  escapedTargets: ReadonlyMap<string, string>,
+): string {
+  const lines = rawText.split(/\r?\n/);
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const m = /^(\s*\.(?:include|inc|lib)\s+)(.+)$/i.exec(line);
+    if (!m) continue;
+    const prefix = m[1]!;
+    const rest = m[2]!.trim();
+    let ref = '';
+    let tail = '';
+    if (rest.startsWith('"') || rest.startsWith("'")) {
+      const q = rest[0]!;
+      const end = rest.indexOf(q, 1);
+      if (end > 1) {
+        ref = rest.slice(1, end).trim();
+        tail = rest.slice(end + 1);
+      } else {
+        ref = rest.slice(1).trim();
+      }
+    } else {
+      const tokMatch = /^([^\s;$]+)(.*)$/.exec(rest);
+      if (!tokMatch) continue;
+      ref = tokMatch[1]!;
+      tail = tokMatch[2]!;
+    }
+    if (!ref || path.isAbsolute(ref)) continue;
+    const resolved = path.resolve(includeRoot, ref);
+    const absTarget = escapedTargets.get(resolved.toLowerCase());
+    if (!absTarget) continue;
+    const formatted = /\s/.test(absTarget) ? `"${absTarget}"` : absTarget;
+    lines[i] = `${prefix}${formatted}${tail}`;
+    changed = true;
+  }
+  return changed ? lines.join('\n') : rawText;
 }
 
 /**
@@ -161,13 +219,28 @@ export async function runNetlist(
   const selfInPlace = path.resolve(destNetlist) === path.resolve(netlistPath);
   if (!selfInPlace || includeRoot !== srcRoot) {
     const depList = opts.precomputedDeps ?? (await collectIncludeDeps(netlistPath, includeRoot));
+    const escapedTargets = new Map<string, string>();
     for (const dep of depList) {
       const rel = path.relative(includeRoot, dep);
+      // Guard against `..` path traversal escaping the isolated workDir;
+      // rewrite those directives in the copied destNetlist to absolute paths instead.
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+        const absDep = path.resolve(dep);
+        escapedTargets.set(absDep.toLowerCase(), absDep);
+        continue;
+      }
       const dest = path.join(workDir, rel);
       if (path.resolve(dest) === path.resolve(dep)) continue;
       await mkdir(path.dirname(dest), { recursive: true });
       await linkOrCopy(dep, dest);
       deps.push(dest);
+    }
+    if (escapedTargets.size > 0) {
+      const rawText = await readFile(destNetlist, 'utf8');
+      const rewritten = rewriteEscapedIncludes(rawText, includeRoot, escapedTargets);
+      if (rewritten !== rawText) {
+        await writeFile(destNetlist, rewritten, 'utf8');
+      }
     }
   }
 

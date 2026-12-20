@@ -173,6 +173,13 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
         console.log(`  plot "${p.plotname}" (${p.nPoints} pts): ${p.variables.join(', ')}`);
         if (p.measures) console.log(`  measures: ${JSON.stringify(p.measures, null, 2)}`);
       }
+      if (r.diag) {
+        const d = r.diag;
+        const railStr = d.rails ? `[${d.rails.vMin.toFixed(3)}, ${d.rails.vMax.toFixed(3)}]V` : 'n/a';
+        console.log(
+          `  diag: rails=${railStr} clamped=${d.summary.clampedCount} nearZero=${d.summary.nearZeroBranchCount} nonFinite=${d.summary.nonFiniteCount}`,
+        );
+      }
       if (r.error) console.log(`  warning: ${r.error}`);
     }
   }

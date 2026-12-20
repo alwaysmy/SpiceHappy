@@ -202,7 +202,38 @@ function rejectUnknownFields(body: Record<string, unknown>, allowed: readonly st
   }
 }
 
-const CIRCUIT_FIELDS = ['kind', 'path', 'text', 'name', 'baseDir'] as const;
+const CIRCUIT_FIELDS = ['kind', 'path', 'text', 'name', 'baseDir', 'ascOptions'] as const;
+const ASC_OPTIONS_FIELDS = ['symbolDirs', 'ltspiceDir', 'allowUnconnected'] as const;
+
+function parseAscOptions(raw: unknown): NonNullable<Extract<CircuitSource, { kind: 'netlist-path' }>['ascOptions']> | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('circuit.ascOptions must be an object');
+  }
+  const rec = raw as Record<string, unknown>;
+  const unknown = Object.keys(rec).filter((k) => !(ASC_OPTIONS_FIELDS as readonly string[]).includes(k));
+  if (unknown.length > 0) {
+    throw new Error(`unknown circuit.ascOptions field(s): ${unknown.join(', ')}`);
+  }
+  const out: NonNullable<Extract<CircuitSource, { kind: 'netlist-path' }>['ascOptions']> = {};
+  if (rec['symbolDirs'] !== undefined) {
+    if (!Array.isArray(rec['symbolDirs']) || !rec['symbolDirs'].every((s) => typeof s === 'string')) {
+      throw new Error('circuit.ascOptions.symbolDirs must be an array of strings');
+    }
+    out.symbolDirs = rec['symbolDirs'];
+  }
+  if (rec['ltspiceDir'] !== undefined) {
+    if (typeof rec['ltspiceDir'] !== 'string') throw new Error('circuit.ascOptions.ltspiceDir must be a string');
+    out.ltspiceDir = rec['ltspiceDir'];
+  }
+  if (rec['allowUnconnected'] !== undefined) {
+    if (typeof rec['allowUnconnected'] !== 'boolean') {
+      throw new Error('circuit.ascOptions.allowUnconnected must be a boolean');
+    }
+    out.allowUnconnected = rec['allowUnconnected'];
+  }
+  return out;
+}
 
 function parseCircuitSource(value: unknown): CircuitSource {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -216,10 +247,16 @@ function parseCircuitSource(value: unknown): CircuitSource {
   const kind = rec['kind'];
   if (kind === 'netlist-path') {
     if (rec['text'] !== undefined) throw new Error("circuit.text is only valid with kind='netlist-text'");
-    return { kind: 'netlist-path', path: requireNonEmptyString(rec['path'], 'circuit.path') };
+    const ascOptions = parseAscOptions(rec['ascOptions']);
+    return {
+      kind: 'netlist-path',
+      path: requireNonEmptyString(rec['path'], 'circuit.path'),
+      ...(ascOptions ? { ascOptions } : {}),
+    };
   }
   if (kind === 'netlist-text') {
     if (rec['path'] !== undefined) throw new Error("circuit.path is only valid with kind='netlist-path'");
+    if (rec['ascOptions'] !== undefined) throw new Error("circuit.ascOptions is only valid with kind='netlist-path'");
     const name = rec['name'];
     if (name !== undefined && typeof name !== 'string') throw new Error(`circuit.name must be a string, got: ${JSON.stringify(name)}`);
     const baseDir = rec['baseDir'];
