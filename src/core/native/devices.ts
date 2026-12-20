@@ -864,6 +864,16 @@ export function evalBjtGummelPoon(
   return BJT_GP_SCRATCH;
 }
 
+/** Linear-continuation exponential matching SPICE3 diode/BJT junction clamp. */
+export function expLin(arg: number, maxArg: number): number {
+  if (arg > maxArg) {
+    const emax = Math.exp(maxArg);
+    return emax * (1 + arg - maxArg);
+  }
+  if (arg < -maxArg) return Math.exp(-maxArg);
+  return Math.exp(arg);
+}
+
 /** Exact SPICE3 Gummel-Poon BJT depletion + diffusion charge and capacitance. */
 export function bjtChargeAndCap(
   dev: CompiledBjt,
@@ -873,7 +883,7 @@ export function bjtChargeAndCap(
   irev: number,
   gmf: number,
   gmr: number,
-): { qbe: number; cbe: number; qbc: number; cbc: number } {
+): { qbe: number; cbe: number; cbeBc: number; qbc: number; cbc: number } {
   const depBe = dev.cje > 0
     ? junctionDepletionChargeAndCap(vbe, dev.cje, dev.vje, dev.mje, dev.fc)
     : { q: 0, cap: 0 };
@@ -882,18 +892,24 @@ export function bjtChargeAndCap(
     : { q: 0, cap: 0 };
   let tfEff = dev.tf;
   let cbeDiff = dev.tf * gmf;
+  let cbeBc = 0;
   if (dev.tf > 0 && dev.xtf > 0 && ifwd > 0) {
-    const expArg = dev.vtfCap > 0 ? Math.max(-50, Math.min(40, vbc / (1.44 * dev.vtfCap))) : 0;
+    const rawExpArg = dev.vtfCap > 0 ? vbc / (1.44 * dev.vtfCap) : 0;
+    const expArg = dev.vtfCap > 0 ? Math.max(-50, Math.min(40, rawExpArg)) : 0;
     const argtf = dev.xtf * Math.exp(expArg);
     const ratio = dev.itf > 0 ? ifwd / (ifwd + dev.itf) : 1;
     const temp = argtf * ratio * ratio;
     tfEff = dev.tf * (1 + temp);
     const dTempDif = dev.itf > 0 ? (2 * argtf * ratio * dev.itf) / ((ifwd + dev.itf) * (ifwd + dev.itf)) : 0;
     cbeDiff = (tfEff + dev.tf * ifwd * dTempDif) * gmf;
+    if (dev.vtfCap > 0 && rawExpArg > -50 && rawExpArg < 40) {
+      cbeBc = (dev.tf * ifwd * temp) / (1.44 * dev.vtfCap);
+    }
   }
   return {
     qbe: tfEff * ifwd + depBe.q,
     cbe: cbeDiff + depBe.cap,
+    cbeBc,
     qbc: dev.tr * irev + depBc.q,
     cbc: dev.tr * gmr + depBc.cap,
   };

@@ -71,6 +71,7 @@ import {
   evalBjtGummelPoon,
   evalMosCaps,
   evalMosLevel1,
+  expLin,
   CompiledSwitch,
   CompiledBehavioral,
   evalBehavioralMna,
@@ -1629,8 +1630,7 @@ export class NativeCircuit {
       const dev = this.compiledDiodes[d]!;
       if (!dev.hasCap) continue;
       const vdi = vd[d]!;
-      const arg = Math.max(-80, Math.min(80, vdi / dev.nvt));
-      const q0 = diodeChargeAndCap(dev, vdi, dev.isat * (Math.exp(arg) - 1), 0).q;
+      const q0 = diodeChargeAndCap(dev, vdi, dev.isat * (expLin(vdi / dev.nvt, 80) - 1), 0).q;
       st.dQPrev[d] = q0;
       st.dQPrev2[d] = q0;
     }
@@ -1639,9 +1639,9 @@ export class NativeCircuit {
       if (!dev.hasCap) continue;
       const vbe = vb[2 * q]!;
       const vbc = vb[2 * q + 1]!;
-      const eb = Math.max(-50, Math.min(50, vbe / dev.vtf));
-      const ec = Math.max(-50, Math.min(50, vbc / dev.vtr));
-      const qc = bjtChargeAndCap(dev, vbe, vbc, dev.isat * (Math.exp(eb) - 1), dev.isat * (Math.exp(ec) - 1), 0, 0);
+      const qc = bjtChargeAndCap(
+        dev, vbe, vbc, dev.isat * (expLin(vbe / dev.vtf, 50) - 1), dev.isat * (expLin(vbc / dev.vtr, 50) - 1), 0, 0,
+      );
       st.bQbePrev[q] = qc.qbe;
       st.bQbePrev2[q] = qc.qbe;
       st.bQbcPrev[q] = qc.qbc;
@@ -1710,8 +1710,7 @@ export class NativeCircuit {
       const dev = this.compiledDiodes[d]!;
       if (!dev.hasCap) continue;
       const vdi = vd[d]!;
-      const arg = Math.max(-80, Math.min(80, vdi / dev.nvt));
-      const qNow = diodeChargeAndCap(dev, vdi, dev.isat * (Math.exp(arg) - 1), 0).q;
+      const qNow = diodeChargeAndCap(dev, vdi, dev.isat * (expLin(vdi / dev.nvt, 80) - 1), 0).q;
       const qPrev = st.dQPrev[d]!;
       const qPrev2 = st.dQPrev2[d]!;
       st.dIPrev[d] = a0 * qNow - (a1 * qPrev - a2 * qPrev2 + b1 * st.dIPrev[d]!);
@@ -1723,9 +1722,9 @@ export class NativeCircuit {
       if (!dev.hasCap) continue;
       const vbe = vb[2 * q]!;
       const vbc = vb[2 * q + 1]!;
-      const eb = Math.max(-50, Math.min(50, vbe / dev.vtf));
-      const ec = Math.max(-50, Math.min(50, vbc / dev.vtr));
-      const qc = bjtChargeAndCap(dev, vbe, vbc, dev.isat * (Math.exp(eb) - 1), dev.isat * (Math.exp(ec) - 1), 0, 0);
+      const qc = bjtChargeAndCap(
+        dev, vbe, vbc, dev.isat * (expLin(vbe / dev.vtf, 50) - 1), dev.isat * (expLin(vbc / dev.vtr, 50) - 1), 0, 0,
+      );
       const qbePrev = st.bQbePrev[q]!;
       const qbcPrev = st.bQbcPrev[q]!;
       st.bIbePrev[q] = a0 * qc.qbe - (a1 * qbePrev - a2 * st.bQbePrev2[q]! + b1 * st.bIbePrev[q]!);
@@ -1944,6 +1943,8 @@ export class NativeCircuit {
       let ieqBe: number;
       let ieqBc: number;
       let ieqCe: number;
+      let gCapBeBc = 0;
+      const hasXtfVtfCrossCap = dt > 0 && dev.hasCap && dev.tf > 0 && dev.xtf > 0 && dev.vtfCap > 0;
       const dvbe = vbe - plan.bCacheV[2 * q]!;
       const dvbc = vbc - plan.bCacheV[2 * q + 1]!;
       const cGbe = plan.bCacheStamp[bo]!;
@@ -1955,6 +1956,7 @@ export class NativeCircuit {
       const cIce = cGm * plan.bCacheV[2 * q]! - cGmr * plan.bCacheV[2 * q + 1]! + dev.pol * plan.bCacheStamp[bo + 6]!;
       if (
         plan.bCacheValid[q] === 1 &&
+        !hasXtfVtfCrossCap &&
         !(dev.hasCap && isMultiStep && capState !== undefined) &&
         Math.abs(dvbe) <= Math.min(1e-5 * Math.max(Math.abs(vbe), Math.abs(plan.bCacheV[2 * q]!)) + 1e-7, 1e-4 * dev.vtf) &&
         Math.abs(dvbc) <= Math.min(1e-5 * Math.max(Math.abs(vbc), Math.abs(plan.bCacheV[2 * q + 1]!)) + 1e-7, 1e-4 * dev.vtr) &&
@@ -1998,14 +2000,8 @@ export class NativeCircuit {
             ibePrev = b1 * capState.bIbePrev[q]!;
             ibcPrev = b1 * capState.bIbcPrev[q]!;
           } else {
-            let peb = pVbe / dev.vtf;
-            if (peb > 50) peb = 50;
-            else if (peb < -50) peb = -50;
-            let pec = pVbc / dev.vtr;
-            if (pec > 50) pec = 50;
-            else if (pec < -50) pec = -50;
             const prevQC = bjtChargeAndCap(
-              dev, pVbe, pVbc, dev.isat * (Math.exp(peb) - 1), dev.isat * (Math.exp(pec) - 1), 0, 0,
+              dev, pVbe, pVbc, dev.isat * (expLin(pVbe / dev.vtf, 50) - 1), dev.isat * (expLin(pVbc / dev.vtr, 50) - 1), 0, 0,
             );
             qbePrev = prevQC.qbe;
             qbcPrev = prevQC.qbc;
@@ -2013,15 +2009,16 @@ export class NativeCircuit {
             ibcPrev = 0;
           }
           const gCapBe = alpha * nowQC.cbe;
+          gCapBeBc = alpha * nowQC.cbeBc;
           const iCapBe = alpha * nowQC.qbe - (a1 * qbePrev - a2 * qbePrev2 + ibePrev);
           const gCapBc = alpha * nowQC.cbc;
           const iCapBc = alpha * nowQC.qbc - (a1 * qbcPrev - a2 * qbcPrev2 + ibcPrev);
           gbe += gCapBe;
           gbc += gCapBc;
-          ieqBe += pol * (iCapBe - gCapBe * vbe);
+          ieqBe += pol * (iCapBe - gCapBe * vbe - gCapBeBc * vbc);
           ieqBc += pol * (iCapBc - gCapBc * vbc);
         }
-        plan.bCacheValid[q] = 1;
+        plan.bCacheValid[q] = hasXtfVtfCrossCap ? 0 : 1;
         plan.bCacheV[2 * q] = vbe;
         plan.bCacheV[2 * q + 1] = vbc;
         plan.bCachePrevV[2 * q] = pVbe;
@@ -2037,15 +2034,15 @@ export class NativeCircuit {
       }
       const o = 9 * q;
       const gmNet = gm - gmr;
-      if (bSlots[o]! >= 0) data[bSlots[o]!]! += gbe + gbc;
+      if (bSlots[o]! >= 0) data[bSlots[o]!]! += gbe + gbc + gCapBeBc;
       if (bSlots[o + 1]! >= 0) data[bSlots[o + 1]!]! += gbe + gm;
       if (bSlots[o + 2]! >= 0) data[bSlots[o + 2]!]! += gbc + gmr;
       if (bSlots[o + 3]! >= 0) data[bSlots[o + 3]!]! -= gbe;
-      if (bSlots[o + 4]! >= 0) data[bSlots[o + 4]!]! -= gbe + gmNet;
-      if (bSlots[o + 5]! >= 0) data[bSlots[o + 5]!]! -= gbc;
+      if (bSlots[o + 4]! >= 0) data[bSlots[o + 4]!]! -= gbe + gmNet + gCapBeBc;
+      if (bSlots[o + 5]! >= 0) data[bSlots[o + 5]!]! -= gbc + gCapBeBc;
       if (bSlots[o + 6]! >= 0) data[bSlots[o + 6]!]! += gmNet - gbc;
       if (bSlots[o + 7]! >= 0) data[bSlots[o + 7]!]! -= gm;
-      if (bSlots[o + 8]! >= 0) data[bSlots[o + 8]!]! -= gmr;
+      if (bSlots[o + 8]! >= 0) data[bSlots[o + 8]!]! += gCapBeBc - gmr;
       if (dev.b >= 0) z[dev.b]! -= ieqBe + ieqBc;
       if (dev.e >= 0) z[dev.e]! += ieqBe + ieqCe;
       if (dev.c >= 0) z[dev.c]! += ieqBc - ieqCe;
@@ -3627,6 +3624,7 @@ export class NativeCircuit {
       let gbc = gp.gbc;
       const gm = gp.gm;
       const gmr = gp.gmr;
+      let gCapBeBc = 0;
       const pol = dev.pol;
       let ieqBe = pol * (gp.ibe - gbe * vbe);
       let ieqBc = pol * (gp.ibc - gbc * vbc);
@@ -3651,14 +3649,8 @@ export class NativeCircuit {
         } else {
           const pVbe = prevVb![2 * q]!;
           const pVbc = prevVb![2 * q + 1]!;
-          let peb = pVbe / dev.vtf;
-          if (peb > 50) peb = 50;
-          else if (peb < -50) peb = -50;
-          let pec = pVbc / dev.vtr;
-          if (pec > 50) pec = 50;
-          else if (pec < -50) pec = -50;
           const prevQC = bjtChargeAndCap(
-            dev, pVbe, pVbc, dev.isat * (Math.exp(peb) - 1), dev.isat * (Math.exp(pec) - 1), 0, 0,
+            dev, pVbe, pVbc, dev.isat * (expLin(pVbe / dev.vtf, 50) - 1), dev.isat * (expLin(pVbc / dev.vtr, 50) - 1), 0, 0,
           );
           qbePrev = prevQC.qbe;
           qbcPrev = prevQC.qbc;
@@ -3666,12 +3658,13 @@ export class NativeCircuit {
           ibcPrev = 0;
         }
         const gCapBe = alpha * nowQC.cbe;
+        gCapBeBc = alpha * nowQC.cbeBc;
         const iCapBe = alpha * nowQC.qbe - (a1 * qbePrev - a2 * qbePrev2 + ibePrev);
         const gCapBc = alpha * nowQC.cbc;
         const iCapBc = alpha * nowQC.qbc - (a1 * qbcPrev - a2 * qbcPrev2 + ibcPrev);
         gbe += gCapBe;
         gbc += gCapBc;
-        ieqBe += pol * (iCapBe - gCapBe * vbe);
+        ieqBe += pol * (iCapBe - gCapBe * vbe - gCapBeBc * vbc);
         ieqBc += pol * (iCapBc - gCapBc * vbc);
       }
 
@@ -3681,17 +3674,17 @@ export class NativeCircuit {
       const gmNet = gm - gmr;
       if (b >= 0) {
         const bOff = b * size;
-        A[bOff + b]! += gbe + gbc;
+        A[bOff + b]! += gbe + gbc + gCapBeBc;
         z[b]! -= ieqBe + ieqBc;
         if (e >= 0) A[bOff + e]! -= gbe;
-        if (c >= 0) A[bOff + c]! -= gbc;
+        if (c >= 0) A[bOff + c]! -= gbc + gCapBeBc;
       }
       if (e >= 0) {
         const eOff = e * size;
         A[eOff + e]! += gbe + gm;
         z[e]! += ieqBe + ieqCe;
-        if (b >= 0) A[eOff + b]! -= gbe + gmNet;
-        if (c >= 0) A[eOff + c]! -= gmr;
+        if (b >= 0) A[eOff + b]! -= gbe + gmNet + gCapBeBc;
+        if (c >= 0) A[eOff + c]! += gCapBeBc - gmr;
       }
       if (c >= 0) {
         const cOff = c * size;

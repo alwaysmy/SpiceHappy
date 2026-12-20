@@ -73,7 +73,7 @@ $cFiles = @(
     "$SuiteSparse\KLU\Source\klu_z_tsolve.c"
 )
 
-$exports = "_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_factor_solve_r,_slu_nr_mos_setup,_slu_nr_mos_solve,_slu_nr_mos_set_vm,_slu_nr_mos_solve_step,_slu_nr_mos_commit_vm,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c,_slu_has_simd128,_slu_backend_id,_slu_solve_batch,_slu_solve_batch_c"
+$exports = "_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_factor_solve_r,_slu_nr_mos_setup,_slu_nr_mos_solve,_slu_nr_mos_set_vm,_slu_nr_mos_solve_step,_slu_nr_mos_commit_vm,_slu_nr_semi_setup,_slu_nr_semi_set_state,_slu_nr_semi_solve_step,_slu_nr_semi_commit_state,_slu_nr_semi_get_cap_state,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c,_slu_has_simd128,_slu_backend_id,_slu_solve_batch,_slu_solve_batch_c"
 $linkFlags = "-sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=$exports -sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32"
 
 New-Item -ItemType Directory -Force -Path $dist | Out-Null

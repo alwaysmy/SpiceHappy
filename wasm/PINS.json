@@ -26,7 +26,7 @@
       "-sEXPORT_ES6=1",
       "-sALLOW_MEMORY_GROWTH=1",
       "-sENVIRONMENT=node",
-      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_factor_solve_r,_slu_nr_mos_setup,_slu_nr_mos_solve,_slu_nr_mos_set_vm,_slu_nr_mos_solve_step,_slu_nr_mos_commit_vm,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c,_slu_has_simd128,_slu_backend_id,_slu_solve_batch,_slu_solve_batch_c",
+      "-sEXPORTED_FUNCTIONS=_malloc,_free,_slu_factorize,_slu_solve,_slu_dispose,_slu_last_error,_slu_analyze_r,_slu_factor_r,_slu_factor_solve_r,_slu_nr_mos_setup,_slu_nr_mos_solve,_slu_nr_mos_set_vm,_slu_nr_mos_solve_step,_slu_nr_mos_commit_vm,_slu_nr_semi_setup,_slu_nr_semi_set_state,_slu_nr_semi_solve_step,_slu_nr_semi_commit_state,_slu_nr_semi_get_cap_state,_slu_pattern_n_r,_slu_pattern_nnz_r,_slu_factorize_c,_slu_solve_c,_slu_dispose_c,_slu_last_error_c,_slu_analyze_c,_slu_factor_c,_slu_pattern_n_c,_slu_pattern_nnz_c,_slu_has_simd128,_slu_backend_id,_slu_solve_batch,_slu_solve_batch_c",
       "-sEXPORTED_RUNTIME_METHODS=HEAPF64,HEAP32",
       "-DSPICEHAPPY_USE_KLU"
     ],
@@ -37,29 +37,34 @@
       "_slu_nr_mos_solve",
       "_slu_nr_mos_set_vm",
       "_slu_nr_mos_solve_step",
-      "_slu_nr_mos_commit_vm"
+      "_slu_nr_mos_commit_vm",
+      "_slu_nr_semi_setup",
+      "_slu_nr_semi_set_state",
+      "_slu_nr_semi_solve_step",
+      "_slu_nr_semi_commit_state",
+      "_slu_nr_semi_get_cap_state"
     ]
   },
   "artifacts": [
     {
       "path": "wasm/dist/sparse_solver.mjs",
-      "bytes": 16031,
-      "sha256": "550e1967d1c100b2c28da2b8550515f1dc93ae96668c2d8e48728848b2f96b07"
+      "bytes": 16932,
+      "sha256": "b50b1386c2ffc14e63984d7ea00f99e26e7561ace5d33631b9177989d177d7c9"
     },
     {
       "path": "wasm/dist/sparse_solver.wasm",
-      "bytes": 147335,
-      "sha256": "8826406fd850a76b25b09721a80c300796a96712f64e29df98b46559904195f3"
+      "bytes": 208634,
+      "sha256": "d5b386842bb02710c15cd63acdd8fffe02d2c6526fd59c222e099f6406b6ff31"
     },
     {
       "path": "wasm/dist/sparse_solver_scalar.mjs",
-      "bytes": 16045,
-      "sha256": "9d70eda672492c54413f35ba67248cdc69157c52dcbfe4151b18c4f3bd47553f"
+      "bytes": 16946,
+      "sha256": "8b9d75094201a30533e2ef23cdfdfe2cac998305e28d32b0143c363d076ac0c8"
     },
     {
       "path": "wasm/dist/sparse_solver_scalar.wasm",
-      "bytes": 138495,
-      "sha256": "9753fead156675d07c20afd6b75812a00103a064a57e7ffc3bd4cc1fa12b141c"
+      "bytes": 199619,
+      "sha256": "fae6b2e60b0f7389620e71d2a445c907955b430f1d036c94e1ff5728eb52ed28"
     }
   ],
   "suitesparse": {

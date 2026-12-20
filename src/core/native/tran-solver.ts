@@ -728,6 +728,17 @@ export function solveTranImpl(
       this.mosSoa.allSimpleLevel1 &&
       sparsePlan !== undefined &&
       !sparsePlan.hasAnyMosCap;
+    const canUseWasmNrSemiBase =
+      !canUseWasmNrMosBase &&
+      !useDense &&
+      nonlinear &&
+      !this.hasBehavioralOrSwitch &&
+      this.compiledCouplings.length === 0 &&
+      this.compiledTlines.length === 0 &&
+      this.compiledJfets.length === 0 &&
+      sparsePlan !== undefined &&
+      (this.compiledDiodes.length > 0 || this.compiledBjts.length > 0 || this.mosSoa.count > 0) &&
+      (this.mosSoa.count === 0 || (this.mosSoa.allSimpleLevel1 && !sparsePlan.hasAnyMosCap));
     const syncStateVmFromV = (): void => {
       const ms = this.mosSoa;
       for (let m = 0, baseM = 0; m < ms.count; m++, baseM += 5) {
@@ -747,9 +758,192 @@ export function solveTranImpl(
         stateVm[baseM + 4] = pol * (vb - vs);
       }
     };
+    const syncStateSemiFromV = (): void => {
+      for (let d = 0; d < this.compiledDiodes.length; d++) {
+        const dev = this.compiledDiodes[d]!;
+        const va = dev.a >= 0 ? stateV[dev.a]! : 0;
+        const vc = dev.c >= 0 ? stateV[dev.c]! : 0;
+        stateVd[d] = va - vc;
+      }
+      for (let q = 0; q < this.compiledBjts.length; q++) {
+        const dev = this.compiledBjts[q]!;
+        const vb = dev.b >= 0 ? stateV[dev.b]! : 0;
+        const vc = dev.c >= 0 ? stateV[dev.c]! : 0;
+        const ve = dev.e >= 0 ? stateV[dev.e]! : 0;
+        stateVb[2 * q] = dev.pol * (vb - ve);
+        stateVb[2 * q + 1] = dev.pol * (vb - vc);
+      }
+      if (this.mosSoa.count > 0) syncStateVmFromV();
+    };
+    const semiDCapBuf =
+      canUseWasmNrSemiBase && capState !== undefined && this.compiledDiodes.length > 0
+        ? new Float64Array(this.compiledDiodes.length * 3)
+        : null;
+    const semiBCapBuf =
+      canUseWasmNrSemiBase && capState !== undefined && this.compiledBjts.length > 0
+        ? new Float64Array(this.compiledBjts.length * 6)
+        : null;
+    const packSemiCapsToBuf = (): void => {
+      if (capState === undefined) return;
+      if (semiDCapBuf !== null) {
+        for (let d = 0; d < this.compiledDiodes.length; d++) {
+          semiDCapBuf[3 * d] = capState.dQPrev[d]!;
+          semiDCapBuf[3 * d + 1] = capState.dQPrev2[d]!;
+          semiDCapBuf[3 * d + 2] = capState.dIPrev[d]!;
+        }
+      }
+      if (semiBCapBuf !== null) {
+        for (let q = 0; q < this.compiledBjts.length; q++) {
+          semiBCapBuf[6 * q] = capState.bQbePrev[q]!;
+          semiBCapBuf[6 * q + 1] = capState.bQbePrev2[q]!;
+          semiBCapBuf[6 * q + 2] = capState.bIbePrev[q]!;
+          semiBCapBuf[6 * q + 3] = capState.bQbcPrev[q]!;
+          semiBCapBuf[6 * q + 4] = capState.bQbcPrev2[q]!;
+          semiBCapBuf[6 * q + 5] = capState.bIbcPrev[q]!;
+        }
+      }
+    };
+    const syncSemiCapFromWasm = (): boolean => {
+      if (capState === undefined) return true;
+      if (!this.realCache?.solver.getNrSemiCapState) return false;
+      if (!this.realCache.solver.getNrSemiCapState(semiDCapBuf, semiBCapBuf)) return false;
+      if (semiDCapBuf !== null) {
+        for (let d = 0; d < this.compiledDiodes.length; d++) {
+          capState.dQPrev[d] = semiDCapBuf[3 * d]!;
+          capState.dQPrev2[d] = semiDCapBuf[3 * d + 1]!;
+          capState.dIPrev[d] = semiDCapBuf[3 * d + 2]!;
+        }
+      }
+      if (semiBCapBuf !== null) {
+        for (let q = 0; q < this.compiledBjts.length; q++) {
+          capState.bQbePrev[q] = semiBCapBuf[6 * q]!;
+          capState.bQbePrev2[q] = semiBCapBuf[6 * q + 1]!;
+          capState.bIbePrev[q] = semiBCapBuf[6 * q + 2]!;
+          capState.bQbcPrev[q] = semiBCapBuf[6 * q + 3]!;
+          capState.bQbcPrev2[q] = semiBCapBuf[6 * q + 4]!;
+          capState.bIbcPrev[q] = semiBCapBuf[6 * q + 5]!;
+        }
+      }
+      return true;
+    };
+    const mustSyncSemiCapFromWasm = (): void => {
+      if (!syncSemiCapFromWasm()) {
+        throw new Error('Failed to synchronize resident semiconductor capacitor history from WASM solver on fallback');
+      }
+    };
+    let semiPackedParams:
+      | {
+          dInt: Int32Array;
+          dDbl: Float64Array;
+          bInt: Int32Array;
+          bDbl: Float64Array;
+          mInt: Int32Array;
+          mDbl: Float64Array;
+        }
+      | undefined;
+    const getSemiPackedParams = () => {
+      if (semiPackedParams !== undefined) return semiPackedParams;
+      const sp = sparsePlan!;
+      const nd = this.compiledDiodes.length;
+      const nb = this.compiledBjts.length;
+      const nm = this.mosSoa.count;
+      const dInt = new Int32Array(nd * 6);
+      const dDbl = new Float64Array(nd * 12);
+      for (let i = 0; i < nd; i++) {
+        const dev = this.compiledDiodes[i]!;
+        const io = 6 * i;
+        const doff = 12 * i;
+        const so = 4 * i;
+        dInt[io] = dev.a;
+        dInt[io + 1] = dev.c;
+        dInt[io + 2] = sp.diodeSlots[so]!;
+        dInt[io + 3] = sp.diodeSlots[so + 1]!;
+        dInt[io + 4] = sp.diodeSlots[so + 2]!;
+        dInt[io + 5] = sp.diodeSlots[so + 3]!;
+        dDbl[doff] = dev.isat;
+        dDbl[doff + 1] = dev.nvt;
+        dDbl[doff + 2] = dev.vcrit;
+        dDbl[doff + 3] = Number.isFinite(dev.bv) ? dev.bv : 0;
+        dDbl[doff + 4] = dev.ibv;
+        dDbl[doff + 5] = dev.vcritBv;
+        dDbl[doff + 6] = dev.hasCap ? 1 : 0;
+        dDbl[doff + 7] = dev.cjo;
+        dDbl[doff + 8] = dev.vj;
+        dDbl[doff + 9] = dev.mj;
+        dDbl[doff + 10] = dev.fc;
+        dDbl[doff + 11] = dev.tt;
+      }
+      const bInt = new Int32Array(nb * 12);
+      const bDbl = new Float64Array(nb * 28);
+      for (let i = 0; i < nb; i++) {
+        const dev = this.compiledBjts[i]!;
+        const io = 12 * i;
+        const doff = 28 * i;
+        const so = 9 * i;
+        bInt[io] = dev.c;
+        bInt[io + 1] = dev.b;
+        bInt[io + 2] = dev.e;
+        for (let k = 0; k < 9; k++) bInt[io + 3 + k] = sp.bjtSlots[so + k]!;
+        bDbl[doff] = dev.pol;
+        bDbl[doff + 1] = dev.isat;
+        bDbl[doff + 2] = dev.bf;
+        bDbl[doff + 3] = dev.br;
+        bDbl[doff + 4] = dev.vtf;
+        bDbl[doff + 5] = dev.vtr;
+        bDbl[doff + 6] = dev.vcrit;
+        bDbl[doff + 7] = Number.isFinite(dev.vaf) ? dev.vaf : 0;
+        bDbl[doff + 8] = Number.isFinite(dev.varEarly) ? dev.varEarly : 0;
+        bDbl[doff + 9] = Number.isFinite(dev.ikf) ? dev.ikf : 0;
+        bDbl[doff + 10] = Number.isFinite(dev.ikr) ? dev.ikr : 0;
+        bDbl[doff + 11] = dev.ise;
+        bDbl[doff + 12] = dev.vte;
+        bDbl[doff + 13] = dev.isc;
+        bDbl[doff + 14] = dev.vtc;
+        bDbl[doff + 15] = dev.hasCap ? 1 : 0;
+        bDbl[doff + 16] = dev.cje;
+        bDbl[doff + 17] = dev.vje;
+        bDbl[doff + 18] = dev.mje;
+        bDbl[doff + 19] = dev.cjc;
+        bDbl[doff + 20] = dev.vjc;
+        bDbl[doff + 21] = dev.mjc;
+        bDbl[doff + 22] = dev.fc;
+        bDbl[doff + 23] = dev.tf;
+        bDbl[doff + 24] = dev.tr;
+        bDbl[doff + 25] = dev.itf;
+        bDbl[doff + 26] = Number.isFinite(dev.vtfCap) ? dev.vtfCap : 0;
+        bDbl[doff + 27] = dev.xtf;
+      }
+      const mInt = new Int32Array(nm * 15);
+      const mDbl = new Float64Array(nm * 10);
+      const ms = this.mosSoa;
+      for (let i = 0; i < nm; i++) {
+        const io = 15 * i;
+        const doff = 10 * i;
+        const so = 16 * i;
+        mInt[io] = ms.d[i]!;
+        mInt[io + 1] = ms.g[i]!;
+        mInt[io + 2] = ms.s[i]!;
+        mInt[io + 3] = ms.b[i]!;
+        for (let k = 0; k < 11; k++) mInt[io + 4 + k] = sp.mosSlots[so + k]!;
+        mDbl[doff] = ms.pol[i]!;
+        mDbl[doff + 1] = ms.vto0[i]!;
+        mDbl[doff + 2] = ms.beta[i]!;
+        mDbl[doff + 3] = ms.lam[i]!;
+        mDbl[doff + 4] = ms.gamma[i]!;
+        mDbl[doff + 5] = ms.phi[i]!;
+        mDbl[doff + 6] = ms.isat[i]!;
+        mDbl[doff + 7] = ms.vt[i]!;
+        mDbl[doff + 8] = ms.vcrit[i]!;
+        mDbl[doff + 9] = 0;
+      }
+      semiPackedParams = { dInt, dDbl, bInt, bDbl, mInt, mDbl };
+      return semiPackedParams;
+    };
     let wasmNrVmSeededToken = 0;
     let wasmNrStepDataUploaded = false;
     let wasmNrStepActive = false;
+    let wasmNrSemiSeededToken = 0;
+    let wasmNrSemiActive = false;
 
     // Online traveling-wave delayed-breakpoint scheduler for lossless transmission lines (T):
     // Mirrors SPICE3f5 TRAaccept: after landing on a breakpoint t_bp, checks each T-line's
@@ -1021,6 +1215,7 @@ export function solveTranImpl(
         // Phase 5B-2A resident-state step ABI skips JS updateNonlinearState, vm copy, and unchanged stepData copy.
         let handledByWasmNr = false;
         let usedWasmStepThisAttempt = false;
+        let usedWasmSemiStepThisAttempt = false;
         if (canUseWasmNrMosBase) {
           const rc = this.realCache;
           const sp = sparsePlan!;
@@ -1098,6 +1293,102 @@ export function solveTranImpl(
               }
             }
           }
+        } else if (canUseWasmNrSemiBase) {
+          // Phase 5B-2B: Unified zero-copy WASM resident NR kernel for Diode + BJT (Gummel-Poon) + Level-1 MOSFET
+          // including Diode (Cjo/Vj/M/Fc/Tt) and BJT (Cje/Cjc/Tf/Tr/Itf/Vtf/Xtf) dynamic junction/diffusion caps.
+          const rc = this.realCache;
+          const sp = sparsePlan!;
+          if (
+            rc !== undefined &&
+            rc.solver.supportsNrSemiStepKernel === true &&
+            rc.solver.setupNrSemi !== undefined &&
+            rc.solver.setNrSemiState !== undefined &&
+            rc.solver.solveNrSemiStep !== undefined &&
+            rc.solver.commitNrSemiState !== undefined &&
+            this.realSymbolicToken > 0 &&
+            rc.solver.realPatternToken === this.realSymbolicToken &&
+            rc.indptr === sp.pattern.csc.indptr &&
+            rc.indices === sp.pattern.csc.indices
+          ) {
+            let semiReady = rc.solver.nrSemiPatternToken === this.realSymbolicToken;
+            if (!semiReady) {
+              if (wasmNrSemiActive) {
+                mustSyncSemiCapFromWasm();
+                syncStateSemiFromV();
+                wasmNrSemiActive = false;
+              }
+              const packed = getSemiPackedParams();
+              semiReady = rc.solver.setupNrSemi({
+                nNodes: n,
+                nSize: size,
+                nDiodes: this.compiledDiodes.length,
+                nBjts: this.compiledBjts.length,
+                nMos: this.mosSoa.count,
+                dInt: packed.dInt,
+                dDbl: packed.dDbl,
+                bInt: packed.bInt,
+                bDbl: packed.bDbl,
+                mInt: packed.mInt,
+                mDbl: packed.mDbl,
+                diagSlots: sp.diagSlots,
+              });
+              wasmNrSemiSeededToken = 0;
+              wasmNrStepDataUploaded = false;
+            }
+            if (semiReady && wasmNrSemiSeededToken !== this.realSymbolicToken) {
+              if (wasmNrSemiActive) {
+                mustSyncSemiCapFromWasm();
+                syncStateSemiFromV();
+                wasmNrSemiActive = false;
+              }
+              packSemiCapsToBuf();
+              if (
+                rc.solver.setNrSemiState(
+                  this.compiledDiodes.length > 0 ? stateVd : null,
+                  this.compiledBjts.length > 0 ? stateVb : null,
+                  this.mosSoa.count > 0 ? stateVm : null,
+                  semiDCapBuf,
+                  semiBCapBuf,
+                )
+              ) {
+                wasmNrSemiSeededToken = this.realSymbolicToken;
+                wasmNrSemiActive = true;
+              }
+            }
+            if (semiReady && wasmNrSemiSeededToken === this.realSymbolicToken) {
+              const nrRes = rc.solver.solveNrSemiStep(
+                wasmNrStepDataUploaded ? null : sp.pattern.stepData,
+                adStepZ,
+                adPrevX,
+                warmStartVPred ? vPred : null,
+                gmin,
+                maxIters,
+                conservativeBjt,
+                stepIc.a0,
+                stepIc.a1,
+                stepIc.a2,
+                stepIc.b1,
+                adSolVec,
+                1e-8,
+              );
+              if (nrRes !== null) {
+                wasmNrStepDataUploaded = true;
+                itersUsed = nrRes.iters;
+                convergedStep = nrRes.converged;
+                if (convergedStep) solVec = adSolVec;
+                handledByWasmNr = true;
+                usedWasmSemiStepThisAttempt = true;
+              } else {
+                wasmNrStepDataUploaded = false;
+                wasmNrSemiSeededToken = 0;
+                if (wasmNrSemiActive) {
+                  mustSyncSemiCapFromWasm();
+                  syncStateSemiFromV();
+                  wasmNrSemiActive = false;
+                }
+              }
+            }
+          }
         }
 
         if (!handledByWasmNr) {
@@ -1105,6 +1396,13 @@ export function solveTranImpl(
             syncStateVmFromV();
             wasmNrStepActive = false;
             wasmNrVmSeededToken = 0;
+            wasmNrStepDataUploaded = false;
+          }
+          if (wasmNrSemiActive) {
+            mustSyncSemiCapFromWasm();
+            syncStateSemiFromV();
+            wasmNrSemiActive = false;
+            wasmNrSemiSeededToken = 0;
             wasmNrStepDataUploaded = false;
           }
           if (warmStartVPred) {
@@ -1406,18 +1704,43 @@ export function solveTranImpl(
         for (let i = 0; i < n; i++) stateV[i] = solVec[i]!;
         for (let b = 0; b < nb; b++) stateI[b] = solVec[n + b]!;
         if (adPrevVm !== undefined) adPrevVm.set(stateVm);
+        let committedSemiCapsInWasm = false;
         if (usedWasmStepThisAttempt) {
           if (!this.realCache?.solver.commitNrMosVm?.()) {
             wasmNrVmSeededToken = 0;
             wasmNrStepActive = false;
             syncStateVmFromV();
           }
+        } else if (usedWasmSemiStepThisAttempt) {
+          if (capState !== undefined) {
+            nlPrevDI!.set(capState.dIPrev);
+            nlPrevBIbe!.set(capState.bIbePrev);
+            nlPrevBIbc!.set(capState.bIbcPrev);
+          }
+          const okCommit = this.realCache?.solver.commitNrSemiState?.(
+            stepIc.a0,
+            stepIc.a1,
+            stepIc.a2,
+            stepIc.b1,
+            capState !== undefined ? capState.dIPrev : null,
+            capState !== undefined ? capState.bIbePrev : null,
+            capState !== undefined ? capState.bIbcPrev : null,
+          );
+          if (okCommit) {
+            committedSemiCapsInWasm = capState !== undefined;
+          } else {
+            mustSyncSemiCapFromWasm();
+            wasmNrSemiSeededToken = 0;
+            wasmNrSemiActive = false;
+            wasmNrStepDataUploaded = false;
+            syncStateSemiFromV();
+          }
         } else {
           stateVd.set(adCurVd);
           stateVb.set(adCurVb);
           stateVm.set(adCurVm);
         }
-        if (capState !== undefined) {
+        if (capState !== undefined && !committedSemiCapsInWasm) {
           nlPrevDI!.set(capState.dIPrev);
           nlPrevBIbe!.set(capState.bIbePrev);
           nlPrevBIbc!.set(capState.bIbcPrev);

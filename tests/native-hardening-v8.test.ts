@@ -4203,5 +4203,354 @@ describe('native-hardening-v8 regressions', () => {
       expect(Math.abs(p2After[0]! - p2Fresh[0]!)).toBeLessThan(1e-12);
       expect(Math.abs(p2After[p2After.length - 1]! - p2Fresh[p2Fresh.length - 1]!)).toBeLessThan(1e-12);
     });
+
+    it('Phase 5B-2B: WASM unified Diode+BJT+MOS resident NR kernel matches dense reference under trap & gear2 with dynamic caps and mixed devices', async () => {
+      // 1) Sparse Diode (Shockley + Zener BV + Cjo/Tt) + NPN/PNP Gummel-Poon BJT (Vaf/Var/Ikf/Ikr/Ise/Isc + Cje/Cjc/Tf/Tr/Itf/Vtf/Xtf)
+      const lines: string[] = [
+        '* Phase 5B-2B Diode+BJT Gummel-Poon + dynamic caps parity',
+        'Vcc vcc 0 10',
+        'Vin n0 0 PULSE(0 5 100n 10n 10n 400n 1u)',
+        '.model DFAST D(IS=1e-14 N=1.05 BV=6.2 IBV=1m CJO=2p VJ=0.7 M=0.35 FC=0.5 TT=5n)',
+        '.model DNOCAP D(IS=2e-14 N=1.1)',
+        '.model QNPN NPN(IS=1e-14 BF=120 BR=4 VAF=80 VAR=25 IKF=0.05 IKR=0.02 ISE=1e-13 NE=1.5 ISC=1e-13 NC=1.6 CJE=3p VJE=0.75 MJE=0.33 CJC=2p VJC=0.75 MJC=0.33 FC=0.5 TF=0.4n TR=8n ITF=0.04 VTF=5 XTF=2)',
+        '.model QPNP PNP(IS=1e-14 BF=90 BR=3 VAF=60 VAR=20 IKF=0.04 IKR=0.015 CJE=3p CJC=2p TF=0.5n TR=10n)',
+      ];
+      // 20 stages -> >60 nodes so sparse WASM path is guaranteed active
+      for (let i = 0; i < 20; i++) {
+        const inp = `n${i}`;
+        const mid = `m${i}`;
+        const out = `n${i + 1}`;
+        lines.push(`Rb${i} ${inp} b${i} 2k`);
+        lines.push(`Rbg${i} b${i} 0 20k`);
+        if (i % 2 === 0) {
+          lines.push(`Q${i} c${i} b${i} e${i} QNPN`);
+          lines.push(`Rc${i} vcc c${i} 1k`);
+          lines.push(`Re${i} e${i} 0 330`);
+          lines.push(`D${i} c${i} ${mid} DFAST`);
+          lines.push(`DZ${i} 0 ${mid} DFAST`);
+        } else {
+          lines.push(`Q${i} c${i} b${i} e${i} QPNP`);
+          lines.push(`Re${i} vcc e${i} 330`);
+          lines.push(`Rc${i} c${i} 0 1k`);
+          lines.push(`D${i} ${mid} c${i} DNOCAP`);
+        }
+        lines.push(`Rmid${i} ${mid} 0 10k`);
+        lines.push(`Rload${i} ${mid} ${out} 1k`);
+        lines.push(`Cload${i} ${out} 0 5p`);
+      }
+      lines.push('.end');
+      const parsed = parseNativeNetlist(lines.join('\n'));
+
+      for (const method of ['trap', 'gear'] as const) {
+        const denseCirc = new NativeCircuit(parsed, { denseFastThreshold: 10000 });
+        const denseTr = denseCirc.solveTran(1.2e-6, 10e-9, method);
+        let simdWave: Float64Array | null = null;
+        for (const forceScalar of [false, true]) {
+          const solver = await createWasmSolver(undefined, { forceScalar });
+          try {
+            expect(solver.supportsNrSemiStepKernel).toBe(true);
+            let solveCalls = 0;
+            let commitCalls = 0;
+            const origSolve = solver.solveNrSemiStep.bind(solver);
+            const origCommit = solver.commitNrSemiState.bind(solver);
+            solver.solveNrSemiStep = ((...args: Parameters<typeof solver.solveNrSemiStep>) => {
+              solveCalls++;
+              return origSolve(...args);
+            }) as typeof solver.solveNrSemiStep;
+            solver.commitNrSemiState = ((...args: Parameters<typeof solver.commitNrSemiState>) => {
+              commitCalls++;
+              return origCommit(...args);
+            }) as typeof solver.commitNrSemiState;
+
+            const sparseCirc = new NativeCircuit(parsed, {
+              createRealSolver: () => solver,
+              ownsSolvers: false,
+              denseFastThreshold: 0,
+            });
+            const sparseTr = sparseCirc.solveTran(1.2e-6, 10e-9, method);
+            expect(solver.nrSemiPatternToken).toBeGreaterThan(0);
+            expect(solveCalls).toBeGreaterThan(20);
+            expect(commitCalls).toBeGreaterThan(20);
+            const vDense = denseTr.voltages['n20']!;
+            const vSparse = sparseTr.voltages['n20']!;
+            expect(vSparse.length).toBe(vDense.length);
+            expect(vDense.length).toBeGreaterThan(10);
+            for (let k = 0; k < vDense.length; k++) {
+              expect(Number.isFinite(vDense[k]!)).toBe(true);
+              expect(Number.isFinite(vSparse[k]!)).toBe(true);
+              expect(Math.abs(vDense[k]! - vSparse[k]!)).toBeLessThan(2e-3);
+            }
+            if (!forceScalar) {
+              simdWave = Float64Array.from(vSparse);
+            } else if (simdWave) {
+              for (let k = 0; k < simdWave.length; k++) {
+                expect(Math.abs(simdWave[k]! - vSparse[k]!)).toBeLessThan(1e-11);
+              }
+            }
+          } finally {
+            solver.dispose();
+          }
+        }
+      }
+
+      // 2) Mixed Diode + BJT + Level-1 MOSFET sparse circuit parity
+      const mixLines: string[] = [
+        '* Phase 5B-2B Mixed Diode + BJT + Level-1 MOSFET parity',
+        'Vdd vdd 0 5',
+        'Vin n0 0 PULSE(0 5 50n 5n 5n 200n 500n)',
+        '.model D1 D(IS=1e-14 N=1 CJO=1p TT=2n)',
+        '.model Q1 NPN(IS=1e-14 BF=100 VAF=100 CJE=1p CJC=0.5p TF=0.3n)',
+        '.model NMOS1 NMOS(LEVEL=1 VTO=0.8 KP=200u LAMBDA=0.02 GAMMA=0.3 PHI=0.6)',
+        '.model PMOS1 PMOS(LEVEL=1 VTO=-0.8 KP=100u LAMBDA=0.02)',
+      ];
+      for (let i = 0; i < 18; i++) {
+        const inp = `n${i}`;
+        const nxt = `n${i + 1}`;
+        if (i % 3 === 0) {
+          mixLines.push(`Mn${i} ${nxt} ${inp} 0 0 NMOS1 W=10u L=1u`);
+          mixLines.push(`Mp${i} ${nxt} ${inp} vdd vdd PMOS1 W=20u L=1u`);
+        } else if (i % 3 === 1) {
+          mixLines.push(`Rb${i} ${inp} b${i} 2k`);
+          mixLines.push(`Q${i} ${nxt} b${i} 0 Q1`);
+          mixLines.push(`Rc${i} vdd ${nxt} 1k`);
+        } else {
+          mixLines.push(`D${i} ${inp} ${nxt} D1`);
+          mixLines.push(`Rd${i} ${nxt} 0 2k`);
+        }
+        mixLines.push(`C${i} ${nxt} 0 2p`);
+      }
+      mixLines.push('.end');
+      const mixParsed = parseNativeNetlist(mixLines.join('\n'));
+      const mixDense = new NativeCircuit(mixParsed, { denseFastThreshold: 10000 }).solveTran(600e-9, 5e-9, 'trap');
+      const mixSolver = await createWasmSolver();
+      try {
+        const mixSparseCirc = new NativeCircuit(mixParsed, {
+          createRealSolver: () => mixSolver,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        });
+        const mixSparse = mixSparseCirc.solveTran(600e-9, 5e-9, 'trap');
+        expect(mixSolver.nrSemiPatternToken).toBeGreaterThan(0);
+        const vMixDense = mixDense.voltages['n18']!;
+        const vMixSparse = mixSparse.voltages['n18']!;
+        expect(vMixSparse.length).toBe(vMixDense.length);
+        for (let k = 0; k < vMixDense.length; k++) {
+          expect(Number.isFinite(vMixDense[k]!)).toBe(true);
+          expect(Number.isFinite(vMixSparse[k]!)).toBe(true);
+          expect(Math.abs(vMixDense[k]! - vMixSparse[k]!)).toBeLessThan(2e-3);
+        }
+      } finally {
+        mixSolver.dispose();
+      }
+    });
+
+    it('Phase 5B-2B: audit regressions (Zener BV conduction, high-arg expLin, BJT XTF/VTF cross-cap, cap-state preservation after pattern change, and commit/input guards)', async () => {
+      // 1) True Zener reverse breakdown conduction + strong BJT XTF/VTF cross-cap + high-arg expLin parity
+      const regNet = [
+        '* Phase 5B-2B audit regression circuit',
+        'Vsrc in 0 PULSE(-12 12 20n 10n 10n 100n 220n)',
+        'Rz in znode 1k',
+        'DZ 0 znode DZ6V2',
+        'Cz znode 0 2p',
+        'Vcc vcc 0 10',
+        'Vdrive drv 0 PULSE(0 2.5 20n 10n 10n 100n 220n)',
+        'Rb drv base 100',
+        'Q1 col base 0 QXTF',
+        'Rc vcc col 500',
+        'Cc col 0 2p',
+        'Vhi hi 0 PULSE(0 3 20n 10n 10n 100n 220n)',
+        'Rhi hi dhi 10',
+        'Dhi dhi 0 DHIARG',
+        '.model DZ6V2 D(IS=1e-14 N=1.05 BV=6.2 IBV=1m CJO=2p VJ=0.7 M=0.35 FC=0.5 TT=5n)',
+        '.model QXTF NPN(IS=1e-16 BF=100 VAF=60 CJE=2p CJC=1.5p TF=2n TR=10n ITF=5m VTF=1.5 XTF=10)',
+        '.model DHIARG D(IS=1e-22 N=1 CJO=1p TT=2n)',
+        '.end',
+      ].join('\n');
+      const regParsed = parseNativeNetlist(regNet);
+      const regDense = new NativeCircuit(regParsed, { denseFastThreshold: 10000 }).solveTran(260e-9, 2e-9, 'trap');
+      const regSolver = await createWasmSolver();
+      try {
+        const regSparse = new NativeCircuit(regParsed, {
+          createRealSolver: () => regSolver,
+          ownsSolvers: false,
+          denseFastThreshold: 0,
+        }).solveTran(260e-9, 2e-9, 'trap');
+        expect(regSolver.nrSemiPatternToken).toBeGreaterThan(0);
+
+        // Verify Zener actually entered reverse breakdown (~ +6.2V on znode when in=+12V, since DZ is 0 -> znode)
+        const vZDense = regDense.voltages['znode']!;
+        const vZSparse = regSparse.voltages['znode']!;
+        expect(Math.max(...Array.from(vZDense))).toBeGreaterThan(5.8);
+        expect(Math.max(...Array.from(vZDense))).toBeLessThan(6.8);
+
+        for (const node of ['znode', 'col', 'dhi'] as const) {
+          const vd = regDense.voltages[node]!;
+          const vs = regSparse.voltages[node]!;
+          expect(vs.length).toBe(vd.length);
+          for (let k = 0; k < vd.length; k++) {
+            expect(Number.isFinite(vd[k]!)).toBe(true);
+            expect(Number.isFinite(vs[k]!)).toBe(true);
+            expect(Math.abs(vd[k]! - vs[k]!)).toBeLessThan(2e-3);
+          }
+        }
+      } finally {
+        regSolver.dispose();
+      }
+
+      // 2) Low-level transaction, finiteness, coeff-match, and post-pattern-change cap-state preservation
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          const indptr = new Int32Array([0, 1, 2]);
+          const indices = new Int32Array([0, 1]);
+          const baseData = new Float64Array([1e-3, 1e-3]);
+          solver.analyzePattern(2, indptr, indices, baseData);
+
+          const dInt = new Int32Array([
+            0, -1, 0, -1, -1, -1,
+            1, -1, 1, -1, -1, -1,
+          ]);
+          const dDbl = new Float64Array([
+            1e-14, 0.02585, 0.6, 0, 0, 0, 0, 0, 0.7, 0.5, 0.5, 0,
+            1e-14, 0.02585, 0.6, 0, 0, 0, 1, 2e-12, 0.7, 0.5, 0.5, 5e-9,
+          ]);
+          expect(solver.setupNrSemi({
+            nNodes: 2, nSize: 2, nDiodes: 2, nBjts: 0, nMos: 0,
+            dInt, dDbl,
+            bInt: new Int32Array(0), bDbl: new Float64Array(0),
+            mInt: new Int32Array(0), mDbl: new Float64Array(0),
+            diagSlots: new Int32Array([0, 1]),
+          })).toBe(true);
+
+          // Non-finite setNrSemiState must fail cleanly
+          expect(solver.setNrSemiState(new Float64Array([Number.NaN, 0]), null, null, new Float64Array(6), null)).toBe(false);
+
+          expect(solver.setNrSemiState(new Float64Array([0, 0]), null, null, new Float64Array(6), null)).toBe(true);
+          const outX = new Float64Array(2);
+          const res = solver.solveNrSemiStep(
+            baseData, new Float64Array([1e-3, 1e-3]), new Float64Array([0, 0]),
+            null, 1e-12, 40, false, 1e9, 1e9, 0, 0, outX,
+          );
+          expect(res?.converged).toBe(true);
+
+          // Mismatched integration coeffs on commit must fail without consuming the trial
+          const outDI = new Float64Array([999, 999]);
+          expect(solver.commitNrSemiState(2e9, 1e9, 0, 0, outDI, null, null)).toBe(false);
+          expect(solver.commitNrSemiState(Number.NaN, 1e9, 0, 0, outDI, null, null)).toBe(false);
+
+          // Exact matching coeffs commit succeeds
+          expect(solver.commitNrSemiState(1e9, 1e9, 0, 0, outDI, null, null)).toBe(true);
+          expect(outDI[0]).toBe(0);
+          expect(Number.isFinite(outDI[1]!)).toBe(true);
+          expect(Math.abs(outDI[1]!)).toBeGreaterThan(0);
+
+          // Even after an intervening analyzePattern changes pattern_epoch, getNrSemiCapState MUST still recover committed state
+          solver.analyzePattern(2, indptr, indices, new Float64Array([2e-3, 2e-3]));
+          const recoveredDCap = new Float64Array(6);
+          expect(solver.getNrSemiCapState(recoveredDCap, null)).toBe(true);
+          expect(recoveredDCap[5]).toBeCloseTo(outDI[1]!, 12);
+        } finally {
+          solver.dispose();
+        }
+      }
+    });
+
+    it('Phase 5B-2B: WASM semi kernel enforces transaction safety, trial invalidation, and mixed cap/no-cap zeroing', async () => {
+      for (const forceScalar of [false, true]) {
+        const solver = await createWasmSolver(undefined, { forceScalar });
+        try {
+          // 2-node diagonal CSC matrix (nnz = 2): node 0 has diode 0 (no cap), node 1 has diode 1 (with cap)
+          const indptr = new Int32Array([0, 1, 2]);
+          const indices = new Int32Array([0, 1]);
+          const baseData = new Float64Array([1e-3, 1e-3]);
+          solver.analyzePattern(2, indptr, indices, baseData);
+
+          const dInt = new Int32Array([
+            0, -1, 0, -1, -1, -1,
+            1, -1, 1, -1, -1, -1,
+          ]);
+          const dDbl = new Float64Array([
+            1e-14, 0.02585, 0.6, 0, 0, 0, 0, 0, 0.7, 0.5, 0.5, 0, // diode 0: no cap
+            1e-14, 0.02585, 0.6, 0, 0, 0, 1, 2e-12, 0.7, 0.5, 0.5, 5e-9, // diode 1: has cap
+          ]);
+          const okSetup = solver.setupNrSemi({
+            nNodes: 2,
+            nSize: 2,
+            nDiodes: 2,
+            nBjts: 0,
+            nMos: 0,
+            dInt,
+            dDbl,
+            bInt: new Int32Array(0),
+            bDbl: new Float64Array(0),
+            mInt: new Int32Array(0),
+            mDbl: new Float64Array(0),
+            diagSlots: new Int32Array([0, 1]),
+          });
+          expect(okSetup).toBe(true);
+
+          // Commit before solve must fail
+          expect(solver.commitNrSemiState(1e9, 1e9, 0, 0, null, null, null)).toBe(false);
+
+          expect(
+            solver.setNrSemiState(
+              new Float64Array([0, 0]),
+              null,
+              null,
+              new Float64Array([0, 0, 0, 0, 0, 0]),
+              null,
+            ),
+          ).toBe(true);
+
+          const outX = new Float64Array(2);
+          const res = solver.solveNrSemiStep(
+            baseData,
+            new Float64Array([1e-3, 1e-3]),
+            new Float64Array([0, 0]),
+            null,
+            1e-12,
+            40,
+            false,
+            1e9,
+            1e9,
+            0,
+            0,
+            outX,
+          );
+          expect(res?.converged).toBe(true);
+
+          // Commit writes diode 1 current and zeroes diode 0 (no cap) — no stale garbage leak
+          const outDI = new Float64Array([999, 999]);
+          expect(solver.commitNrSemiState(1e9, 1e9, 0, 0, outDI, null, null)).toBe(true);
+          expect(outDI[0]).toBe(0);
+          expect(Number.isFinite(outDI[1]!)).toBe(true);
+          expect(Math.abs(outDI[1]!)).toBeGreaterThan(0);
+
+          // Second commit without a new solve must fail
+          expect(solver.commitNrSemiState(1e9, 1e9, 0, 0, outDI, null, null)).toBe(false);
+
+          // Any intervening real solver call invalidates pending trial
+          const res2 = solver.solveNrSemiStep(
+            null,
+            new Float64Array([1e-3, 1e-3]),
+            outX,
+            null,
+            1e-12,
+            40,
+            false,
+            1e9,
+            1e9,
+            0,
+            0,
+            outX,
+          );
+          expect(res2?.converged).toBe(true);
+          expect(solver.factorizeNumeric(new Float64Array([1]))).toBe(false);
+          expect(solver.commitNrSemiState(1e9, 1e9, 0, 0, outDI, null, null)).toBe(false);
+        } finally {
+          solver.dispose();
+        }
+      }
+    });
   });
 });
