@@ -672,6 +672,7 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
       result = await runNetlist(task.solver, exePath, netlistPath, {
         workDir: runDir,
         timeoutMs,
+        ...(task.routedFrom === 'hspice' && task.solver === 'ngspice' ? { ngspiceCompat: 'hs' } : {}),
         ...(precomputedDeps !== undefined ? { precomputedDeps } : {}),
         ...(circuit.baseDir !== null ? { includeRoot: circuit.baseDir } : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),

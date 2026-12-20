@@ -1,4 +1,4 @@
-import { access, appendFile, copyFile, link, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { access, appendFile, copyFile, link, mkdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { SolverId } from '../../solvers/types.js';
@@ -22,6 +22,13 @@ export interface RunOptions {
   /** 预先解析好的相对 .include/.lib 依赖清单，避免 sweep / 多分析重复 BFS。 */
   precomputedDeps?: readonly string[];
   extraArgs?: string[];
+  /**
+   * ngspice 默认传 `-n` 屏蔽用户 `~/.spiceinit`（避免本机 `set ngbehavior=hs` 等
+   * 个人配置静默污染批处理结果）；设为 true 时才允许加载 `~/.spiceinit`。
+   */
+  allowSpiceinit?: boolean;
+  /** ngspice 显式兼容模式（如 `'hs'`），通过 `-D ngbehavior=<mode>` 注入且仍保持 `-n` 隔离。 */
+  ngspiceCompat?: string;
   /** 相对 .include/.lib 依赖的解析根，默认网表所在目录。 */
   includeRoot?: string;
   /** 显式 workspace 根目录；默认按网表项目解析，见 workspace.ts。 */
@@ -40,7 +47,15 @@ export interface RunResult {
   workDir: string;
   netlistPath: string;
   rawPath: string | null;
+  /** raw 文件状态：ok（存在且非空）/ empty（存在但 0 字节）/ missing（未产出）。 */
+  rawStatus?: 'ok' | 'missing' | 'empty';
   logPath: string | null;
+  /** 传给求解器可执行文件的完整参数列表。 */
+  solverArgs?: string[];
+  /** ngspice 运行时是否通过 `-n` 屏蔽 `~/.spiceinit`（非 ngspice 求解器省略）。 */
+  spiceinitIgnored?: boolean;
+  /** ngspice 是否因 `.meas` 触发了 `.control` 控制流改写（非 ngspice 求解器省略）。 */
+  controlRewritten?: boolean;
   stdout: string;
   stderr: string;
   /** 随行链接/复制到 workDir 的 .include/.lib 依赖（相对原网表目录解析）。 */
@@ -161,6 +176,8 @@ export async function runNetlist(
   let logPath: string | null;
   let actualNetlist = destNetlist;
   let hasMeas = false;
+  let spiceinitIgnored: boolean | undefined;
+  let controlRewritten: boolean | undefined;
 
   switch (solverId) {
     case 'ltspice': {
@@ -170,20 +187,27 @@ export async function runNetlist(
       break;
     }
     case 'ngspice': {
+      spiceinitIgnored = opts.allowSpiceinit !== true;
+      const initFlags: string[] = [];
+      if (spiceinitIgnored) initFlags.push('-n');
+      if (opts.ngspiceCompat) initFlags.push('-D', `ngbehavior=${opts.ngspiceCompat}`);
+
       const srcText = await readFile(destNetlist, 'utf8');
       const stem = path.basename(destNetlist, path.extname(destNetlist));
       const measName = `${stem}__ngmeas${path.extname(destNetlist)}`;
       const transformed = buildNgspiceControlNetlist(srcText, `${stem}__ngmeas.raw`);
       if (transformed !== null) {
+        controlRewritten = true;
         actualNetlist = path.join(workDir, measName);
         await writeFile(actualNetlist, transformed, 'utf8');
         rawPath = replaceExt(actualNetlist, '.raw');
         logPath = replaceExt(actualNetlist, '.log');
-        args = ['-b', '-o', path.basename(logPath), ...(opts.extraArgs ?? []), measName];
+        args = [...initFlags, '-b', '-o', path.basename(logPath), ...(opts.extraArgs ?? []), measName];
       } else {
+        controlRewritten = false;
         rawPath = replaceExt(destNetlist, '.raw');
         logPath = replaceExt(destNetlist, '.log');
-        args = ['-b', '-o', path.basename(logPath), '-r', path.basename(rawPath), ...(opts.extraArgs ?? []), path.basename(destNetlist)];
+        args = [...initFlags, '-b', '-o', path.basename(logPath), '-r', path.basename(rawPath), ...(opts.extraArgs ?? []), path.basename(destNetlist)];
       }
       break;
     }
@@ -225,7 +249,9 @@ export async function runNetlist(
     }
   }
 
-  const rawExists = rawPath !== null && (await exists(rawPath));
+  const rawStat = rawPath !== null ? await statOrNull(rawPath) : null;
+  const rawExists = rawStat !== null;
+  const rawStatus: 'ok' | 'missing' | 'empty' = rawStat === null ? 'missing' : rawStat.size === 0 ? 'empty' : 'ok';
   const logExists = logPath !== null && (await exists(logPath));
   const ok = proc.code === 0 && !proc.timedOut && !proc.aborted;
 
@@ -237,6 +263,9 @@ export async function runNetlist(
       const manifest = buildManifest({
         solverId,
         solverExe: exePath,
+        solverArgs: args,
+        ...(spiceinitIgnored !== undefined ? { spiceinitIgnored } : {}),
+        ...(controlRewritten !== undefined ? { controlRewritten } : {}),
         netlist: {
           name: path.basename(actualNetlist),
           sha256: createHash('sha256').update(netlistBytes).digest('hex'),
@@ -272,7 +301,11 @@ export async function runNetlist(
     workDir,
     netlistPath: actualNetlist,
     rawPath: rawExists && rawPath !== null ? rawPath : null,
+    rawStatus,
     logPath: logExists && logPath !== null ? logPath : null,
+    solverArgs: args,
+    ...(spiceinitIgnored !== undefined ? { spiceinitIgnored } : {}),
+    ...(controlRewritten !== undefined ? { controlRewritten } : {}),
     stdout: proc.stdout,
     stderr,
     deps,
@@ -289,5 +322,13 @@ async function exists(p: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+async function statOrNull(p: string) {
+  try {
+    return await stat(p);
+  } catch {
+    return null;
   }
 }

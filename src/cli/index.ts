@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { Command } from 'commander';
 import { packageVersion } from '../version.js';
 import type { runCommand } from './run.js';
+import type { lintCommand } from './lint.js';
 import type { workspaceCommand } from './workspace.js';
 import type { compareCommand, compareRawCommand } from './compare.js';
 import type { tinaExtract, tinaInventory } from './tina.js';
@@ -54,6 +55,7 @@ program
   .description('Run a netlist on one or more solvers and report structured measurements')
   .option('-s, --solver <id[,id...]>', 'solvers to run: ltspice, ngspice, qspice or all', 'ltspice')
   .option('--json', 'emit machine-readable JSON', false)
+  .option('--diag', 'emit operating-point diagnostics (rail-clamped nodes, near-zero branches)', false)
   .option('--timeout <ms>', 'per-solver timeout in milliseconds', '120000')
   .option('-k, --keep', 'keep the working directory (printed in output)', false)
   .option('--workspace <dir>', 'workspace root for run artifacts (default: project .spicehappy/workspace)')
@@ -61,6 +63,20 @@ program
   .action(async (netlist: string, opts: Parameters<typeof runCommand>[1]) => {
     const { runCommand } = await import('./run.js');
     await runCommand(netlist, opts);
+  });
+
+program
+  .command('lint <netlist>')
+  .description('Zero-simulation static SPICE netlist check (subckt pins, duplicates, models, dangling nodes)')
+  .option('--subckt <name>', 'verify that the named .subckt exists')
+  .option('--pins <a,b,c>', 'expected comma-separated pin list for --subckt')
+  .option('--target <engine>', 'target engine compatibility checks (native|ngspice|ltspice)')
+  .option('--forbid <directives>', 'comma-separated forbidden dot-directives (e.g. .alter,.control)')
+  .option('--strict', 'treat warnings as failures (exit code 1)', false)
+  .option('--json', 'emit machine-readable JSON', false)
+  .action(async (netlist: string, opts: Parameters<typeof lintCommand>[1]) => {
+    const { lintCommand } = await import('./lint.js');
+    await lintCommand(netlist, opts);
   });
 
 program

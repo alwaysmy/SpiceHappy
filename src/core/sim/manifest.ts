@@ -28,6 +28,12 @@ export interface RunManifest {
   solverId: SolverId;
   /** 求解器二进制路径（身份与可复现性）。 */
   solverExe: string;
+  /** 传给求解器的完整参数列表。 */
+  solverArgs?: string[];
+  /** ngspice 是否通过 -n 屏蔽了本机 ~/.spiceinit。 */
+  spiceinitIgnored?: boolean;
+  /** ngspice 是否因 .meas 触发了 .control 控制流改写。 */
+  controlRewritten?: boolean;
   ok: boolean;
   exitCode: number | null;
   timedOut: boolean;
@@ -44,6 +50,9 @@ export interface RunManifest {
 export interface BuildManifestInput {
   solverId: SolverId;
   solverExe: string;
+  solverArgs?: string[];
+  spiceinitIgnored?: boolean;
+  controlRewritten?: boolean;
   netlist: { name: string; sha256: string };
   ok: boolean;
   exitCode: number | null;
@@ -64,6 +73,9 @@ export function buildManifest(input: BuildManifestInput): RunManifest {
     createdAt: input.createdAt ?? new Date().toISOString(),
     solverId: input.solverId,
     solverExe: input.solverExe,
+    ...(input.solverArgs !== undefined ? { solverArgs: input.solverArgs } : {}),
+    ...(input.spiceinitIgnored !== undefined ? { spiceinitIgnored: input.spiceinitIgnored } : {}),
+    ...(input.controlRewritten !== undefined ? { controlRewritten: input.controlRewritten } : {}),
     ok: input.ok,
     exitCode: input.exitCode,
     timedOut: input.timedOut,

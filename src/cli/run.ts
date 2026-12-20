@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { loadConfig } from '../config.js';
+import { diagnoseOperatingPoint, type OpDiagnostics } from '../core/diag/op-diag.js';
 import { measureAc, measureTran } from '../core/measure/measure.js';
 import { parseRaw } from '../core/raw/parse.js';
 import type { RawFile } from '../core/raw/types.js';
@@ -14,6 +15,7 @@ import { prepareNetlistInput } from './netlist-input.js';
 export interface RunCliOptions {
   solver: string;
   json?: boolean;
+  diag?: boolean;
   timeout?: string;
   keep?: boolean;
   config?: string;
@@ -27,7 +29,12 @@ interface SolverRunReport {
   rawPath: string | null;
   logPath: string | null;
   workDir: string;
+  solverArgs?: string[];
+  spiceinitIgnored?: boolean;
+  controlRewritten?: boolean;
   error?: string;
+  errorCode?: string;
+  diag?: OpDiagnostics | null;
   raw?: {
     dialect: string;
     rawType: string;
@@ -91,6 +98,7 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
         logPath: null,
         workDir: '',
         error: `solver not available: ${info.problems.join('; ')}`,
+        errorCode: 'SOLVER_UNAVAILABLE',
       });
       continue;
     }
@@ -109,11 +117,18 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
         rawPath: summary.rawPath,
         logPath: summary.logPath,
         workDir: result.workDir,
+        ...(result.solverArgs !== undefined ? { solverArgs: result.solverArgs } : {}),
+        ...(result.spiceinitIgnored !== undefined ? { spiceinitIgnored: result.spiceinitIgnored } : {}),
+        ...(result.controlRewritten !== undefined ? { controlRewritten: result.controlRewritten } : {}),
         ...(summary.error !== undefined ? { error: summary.error } : {}),
+        ...(summary.errorCode !== undefined ? { errorCode: summary.errorCode } : {}),
       };
       if (summary.ok && summary.rawPath) {
         try {
           const raw = await parseRawForSolver(id, summary.rawPath);
+          if (opts.diag) {
+            report.diag = diagnoseOperatingPoint(raw);
+          }
           report.raw = {
             dialect: raw.dialect,
             rawType: raw.rawType,
@@ -130,6 +145,7 @@ export async function runCommand(netlist: string, opts: RunCliOptions): Promise<
         } catch (err) {
           report.ok = false;
           report.error = `raw parse failed: ${(err as Error).message}`;
+          report.errorCode = 'RAW_PARSE_FAILED';
         }
       }
       reports.push(report);

@@ -83,7 +83,8 @@ npm run spicehappy -- doctor                        # 求解器/解密提供者�
 npm run spicehappy -- setup [--check] [--json]      # 准备内置工具 + Frida 环境
 
 # 仿真与测量
-npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--json]
+npm run spicehappy -- lint circuit.cir [--subckt <name> --pins a,b,c] [--target native|ngspice|ltspice] [--json]  # 零仿真静态体检（引脚签名/重名器件/缺模型/悬空节点）
+npm run spicehappy -- run circuit.cir -s ltspice,ngspice [--diag] [--json]
 npm run spicehappy -- run circuit.asc -s ltspice    # .asc 原理图自动转网表后仿真（sim/compare/sweep 同样支持）
 npm run spicehappy -- workspace path|status|prune [netlist] [--workspace <dir>] [--dry-run]
 #   仿真产物默认写到 <项目>/.spicehappy/workspace/runs/；不再使用系统 %TEMP%。

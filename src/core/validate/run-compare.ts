@@ -19,6 +19,8 @@ import { compareSolverMetrics, DEFAULT_TOLERANCES, type MetricVerdict, type Solv
  * 记录，目录已清理；需要留存产物用 keep: true（CLI --keep）。
  */
 
+export type RunErrorCode = 'SOLVER_UNAVAILABLE' | 'SOLVER_FAILED' | 'RAW_MISSING' | 'RAW_EMPTY' | 'RAW_PARSE_FAILED';
+
 export interface SolverRunSummary {
   solver: SolverId;
   ok: boolean;
@@ -28,6 +30,7 @@ export interface SolverRunSummary {
   /** 从 .log 抓取的警告样本（ngspice/LTspice 的 warning 行） */
   warnings: string[];
   error?: string;
+  errorCode?: RunErrorCode;
 }
 
 export interface CrossValidationReport {
@@ -155,7 +158,7 @@ export async function crossValidateByRun(
  */
 export async function runResultToSummary(solverId: SolverId, result: RunResult): Promise<SolverRunSummary> {
   const warnings = await collectWarnings(result.logPath);
-  if (!result.ok || !result.rawPath) {
+  if (!result.ok) {
     const tail = (result.stdout + '\n' + result.stderr).trim().split('\n').slice(-3).join(' | ');
     return {
       solver: solverId,
@@ -164,11 +167,48 @@ export async function runResultToSummary(solverId: SolverId, result: RunResult):
       rawPath: result.rawPath,
       logPath: result.logPath,
       warnings,
-      error: result.ok ? 'no raw file produced' : `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`,
+      error: `exit=${result.exitCode}${result.timedOut ? ' (timed out)' : ''} ${tail}`.trim(),
+      errorCode: 'SOLVER_FAILED',
+    };
+  }
+  if (!result.rawPath) {
+    return {
+      solver: solverId,
+      ok: false,
+      durationMs: result.durationMs,
+      rawPath: null,
+      logPath: result.logPath,
+      warnings,
+      error: 'RAW_MISSING: no raw file produced',
+      errorCode: 'RAW_MISSING',
+    };
+  }
+  if (result.rawStatus === 'empty') {
+    return {
+      solver: solverId,
+      ok: false,
+      durationMs: result.durationMs,
+      rawPath: result.rawPath,
+      logPath: result.logPath,
+      warnings,
+      error: 'RAW_EMPTY: raw file is 0 bytes',
+      errorCode: 'RAW_EMPTY',
     };
   }
   try {
     const buf = await readFile(result.rawPath);
+    if (buf.length === 0) {
+      return {
+        solver: solverId,
+        ok: false,
+        durationMs: result.durationMs,
+        rawPath: result.rawPath,
+        logPath: result.logPath,
+        warnings,
+        error: 'RAW_EMPTY: raw file is 0 bytes',
+        errorCode: 'RAW_EMPTY',
+      };
+    }
     parseRaw(buf, solverId); // 解析即校验
     return { solver: solverId, ok: true, durationMs: result.durationMs, rawPath: result.rawPath, logPath: result.logPath, warnings };
   } catch (err) {
@@ -180,6 +220,7 @@ export async function runResultToSummary(solverId: SolverId, result: RunResult):
       logPath: result.logPath,
       warnings,
       error: `raw parse failed: ${(err as Error).message}`,
+      errorCode: 'RAW_PARSE_FAILED',
     };
   }
 }
