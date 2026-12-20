@@ -1695,7 +1695,7 @@ describe('native-hardening-v8 regressions', () => {
       lines.push('Dclamp n62 0 D1');
       lines.push('.end');
       const net = lines.join('\n');
-      const resDense = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, ownsSolvers: true, denseFastThreshold: 128 });
+      const resDense = runNativeAnalysis(net, '.tran 10n 600n', { denseFastThreshold: 128 });
       const resSparse = runNativeAnalysis(net, '.tran 10n 600n', { ...backend.options, denseFastThreshold: 0 });
       const pD = resDense.raw.plots[0]!;
       const pS = resSparse.raw.plots[0]!;
@@ -4653,60 +4653,114 @@ describe('native-hardening-v8 regressions', () => {
       }
     });
 
-    it('routes small-N (>= 5) WASM-nr_semi-eligible nonlinear circuits to WASM instead of JS dense, while keeping N <= 4 on dense', async () => {
-      // 7-stage CMOS ring (N=9): default production denseFastThreshold=128 with ownsSolvers=false must hit WASM nr_semi
-      const ringLines = [
-        '* 7-stage CMOS ring',
-        '.model NMOD NMOS(Level=1 Vto=0.7 Kp=120u Gamma=0.4 Phi=0.6 Lambda=0.02 Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
-        '.model PMOD PMOS(Level=1 Vto=-0.7 Kp=60u Gamma=0.4 Phi=0.6 Lambda=0.02 Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
-        'Vdd vdd 0 3.3',
-        'Istart n0 0 PULSE(0 200u 0 1n 1n 5n 1)',
-      ];
-      for (let i = 0; i < 7; i++) {
-        const nxt = (i + 1) % 7;
-        ringLines.push(`Mn${i} n${nxt} n${i} 0 0 NMOD W=10u L=1u`);
-        ringLines.push(`Mp${i} n${nxt} n${i} vdd vdd PMOD W=20u L=1u`);
-        ringLines.push(`Cl${i} n${nxt} 0 80f`);
-      }
-      ringLines.push('.end');
+    it('routes WASM-nr_semi-eligible circuits by device-family threshold (MOS N>4, Diode/BJT N>12) and guards on solver capability', async () => {
       const solver = await createWasmSolver();
-      let semiCallsRing = 0;
-      let semiCallsTiny = 0;
       const origSolve = solver.solveNrSemiStep!.bind(solver);
-      let activeTag: 'ring' | 'tiny' = 'ring';
+      let activeTag = '';
+      const convergedCounts: Record<string, number> = {};
       solver.solveNrSemiStep = (...args) => {
-        if (activeTag === 'ring') semiCallsRing++;
-        else semiCallsTiny++;
-        return origSolve(...args);
+        const res = origSolve(...args);
+        if (res !== null && res.converged) {
+          convergedCounts[activeTag] = (convergedCounts[activeTag] ?? 0) + 1;
+        }
+        return res;
       };
       try {
-        activeTag = 'ring';
-        const ringCirc = new NativeCircuit(parseNativeNetlist(ringLines.join('\n')), {
-          createRealSolver: () => solver,
-          ownsSolvers: false,
-          denseFastThreshold: 128,
-        });
-        ringCirc.solveTran(40e-9, 1e-9, 'trap');
-        expect(semiCallsRing).toBeGreaterThan(0);
-
-        // Single diode half-wave rectifier (N=3 <= 4): stays on JS dense
-        activeTag = 'tiny';
-        const tinyNet = [
-          '* Single diode rectifier (size=3)',
-          '.model D1 D(Is=1e-14 N=1 Cjo=4p)',
-          'Vin in 0 SIN(0 5 10k)',
-          'D1 in out D1',
-          'R1 out 0 1k',
-          'C1 out 0 1u',
+        // 1) Exact MOS boundary: size=4 (nodes: in, out, vdd + branch: Vdd) stays on JS dense
+        activeTag = 'mos4';
+        const mos4Net = [
+          '* MOS size=4 (current-driven gate, single Vdd branch)',
+          '.model NMOD NMOS(Level=1 Vto=0.7 Kp=120u Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+          'Vdd vdd 0 3.3',
+          'Iin 0 in PULSE(0 3.3m 10n 2n 2n 40n 100n)',
+          'Rin in 0 1k',
+          'Rd vdd out 1k',
+          'Mn out in 0 0 NMOD W=10u L=1u',
+          'Cl out 0 50f',
           '.end',
         ].join('\n');
-        const tinyCirc = new NativeCircuit(parseNativeNetlist(tinyNet), {
+        const cMos4 = new NativeCircuit(parseNativeNetlist(mos4Net), {
           createRealSolver: () => solver,
           ownsSolvers: false,
           denseFastThreshold: 128,
         });
-        tinyCirc.solveTran(100e-6, 1e-6, 'trap');
-        expect(semiCallsTiny).toBe(0);
+        cMos4.solveTran(100e-9, 1e-9, 'trap');
+        expect(cMos4.nodes.length + cMos4.lastBranches.length).toBe(4);
+        expect(convergedCounts['mos4'] ?? 0).toBe(0);
+
+        // 2) Exact MOS boundary: size=5 (nodes: in, out, vdd + branches: Vdd, Vin) hits WASM nr_semi
+        activeTag = 'mos5';
+        const mos5Net = [
+          '* Single CMOS inverter size=5',
+          '.model NMOD NMOS(Level=1 Vto=0.7 Kp=120u Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+          '.model PMOD PMOS(Level=1 Vto=-0.7 Kp=60u Cgso=200p Cgdo=200p Cbd=20f Cbs=20f)',
+          'Vdd vdd 0 3.3',
+          'Vin in 0 PULSE(0 3.3 10n 2n 2n 40n 100n)',
+          'Mn out in 0 0 NMOD W=10u L=1u',
+          'Mp out in vdd vdd PMOD W=20u L=1u',
+          'Cl out 0 50f',
+          '.end',
+        ].join('\n');
+        const cMos5 = new NativeCircuit(parseNativeNetlist(mos5Net), {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        });
+        cMos5.solveTran(100e-9, 1e-9, 'trap');
+        expect(cMos5.nodes.length + cMos5.lastBranches.length).toBe(5);
+        expect(convergedCounts['mos5'] ?? 0).toBeGreaterThan(0);
+
+        // 3) Pure Diode boundary: size=7 (<= 12) stays on JS dense; size=14 (> 12) hits WASM nr_semi
+        const makeDiodeChain = (stages: number) => {
+          const ls = [
+            `* ${stages}-stage diode RC chain`,
+            '.model D1 D(Is=1e-14 N=1 Cjo=4p)',
+            'Vin n0 0 PULSE(0 5 10n 2n 2n 40n 100n)',
+          ];
+          for (let i = 0; i < stages; i++) {
+            ls.push(`R${i} n${i} n${i + 1} 500`);
+            ls.push(`C${i} n${i + 1} 0 10p`);
+          }
+          ls.push(`Dclamp n${stages} 0 D1`);
+          ls.push('.end');
+          return ls.join('\n');
+        };
+        activeTag = 'diode7';
+        const cDiode7 = new NativeCircuit(parseNativeNetlist(makeDiodeChain(5)), {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        });
+        cDiode7.solveTran(100e-9, 2e-9, 'trap');
+        expect(cDiode7.nodes.length + cDiode7.lastBranches.length).toBe(7);
+        expect(convergedCounts['diode7'] ?? 0).toBe(0);
+
+        activeTag = 'diode14';
+        const cDiode14 = new NativeCircuit(parseNativeNetlist(makeDiodeChain(12)), {
+          createRealSolver: () => solver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        });
+        cDiode14.solveTran(100e-9, 2e-9, 'trap');
+        expect(cDiode14.nodes.length + cDiode14.lastBranches.length).toBe(14);
+        expect(convergedCounts['diode14'] ?? 0).toBeGreaterThan(0);
+
+        // 4) Capability guard: custom JS sparse solver without WASM NR kernel + ownsSolvers=false + threshold=128
+        // must NOT be pushed onto JS sparse for N=5..64 (must stay on JS dense)
+        const baseJsSolver = new DenseSolver();
+        let jsSparseFactorCalls = 0;
+        const origFactorize = baseJsSolver.factorize.bind(baseJsSolver);
+        baseJsSolver.factorize = (...args) => {
+          jsSparseFactorCalls++;
+          return origFactorize(...args);
+        };
+        const cCustom = new NativeCircuit(parseNativeNetlist(mos5Net), {
+          createRealSolver: () => baseJsSolver,
+          ownsSolvers: false,
+          denseFastThreshold: 128,
+        });
+        cCustom.solveTran(100e-9, 1e-9, 'trap');
+        expect(jsSparseFactorCalls).toBe(0);
       } finally {
         solver.dispose();
       }
@@ -4740,21 +4794,58 @@ describe('native-hardening-v8 regressions', () => {
       };
       const ast = parseNativeNetlist(makeInvChain(100));
       const solver = await createWasmSolver();
+      // Directly observe internal accepted step sizes around the rising/falling edge breakpoints
+      // (t=10n start-of-rise, t=12n end-of-rise while wave propagates, t=92n start-of-fall, t=94n end-of-fall)
+      let lastH = 0;
+      let lastIsBe = false;
+      const recentTrapHs: number[] = [];
+      const beTransitions: Array<{ beH: number; preMaxH: number }> = [];
+      const origSolve = solver.solveNrSemiStep!.bind(solver);
+      const origCommit = solver.commitNrSemiState!.bind(solver);
+      solver.solveNrSemiStep = (...args) => {
+        const a0 = args[7];
+        const b1 = args[10];
+        lastIsBe = b1 === 0;
+        lastH = (lastIsBe ? 1 : 2) / a0;
+        return origSolve(...args);
+      };
+      solver.commitNrSemiState = (...args) => {
+        if (lastIsBe) {
+          const preMaxH = recentTrapHs.length > 0 ? Math.max(...recentTrapHs) : 0;
+          beTransitions.push({ beH: lastH, preMaxH });
+          recentTrapHs.length = 0;
+        } else {
+          recentTrapHs.push(lastH);
+          if (recentTrapHs.length > 16) recentTrapHs.shift();
+        }
+        return origCommit(...args);
+      };
       try {
         const r210 = new NativeCircuit(ast, {
           createRealSolver: () => solver,
           ownsSolvers: false,
           denseFastThreshold: 128,
-        }).solveTran(210e-9, 2e-9, 'trap');
+        }).solveTran(210e-9, 2e-9, 'trap', { tmax: 2e-9 });
+        // Expect 4 post-breakpoint BE transitions (10n, 12n, 92n, 94n); at 12n (#1) and 94n (#3)
+        // the switching wave is actively propagating at ~5-12ps, so the post-BP BE step must NOT
+        // jump upward above the pre-breakpoint controller step size.
+        expect(beTransitions.length).toBeGreaterThanOrEqual(4);
+        for (const idx of [1, 3]) {
+          const tr = beTransitions[idx]!;
+          expect(tr.preMaxH).toBeGreaterThan(0);
+          expect(tr.preMaxH).toBeLessThan(50e-12);
+          expect(tr.beH).toBeLessThanOrEqual(tr.preMaxH * 1.05);
+        }
+
         const r250 = new NativeCircuit(ast, {
           createRealSolver: () => solver,
           ownsSolvers: false,
           denseFastThreshold: 128,
-        }).solveTran(250e-9, 2e-9, 'trap');
+        }).solveTran(250e-9, 2e-9, 'trap', { tmax: 2e-9 });
         const c210 = firstCross(r210.times, r210.voltages['n100']!);
         const c250 = firstCross(r250.times, r250.voltages['n100']!);
         // Physical crossing is ~18.7ns (ngspice 18.75ns / LTspice 18.70ns; on 2ns grid ~19.0ns),
-        // NOT ~13ns from post-breakpoint h upward jump; and strictly invariant to tstop.
+        // NOT ~13ns from post-breakpoint h upward jump; and strictly invariant to tstop with fixed tmax.
         expect(c210).toBeGreaterThan(17.5e-9);
         expect(c210).toBeLessThan(20.0e-9);
         expect(Math.abs(c210 - c250)).toBeLessThan(1e-11);

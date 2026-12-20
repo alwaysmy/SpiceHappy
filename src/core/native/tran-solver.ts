@@ -259,20 +259,38 @@ export function solveTranImpl(
     this.compiledCouplings.length === 0 &&
     this.compiledTlines.length === 0;
   // For nonlinear circuits eligible for WASM resident NR (`nr_semi` / `nr_mos`) with a
-  // pooled WASM KLU solver, C++ device eval + KLU beats JS dense LU starting at N >= 5
-  // (e.g. 2.4x at N=5, 2.2x at N=14, 6.4x at N=23), while tiny N <= 4 diode circuits stay
-  // faster on JS dense. For other nonlinear/discontinuous circuits (JFET/VDMOS/linear PULSE),
-  // KLU symbolic-reuse overtakes JS dense around N ~ 64. Keep denseFastThreshold for
-  // S/W/B/K/T and JS-dense fallback (`ownsSolvers === true`).
-  const wasmNrEligible =
+  // solver that actually advertises the required WASM kernel:
+  // - Circuits containing Level-1 MOSFETs beat JS dense starting at N >= 5 (heavy Meyer/junction
+  //   cap evaluation in JS), while tiny N <= 4 circuits stay faster on JS dense.
+  // - Pure Diode/BJT circuits cross over around N ~ 12-15 (tiny N=5..7 diode chains stay faster
+  //   on JS dense due to KLU setup/boundary overhead).
+  // For other nonlinear/discontinuous circuits (JFET/VDMOS/linear PULSE) with a pooled solver,
+  // KLU symbolic-reuse overtakes JS dense around N ~ 64. Keep denseFastThreshold for S/W/B/K/T
+  // and JS-dense fallback (`ownsSolvers === true`).
+  const hasMos = this.mosSoa.count > 0;
+  const staticNrEligible =
     sparseFastEligible &&
-    !this.ownsSolvers &&
     nonlinear &&
     this.compiledJfets.length === 0 &&
-    (this.compiledDiodes.length > 0 || this.compiledBjts.length > 0 || this.mosSoa.count > 0) &&
-    (this.mosSoa.count === 0 || this.mosSoa.allSimpleLevel1);
+    (this.compiledDiodes.length > 0 || this.compiledBjts.length > 0 || hasMos) &&
+    (!hasMos || this.mosSoa.allSimpleLevel1);
+  const probeSolver =
+    staticNrEligible
+      ? (this.realCache?.solver ?? (!this.ownsSolvers && this.hasCustomRealFactory ? this.realFactory() : undefined))
+      : undefined;
+  const pureMosNoCap =
+    hasMos &&
+    this.compiledDiodes.length === 0 &&
+    this.compiledBjts.length === 0 &&
+    !this.hasAnyNonlinearCap();
+  const solverSupportsWasmNr =
+    probeSolver !== undefined &&
+    (pureMosNoCap
+      ? probeSolver.supportsNrMosStepKernel === true || probeSolver.supportsNrSemiStepKernel === true
+      : probeSolver.supportsNrSemiStepKernel === true);
+  const wasmNrEligible = staticNrEligible && solverSupportsWasmNr;
   const tranDenseThreshold = wasmNrEligible
-    ? Math.min(this.denseFastThreshold, 4)
+    ? Math.min(this.denseFastThreshold, hasMos ? 4 : 12)
     : sparseFastEligible && !this.ownsSolvers && (nonlinear || hasDiscontinuousSrc)
       ? Math.min(this.denseFastThreshold, 64)
       : this.denseFastThreshold;
@@ -1575,22 +1593,24 @@ export function solveTranImpl(
         }
 
         if (!convergedStep) {
-          hitBp = false;
           tryMethod = 'be';
           gmin = gmin === 0 ? 1e-12 : Math.min(1e-6, gmin * 10);
+          const maxStepToBp = Math.max(0, Math.min(nextBp, tstop) - t);
           if (hTry * 0.5 >= hMin) {
             hTry *= 0.5;
             if (attempt >= 3) {
               cmin = cmin === 0 ? 1e-13 : Math.min(1e-10, cmin * 10);
             }
           } else {
-            // Already at hMin: escalate cmin/gmin before failing on stiff snap-through edges
-            hTry = hMin;
+            // Already at hMin: clamp to nextBp/tstop so retries never overshoot a breakpoint,
+            // and escalate cmin/gmin before failing on stiff snap-through edges.
+            hTry = maxStepToBp > 0 ? Math.min(hMin, maxStepToBp) : hMin;
             if (cmin >= 1e-10 && gmin >= 1e-6) {
               throw new Error(`transient Newton did not converge at t=${tNext}`);
             }
             cmin = cmin === 0 ? 1e-13 : Math.min(1e-10, cmin * 10);
           }
+          hitBp = t + hTry >= nextBp - tTol || t + hTry >= tstop - tTol;
           continue;
         }
 
@@ -1970,11 +1990,10 @@ export function solveTranImpl(
           // dctran.c): if an internal switching wave is already propagating at small `h`,
           // jumping `h` up on a BE step (which skips LTE) would teleport the wave across stages.
           forceBe = true;
-          const nextSrcAfter = bpIdx < bps.length ? bps[bpIdx]! : tstop;
-          const nextTlAfter = tlineBpTimes.length > 0 ? tlineBpTimes[0]! : tstop;
-          const nextAfter = nextSrcAfter < nextTlAfter ? nextSrcAfter : nextTlAfter;
-          const nextEdge = nextAfter > t ? nextAfter - t : dtEff;
-          const edgeStep = nextEdge > 0 ? nextEdge * 0.1 : dtEff * 0.25;
+          const nextSrcAfter = bpIdx < bps.length ? bps[bpIdx]! : Number.POSITIVE_INFINITY;
+          const nextTlAfter = tlineBpTimes.length > 0 ? tlineBpTimes[0]! : Number.POSITIVE_INFINITY;
+          const nextRealBp = nextSrcAfter < nextTlAfter ? nextSrcAfter : nextTlAfter;
+          const edgeStep = Number.isFinite(nextRealBp) && nextRealBp > t ? (nextRealBp - t) * 0.1 : dtEff * 0.25;
           h = Math.max(hMin, Math.min(h, localHMax, dtEff * 0.25, edgeStep));
           deadbandKeepCount = 0;
         } else {

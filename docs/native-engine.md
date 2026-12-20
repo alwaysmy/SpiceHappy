@@ -357,7 +357,7 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 ### 9.1 四级 DC 收敛与 LTE 自适应瞬态
 - **四级 DC 工作点收敛**：直解 Newton（SPICE3 `pnjlim`/`fetlim` 结压限幅）→ Gmin stepping → Source stepping → Stage 4 伪瞬态延拓（PTC，Pseudo-Transient Continuation），覆盖强滞回锁存器、高增益差分级与陡峭齐纳击穿电路。
 - **LTE 自适应瞬态与断点锁定**：统一稠密与稀疏（`RealFastPattern`）二阶差分 LTE 自适应瞬态，支持 `.options method=trap|modtrap|gear|be`、自动锁定所有 `PULSE`/`PWL` 跳变断点、硬切换首步 BE 阻尼与步长折半重试，最终精确插值回 `.tran` 输出网格（保持 `.meas`/`.four` 契约不变）。
-- **零分配稠密 LU 与 WASM KLU 稀疏路径**：中小电路（`N <= 64`）启用零分配稠密 LU 快速路径；大规模稀疏电路统一走 WASM SuiteSparse KLU 2.3.6（符号复用 + 融合 `slu_factor_solve_r` + 零拷贝 `slu_nr_mos_*` NR MOSFET 内核），Phase 5A 起统一稀疏自适应瞬态已完整覆盖 `S`/`W`/`B`/`K`/`T` 器件，并引入 VACASK 风格 KCL 电流残差收敛判据。
+- **零分配稠密 LU 与 WASM KLU 稀疏路径**：中小电路启用零分配稠密 LU 快速路径，并按运行期求解器能力（`supportsNrSemiStepKernel` / `supportsNrMosStepKernel`）与器件族分层切换至 WASM SuiteSparse KLU 2.3.6 驻留 NR 内核（`slu_nr_mos_*` / `slu_nr_semi_*`，含 MOSFET Meyer/结电容）：含简单 Level-1 MOS 回路 `N > 4`、纯 Diode/BJT 回路 `N > 12` 直接进 WASM 驻留 NR，其余非线性/不连续源回路维持 `N > 64`；Phase 5A 起统一稀疏自适应瞬态已完整覆盖 `S`/`W`/`B`/`K`/`T` 器件，并引入 VACASK 风格 KCL 电流残差收敛判据。
 
 ### 9.4 工程经验与数值收敛排坑录（Phase 0–5B 审计沉淀）
 本节记录 Phase 0–5B 双模型审计（DeepSeek + GPT）与基准对拍中暴露并修复的关键数值与工程坑，供后续迭代防回归：

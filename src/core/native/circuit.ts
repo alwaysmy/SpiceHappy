@@ -155,6 +155,7 @@ export class NativeCircuit {
   /** @internal */ readonly indIdx = new Map<NativeElement, number>();
   /** @internal */ readonly realFactory: () => SparseSolver;
   /** @internal */ readonly complexFactory: () => ComplexSparseSolver;
+  /** @internal */ readonly hasCustomRealFactory: boolean;
   /** @internal */ readonly maxNewton: number;
   /** @internal */ readonly ownsSolvers: boolean;
   /** @internal */ readonly denseFastThreshold: number;
@@ -275,6 +276,7 @@ export class NativeCircuit {
     this.inds.forEach((e, i) => this.indIdx.set(e, i));
     this.realFactory = opts.createRealSolver ?? (() => new DenseSolver());
     this.complexFactory = opts.createComplexSolver ?? (() => new DenseComplexSolver());
+    this.hasCustomRealFactory = opts.createRealSolver !== undefined;
     this.maxNewton = opts.maxNewtonIterations ?? 200;
     this.ownsSolvers = opts.ownsSolvers !== false;
     const hasCustomFactory = opts.createRealSolver !== undefined || opts.createComplexSolver !== undefined;
