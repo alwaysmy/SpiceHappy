@@ -929,7 +929,8 @@ export function solveAc(this: NativeCircuit, freqs: ArrayLike<number>): AcResult
 
 /** Log/linear sweep matching SPICE `.ac dec|oct|lin`. */
 export function acSweep(this: NativeCircuit, fmin: number, fmax: number, ppd = 10, scale: 'dec' | 'oct' | 'lin' = 'dec'): AcResult {
-  if (!(fmin > 0) || !(fmax > fmin)) throw new Error('AC sweep needs 0 < fmin < fmax');
+  if (!(fmin > 0) || !(fmax >= fmin)) throw new Error('AC sweep needs 0 < fmin <= fmax');
+  if (fmax === fmin) return solveAc.call(this, [fmin]);
   let freqs: number[];
   if (scale === 'lin') {
     const points = Math.max(2, ppd);

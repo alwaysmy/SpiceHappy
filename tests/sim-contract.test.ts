@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rm } from 'node:fs/promises';
 import { planSimulation } from '../src/core/sim/split.js';
 import { simulate } from '../src/core/sim/execute.js';
-import { NATIVE_CAPABILITIES } from '../src/core/native/analyze.js';
+import { checkNativeEligibility, NATIVE_CAPABILITIES, runNativeAnalysis } from '../src/core/native/analyze.js';
 import { SOLVERS } from '../src/solvers/registry.js';
 import type { SpiceHappyConfig } from '../src/config.js';
 
@@ -248,5 +248,93 @@ describe('auto solver routing & comparisonVerdict', () => {
     expect(NATIVE_CAPABILITIES.features.some((f) => f.includes('Cjo'))).toBe(true);
     expect(NATIVE_CAPABILITIES.unsupported.some((u) => u.startsWith('subcircuits'))).toBe(false);
     expect(NATIVE_CAPABILITIES.unsupported.some((u) => u.includes('device junction capacitances'))).toBe(false);
+  });
+
+  it('auto routing accepts .step param, parameterized analysis cards, .save, and single-point .ac', async () => {
+    const stepNet = '* step auto\nV1 in 0 5\nR1 in out {Rval}\nR2 out 0 1k\n.step param Rval list 1k 2k\n.save v(out)\n.op\n.end\n';
+    const stepRes = await simulate({
+      circuit: { kind: 'netlist-text', name: 'step_auto.cir', text: stepNet },
+      solvers: ['auto'],
+    });
+    expect(stepRes.status).toBe('ok');
+    expect(stepRes.runs[0]?.solver).toBe('native');
+
+    const paramTranNet = '* param tran\n.param Tstop=2u\nV1 in 0 PULSE(0 1 0 10n 10n 500n 1u)\nR1 in out 1k\nC1 out 0 10p\n.tran 0 {Tstop}\n.end\n';
+    const paramRes = await simulate({
+      circuit: { kind: 'netlist-text', name: 'param_tran.cir', text: paramTranNet },
+      solvers: ['auto'],
+    });
+    expect(paramRes.status).toBe('ok');
+    expect(paramRes.runs[0]?.solver).toBe('native');
+
+    const singleAcNet = '* single ac\nV1 in 0 DC 0 AC 1\nR1 in out 1k\nC1 out 0 1u\n.ac lin 1 1k 1k\n.end\n';
+    const singleAc = runNativeAnalysis(singleAcNet, '.ac lin 1 1k 1k');
+    expect(singleAc.raw.plots[0]?.series[0]?.data.length).toBe(1);
+  });
+
+  it('auto preflight rejects .tran startup, .ic i(L) without UIC, B=I(R1), .dc R1, and explicit .options reltol', () => {
+    expect(
+      checkNativeEligibility('V1 a 0 1\nR1 a 0 1k\n.tran 1n 1u 0 1n startup\n.end\n', '.tran 1n 1u 0 1n startup').supported,
+    ).toBe(false);
+    expect(
+      checkNativeEligibility('V1 a 0 1\nL1 a 0 1m\n.ic i(L1)=1m\n.tran 1n 1u\n.end\n', '.tran 1n 1u').supported,
+    ).toBe(false);
+    expect(
+      checkNativeEligibility('V1 a 0 1\nR1 a 0 1k\nB1 b 0 V=I(R1)\nR2 b 0 1k\n.op\n.end\n', '.op').supported,
+    ).toBe(false);
+    expect(
+      checkNativeEligibility('V1 a 0 1\nR1 a 0 1k\n.dc R1 1 10 1\n.end\n', '.dc R1 1 10 1').supported,
+    ).toBe(false);
+    expect(
+      checkNativeEligibility('V1 a 0 1\nR1 a 0 1k\n.options reltol=1e-6\n.op\n.end\n', '.op').supported,
+    ).toBe(false);
+  });
+
+  it('Phase 5C-1 LTE accuracy guard: high-Q RLC and hard-switching SW+RC stay bounded', () => {
+    const rlcCard = '.tran 200n 200u uic';
+    const rlcNet = [
+      '* High-Q RLC Q=10000 adaptive path',
+      'L1 n1 0 1m',
+      'C1 n1 0 1n',
+      'R1 n1 0 10meg',
+      'Vtrig trig 0 PWL(0 0 1u 0 2u 0)',
+      'Rtrig trig 0 1meg',
+      '.ic v(n1)=1',
+      '.options method=trap',
+      rlcCard,
+      '.end',
+    ].join('\n');
+    const rlcRes = runNativeAnalysis(rlcNet, rlcCard);
+    const p = rlcRes.raw.plots[0]!;
+    const t = p.series[0]!.data;
+    const v = p.series[p.variables.findIndex((x) => x.name === 'v(n1)')]!.data;
+    const w = Math.sqrt(1e12 - 2500);
+    let maxErr = 0;
+    for (let i = 0; i < t.length; i++) {
+      const ref = Math.exp(-50 * t[i]!) * (Math.cos(w * t[i]!) - (50 / w) * Math.sin(w * t[i]!));
+      maxErr = Math.max(maxErr, Math.abs(v[i]! - ref));
+    }
+    expect(maxErr).toBeLessThan(0.6);
+
+    const swCard = '.tran 10n 2u';
+    const swNet = [
+      '* Hard-switch SW+RC Gear2',
+      'Vdc src 0 1',
+      'S1 src in ctl 0 sw1',
+      '.model sw1 SW(Ron=1 Roff=1e12 Vt=0.5 Vh=0.01)',
+      'R2 in 0 1meg',
+      'V1 ctl 0 PULSE(0 1 500n 1n 1n 500n 2u)',
+      'R1 in out 1k',
+      'C1 out 0 1p',
+      '.options method=gear',
+      swCard,
+      '.end',
+    ].join('\n');
+    const swRes = runNativeAnalysis(swNet, swCard);
+    const sp = swRes.raw.plots[0]!;
+    const sv = sp.series[sp.variables.findIndex((x) => x.name === 'v(out)')]!.data;
+    let vmax = -Infinity;
+    for (let i = 0; i < sv.length; i++) if (sv[i]! > vmax) vmax = sv[i]!;
+    expect(vmax - 1.0).toBeLessThan(3.5e-4);
   });
 });

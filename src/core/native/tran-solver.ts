@@ -640,7 +640,6 @@ export function solveTranImpl(
     const iPrev = new Float64Array(nb);
     const icPrev = new Float64Array(nc);
     const vPred = new Float64Array(n);
-    const vLtePred = new Float64Array(n);
     const vBeforePrev = new Float64Array(n);
     const vPrev2 = new Float64Array(n);
     const iBeforePrev = new Float64Array(nb);
@@ -1631,10 +1630,10 @@ export function solveTranImpl(
             const invH1 = 1 / hPrev;
             const invH2 = 1 / hPrev2;
             const quadCoeff = (hTry * (hTry + hPrev)) / (hPrev + hPrev2);
-            // Exact O(h^3) LTE ratio vs quadratic divided-difference predictor:
-            //   vi - vp = (1/6) * x''' * h * (h + h1) * (h + h1 + h2)
-            //   Trap LTE  = (1/12) * |x'''| * h^3  => factor = h^2 / (2 * (h + h1) * (h + h1 + h2))
-            //   Gear2 LTE = (h^2*(h+h1))/(6*(2h+h1)) * |x'''| => factor = h*(h+h1) / ((2h+h1)*(h+h1+h2))
+            // Leading-order O(h^3) LTE ratio vs quadratic divided-difference predictor:
+            //   vi - vp   = (1/6) * x''' * h * (h + h1) * (h + h1 + h2)
+            //   Trap LTE  = (1/12) * |x'''| * h^3                   => factor = h^2 / (2 * (h + h1) * (h + h1 + h2))
+            //   Gear2 LTE = (h^2 * (h + h1)^2) / (6 * (2h + h1)) * |x'''| => factor = h * (h + h1) / ((2h + h1) * (h + h1 + h2))
             const lteFactor = tryMethod === 'gear'
               ? (hTry * (hTry + hPrev)) / ((2 * hTry + hPrev) * (hTry + hPrev + hPrev2))
               : (hTry * hTry) / (2 * (hTry + hPrev) * (hTry + hPrev + hPrev2));
@@ -1645,9 +1644,8 @@ export function solveTranImpl(
               const d1 = (vn - vn1) * invH1;
               const d0 = (vn1 - vn2) * invH2;
               const vp = vn + hTry * d1 + quadCoeff * (d1 - d0);
-              vLtePred[i] = vp;
               const vi = solVec[i]!;
-              const scaleV = 1e-3 * Math.max(Math.abs(vi), Math.abs(vp)) + 2e-4;
+              const scaleV = 1e-3 * Math.max(Math.abs(vi), Math.abs(vp)) + 1e-4;
               const err = (Math.abs(vi - vp) * lteFactor) / scaleV;
               if (err > maxErr) maxErr = err;
             }
@@ -1660,8 +1658,8 @@ export function solveTranImpl(
               if (err > maxErr) maxErr = err;
             }
           }
-          const lteLimit = hPrev2 > 0 ? 7.0 : 8.0;
-          if (maxErr > lteLimit && hTry > hMin * 2) {
+          const lteLimit = hPrev2 > 0 ? 2.5 : 4.0;
+          if (maxErr > lteLimit) {
             lteRejects++;
             if (lteRejects >= 6) {
               // Persistent slope discontinuity / fast switching kink: damp with 1st-order BE
@@ -1669,8 +1667,8 @@ export function solveTranImpl(
               hTry = Math.max(hMin, hTry * 0.5);
             } else {
               const shrink = hPrev2 > 0
-                ? Math.max(0.25, Math.min(0.5, Math.cbrt(5.0 / maxErr)))
-                : Math.max(0.25, Math.min(0.5, Math.sqrt(5.0 / maxErr)));
+                ? Math.max(0.25, Math.min(0.5, Math.cbrt(1.5 / maxErr)))
+                : Math.max(0.25, Math.min(0.5, Math.sqrt(2.0 / maxErr)));
               hTry = Math.max(hMin, hTry * shrink);
             }
             hitBp = false;
@@ -2016,8 +2014,8 @@ export function solveTranImpl(
             // step shrinks always apply immediately to preserve LTE margin, while modest growth
             // avoids needless sparse step-matrix rebuilds and slow decay cannot stall.
             const rawFactor = ltePrevHPrev2 > 0
-              ? 0.9 * Math.cbrt(5.0 / maxErr)
-              : 0.9 * Math.sqrt(5.0 / maxErr);
+              ? 0.9 * Math.cbrt(1.8 / maxErr)
+              : 0.9 * Math.sqrt(2.5 / maxErr);
             const maxGrow = itersUsed > 14 ? 0.85 : itersUsed > 10 ? 1.2 : 1.8;
             const factor = Math.max(0.7, Math.min(maxGrow, rawFactor));
             if (factor >= 1.0 && factor <= 1.25 && hTry <= stepCap && hTry >= hMin && deadbandKeepCount < 3) {

@@ -947,7 +947,7 @@ export function preprocessNativeNetlist(
   const hasInclude = /^\s*\.(?:include|inc|lib)\b/im.test(text);
   const expanded = (opts?.baseDir || hasInclude) ? expandIncludes(text, opts?.baseDir ?? null, new Set(), 0) : text;
   // Universal dialect lowering pass (VDMOS, POLY(n), .func, LTspice A-devices, HSPICE/PSpice directives)
-  const needsDialect = /(?:^\s*\.func\b|^\s*\.model\s+\S+\s+vdmos\b|\bpoly\s*\(|^\s*a\S+\s+|^\s*\.(?:probe|post|protect|unprotect|global|backanno|width|page)\b)/im.test(expanded)
+  const needsDialect = /(?:^\s*\.func\b|^\s*\.model\s+\S+\s+vdmos\b|\bpoly\s*\(|^\s*a\S+\s+|^\s*\.(?:probe|post|protect|unprotect|global|backanno|width|page|save|print|plot)\b)/im.test(expanded)
     || Boolean(opts?.importCompactModels);
   const dialectText = needsDialect
     ? importDialectNetlist(expanded, opts?.importCompactModels ? { importCompactModels: true } : undefined).netlist

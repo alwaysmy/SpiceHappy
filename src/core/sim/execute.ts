@@ -24,9 +24,7 @@ import type { SolverMetrics } from '../validate/metrics.js';
 import { extractMetrics } from '../validate/metrics.js';
 import { compareSolverMetrics, DEFAULT_TOLERANCES, type SolverComparison } from '../validate/compare.js';
 import { routeHspiceToNgspice } from '../compat/hspice.js';
-import { parseNativeAnalysis, runNativeAnalysis } from '../native/analyze.js';
-import { parseNativeNetlist } from '../native/netlist.js';
-import { parseNativeMeasCard } from '../native/meas.js';
+import { checkNativeEligibility, runNativeAnalysis } from '../native/analyze.js';
 import type { NativeEngineOptions } from '../native/circuit.js';
 import { importLtspiceAscFile } from '../import/ltspice-asc.js';
 import { readTscInventory } from '../tina/tsc-reader.js';
@@ -100,26 +98,27 @@ const AUTO_REQUEST_ID = 'auto' as const;
 const ALL_SOLVER_IDS: readonly SimRequestedSolverId[] = [...SOLVER_IDS, NATIVE_ID, HSPICE_REQUEST_ID, AUTO_REQUEST_ID];
 const AUTO_EXTERNAL_PRIORITY: readonly SolverId[] = ['ltspice', 'ngspice', 'qspice'];
 
-/** Quick static check for whether the bundled native engine can handle this circuit. */
+/** Authoritative preflight check for whether the bundled native engine can handle this circuit. */
 function canNativeHandleCircuit(
   text: string,
   analyses: readonly PlannedAnalysis[],
   extraMeasures: readonly string[] = [],
   baseDir?: string,
+  nativeOptions?: NativeEngineOptions,
 ): boolean {
   if (!analyses.every((a) => NATIVE_ANALYSES.has(a.type))) return false;
-  if (/^\s*\.control\b/im.test(text)) return false;
-  try {
-    const net = parseNativeNetlist(text, baseDir ? { baseDir } : {});
-    for (const card of net.meas) parseNativeMeasCard(card);
-    for (const card of extraMeasures) parseNativeMeasCard(card);
-    for (const a of analyses) {
-      if (a.card) parseNativeAnalysis(a.card);
-    }
-    return true;
-  } catch {
-    return false;
+  const checkOpts = {
+    ...(baseDir ? { baseDir } : {}),
+    ...(nativeOptions ? { nativeOptions } : {}),
+  };
+  if (analyses.length === 0) {
+    return checkNativeEligibility(text, null, extraMeasures, checkOpts).supported;
   }
+  for (const a of analyses) {
+    const res = checkNativeEligibility(a.text || text, a.card || null, extraMeasures, checkOpts);
+    if (!res.supported) return false;
+  }
+  return true;
 }
 
 function parseSolvers(raw: unknown): SimRequestedSolverId[] {
@@ -395,14 +394,18 @@ export async function simulate(req: SimRequest, opts: SimulateOptions = {}): Pro
   const externalNames = externalMeasureNames(plan);
   // Native model-parameter override is an offline diagnostic switch; it may
   // arrive through the request (CLI/HTTP/MCP) or the direct API options.
-  const autoUsesNative = solvers.includes(AUTO_REQUEST_ID) && canNativeHandleCircuit(circuit.text, plan.analyses, externalMeasures, circuit.baseDir ?? undefined);
-  const needsNative = solvers.includes(NATIVE_ID) || autoUsesNative;
-  const nativeModelParamOverride =
-    needsNative && (req.nativeOptions?.allowUnsupportedModelParams === true || opts.nativeOptions?.allowUnsupportedModelParams === true);
-  const effectiveNativeOptions =
-    nativeModelParamOverride || opts.nativeOptions
-      ? { ...(opts.nativeOptions ?? {}), ...(nativeModelParamOverride ? { allowUnsupportedModelParams: true } : {}) }
+  const requestedNativeModelParamOverride =
+    req.nativeOptions?.allowUnsupportedModelParams === true || opts.nativeOptions?.allowUnsupportedModelParams === true;
+  const preflightNativeOptions =
+    requestedNativeModelParamOverride || opts.nativeOptions
+      ? { ...(opts.nativeOptions ?? {}), ...(requestedNativeModelParamOverride ? { allowUnsupportedModelParams: true } : {}) }
       : undefined;
+  const autoUsesNative =
+    solvers.includes(AUTO_REQUEST_ID) &&
+    canNativeHandleCircuit(circuit.text, plan.analyses, externalMeasures, circuit.baseDir ?? undefined, preflightNativeOptions);
+  const needsNative = solvers.includes(NATIVE_ID) || autoUsesNative;
+  const nativeModelParamOverride = needsNative && requestedNativeModelParamOverride;
+  const effectiveNativeOptions = needsNative ? preflightNativeOptions : undefined;
   const estimatedNativeElements = needsNative
     ? circuit.text.split(/\r?\n/).filter((l) => {
         const t = l.trim();

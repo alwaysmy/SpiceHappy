@@ -149,6 +149,19 @@ try {
     if ((families.get('j') ?? []).includes('cgs') && /unsupported:\s*\[[\s\S]*?jfet\/mesfet/i.test(analyzeSrc)) {
       issues.push('src/core/native/analyze.ts NATIVE_CAPABILITIES.unsupported 仍错误声称 JFET/MESFET 未实现');
     }
+    const knownIssuesDoc = read('docs/known-issues.md');
+    if ((families.get('q') ?? []).includes('ikf') && /KI-9[\s\S]*?BJT `IKF`[\s\S]*?未建模/i.test(knownIssuesDoc)) {
+      issues.push('docs/known-issues.md KI-9 仍错误声称 BJT IKF 未建模（源码已支持）');
+    }
+    if (/KI-8[\s\S]*?超出原生 MNA 子集/.test(knownIssuesDoc)) {
+      issues.push('docs/known-issues.md KI-8 仍错误声称 S/W/TABLE/IF/LIMIT 超出原生 MNA 子集');
+    }
+    if (/\.ic`?\s*只支持\s*`?v\(node\)`?\/`?i\(Lname\)`?\s*且必须配\s*UIC/.test(nativeDoc)) {
+      issues.push('docs/native-engine.md §7 仍错误声称 .ic v(node) 必须配 UIC（仅 i(L) 需要 UIC）');
+    }
+    if (/\.step`?\s*仅支持[^。\n]*与\s*`?TEMP`?\s*扫描/.test(nativeDoc)) {
+      issues.push('docs/native-engine.md §7 仍错误声称 .step 支持 TEMP 扫描（温度扫描为 .dc TEMP）');
+    }
   }
 } catch (e) {
   issues.push(`原生引擎能力矩阵对账失败: ${e.message}`);

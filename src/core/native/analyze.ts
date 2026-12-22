@@ -16,7 +16,7 @@ import { runNativeFraAnalysis } from './fra-solver.js';
 import type { TfOutVar } from './tf-noise-solver.js';
 import { applyModTrapFilter } from './tran-solver.js';
 import { extractComplexDeviceCurrents, extractRealDeviceCurrents } from './device-currents.js';
-import { evaluateNativeMeasCards, type NativeMeasurement } from './meas.js';
+import { evaluateNativeMeasCards, parseNativeMeasCard, type NativeMeasurement } from './meas.js';
 import { parseNativeNetlist, parseSpiceNumber, rescaleParsedForTemp, formatUnsupportedModelParamsError, nonDeliverableModelParamWarnings } from './netlist.js';
 import { preprocessNativeNetlist, substituteNativeCardExprs } from './preprocess.js';
 
@@ -115,6 +115,9 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
     const uic = p.some((t) => t.toLowerCase() === 'uic');
     const args = p.filter((t) => t.toLowerCase() !== 'uic');
     if (args.length < 1) throw new Error(`.tran needs at least tstop: ${trimmed}`);
+    if (args.length > 4) {
+      throw new Error(`native backend does not support extra .tran option(s) '${args.slice(4).join(' ')}': ${trimmed}`);
+    }
     const tstop = args.length === 1 ? parseNativeNumber(args[0]!) : parseNativeNumber(args[1]!);
     const rawStep = args.length === 1 ? tstop / 200 : parseNativeNumber(args[0]!);
     const tstart = args[2] ? parseNativeNumber(args[2]) : 0;
@@ -1052,4 +1055,166 @@ export function runNativeAnalysis(
     warnings: [...warningSet],
     ...(firstDiag !== undefined ? { diag: firstDiag } : {}),
   };
+}
+
+export interface NativeEligibilityResult {
+  supported: boolean;
+  reason?: string;
+}
+
+/**
+ * Authoritative preflight for `-s auto` routing. Mirrors `runNativeAnalysis`:
+ * handles `.step param` expansion, `{param}` card/measure substitution,
+ * `validateNativeAnalysis`, `NativeCircuit` dry-run construction (behavioral
+ * expression compilation & ref binding), and per-analysis semantic checks.
+ */
+export function checkNativeEligibility(
+  netlistText: string,
+  analysisCard: string | null,
+  extraMeasures: readonly string[] = [],
+  opts: { baseDir?: string; nativeOptions?: NativeEngineOptions } = {},
+): NativeEligibilityResult {
+  if (/^\s*\.control\b/im.test(netlistText)) {
+    return { supported: false, reason: '.control block is not supported by native backend' };
+  }
+  if (/^\s*\.options?\b.*\b(?:reltol|abstol|vntol|trtol|gmin|chgtol)\s*=/im.test(netlistText)) {
+    return { supported: false, reason: 'explicit solver tolerance .options (reltol/abstol/vntol/trtol/gmin/chgtol) are not supported by native backend' };
+  }
+  try {
+    const stepSpecs = parseNativeStepCards(netlistText);
+    const resolvedParams = new Map<string, number>();
+    const parseOpts = {
+      ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
+      ...(opts.nativeOptions?.allowUnsupportedModelParams ? { allowUnsupportedModelParams: true } : {}),
+    };
+
+    let parsed: ReturnType<typeof parseNativeNetlist>;
+    if (stepSpecs.length > 0) {
+      let totalCombos = 1;
+      const firstOverrides = new Map<string, number>();
+      for (const spec of stepSpecs) {
+        totalCombos *= spec.values.length;
+        if (totalCombos > 50_000) {
+          return { supported: false, reason: `.step combinations (${totalCombos}) exceed native limit of 50,000` };
+        }
+        firstOverrides.set(spec.param, spec.values[0]!);
+      }
+      const preprocessed = preprocessNativeNetlist(netlistText, {
+        ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
+        paramOverrides: firstOverrides,
+        rngSeed: 1,
+        outParams: resolvedParams,
+      });
+      parsed = parseNativeNetlist(preprocessed, {
+        ...parseOpts,
+        ignoreStep: true,
+      });
+    } else {
+      const needsParamMap =
+        (analysisCard !== null && analysisCard.includes('{')) ||
+        extraMeasures.some((m) => m.includes('{'));
+      if (needsParamMap) {
+        preprocessNativeNetlist(netlistText, {
+          ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
+          outParams: resolvedParams,
+        });
+      }
+      parsed = parseNativeNetlist(netlistText, parseOpts);
+    }
+
+    for (const card of parsed.meas) parseNativeMeasCard(card);
+    for (const card of extraMeasures) {
+      const resolvedMeas = card.includes('{') ? substituteNativeCardExprs(card, resolvedParams, 1) : card;
+      parseNativeMeasCard(resolvedMeas);
+    }
+
+    const analysis =
+      analysisCard !== null
+        ? parseNativeAnalysis(analysisCard.includes('{') ? substituteNativeCardExprs(analysisCard, resolvedParams, 1) : analysisCard)
+        : null;
+
+    if (analysis !== null) {
+      validateNativeAnalysis(parsed, analysis, opts.nativeOptions ?? {});
+    }
+
+    // Dry-run circuit construction validates behavioral expressions, K/F/H bindings,
+    // and branch current references before committing `-s auto` to native.
+    const circuit = new NativeCircuit(parsed, opts.nativeOptions ?? {});
+
+    if (analysis !== null) {
+      if (analysis.kind === 'tran') {
+        const dtEff = analysis.tmax !== null ? Math.min(analysis.tstep, analysis.tmax) : analysis.tstep;
+        const steps = Math.max(1, Math.round(analysis.tstop / dtEff));
+        if (steps > 5_000_000) {
+          return { supported: false, reason: `transient needs ${steps} steps (exceeds native limit)` };
+        }
+      } else if (analysis.kind === 'ac') {
+        if (circuit.totalBehDdt > 0 || circuit.totalBehIdt > 0) {
+          return { supported: false, reason: '.ac does not support time-derivative/integral behavioral operators (ddt/idt/sdt)' };
+        }
+      } else if (analysis.kind === 'dc') {
+        const sourceNames = new Set(
+          parsed.elements.filter((e) => e.kind === 'V' || e.kind === 'I').map((e) => e.name.toUpperCase()),
+        );
+        const axes: NativeDcSweepAxis[] = [
+          { source: analysis.source, start: analysis.start, stop: analysis.stop, step: analysis.step },
+          ...(analysis.outer ? [analysis.outer] : []),
+        ];
+        let totalPoints = 1;
+        for (const ax of axes) {
+          const up = ax.source.toUpperCase();
+          if (up !== 'TEMP' && !sourceNames.has(up)) {
+            return { supported: false, reason: `.dc sweep source '${ax.source}' is not an independent V/I source` };
+          }
+          if (!Number.isFinite(ax.start) || !Number.isFinite(ax.stop) || !Number.isFinite(ax.step) || ax.step === 0) {
+            return { supported: false, reason: '.dc step must be finite and non-zero' };
+          }
+          const span = (ax.stop - ax.start) / ax.step;
+          if (span < -1e-9) return { supported: false, reason: '.dc start/stop/step have inconsistent signs' };
+          const pts = Math.floor(Math.max(0, span) + 1e-9) + 1;
+          if (pts > 100_000) return { supported: false, reason: `.dc needs ${pts} points (exceeds native limit)` };
+          if (up === 'TEMP' && (ax.start <= -273.15 || ax.stop <= -273.15)) {
+            return { supported: false, reason: 'invalid .dc TEMP sweep range' };
+          }
+          totalPoints *= pts;
+        }
+        if (totalPoints > 100_000) {
+          return { supported: false, reason: `.dc needs ${totalPoints} points (exceeds native limit)` };
+        }
+      } else if (analysis.kind === 'tf' || analysis.kind === 'noise') {
+        const inUp = analysis.inSrc.toUpperCase();
+        const hasIn = parsed.elements.some((e) => (e.kind === 'V' || e.kind === 'I') && e.name.toUpperCase() === inUp);
+        if (!hasIn) {
+          return { supported: false, reason: `.${analysis.kind} input source '${analysis.inSrc}' not found` };
+        }
+        const nodeSet = new Set(circuit.nodes);
+        const checkNode = (nm: string): boolean => nm === '' || nm === '0' || nm === 'gnd' || nodeSet.has(nm.toLowerCase());
+        if (analysis.kind === 'tf') {
+          if (analysis.outVar.kind === 'v') {
+            if (!checkNode(analysis.outVar.pos) || (analysis.outVar.neg !== null && !checkNode(analysis.outVar.neg))) {
+              return { supported: false, reason: '.tf output node not found in circuit' };
+            }
+          } else {
+            const outUp = analysis.outVar.source.toUpperCase();
+            const hasOutBranch = parsed.elements.some((e) => (e.kind === 'V' || e.kind === 'L') && e.name.toUpperCase() === outUp);
+            if (!hasOutBranch) {
+              return { supported: false, reason: `.tf output current source '${analysis.outVar.source}' has no DC branch row` };
+            }
+          }
+        } else {
+          if (!checkNode(analysis.outPos) || (analysis.outNeg !== null && !checkNode(analysis.outNeg))) {
+            return { supported: false, reason: '.noise output node not found in circuit' };
+          }
+        }
+      } else if (analysis.kind === 'fra') {
+        if (!(parsed.fraAnalyzers ?? []).some((a) => a.enabled)) {
+          return { supported: false, reason: '.fra requires at least one enabled @ analyzer' };
+        }
+      }
+    }
+
+    return { supported: true };
+  } catch (err) {
+    return { supported: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }

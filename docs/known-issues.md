@@ -10,8 +10,8 @@
 |---|---|---|---|
 | **KI-2** | `native` 无 `.model` 卡的 D/Q/M | 紧凑网表若直接写 `Q1 c b 0 NPN Is=1e-14` 而省略 `.model`，原生引擎允许按隐式族名解析；但外部求解器（LTspice / ngspice）要求显式 `.model`。 | 交付网表请始终声明完整 `.model` 卡，以确保多求解器可移植性。 |
 | **KI-3** | 历史 Python 原型 | 仓库早期存在独立 Python 原型脚本，与当前 TypeScript + WASM 引擎无代码共享。 | 生产与回归统一以 `src/core/native/`（TS + WASM SuiteSparse KLU 2.3.6 / Eigen 3.4.0 回退）为准。 |
-| **KI-8** | 高阶厂商行为宏模型（外部厂商样本 `buf634a.lib` / `ad8330.cir`，未入库） | 含通用 `S`/`W` 压控/流控开关、`G/E TABLE` 分段查表或非线性 `VALUE={IF/LIMIT/10**}` 行为源的复杂厂商宏模型超出原生 MNA 子集（外部独立环境观察：`buf634a.lib` 在 Linux `ngspice-39` 亦报 `exit(1)`、在 `LTspice 26.1.1` 通过；该样本与版本均不在本仓库内）。 | 原生引擎显式 fail-closed；含上述器件的网表请通过 `-s ltspice`（或 `-s auto`）路由至外部求解器。 |
-| **KI-9** | 高阶器件模型与实例级参数 | 实例级 `TEMP`、MOS `Level ≠ 1`（BSIM/Level 2/3）、MOS `RD`/`RS`/`RSH`/`CJSW`/`MJSW`、BJT `IKF` 等高阶模型参数未建模（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Cje`/`Cjc`/`Tf`/`Tr`、J/Z `Rd`/`Rs`/`Cgs`/`Cgd`/`AREA`/`M` 与 LTspice `VDMOS` 均已原生支持）。 | 默认严格 **fail-closed**，列出具体模型/参数/影响与外部求解器建议；离线诊断开关 `--allow-unsupported-model-params` 仅用于排查且结果标记 `NON-DELIVERABLE`。 |
+| **KI-8** | 高阶厂商行为宏模型精度验收（外部厂商样本 `buf634a.lib` / `ad8330.cir`，未入库） | `S`/`W` 压控/流控开关、`G/E TABLE` 分段查表、`VALUE={IF/LIMIT/pwr/10**}` 行为源均已在原生引擎实现，本机归档 `buf634a.lib` 与 `ad8330.cir` 已可原生展开并运行；尚未入库与 LTspice 做逐项精度门禁对拍，部分厂商宏模型可能用到的扩展表达式函数（如 `uramp`/`sgn`/`floor`/`ceil` 或 B 源 `V=TABLE(...)`）仍未支持。 | 命中未支持表达式函数或参数时原生显式 fail-closed，`-s auto` 自动路由至 LTspice / ngspice；交付级厂商宏模型建议与 `-s ltspice` 交叉比对。 |
+| **KI-9** | 高阶器件模型与实例级参数 | 实例级 `TEMP`、MOS `Level ≠ 1`（BSIM/Level 2/3）、普通 Level-1 MOS `RD`/`RS`/`RSH`/`CJSW`/`MJSW` 等高阶模型参数未建模（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Ikf`/`Ikr`/`Cje`/`Cjc`/`Tf`/`Tr`、J/Z `Rd`/`Rs`/`Cgs`/`Cgd`/`AREA`/`M` 与 LTspice `VDMOS` 含 `Rd`/`Rs`/`Rg`/`Rb` 均已原生支持）。 | 默认严格 **fail-closed**，列出具体模型/参数/影响与外部求解器建议；离线诊断开关 `--allow-unsupported-model-params` 仅用于排查且结果标记 `NON-DELIVERABLE`。 |
 
 ---
 

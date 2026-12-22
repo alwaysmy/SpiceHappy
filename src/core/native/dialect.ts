@@ -287,7 +287,7 @@ function lowerCompactMosModel(line: string): { line: string; note: string } | nu
   };
 }
 
-const BENIGN_DIRECTIVES = /^\.(probe|post|protect|unprotect|global|backanno|width|page)\b/i;
+const BENIGN_DIRECTIVES = /^\.(probe|post|protect|unprotect|global|backanno|width|page|save|print|plot)\b/i;
 
 /**
  * Run the universal SPICE dialect lowering pass on a netlist string.
