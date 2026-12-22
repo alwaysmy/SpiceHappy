@@ -150,7 +150,7 @@ export type NativeModelFamily = 'd' | 'q' | 'm' | 'vdmos' | 's' | 'w' | 'r' | 'j
 export const NATIVE_SUPPORTED_MODEL_PARAMS: Readonly<Record<NativeModelFamily, readonly string[]>> = {
   d: ['is', 'n', 'bv', 'ibv', 'rs', 'cjo', 'vj', 'm', 'tt', 'fc', 'tnom', 'xti', 'eg', 'kf', 'af'],
   q: ['is', 'bf', 'br', 'vaf', 'var', 'ikf', 'ikr', 'ise', 'ne', 'isc', 'nc', 'nf', 'nr', 'rb', 'rc', 're', 'cje', 'vje', 'mje', 'cjc', 'vjc', 'mjc', 'fc', 'tf', 'tr', 'itf', 'vtf', 'xtf', 'tnom', 'xti', 'eg', 'xtb', 'kf', 'af'],
-  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc', 'tnom', 'kf', 'af'],
+  m: ['vto', 'kp', 'lambda', 'w', 'l', 'gamma', 'phi', 'is', 'ld', 'tox', 'cgso', 'cgdo', 'cgbo', 'cbd', 'cbs', 'pb', 'vj', 'mj', 'fc', 'rd', 'rs', 'tnom', 'kf', 'af'],
   vdmos: ['nchan', 'pchan', 'vto', 'kp', 'lambda', 'mtriode', 'rd', 'rs', 'rg', 'rb', 'is', 'n', 'bv', 'ibv', 'cjo', 'vj', 'm', 'fc', 'tt', 'cgdmax', 'cgdmin', 'a', 'cgs', 'tnom', 'xti', 'eg', 'kf', 'af'],
   s: ['ron', 'roff', 'von', 'voff', 'vt', 'vh'],
   w: ['ron', 'roff', 'ion', 'ioff', 'it', 'ih'],
@@ -798,7 +798,7 @@ export function formatUnsupportedModelParamsError(issues: readonly NativeModelPa
   const lines = [
     `native backend cannot run${analysisKind ? ` .${analysisKind}` : ''} with unsupported model/instance parameters (fail-closed by default):`,
     ...issues.map((issue) => `  - ${describeIssue(issue)}`),
-    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Tnom), J/Z[NJF/PJF/NMF/PMF](Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc); everything else is unmodelled.',
+    'Native models support D(Is,N,BV,IBV,Rs,Cjo,Vj,M,Tt,Fc,Tnom,Xti,Eg), Q[NPN/PNP](Is,Bf,Br,Vaf,Var,Ikf,Ikr,Ise,Ne,Isc,Nc,Nf,Nr,Rb,Rc,Re,Cje,Vje,Mje,Cjc,Vjc,Mjc,Fc,Tf,Tr,Itf,Vtf,Xtf,Tnom,Xti,Eg,Xtb), M[NMOS/PMOS](Vto,Kp,Lambda,W,L,Ld,Gamma,Phi,Tox,Cgso,Cgdo,Cgbo,Cbd,Cbs,Pb,Mj,Fc,Is,Rd,Rs,Tnom), J/Z[NJF/PJF/NMF/PMF](Vto,Beta,Lambda,Alpha,B,Is,Rd,Rs,Pb,Cgs,Cgd,Fc,Tnom,Betatce,Vtotc); everything else is unmodelled.',
     'Use LTspice/ngspice for this circuit. OFFLINE DIAGNOSTICS ONLY: set allowUnsupportedModelParams=true (CLI `--allow-unsupported-model-params`) to downgrade this to a warning — such results are NOT deliverable and must not be used for benchmarks or releases.',
   ];
   return lines.join('\n');
@@ -1594,6 +1594,51 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     jfetParasiticResistors.set(e.name, rec);
   }
   if (jfetResistors.length > 0) elements.push(...jfetResistors);
+
+  // Expand ordinary Level-1 MOSFET parasitic drain/source resistances (Rd/Rs > 0)
+  // into internal series resistors scaled by 1/M (standard SPICE3f5 topology).
+  // VDMOS is already expanded above along with Rg and body diode.
+  const mosResistors: NativeElement[] = [];
+  for (const e of elements) {
+    if (e.kind !== 'M' || e.model === undefined) continue;
+    const model = models.get(e.model);
+    if (model?.type === 'vdmos') continue;
+    const rd = e.params['rd'] ?? model?.params['rd'] ?? 0;
+    const rs = e.params['rs'] ?? model?.params['rs'] ?? 0;
+    if (!Number.isFinite(rd) || rd < 0) {
+      throw new Error(`M element ${e.name}: RD must be >= 0 (got ${rd})`);
+    }
+    if (!Number.isFinite(rs) || rs < 0) {
+      throw new Error(`M element ${e.name}: RS must be >= 0 (got ${rs})`);
+    }
+    if (rd === 0 && rs === 0) continue;
+    const mult = e.params['m'] ?? 1;
+    if (!Number.isFinite(mult) || mult <= 0) {
+      throw new Error(`M element ${e.name}: multiplier M must be > 0 (got ${mult})`);
+    }
+    const lower = e.name.toLowerCase();
+    if (rd > 0) {
+      const effRd = rd / mult;
+      if (!Number.isFinite(effRd) || effRd <= 0) {
+        throw new Error(`M element ${e.name}: scaled RD=${effRd} is not finite`);
+      }
+      const di = allocUniqueNode(`__m_${lower}_di`);
+      const rdName = allocUniqueName(`R__M_RD_${e.name}`);
+      mosResistors.push({ kind: 'R', name: rdName, nodes: [e.nodes[0]!, di], value: effRd, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[0] = di;
+    }
+    if (rs > 0) {
+      const effRs = rs / mult;
+      if (!Number.isFinite(effRs) || effRs <= 0) {
+        throw new Error(`M element ${e.name}: scaled RS=${effRs} is not finite`);
+      }
+      const si = allocUniqueNode(`__m_${lower}_si`);
+      const rsName = allocUniqueName(`R__M_RS_${e.name}`);
+      mosResistors.push({ kind: 'R', name: rsName, nodes: [e.nodes[2]!, si], value: effRs, params: {}, acMag: 0, acPhase: 0 });
+      e.nodes[2] = si;
+    }
+  }
+  if (mosResistors.length > 0) elements.push(...mosResistors);
 
   // `.ic` / `.nodeset` 的目标必须在电路里真实存在（fail-closed，不静默忽略）。
   // 注意 `+` 续行已在扫描前拼接，多行 `.ic` 的每个条目都会在这里校验。

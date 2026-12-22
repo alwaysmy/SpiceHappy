@@ -272,9 +272,12 @@ describe('auto solver routing & comparisonVerdict', () => {
     expect(singleAc.raw.plots[0]?.series[0]?.data.length).toBe(1);
   });
 
-  it('auto preflight rejects .tran startup, .ic i(L) without UIC, B=I(R1), .dc R1, and explicit .options reltol', () => {
+  it('auto preflight rejects unknown .tran flags, .ic i(L) without UIC, B=I(R1), .dc R1, and explicit .options reltol', () => {
     expect(
-      checkNativeEligibility('V1 a 0 1\nR1 a 0 1k\n.tran 1n 1u 0 1n startup\n.end\n', '.tran 1n 1u 0 1n startup').supported,
+      checkNativeEligibility('* ok startup\nV1 a 0 1\nR1 a 0 1k\n.tran 1n 1u 0 1n startup\n.end\n', '.tran 1n 1u 0 1n startup').supported,
+    ).toBe(true);
+    expect(
+      checkNativeEligibility('* bad flag\nV1 a 0 1\nR1 a 0 1k\n.tran 1n 1u 0 1n bogus\n.end\n', '.tran 1n 1u 0 1n bogus').supported,
     ).toBe(false);
     expect(
       checkNativeEligibility('V1 a 0 1\nL1 a 0 1m\n.ic i(L1)=1m\n.tran 1n 1u\n.end\n', '.tran 1n 1u').supported,
@@ -288,6 +291,73 @@ describe('auto solver routing & comparisonVerdict', () => {
     expect(
       checkNativeEligibility('V1 a 0 1\nR1 a 0 1k\n.options reltol=1e-6\n.op\n.end\n', '.op').supported,
     ).toBe(false);
+  });
+
+  it('Level-1 MOS RD/RS parasitic resistances match explicit external resistors and fail closed on negative values', () => {
+    const internalNet = [
+      '* MOS Level-1 internal RD/RS',
+      'Vdd dd 0 5',
+      'Vg g 0 3',
+      'M1 dd g 0 0 NMOS_RDRS',
+      '.model NMOS_RDRS NMOS(Level=1 Vto=1 Kp=2m RD=50 RS=25)',
+      '.op',
+      '.end',
+    ].join('\n');
+    const externalNet = [
+      '* MOS Level-1 explicit external RD/RS',
+      'Vdd dd 0 5',
+      'Vg g 0 3',
+      'Rd dd di 50',
+      'Rs si 0 25',
+      'M1 di g si 0 NMOS_IDEAL',
+      '.model NMOS_IDEAL NMOS(Level=1 Vto=1 Kp=2m)',
+      '.op',
+      '.end',
+    ].join('\n');
+    const ri = runNativeAnalysis(internalNet, '.op').raw.plots[0]!;
+    const re = runNativeAnalysis(externalNet, '.op').raw.plots[0]!;
+    const idi = ri.series[ri.variables.findIndex((v) => v.name === 'i(vdd)')]!.data[0]!;
+    const ide = re.series[re.variables.findIndex((v) => v.name === 'i(vdd)')]!.data[0]!;
+    expect(Math.abs(idi)).toBeGreaterThan(1e-3);
+    expect(idi).toBeCloseTo(ide, 9);
+
+    const negNet = [
+      '* MOS negative RD',
+      'Vdd dd 0 5',
+      'Vg g 0 3',
+      'M1 dd g 0 0 NMOS_NEG',
+      '.model NMOS_NEG NMOS(Level=1 Vto=1 Kp=2m RD=-1)',
+      '.op',
+      '.end',
+    ].join('\n');
+    expect(() => runNativeAnalysis(negNet, '.op')).toThrow(/RD must be >= 0/i);
+  });
+
+  it('.tran startup ramps independent DC sources 0 -> Vdc over 20 us and warns on .nodeset', () => {
+    const net = [
+      '* .tran startup test',
+      'V1 in 0 10',
+      'R1 in 0 1k',
+      '.nodeset v(in)=10',
+      '.tran 1u 40u startup',
+      '.end',
+    ].join('\n');
+    const res = runNativeAnalysis(net, '.tran 1u 40u startup');
+    expect(res.warnings.some((w) => /\.nodeset ignored/i.test(w))).toBe(true);
+    const p = res.raw.plots[0]!;
+    const t = p.series[0]!.data;
+    const v = p.series[p.variables.findIndex((x) => x.name === 'v(in)')]!.data;
+    const at = (target: number) => {
+      let best = 0;
+      for (let i = 1; i < t.length; i++) {
+        if (Math.abs(t[i]! - target) < Math.abs(t[best]! - target)) best = i;
+      }
+      return v[best]!;
+    };
+    expect(at(0)).toBeCloseTo(0, 6);
+    expect(at(10e-6)).toBeCloseTo(5, 2);
+    expect(at(20e-6)).toBeCloseTo(10, 3);
+    expect(at(35e-6)).toBeCloseTo(10, 3);
   });
 
   it('Phase 5C-1 LTE accuracy guard: high-Q RLC and hard-switching SW+RC stay bounded', () => {

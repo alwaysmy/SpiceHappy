@@ -37,7 +37,7 @@ fail-closed**（见 §1.3，v0.13.2 起不再"warning 后继续按简化模型�
 | 卡片 | 支持 | 备注 |
 |---|---|---|
 | `.op` | ✅ | 工作点；未写分析卡时默认执行 |
-| `.tran tstep tstop [tstart [tmax]] [UIC]` | ✅ | 默认 LTE 自适应步长（支持 `.options method=trap\|modtrap\|gear\|be` + 断点锁定 + 步长折半重试，也支持固定步长）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制最大步长；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），t=0 采样取满足源/网络约束的一致性初值 |
+| `.tran tstep tstop [tstart [tmax]] [UIC] [startup]` | ✅ | 默认 LTE 自适应步长（支持 `.options method=trap\|modtrap\|gear\|be` + 断点锁定 + 步长折半重试，也支持固定步长）；`tstart` 只裁剪输出窗口（采样 ≥ tstart），`tmax` 钳制最大步长；`UIC` 时电容初压/电感初流默认 0（可由 `.ic` 指定），`startup` 复用 LTspice 语义（独立直流源在 `0→20 µs` 线性爬坡并从零初态起步，等价 `UIC`） |
 | `.fra [startup]` | ✅ | LTspice 24 兼容的时域频率响应分析（`@` 注入源 / `&` 探针、`dec/oct/lin/flist/fcoarse`、分段 `nmax`、斜坡 `pp`、环路增益/输出阻抗与相位/增益裕度） |
 | `.ic v(node)=x [i(L)=y …]` / `.nodeset v(node)=x` | ✅ | `.ic v(node)=x` 同时支持无 UIC（DC 瞬态初值 Norton 钳位）与 `UIC`（电容初压由两端节点电压差决定）；`.ic i(L)=y` 仅支持 `UIC`（无 UIC 时 fail-closed）；`.nodeset` = DC 工作点 Newton 初值猜测，详见 §1.2 |
 | `.ac dec|oct|lin N fstart fstop` | ✅ | 线性器件（含 `K` 互感、`T` 精确频域传输线）+ D/Q/M/J/Z/S/W/B 在 DC 工作点线性化小信号 AC（含 D `Cjo/Vj/M/Fc/Tt`、Q `Cje/Cjc/Tf/Tr`、M Meyer/结电容、J/Z `Cgs/Cgd/Pb/Fc`） |
@@ -164,7 +164,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 |---|---|---|
 | D（二极管） | `Is`, `N`, `BV`, `IBV`, `Rs`, `Cjo`, `Vj`, `M`, `Tt`, `Fc`, `Tnom`, `Xti`, `Eg`, `Kf`, `Af` | 指数模型 + 连续反向击穿 + `Rs` 内部串联电阻展开 + SPICE3 电荷守恒结电容/渡越时间（AC & 瞬态）+ 温度缩放 + 散粒/闪烁噪声 |
 | Q（**NPN & PNP**） | `Is`, `Bf`, `Br`, `Vaf`, `Var`, `Ikf`, `Ikr`, `Ise`, `Ne`, `Isc`, `Nc`, `Nf`, `Nr`, `Rb`, `Rc`, `Re`, `Cje`, `Vje`, `Mje`, `Cjc`, `Vjc`, `Mjc`, `Fc`, `Tf`, `Tr`, `Itf`, `Vtf`, `Xtf`, `Tnom`, `Xti`, `Eg`, `Xtb`, `Kf`, `Af` | Gummel-Poon（含 Early/大注入/非理想复合/`Rb`/`Rc`/`Re`/结电容与渡越时间/温度缩放/散粒与闪烁噪声）；完整支持 NPN & PNP 极性 |
-| M（**NMOS & PMOS / VDMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Ld`, `Gamma`, `Phi`, `Tox`, `Cgso`, `Cgdo`, `Cgbo`, `Cbd`, `Cbs`, `Pb`, `Mj`, `Fc`, `Is`, `Tnom`, `Kf`, `Af`（及 VDMOS 参数） | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ Meyer/结电容 + 温度缩放 + 沟道热/闪烁噪声（NLEV=2）+ LTspice VDMOS |
+| M（**NMOS & PMOS / VDMOS**） | `Level=1`, `Vto`, `Kp`, `Lambda`, `W`, `L`, `Ld`, `Gamma`, `Phi`, `Tox`, `Cgso`, `Cgdo`, `Cgbo`, `Cbd`, `Cbs`, `Pb`, `Mj`, `Fc`, `Is`, `Rd`, `Rs`, `Tnom`, `Kf`, `Af`（及 VDMOS 参数） | Shichman-Hodges Level 1 + `W`/`L` 几何缩放 + `Gamma`/`Phi` 体效应（含 `gmb`）+ `Rd`/`Rs` 内部串联电阻展开 + Meyer/结电容 + 温度缩放 + 沟道热/闪烁噪声（NLEV=2）+ LTspice VDMOS |
 | J / Z（**NJF/PJF/NMF/PMF**） | `Vto`, `Beta`, `Lambda`, `Alpha`, `B`, `Is`, `Rd`, `Rs`, `Pb`, `Cgs`, `Cgd`, `Fc`, `Tnom`, `Betatce`, `Vtotc`, `Kf`, `Af` | Shichman-Hodges JFET / Statz MESFET + `Rd`/`Rs` 寄生电阻 + SPICE3f5 `Cgs`/`Cgd`/`Pb`/`Fc`（`m=0.5`）栅结电容（AC & 瞬态）+ 全量温度缩放（`Vto`/`Beta`/`Is`/`Pb`/`Cgs`/`Cgd`）+ 沟道热/闪烁噪声 + 实例 `AREA`/`M` 缩放 |
 
 **默认 fail-closed 矩阵**（任何分析 `.op` / `.dc` / `.tran` / `.ac` / `.tf` / `.noise` 一致处理；错误信息列出
@@ -173,7 +173,7 @@ CLI/MCP/HTTP 自动可见。语义复用 `measure.ts`（时间加权 AVG/RMS、d
 | 未支持参数（示例，非全部） | 所属 | 影响 | 默认行为 |
 |---|---|---|---|
 | `CJSW`/`MJSW`/`PB`/`MJ` 侧壁电容与 `AD`/`AS`/`PD`/`PS` | M | 源漏扩散区面积/周长寄生 | **error** |
-| `RD`/`RS`/`RSH` | M | MOS 源漏寄生串联电阻（D `Rs`、Q `Rb/Rc/Re` 与 J/Z `Rd/Rs` 已支持） | **error** |
+| `RSH` | M | MOS 方块电阻（D `Rs`、Q `Rb/Rc/Re`、普通 Level-1 M `Rd/Rs` 与 J/Z `Rd/Rs` 已支持） | **error** |
 | `LEVEL ≠ 1`（如 Level 2/3、BSIM） | M | 高阶 MOSFET 紧凑模型（未启用 `importCompactModels` 时） | **error** |
 | 实例级 `TEMP`/`DTEMP`/`off`；非 J/Z 的 `m`/`area` | 实例 | 实例温度/面积/并联数（注：J/Z 已支持正数 `AREA`/`M`，D/Q/M 实例级 `m`/`area` 仍 error） | **error** |
 | `VCEO`/`ICRATING`/`MFG`/`VPK`/`IAVE`/`TYPE` | D/Q/M/J/Z | 器件手册标注（不影响 DC/AC/TRAN/NOISE 方程） | **warning**（列入本矩阵，不改变结果） |
@@ -319,9 +319,9 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 > 注：`.subckt`/`.param`/`.func`/`.include`、非线性 AC 小信号、LTE 自适应瞬态、通用器件（`K`/`T`/`J`/`Z`/`S`/`W`/`B`/`A`/`VDMOS`/`POLY(n)`）、`EXP`/`SFFM` 波形以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
 
 - `.meas` 支持 §1.1 的常用子集（`MAX`/`MIN`/`PP`/`AVG`/`RMS`/`INTEG`/`FINAL`/`WHEN`/`FIND`/`DERIV`/`TRIG-TARG`）；`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
-- `.pz` / `.control` / `.tran ... startup`（`.tf`、`.noise`、`.fra` 均已原生支持；`.step` 支持 `.step param ...` 与 `.step temp ...` 线性/`list`/`oct`/`dec` 扫描；温度扫描亦可通过 `.dc TEMP` 支持；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
+- `.pz` / `.control`（`.tran ... startup`、`.tf`、`.noise`、`.fra` 均已原生支持；`.step` 支持 `.step param ...` 与 `.step temp ...` 线性/`list`/`oct`/`dec` 扫描；温度扫描亦可通过 `.dc TEMP` 支持；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
 - `AM` 调幅时域波形（`PULSE`/`SIN`/`PWL`/`EXP`/`SFFM` 已支持）。
-- 高阶器件物理：默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、普通 Level-1 MOS 源漏串联电阻 `RD`/`RS`/`RSH` 与侧壁电容 `CJSW`/`MJSW`、实例级 `TEMP`（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Ikf`/`Ikr`/`Cje`/`Cjc`/`Tf`/`Tr`、MOS Level-1 Meyer/结电容、LTspice `VDMOS` 含 `Rd`/`Rs`/`Rg`/`Rb` 与 J/Z `Rd`/`Rs`/`Cgs`/`Cgd` 均已原生支持）。
+- 高阶器件物理：默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、普通 Level-1 MOS 方块电阻 `RSH` 与侧壁电容 `CJSW`/`MJSW`、实例级 `TEMP`（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Ikf`/`Ikr`/`Cje`/`Cjc`/`Tf`/`Tr`、普通 Level-1 MOS `Rd`/`Rs` 与 Meyer/结电容、LTspice `VDMOS` 含 `Rd`/`Rs`/`Rg`/`Rb` 与 J/Z `Rd`/`Rs`/`Cgs`/`Cgd` 均已原生支持）。
 - `.ic` 只支持 `v(node)`（无 UIC 支持 Norton 钳位，有 UIC 设电容初压）与 `i(Lname)`（必须配 `UIC`，无 UIC 时 fail-closed）；`.nodeset` 只支持 `v(node)`；差分 `v(a,b)` 与未列出的 `.ic` 形式 fail-closed。
 
 这些路径全部 **fail-closed**：给出可执行的错误信息，不会静默近似；使用 `-s auto` 时会自动路由至 LTspice / ngspice。

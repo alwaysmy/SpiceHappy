@@ -49,7 +49,7 @@ export interface NativeDcSweepAxis {
 
 export type NativeAnalysis =
   | { kind: 'op' }
-  | { kind: 'tran'; tstep: number; tstop: number; tstart: number; tmax: number | null; uic: boolean }
+  | { kind: 'tran'; tstep: number; tstop: number; tstart: number; tmax: number | null; uic: boolean; startup: boolean }
   | { kind: 'ac'; scale: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number }
   | { kind: 'dc'; source: string; start: number; stop: number; step: number; outer?: NativeDcSweepAxis }
   | { kind: 'tf'; outVar: TfOutVar; inSrc: string }
@@ -113,7 +113,11 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
 
   if (kind === 'tran') {
     const uic = p.some((t) => t.toLowerCase() === 'uic');
-    const args = p.filter((t) => t.toLowerCase() !== 'uic');
+    const startup = p.some((t) => t.toLowerCase() === 'startup');
+    const args = p.filter((t) => {
+      const low = t.toLowerCase();
+      return low !== 'uic' && low !== 'startup';
+    });
     if (args.length < 1) throw new Error(`.tran needs at least tstop: ${trimmed}`);
     if (args.length > 4) {
       throw new Error(`native backend does not support extra .tran option(s) '${args.slice(4).join(' ')}': ${trimmed}`);
@@ -130,7 +134,7 @@ export function parseNativeAnalysis(card: string): NativeAnalysis {
     if (!(tstart >= 0)) throw new Error(`.tran tstart must be >= 0: ${trimmed}`);
     if (tstart >= tstop) throw new Error(`.tran tstart (${tstart}) must be smaller than tstop (${tstop}): ${trimmed}`);
     if (tmax !== null && !(tmax > 0)) throw new Error(`.tran tmax must be positive: ${trimmed}`);
-    return { kind: 'tran', tstep, tstop, tstart, tmax, uic };
+    return { kind: 'tran', tstep, tstop, tstart, tmax, uic, startup };
   }
 
   if (kind === 'ac') {
@@ -451,7 +455,7 @@ export function validateNativeAnalysis(
   }
   const icSpecified = parsed.ic.nodeVoltages.size > 0 || parsed.ic.inductorCurrents.size > 0;
   if (icSpecified) {
-    if (analysis.kind === 'tran' && !analysis.uic && parsed.ic.inductorCurrents.size > 0) {
+    if (analysis.kind === 'tran' && !analysis.uic && !analysis.startup && parsed.ic.inductorCurrents.size > 0) {
       throw new Error(
         'native backend: .ic i(L) requires UIC on the .tran card (e.g. `.tran <tstep> <tstop> UIC`); ' +
           'inductor initial currents are only applied with UIC',
@@ -461,8 +465,12 @@ export function validateNativeAnalysis(
       warnings.push('.ic ignored: only a transient analysis uses initial conditions');
     }
   }
-  if (parsed.nodeset.size > 0 && analysis.kind === 'tran' && analysis.uic) {
-    warnings.push('.nodeset ignored: UIC transient skips the DC operating point (nodeset is a DC initial guess only)');
+  if (parsed.nodeset.size > 0 && analysis.kind === 'tran' && (analysis.uic || analysis.startup)) {
+    warnings.push(
+      analysis.uic
+        ? '.nodeset ignored: UIC transient skips the DC operating point (nodeset is a DC initial guess only)'
+        : '.nodeset ignored: startup transient skips the DC operating point (nodeset is a DC initial guess only)',
+    );
   }
   if (parsed.nodeset.size > 0 && analysis.kind === 'ac') {
     warnings.push('.nodeset only seeds the DC operating point prior to AC linearization (no effect on linear circuits)');
@@ -531,7 +539,21 @@ export function runNativeAnalysisOn(
     return { analysis, raw, metrics, measurements, warnings };
   }
 
-  const circuit = new NativeCircuit(parsed, opts);
+  // LTspice `.tran startup`: ramp independent DC sources linearly 0 -> Vdc/Idc over 20 us,
+  // starting from zero initial state (UIC-equivalent), matching fra-solver.ts semantics.
+  const circuitNetlist =
+    analysis.kind === 'tran' && analysis.startup
+      ? {
+          ...parsed,
+          elements: parsed.elements.map((el) =>
+            (el.kind === 'V' || el.kind === 'I') && !el.source && el.value !== 0
+              ? { ...el, source: { kind: 'startup_ramp' as const, dcValue: el.value, rampTime: 20e-6 } }
+              : el,
+          ),
+        }
+      : parsed;
+
+  const circuit = new NativeCircuit(circuitNetlist, opts);
   try {
     let raw: RawFile;
     let diag: OpDiagnostics | null | undefined;
@@ -570,7 +592,7 @@ export function runNativeAnalysisOn(
       // 内部仍从 0 积分（固定步长没有稳态捷径），因此指标/波形只覆盖 [tstart, tstop]。
       const tranMethod = parsed.tranMethod ?? 'trap';
       const result = circuit.solveTran(analysis.tstop, analysis.tstep, tranMethod, {
-        uic: analysis.uic,
+        uic: analysis.uic || analysis.startup,
         ...(analysis.tstart > 0 ? { tstart: analysis.tstart } : {}),
         ...(analysis.tmax !== null ? { tmax: analysis.tmax } : {}),
         ...(tranMethod === 'modtrap' ? { deferModTrap: true } : {}),

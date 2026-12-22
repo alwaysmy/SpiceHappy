@@ -52,13 +52,13 @@ describe('native model-parameter support matrix (fail-closed default)', () => {
     expect(message).toMatch(/allowUnsupportedModelParams=true/);
   });
 
-  it('rejects unsupported Q params (IRB/RBM) and MOS params (RD/RSH)', () => {
+  it('rejects unsupported Q params (IRB/RBM) and MOS params (RSH)', () => {
     expect(() =>
       parseNativeNetlist('* q irb\nV1 c 0 5\nRb c b 1meg\nRc c out 1k\nQ1 out b 0 QN\n.model QN NPN(Is=1e-14 Bf=100 IRB=10m RBM=5)\n.op\n.end\n'),
     ).toThrow(/model qn \(npn\): irb, rbm/);
     expect(() =>
-      parseNativeNetlist('* m rd\nV1 d 0 5\nVg g 0 2\nM1 d g 0 0 MN\n.model MN NMOS(Vto=1 Kp=1m RD=10 RSH=2)\n.op\n.end\n'),
-    ).toThrow(/model mn \(nmos\): rd, rsh/);
+      parseNativeNetlist('* m rsh\nV1 d 0 5\nVg g 0 2\nM1 d g 0 0 MN\n.model MN NMOS(Vto=1 Kp=1m RD=10 RSH=2)\n.op\n.end\n'),
+    ).toThrow(/model mn \(nmos\): rsh/);
   });
 
   it('rejects instance TEMP/area/m and unsupported model types', () => {
