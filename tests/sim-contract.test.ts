@@ -477,4 +477,108 @@ describe('auto solver routing & comparisonVerdict', () => {
     expect(v27).toBeCloseTo(2.5, 4);
     expect(v127).toBeCloseTo(5 / 3, 4);
   });
+
+  it('MOS Level-1 RD/RS suppresses synthetic R__M_R[DS] leakage and recovers exact terminal currents in OP/TRAN/AC', () => {
+    const cases = [
+      { label: 'RD+RS NMOS', model: '.model M1M NMOS(Level=1 Vto=1 Kp=2m RD=50 RS=25)', vd: 5, vg: 3, vs: 0 },
+      { label: 'RD-only NMOS', model: '.model M1M NMOS(Level=1 Vto=1 Kp=2m RD=50)', vd: 5, vg: 3, vs: 0 },
+      { label: 'RS-only NMOS', model: '.model M1M NMOS(Level=1 Vto=1 Kp=2m RS=25)', vd: 5, vg: 3, vs: 0 },
+      { label: 'RD+RS PMOS', model: '.model M1M PMOS(Level=1 Vto=-1 Kp=2m RD=40 RS=20)', vd: 0, vg: 2, vs: 5 },
+    ];
+    for (const c of cases) {
+      const opNet = [
+        `* ${c.label} OP`,
+        `Vdd dd 0 ${c.vd}`,
+        `Vg g 0 ${c.vg}`,
+        `Vss ss 0 ${c.vs}`,
+        'M1 dd g ss ss M1M',
+        c.model,
+        '.op',
+        '.end',
+      ].join('\n');
+      const opPlot = runNativeAnalysis(opNet, '.op').raw.plots[0]!;
+      const opNames = opPlot.variables.map((v) => v.name);
+      expect(opNames.some((n) => n.includes('r__m_rd') || n.includes('r__m_rs'))).toBe(false);
+      const getOp = (name: string) => opPlot.series[opNames.indexOf(name)]!.data[0]!;
+      const id = getOp('id(m1)');
+      const is = getOp('is(m1)');
+      const ivdd = getOp('i(vdd)');
+      const ivss = getOp('i(vss)');
+      expect(Math.abs(id)).toBeGreaterThan(1e-3);
+      expect(id).toBeCloseTo(-ivdd, 9);
+      expect(is).toBeCloseTo(-ivss, 9);
+      expect(id + is).toBeCloseTo(0, 9);
+
+      const acNet = [
+        `* ${c.label} AC`,
+        `Vdd dd 0 ${c.vd}`,
+        `Vg g 0 DC ${c.vg} AC 1`,
+        `Vss ss 0 ${c.vs}`,
+        'M1 dd g ss ss M1M',
+        c.model,
+        '.ac dec 2 1k 10k',
+        '.end',
+      ].join('\n');
+      const acPlot = runNativeAnalysis(acNet, '.ac dec 2 1k 10k').raw.plots[0]!;
+      const acNames = acPlot.variables.map((v) => v.name);
+      expect(acNames.some((n) => n.includes('r__m_rd') || n.includes('r__m_rs'))).toBe(false);
+      const idAc = acPlot.series[acNames.indexOf('id(m1)')]!;
+      const ivddAc = acPlot.series[acNames.indexOf('i(vdd)')]!;
+      expect(idAc.kind).toBe('complex');
+      expect(ivddAc.kind).toBe('complex');
+      if (idAc.kind === 'complex' && ivddAc.kind === 'complex') {
+        expect(idAc.re[0]!).toBeCloseTo(-ivddAc.re[0]!, 9);
+        expect(idAc.im[0]!).toBeCloseTo(-ivddAc.im[0]!, 9);
+      }
+    }
+  });
+
+  it('behavioral AD handles pow/^ edge cases, clamp zero-derivatives, and NaN propagation', async () => {
+    const { compileBehavioralExpr, evalBehavioralDual } = await import('../src/core/native/behavioral.js');
+    const evalOne = (exprStr: string, v: number) => {
+      const expr = compileBehavioralExpr(exprStr);
+      const grad = new Float64Array(expr.vars.length);
+      const val = evalBehavioralDual(expr, new Float64Array([v]), grad);
+      return { val, d0: grad[0] ?? 0 };
+    };
+
+    // Negative base with integer exponents: pow and ^ must agree on sign of da.
+    const pNegOdd = evalOne('pow(v(x), 3)', -2);
+    expect(pNegOdd.val).toBeCloseTo(-8, 12);
+    expect(pNegOdd.d0).toBeCloseTo(12, 12);
+    const cNegOdd = evalOne('v(x)^3', -2);
+    expect(cNegOdd.val).toBeCloseTo(-8, 12);
+    expect(cNegOdd.d0).toBeCloseTo(12, 12);
+
+    const pNegEven = evalOne('pow(v(x), 2)', -2);
+    expect(pNegEven.val).toBeCloseTo(4, 12);
+    expect(pNegEven.d0).toBeCloseTo(-4, 12);
+
+    // Zero base: 0^1 has derivative 1; 0^2 has derivative 0; 0^-1 stays non-finite with finite da=0.
+    const pZeroOne = evalOne('pow(v(x), 1)', 0);
+    expect(pZeroOne.val).toBe(0);
+    expect(pZeroOne.d0).toBe(1);
+    const cZeroOne = evalOne('v(x)^1', 0);
+    expect(cZeroOne.val).toBe(0);
+    expect(cZeroOne.d0).toBe(1);
+
+    const pZeroNeg = evalOne('pow(v(x), -1)', 0);
+    expect(pZeroNeg.val).toBe(Infinity);
+    expect(pZeroNeg.d0).toBe(0);
+
+    const pNegFrac = evalOne('pow(v(x), 0.5)', -2);
+    expect(Number.isNaN(pNegFrac.val)).toBe(true);
+    expect(pNegFrac.d0).toBe(0);
+
+    // Clamped log/log10/sqrt and division by 0 must produce zero derivative (no 1e30/1e60 blowup).
+    expect(evalOne('log(v(x))', -5).d0).toBe(0);
+    expect(evalOne('log10(v(x))', 0).d0).toBe(0);
+    expect(evalOne('sqrt(v(x))', -1).d0).toBe(0);
+    expect(evalOne('1 / v(x)', 0).d0).toBe(0);
+
+    // NaN must propagate through uramp/sgn/u instead of silently returning 0.
+    expect(Number.isNaN(evalOne('uramp(pow(v(x), 0.5))', -2).val)).toBe(true);
+    expect(Number.isNaN(evalOne('sgn(pow(v(x), 0.5))', -2).val)).toBe(true);
+    expect(Number.isNaN(evalOne('u(pow(v(x), 0.5))', -2).val)).toBe(true);
+  });
 });

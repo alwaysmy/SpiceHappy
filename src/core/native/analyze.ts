@@ -2,8 +2,8 @@
  * Analysis cards → native engine runs → solver-agnostic RawFile + metrics
  * (+ `.meas` evaluation, see native/meas.ts).
  *
- * Supported: .op, .tran, .ac (dec/oct/lin), .dc (1D/2D linear source & TEMP sweeps).
- * `.noise/.tf/.pz` and >2D `.dc` are rejected explicitly.
+ * Supported: .op, .tran, .ac (dec/oct/lin), .dc (1D/2D linear source & TEMP sweeps),
+ * .tf, .noise, and .fra. `.pz` and >2D `.dc` are rejected explicitly.
  */
 
 import type { RawFile, RawPlot, Series } from '../raw/types.js';

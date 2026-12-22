@@ -546,6 +546,68 @@ function evalScalar(
   card: string,
 ): Outcome {
   const { start, end, axis } = indexBounds(plot, kind, range, card);
+  if (metric === 'INTEG' || metric === 'AVG' || metric === 'RMS') {
+    // Time-weighted mean/RMS/INTEG (trapezoid over the analysis axis) with exact
+    // linear-interpolated FROM/TO/TD boundary clipping — including windows that
+    // lie strictly between two adjacent sample points.
+    if (axis && plot.nPoints >= 2) {
+      const first = axis[0]!;
+      const last = axis[plot.nPoints - 1]!;
+      let winFrom = first;
+      if (range.from !== undefined) winFrom = Math.max(winFrom, range.from);
+      if (range.td !== undefined) winFrom = Math.max(winFrom, range.td);
+      let winTo = last;
+      if (range.to !== undefined) winTo = Math.min(winTo, range.to);
+      if (winTo < winFrom) {
+        if (metric === 'INTEG') {
+          return { value: null, reason: 'no swept span inside FROM/TO window for INTEG' };
+        }
+        return { value: null, reason: 'no samples inside FROM/TO window' };
+      }
+      if (winTo > winFrom) {
+        let sum = 0;
+        let sumSq = 0;
+        let total = 0;
+        for (let i = 1; i < plot.nPoints; i++) {
+          const x0 = axis[i - 1]!;
+          const x1 = axis[i]!;
+          if (x1 <= winFrom) continue;
+          if (x0 >= winTo) break;
+          const a = Math.max(x0, winFrom);
+          const b = Math.min(x1, winTo);
+          const dt = b - a;
+          if (dt <= 0) continue;
+          const segDx = x1 - x0;
+          const y0 = sampleAt(plot, resolved, i - 1);
+          const y1 = sampleAt(plot, resolved, i);
+          const va = a === x0 || segDx === 0 ? y0 : y0 + ((a - x0) / segDx) * (y1 - y0);
+          const vb = b === x1 || segDx === 0 ? y1 : y0 + ((b - x0) / segDx) * (y1 - y0);
+          sum += 0.5 * (va + vb) * dt;
+          sumSq += 0.5 * (va * va + vb * vb) * dt;
+          total += dt;
+        }
+        if (total > 0) {
+          if (metric === 'INTEG') return { value: sum };
+          return { value: metric === 'AVG' ? sum / total : Math.sqrt(sumSq / total) };
+        }
+      }
+    }
+    if (metric === 'INTEG') {
+      return { value: null, reason: 'no swept span inside FROM/TO window for INTEG' };
+    }
+    if (end < start) return { value: null, reason: 'no samples inside FROM/TO window' };
+    let acc = 0;
+    let accSq = 0;
+    let count = 0;
+    for (let i = start; i <= end; i++) {
+      const v = sampleAt(plot, resolved, i);
+      acc += v;
+      accSq += v * v;
+      count++;
+    }
+    if (count === 0) return { value: null, reason: 'no samples inside FROM/TO window' };
+    return { value: metric === 'AVG' ? acc / count : Math.sqrt(accSq / count) };
+  }
   if (end < start) return { value: null, reason: 'no samples inside FROM/TO window' };
   let min = Infinity;
   let max = -Infinity;
@@ -557,41 +619,7 @@ function evalScalar(
   if (metric === 'MAX') return { value: max };
   if (metric === 'MIN') return { value: min };
   if (metric === 'PP') return { value: max - min };
-  if (metric === 'FINAL') return { value: sampleAt(plot, resolved, end) };
-  // Time-weighted mean/RMS/INTEG (trapezoid over the analysis axis) — the same
-  // semantics as the existing transient metrics, so cross-solver comparisons of
-  // `metrics.mean/rms` and `.meas AVG/RMS` agree.
-  let sum = 0;
-  let sumSq = 0;
-  let total = 0;
-  if (axis) {
-    for (let i = Math.max(1, start + 1); i <= end; i++) {
-      const dt = axis[i]! - axis[i - 1]!;
-      const v0 = sampleAt(plot, resolved, i - 1);
-      const v1 = sampleAt(plot, resolved, i);
-      sum += 0.5 * (v0 + v1) * dt;
-      sumSq += 0.5 * (v0 * v0 + v1 * v1) * dt;
-      total += dt;
-    }
-  }
-  if (metric === 'INTEG') {
-    if (!axis || total <= 0) return { value: null, reason: 'no swept span inside FROM/TO window for INTEG' };
-    return { value: sum };
-  }
-  if (total > 0) {
-    return { value: metric === 'AVG' ? sum / total : Math.sqrt(sumSq / total) };
-  }
-  let acc = 0;
-  let accSq = 0;
-  let count = 0;
-  for (let i = start; i <= end; i++) {
-    const v = sampleAt(plot, resolved, i);
-    acc += v;
-    accSq += v * v;
-    count++;
-  }
-  if (count === 0) return { value: null, reason: 'no samples inside FROM/TO window' };
-  return { value: metric === 'AVG' ? acc / count : Math.sqrt(accSq / count) };
+  return { value: sampleAt(plot, resolved, end) };
 }
 
 function evalOne(parsed: ParsedNativeMeas, plot: RawPlot, kind: MeasAnalysisKind): Outcome {
@@ -616,18 +644,48 @@ function evalOne(parsed: ParsedNativeMeas, plot: RawPlot, kind: MeasAnalysisKind
     if (!axis || plot.nPoints < 2) return { value: null, reason: 'insufficient samples for DERIV' };
     const resolved = resolveExpr(plot, spec.expr, card);
     const n = plot.nPoints;
-    const target = spec.at;
-    if (target < axis[0]! - axisTolerance(axis[0]!) || target > axis[n - 1]! + axisTolerance(axis[n - 1]!)) {
-      fail(card, `.meas DERIV AT=${target} is outside [${axis[0]}, ${axis[n - 1]}]`);
+    const first = axis[0]!;
+    const last = axis[n - 1]!;
+    const tol = axisTolerance(first, last, spec.at);
+    if (spec.at < first - tol || spec.at > last + tol) {
+      fail(card, `.meas DERIV AT=${spec.at} is outside [${first}, ${last}]`);
     }
-    let idx = 0;
-    for (let i = 1; i < n; i++) {
-      if (axis[i]! >= target) {
-        idx = i;
+    const target = Math.min(Math.max(spec.at, first), last);
+    let hitIdx = -1;
+    let hiIdx = n - 1;
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(axis[i]! - target) <= tol) {
+        hitIdx = i;
+        break;
+      }
+      if (axis[i]! > target) {
+        hiIdx = i;
         break;
       }
     }
-    const i0 = Math.max(0, idx - 1);
+    if (hitIdx >= 0) {
+      if (hitIdx > 0 && hitIdx < n - 1) {
+        const h0 = axis[hitIdx]! - axis[hitIdx - 1]!;
+        const h1 = axis[hitIdx + 1]! - axis[hitIdx]!;
+        if (h0 > 0 && h1 > 0) {
+          const ym = sampleAt(plot, resolved, hitIdx - 1);
+          const y0 = sampleAt(plot, resolved, hitIdx);
+          const yp = sampleAt(plot, resolved, hitIdx + 1);
+          return {
+            value:
+              (-h1 / (h0 * (h0 + h1))) * ym +
+              ((h1 - h0) / (h0 * h1)) * y0 +
+              (h0 / (h1 * (h0 + h1))) * yp,
+          };
+        }
+      }
+      const i0 = hitIdx === 0 ? 0 : hitIdx - 1;
+      const i1 = hitIdx === 0 ? 1 : hitIdx;
+      const dx = axis[i1]! - axis[i0]!;
+      if (dx === 0) return { value: null, reason: 'zero axis spacing for DERIV' };
+      return { value: (sampleAt(plot, resolved, i1) - sampleAt(plot, resolved, i0)) / dx };
+    }
+    const i0 = Math.max(0, hiIdx - 1);
     const i1 = Math.min(n - 1, i0 + 1);
     const dx = axis[i1]! - axis[i0]!;
     if (dx === 0) return { value: null, reason: 'zero axis spacing for DERIV' };

@@ -221,6 +221,87 @@ describe('native .meas: SimResult integration', () => {
     expect(m?.source).toBe('external-meas');
     expect(m?.value).toBeCloseTo(VFINAL, 4);
   });
+
+  it('clips INTEG/AVG/RMS exactly at non-grid FROM/TO boundaries (including sub-interval windows)', async () => {
+    const { evaluateNativeMeasCards } = await import('../src/core/native/meas.js');
+    // Linear ramp v(x) = 2*t on coarse grid t = [0, 1, 2]
+    const plot = {
+      title: 'synthetic',
+      date: '',
+      plotName: 'Transient Analysis',
+      flags: ['real'],
+      nVariables: 2,
+      nPoints: 3,
+      variables: [
+        { index: 0, name: 'time', type: 'time' },
+        { index: 1, name: 'v(x)', type: 'voltage' },
+      ],
+      series: [
+        { kind: 'real' as const, data: new Float64Array([0, 1, 2]) },
+        { kind: 'real' as const, data: new Float64Array([0, 2, 4]) },
+      ],
+    };
+    const warnings: string[] = [];
+    const res = evaluateNativeMeasCards(
+      [
+        '.meas tran i_sub INTEG v(x) FROM=0.25 TO=0.75',
+        '.meas tran a_sub AVG v(x) FROM=0.25 TO=0.75',
+        '.meas tran i_span INTEG v(x) FROM=0.5 TO=1.5',
+        '.meas tran r_sub RMS v(x) FROM=0.25 TO=0.75',
+      ],
+      plot,
+      'tran',
+      warnings,
+    );
+    expect(warnings).toEqual([]);
+    const byName = new Map(res.map((r) => [r.name, r.value]));
+    // On [0.25, 0.75], v goes 0.5 -> 1.5, dt = 0.5 => INTEG = 0.5, AVG = 1.0
+    expect(byName.get('i_sub')).toBeCloseTo(0.5, 12);
+    expect(byName.get('a_sub')).toBeCloseTo(1.0, 12);
+    // On [0.5, 1.5], v goes 1.0 -> 3.0, dt = 1.0 => INTEG = 2.0
+    expect(byName.get('i_span')).toBeCloseTo(2.0, 12);
+    // Trapezoid of endpoint squares on [0.25, 0.75]: sqrt((0.5^2 + 1.5^2)/2) = sqrt(1.25)
+    expect(byName.get('r_sub')).toBeCloseTo(Math.sqrt(1.25), 12);
+  });
+
+  it('DERIV uses 3-point non-uniform quadratic accuracy at interior nodes and handles tail-tolerance boundary', async () => {
+    const { evaluateNativeMeasCards } = await import('../src/core/native/meas.js');
+    // Non-uniform quadratic v(x) = t^2 on t = [0, 1, 3, 4]
+    const plot = {
+      title: 'synthetic',
+      date: '',
+      plotName: 'Transient Analysis',
+      flags: ['real'],
+      nVariables: 2,
+      nPoints: 4,
+      variables: [
+        { index: 0, name: 'time', type: 'time' },
+        { index: 1, name: 'v(x)', type: 'voltage' },
+      ],
+      series: [
+        { kind: 'real' as const, data: new Float64Array([0, 1, 3, 4]) },
+        { kind: 'real' as const, data: new Float64Array([0, 1, 9, 16]) },
+      ],
+    };
+    const warnings: string[] = [];
+    const res = evaluateNativeMeasCards(
+      [
+        '.meas tran d_int1 DERIV v(x) AT=1',
+        '.meas tran d_int3 DERIV v(x) AT=3',
+        '.meas tran d_tail DERIV v(x) AT=4.000000000001',
+      ],
+      plot,
+      'tran',
+      warnings,
+    );
+    expect(warnings).toEqual([]);
+    const byName = new Map(res.map((r) => [r.name, r.value]));
+    // Exact derivative of t^2 at t=1 is 2, at t=3 is 6
+    expect(byName.get('d_int1')).toBeCloseTo(2, 12);
+    expect(byName.get('d_int3')).toBeCloseTo(6, 12);
+    // Tail tolerance: must return end segment slope (16 - 9)/(4 - 3) = 7, NOT start slope 1
+    expect(byName.get('d_tail')).toBeCloseTo(7, 12);
+  });
 });
 
 const ngspiceInfo = await SOLVERS.ngspice.detect({} as SpiceHappyConfig);

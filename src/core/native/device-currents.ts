@@ -6,8 +6,9 @@
  * without adding a single extra row/column to the MNA matrix.
  *
  * Synthetic parasitic elements injected by netlist lowering (R__RS_...,
- * R__Q_RC/RB/RE_..., R__VDMOS_RD/RG/RS_..., D__VDMOS_BD_...) are suppressed
- * from user output and used to recover exact external terminal currents.
+ * R__Q_RC/RB/RE_..., R__J_RD/RS_..., R__M_RD/RS_..., R__VDMOS_RD/RG/RS_...,
+ * D__VDMOS_BD_...) are suppressed from user output and used to recover exact
+ * external terminal currents.
  */
 import type { Series } from '../raw/types.js';
 import type { NativeCircuit } from './circuit.js';
@@ -23,7 +24,7 @@ import {
 } from './devices.js';
 import type { NativeElement } from './netlist.js';
 
-const SYNTHETIC_PREFIX_RE = /^(?:R__(?:RS|Q_R[CBE]|J_R[DS]|VDMOS_R[DGS])_|D__VDMOS_BD_)/;
+const SYNTHETIC_PREFIX_RE = /^(?:R__(?:RS|Q_R[CBE]|J_R[DS]|M_R[DS]|VDMOS_R[DGS])_|D__VDMOS_BD_)/;
 
 export function isSyntheticElementName(name: string): boolean {
   if (name.length < 7 || name.charCodeAt(1) !== 95 || name.charCodeAt(2) !== 95) return false;
@@ -258,10 +259,15 @@ export function extractRealDeviceCurrents(
   for (let i = 0; i < circuit.compiledMos.length; i++) {
     const el = circuit.mosfets[i]!;
     const m = circuit.compiledMos[i]!;
-    const rdEl = synthRes.get(`R__VDMOS_RD_${el.name}`);
-    const rgEl = synthRes.get(`R__VDMOS_RG_${el.name}`);
-    const rsEl = synthRes.get(`R__VDMOS_RS_${el.name}`);
-    const bdEntry = synthVdmosBd.get(`D__VDMOS_BD_${el.name}`);
+    const mosPar = m.isVdmos ? undefined : circuit.mosParasiticResistors.get(el.name);
+    const rdEl = m.isVdmos
+      ? synthRes.get(`R__VDMOS_RD_${el.name}`)
+      : (mosPar?.rd ? synthRes.get(mosPar.rd) : undefined);
+    const rgEl = m.isVdmos ? synthRes.get(`R__VDMOS_RG_${el.name}`) : undefined;
+    const rsEl = m.isVdmos
+      ? synthRes.get(`R__VDMOS_RS_${el.name}`)
+      : (mosPar?.rs ? synthRes.get(mosPar.rs) : undefined);
+    const bdEntry = m.isVdmos ? synthVdmosBd.get(`D__VDMOS_BD_${el.name}`) : undefined;
     const vd = getRealNodeSeries(voltages, el.nodes[0]!, nPts, zeroBuf);
     const vg = getRealNodeSeries(voltages, el.nodes[1]!, nPts, zeroBuf);
     const vs = getRealNodeSeries(voltages, el.nodes[2]!, nPts, zeroBuf);
@@ -651,10 +657,15 @@ export function extractComplexDeviceCurrents(
   for (let i = 0; i < circuit.compiledMos.length; i++) {
     const el = circuit.mosfets[i]!;
     const m = circuit.compiledMos[i]!;
-    const rdEl = synthRes.get(`R__VDMOS_RD_${el.name}`);
-    const rgEl = synthRes.get(`R__VDMOS_RG_${el.name}`);
-    const rsEl = synthRes.get(`R__VDMOS_RS_${el.name}`);
-    const bdEntry = synthVdmosBd.get(`D__VDMOS_BD_${el.name}`);
+    const mosPar = m.isVdmos ? undefined : circuit.mosParasiticResistors.get(el.name);
+    const rdEl = m.isVdmos
+      ? synthRes.get(`R__VDMOS_RD_${el.name}`)
+      : (mosPar?.rd ? synthRes.get(mosPar.rd) : undefined);
+    const rgEl = m.isVdmos ? synthRes.get(`R__VDMOS_RG_${el.name}`) : undefined;
+    const rsEl = m.isVdmos
+      ? synthRes.get(`R__VDMOS_RS_${el.name}`)
+      : (mosPar?.rs ? synthRes.get(mosPar.rs) : undefined);
+    const bdEntry = m.isVdmos ? synthVdmosBd.get(`D__VDMOS_BD_${el.name}`) : undefined;
     const id = rdEl ? resCurrentAc(rdEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
     const ig = rgEl ? resCurrentAc(rgEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };
     const is = rsEl ? resCurrentAc(rsEl) : { re: new Float64Array(nF), im: new Float64Array(nF) };

@@ -235,11 +235,14 @@ export class NativeCircuit {
   /** @internal */ tranDefaultEdge = 0;
   /** Exact mapping from J/Z instance name to its synthetic parasitic RD/RS resistor names. */
   readonly jfetParasiticResistors: ReadonlyMap<string, { rd?: string; rs?: string }>;
+  /** Exact mapping from ordinary Level-1 M instance name to its synthetic parasitic RD/RS resistor names. */
+  readonly mosParasiticResistors: ReadonlyMap<string, { rd?: string; rs?: string }>;
 
   constructor(netlist: NativeNetlist, opts: NativeEngineOptions = {}) {
     this.elements = netlist.elements;
     this.models = netlist.models;
     this.jfetParasiticResistors = netlist.jfetParasiticResistors ?? new Map();
+    this.mosParasiticResistors = netlist.mosParasiticResistors ?? new Map();
     // Node numbers follow first-appearance order (part of the result contract:
     // raw plot variable order, DC result `nodeOrder`). A Set keeps dedupe O(1) —
     // `Array.includes` here made construction O(nodes²) and dominated 5k-node runs.

@@ -223,6 +223,8 @@ export interface NativeNetlist {
   nodeset: Map<string, number>;
   /** Exact mapping from J/Z instance name to its synthetic parasitic RD/RS resistor names. */
   jfetParasiticResistors?: Map<string, { rd?: string; rs?: string }>;
+  /** Exact mapping from ordinary Level-1 M instance name to its synthetic parasitic RD/RS resistor names. */
+  mosParasiticResistors?: Map<string, { rd?: string; rs?: string }>;
   /** LTspice-compatible FRA analyzers (`@<name> n+ n- [zm] [params...]`). */
   fraAnalyzers?: NativeFraAnalyzer[];
   /** LTspice-compatible differential FRA probes (`&<name> num+ num- den+ den-`). */
@@ -1596,8 +1598,9 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
   if (jfetResistors.length > 0) elements.push(...jfetResistors);
 
   // Expand ordinary Level-1 MOSFET parasitic drain/source resistances (Rd/Rs > 0)
-  // into internal series resistors scaled by 1/M (standard SPICE3f5 topology).
+  // into internal series resistors (standard SPICE3f5 topology).
   // VDMOS is already expanded above along with Rg and body diode.
+  const mosParasiticResistors = new Map<string, { rd?: string; rs?: string }>();
   const mosResistors: NativeElement[] = [];
   for (const e of elements) {
     if (e.kind !== 'M' || e.model === undefined) continue;
@@ -1612,31 +1615,23 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
       throw new Error(`M element ${e.name}: RS must be >= 0 (got ${rs})`);
     }
     if (rd === 0 && rs === 0) continue;
-    const mult = e.params['m'] ?? 1;
-    if (!Number.isFinite(mult) || mult <= 0) {
-      throw new Error(`M element ${e.name}: multiplier M must be > 0 (got ${mult})`);
-    }
     const lower = e.name.toLowerCase();
+    const rec: { rd?: string; rs?: string } = {};
     if (rd > 0) {
-      const effRd = rd / mult;
-      if (!Number.isFinite(effRd) || effRd <= 0) {
-        throw new Error(`M element ${e.name}: scaled RD=${effRd} is not finite`);
-      }
       const di = allocUniqueNode(`__m_${lower}_di`);
       const rdName = allocUniqueName(`R__M_RD_${e.name}`);
-      mosResistors.push({ kind: 'R', name: rdName, nodes: [e.nodes[0]!, di], value: effRd, params: {}, acMag: 0, acPhase: 0 });
+      mosResistors.push({ kind: 'R', name: rdName, nodes: [e.nodes[0]!, di], value: rd, params: {}, acMag: 0, acPhase: 0 });
       e.nodes[0] = di;
+      rec.rd = rdName;
     }
     if (rs > 0) {
-      const effRs = rs / mult;
-      if (!Number.isFinite(effRs) || effRs <= 0) {
-        throw new Error(`M element ${e.name}: scaled RS=${effRs} is not finite`);
-      }
       const si = allocUniqueNode(`__m_${lower}_si`);
       const rsName = allocUniqueName(`R__M_RS_${e.name}`);
-      mosResistors.push({ kind: 'R', name: rsName, nodes: [e.nodes[2]!, si], value: effRs, params: {}, acMag: 0, acPhase: 0 });
+      mosResistors.push({ kind: 'R', name: rsName, nodes: [e.nodes[2]!, si], value: rs, params: {}, acMag: 0, acPhase: 0 });
       e.nodes[2] = si;
+      rec.rs = rsName;
     }
+    mosParasiticResistors.set(e.name, rec);
   }
   if (mosResistors.length > 0) elements.push(...mosResistors);
 
@@ -1751,6 +1746,7 @@ export function parseNativeNetlist(text: string, options: NativeParseOptions = {
     ic,
     nodeset,
     jfetParasiticResistors,
+    mosParasiticResistors,
     ...(fraAnalyzers.length > 0 ? { fraAnalyzers } : {}),
     ...(fraProbes.length > 0 ? { fraProbes } : {}),
   };

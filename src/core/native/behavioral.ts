@@ -524,9 +524,9 @@ function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: stri
         case 'tan': return Math.tan(a);
         case 'atan': return Math.atan(a);
         case 'tanh': return Math.tanh(a);
-        case 'uramp': return a > 0 ? a : 0;
-        case 'sgn': return a > 0 ? 1 : a < 0 ? -1 : 0;
-        case 'u': return a > 0 ? 1 : 0;
+        case 'uramp': return Number.isNaN(a) ? NaN : a > 0 ? a : 0;
+        case 'sgn': return Number.isNaN(a) ? NaN : a > 0 ? 1 : a < 0 ? -1 : 0;
+        case 'u': return Number.isNaN(a) ? NaN : a > 0 ? 1 : 0;
         case 'floor': return Math.floor(a);
         case 'ceil': return Math.ceil(a);
         default:
@@ -534,6 +534,28 @@ function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: stri
       }
     }
   }
+}
+
+function evalPowDual(a: number, b: number): { val: number; da: number; db: number } {
+  const val = Math.pow(a, b);
+  if (!Number.isFinite(val)) {
+    return { val, da: 0, db: 0 };
+  }
+  let da: number;
+  if (a === 0) {
+    // 0^1 has exact derivative 1; for b > 1 derivative is 0; for 0 < b < 1
+    // derivative is formally +∞ so regularize to 0 for NR stability.
+    da = b === 1 ? 1 : 0;
+  } else {
+    const rawDa = b * Math.pow(a, b - 1);
+    da = Number.isFinite(rawDa) ? rawDa : 0;
+  }
+  let db = 0;
+  if (a > 0) {
+    const rawDb = val * Math.log(a);
+    db = Number.isFinite(rawDb) ? rawDb : 0;
+  }
+  return { val, da, db };
 }
 
 function evalBehavioralNodePool(
@@ -635,16 +657,19 @@ function evalBehavioralNodePool(
           for (let i = 0; i < k; i++) pool[outOff + i] = pool[lOff + i]! * r + l * pool[rOff + i]!;
           return l * r;
         case '/': {
-          const denom = Math.abs(r) < 1e-30 ? (r >= 0 ? 1e-30 : -1e-30) : r;
+          const clamped = Math.abs(r) < 1e-30;
+          const denom = clamped ? (r >= 0 ? 1e-30 : -1e-30) : r;
           const inv = 1 / denom;
-          const inv2 = inv * inv;
-          for (let i = 0; i < k; i++) pool[outOff + i] = (pool[lOff + i]! * denom - l * pool[rOff + i]!) * inv2;
+          if (clamped) {
+            for (let i = 0; i < k; i++) pool[outOff + i] = pool[lOff + i]! * inv;
+          } else {
+            const inv2 = inv * inv;
+            for (let i = 0; i < k; i++) pool[outOff + i] = (pool[lOff + i]! * denom - l * pool[rOff + i]!) * inv2;
+          }
           return l * inv;
         }
         case '^': {
-          const val = Math.pow(l, r);
-          const dl = l !== 0 ? r * Math.pow(l, r - 1) : 0;
-          const dr = l > 0 ? val * Math.log(l) : 0;
+          const { val, da: dl, db: dr } = evalPowDual(l, r);
           for (let i = 0; i < k; i++) pool[outOff + i] = dl * pool[lOff + i]! + dr * pool[rOff + i]!;
           return val;
         }
@@ -751,14 +776,27 @@ function evalBehavioralNodePool(
         const a = evalBehavioralNodePool(node.args[0]!, varValues, k, aOff, nextSp, rawExpr, ctx);
         const b = evalBehavioralNodePool(node.args[1]!, varValues, k, bOff, nextSp, rawExpr, ctx);
         const pool = behGradPool;
-        const absA = Math.max(Math.abs(a), 1e-30);
+        if (fn === 'pow') {
+          const { val, da, db } = evalPowDual(a, b);
+          for (let i = 0; i < k; i++) pool[outOff + i] = da * pool[aOff + i]! + db * pool[bOff + i]!;
+          return val;
+        }
+        const absRaw = Math.abs(a);
+        const clamped = absRaw < 1e-30;
+        const absA = clamped ? 1e-30 : absRaw;
         const mag = Math.pow(absA, b);
         const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
-        const val = fn === 'pow' ? Math.pow(a, b) : sign * mag;
-        const da = fn === 'pow'
-          ? (b * Math.pow(absA, b - 1) * (a >= 0 ? 1 : -1))
-          : sign * (a >= 0 ? 1 : -1) * b * Math.pow(absA, b - 1);
-        const db = (Number.isFinite(val) ? val : 0) * Math.log(absA);
+        const val = sign * mag;
+        let da = 0;
+        let db = 0;
+        if (Number.isFinite(val)) {
+          if (!clamped) {
+            const rawDa = sign * (a >= 0 ? 1 : -1) * b * Math.pow(absA, b - 1);
+            da = Number.isFinite(rawDa) ? rawDa : 0;
+          }
+          const rawDb = val * Math.log(absA);
+          db = Number.isFinite(rawDb) ? rawDb : 0;
+        }
         for (let i = 0; i < k; i++) pool[outOff + i] = da * pool[aOff + i]! + db * pool[bOff + i]!;
         return val;
       }
@@ -780,19 +818,19 @@ function evalBehavioralNodePool(
         case 'ln': {
           const safe = Math.max(a, 1e-30);
           val = Math.log(safe);
-          da = 1 / safe;
+          da = a > 1e-30 ? 1 / safe : 0;
           break;
         }
         case 'log10': {
           const safe = Math.max(a, 1e-30);
           val = Math.log10(safe);
-          da = 1 / (safe * Math.LN10);
+          da = a > 1e-30 ? 1 / (safe * Math.LN10) : 0;
           break;
         }
         case 'sqrt': {
           const safe = Math.max(a, 1e-30);
           val = Math.sqrt(safe);
-          da = 0.5 / val;
+          da = a > 1e-30 ? 0.5 / val : 0;
           break;
         }
         case 'sin':
@@ -819,15 +857,15 @@ function evalBehavioralNodePool(
           break;
         }
         case 'uramp':
-          val = a > 0 ? a : 0;
+          val = Number.isNaN(a) ? NaN : a > 0 ? a : 0;
           da = a > 0 ? 1 : 0;
           break;
         case 'sgn':
-          val = a > 0 ? 1 : a < 0 ? -1 : 0;
+          val = Number.isNaN(a) ? NaN : a > 0 ? 1 : a < 0 ? -1 : 0;
           da = 0;
           break;
         case 'u':
-          val = a > 0 ? 1 : 0;
+          val = Number.isNaN(a) ? NaN : a > 0 ? 1 : 0;
           da = 0;
           break;
         case 'floor':
@@ -1037,9 +1075,9 @@ function walkBehavioralStateNode(
         case 'tan': return Math.tan(a);
         case 'atan': return Math.atan(a);
         case 'tanh': return Math.tanh(a);
-        case 'uramp': return a > 0 ? a : 0;
-        case 'sgn': return a > 0 ? 1 : a < 0 ? -1 : 0;
-        case 'u': return a > 0 ? 1 : 0;
+        case 'uramp': return Number.isNaN(a) ? NaN : a > 0 ? a : 0;
+        case 'sgn': return Number.isNaN(a) ? NaN : a > 0 ? 1 : a < 0 ? -1 : 0;
+        case 'u': return Number.isNaN(a) ? NaN : a > 0 ? 1 : 0;
         case 'floor': return Math.floor(a);
         case 'ceil': return Math.ceil(a);
         default:
