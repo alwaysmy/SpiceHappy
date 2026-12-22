@@ -318,8 +318,8 @@ CLI 使用串行 `runMonteCarlo`。库接口 `runMonteCarloParallel(req, { worke
 
 > 注：`.subckt`/`.param`/`.func`/`.include`、非线性 AC 小信号、LTE 自适应瞬态、通用器件（`K`/`T`/`J`/`Z`/`S`/`W`/`B`/`A`/`VDMOS`/`POLY(n)`）、`EXP`/`SFFM` 波形以及二极管 `Rs`/`Cjo`/`Tt` + BJT `PNP`/`Vaf` + MOS `PMOS`/`Level=1`/`W`/`L`/`Gamma`/`Phi` **均已落地**（详见 §1、§1.3、§9）。当前仍明确不做并保持 fail-closed 的边界如下：
 
-- `.meas` 仅支持 §1.1 的常用子集（`MAX`/`MIN`/`AVG`/`RMS`/`FINAL`/`WHEN`/`FIND`/`TRIG-TARG`）；`PP`/`INTEG`/`DERIV`/`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
-- `.pz` / `.control` / `.tran ... startup`（`.tf`、`.noise`、`.fra` 均已原生支持；`.step` 仅支持 `.step param ...` 线性/`list`/`oct`/`dec` 扫描，不支持 `.step TEMP`；温度扫描通过 `.dc TEMP` 支持；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
+- `.meas` 支持 §1.1 的常用子集（`MAX`/`MIN`/`PP`/`AVG`/`RMS`/`INTEG`/`FINAL`/`WHEN`/`FIND`/`DERIV`/`TRIG-TARG`）；`PARAM`/`PERIOD`、无 `=` 写法的 `FROM 1 TO 10` 及 `.meas` 相互引用均 fail-closed（使用 `-s auto` 时自动切至外部求解器）。
+- `.pz` / `.control` / `.tran ... startup`（`.tf`、`.noise`、`.fra` 均已原生支持；`.step` 支持 `.step param ...` 与 `.step temp ...` 线性/`list`/`oct`/`dec` 扫描；温度扫描亦可通过 `.dc TEMP` 支持；`.dc` 仅支持 1D/2D 线性扫描，不支持 `oct`/`dec` 或 ≥3D 嵌套）。
 - `AM` 调幅时域波形（`PULSE`/`SIN`/`PWL`/`EXP`/`SFFM` 已支持）。
 - 高阶器件物理：默认模式下的 MOS `Level ≠ 1`（BSIM/Level 2/3 默认 fail-closed；显式开启 `importCompactModels: true` 时可降阶为 Level-1 近似并输出告警）、普通 Level-1 MOS 源漏串联电阻 `RD`/`RS`/`RSH` 与侧壁电容 `CJSW`/`MJSW`、实例级 `TEMP`（`.temp`、D `Rs`/`Cjo`/`Tt`、BJT `Rb`/`Rc`/`Re`/`Ikf`/`Ikr`/`Cje`/`Cjc`/`Tf`/`Tr`、MOS Level-1 Meyer/结电容、LTspice `VDMOS` 含 `Rd`/`Rs`/`Rg`/`Rb` 与 J/Z `Rd`/`Rs`/`Cgs`/`Cgd` 均已原生支持）。
 - `.ic` 只支持 `v(node)`（无 UIC 支持 Norton 钳位，有 UIC 设电容初压）与 `i(Lname)`（必须配 `UIC`，无 UIC 时 fail-closed）；`.nodeset` 只支持 `v(node)`；差分 `v(a,b)` 与未列出的 `.ic` 形式 fail-closed。

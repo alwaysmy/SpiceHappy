@@ -162,8 +162,8 @@ describe('native .meas: failure policy', () => {
   const run = (card: string, analysis = '.tran 10u 1m UIC'): unknown =>
     runNativeAnalysis(`${BASE}${card}\n`, analysis);
 
-  it('unsupported measure type fails closed (PP / PARAM)', () => {
-    expect(() => run('.meas tran tpp PP v(out)')).toThrow(/does not support \.meas type 'PP'/);
+  it('unsupported measure type fails closed (PERIOD / PARAM)', () => {
+    expect(() => run('.meas tran tper PERIOD v(out)')).toThrow(/does not support \.meas type 'PERIOD'/);
     expect(() => run('.meas tran p PARAM "x*2"')).toThrow(/does not support \.meas type 'PARAM'/);
   });
 

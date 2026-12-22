@@ -497,9 +497,15 @@ function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: stri
         const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx);
         return fn === 'min' ? (a <= b ? a : b) : (a >= b ? a : b);
       }
-      if (fn === 'pwr' || fn === 'pwrs') {
+      if (fn === 'atan2') {
+        const y = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
+        const x = evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx);
+        return Math.atan2(y, x);
+      }
+      if (fn === 'pwr' || fn === 'pwrs' || fn === 'pow') {
         const a = evalBehavioralVal(node.args[0]!, varValues, rawExpr, ctx);
         const b = evalBehavioralVal(node.args[1]!, varValues, rawExpr, ctx);
+        if (fn === 'pow') return Math.pow(a, b);
         const absA = Math.max(Math.abs(a), 1e-30);
         const mag = Math.pow(absA, b);
         const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
@@ -515,7 +521,14 @@ function evalBehavioralVal(node: BehNode, varValues: Float64Array, rawExpr: stri
         case 'sqrt': return Math.sqrt(Math.max(a, 1e-30));
         case 'sin': return Math.sin(a);
         case 'cos': return Math.cos(a);
+        case 'tan': return Math.tan(a);
+        case 'atan': return Math.atan(a);
         case 'tanh': return Math.tanh(a);
+        case 'uramp': return a > 0 ? a : 0;
+        case 'sgn': return a > 0 ? 1 : a < 0 ? -1 : 0;
+        case 'u': return a > 0 ? 1 : 0;
+        case 'floor': return Math.floor(a);
+        case 'ceil': return Math.ceil(a);
         default:
           throw new Error(`unsupported behavioral function '${fn}' in '${rawExpr}'`);
       }
@@ -716,7 +729,21 @@ function evalBehavioralNodePool(
         for (let i = 0; i < k; i++) pool[outOff + i] = pool[srcOff + i]!;
         return pickA ? a : b;
       }
-      if (fn === 'pwr' || fn === 'pwrs') {
+      if (fn === 'atan2') {
+        const yOff = sp;
+        const xOff = sp + k;
+        const nextSp = sp + 2 * k;
+        ensureBehGradPool(nextSp);
+        const y = evalBehavioralNodePool(node.args[0]!, varValues, k, yOff, nextSp, rawExpr, ctx);
+        const x = evalBehavioralNodePool(node.args[1]!, varValues, k, xOff, nextSp, rawExpr, ctx);
+        const pool = behGradPool;
+        const r2 = Math.max(x * x + y * y, 1e-30);
+        const dy = x / r2;
+        const dx = -y / r2;
+        for (let i = 0; i < k; i++) pool[outOff + i] = dy * pool[yOff + i]! + dx * pool[xOff + i]!;
+        return Math.atan2(y, x);
+      }
+      if (fn === 'pwr' || fn === 'pwrs' || fn === 'pow') {
         const aOff = sp;
         const bOff = sp + k;
         const nextSp = sp + 2 * k;
@@ -727,9 +754,11 @@ function evalBehavioralNodePool(
         const absA = Math.max(Math.abs(a), 1e-30);
         const mag = Math.pow(absA, b);
         const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
-        const val = sign * mag;
-        const da = sign * (a >= 0 ? 1 : -1) * b * Math.pow(absA, b - 1);
-        const db = val * Math.log(absA);
+        const val = fn === 'pow' ? Math.pow(a, b) : sign * mag;
+        const da = fn === 'pow'
+          ? (b * Math.pow(absA, b - 1) * (a >= 0 ? 1 : -1))
+          : sign * (a >= 0 ? 1 : -1) * b * Math.pow(absA, b - 1);
+        const db = (Number.isFinite(val) ? val : 0) * Math.log(absA);
         for (let i = 0; i < k; i++) pool[outOff + i] = da * pool[aOff + i]! + db * pool[bOff + i]!;
         return val;
       }
@@ -774,11 +803,41 @@ function evalBehavioralNodePool(
           val = Math.cos(a);
           da = -Math.sin(a);
           break;
+        case 'tan': {
+          val = Math.tan(a);
+          const c = Math.cos(a);
+          da = c * c > 1e-12 ? 1 / (c * c) : 0;
+          break;
+        }
+        case 'atan':
+          val = Math.atan(a);
+          da = 1 / (1 + a * a);
+          break;
         case 'tanh': {
           val = Math.tanh(a);
           da = 1 - val * val;
           break;
         }
+        case 'uramp':
+          val = a > 0 ? a : 0;
+          da = a > 0 ? 1 : 0;
+          break;
+        case 'sgn':
+          val = a > 0 ? 1 : a < 0 ? -1 : 0;
+          da = 0;
+          break;
+        case 'u':
+          val = a > 0 ? 1 : 0;
+          da = 0;
+          break;
+        case 'floor':
+          val = Math.floor(a);
+          da = 0;
+          break;
+        case 'ceil':
+          val = Math.ceil(a);
+          da = 0;
+          break;
         default:
           throw new Error(`unsupported behavioral function '${fn}' in '${rawExpr}'`);
       }
@@ -951,9 +1010,15 @@ function walkBehavioralStateNode(
         const b = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
         return fn === 'min' ? (a <= b ? a : b) : (a >= b ? a : b);
       }
-      if (fn === 'pwr' || fn === 'pwrs') {
+      if (fn === 'atan2') {
+        const y = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        const x = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        return Math.atan2(y, x);
+      }
+      if (fn === 'pwr' || fn === 'pwrs' || fn === 'pow') {
         const a = walkBehavioralStateNode(node.args[0]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
         const b = walkBehavioralStateNode(node.args[1]!, varValues, rawExpr, mode, state, ddtOffset, idtOffset, time, dt, a0, a1, a2, b1, ddtA0, ddtA1, ddtA2);
+        if (fn === 'pow') return Math.pow(a, b);
         const absA = Math.max(Math.abs(a), 1e-30);
         const mag = Math.pow(absA, b);
         const sign = fn === 'pwrs' && a < 0 ? -1 : 1;
@@ -969,7 +1034,14 @@ function walkBehavioralStateNode(
         case 'sqrt': return Math.sqrt(Math.max(a, 1e-30));
         case 'sin': return Math.sin(a);
         case 'cos': return Math.cos(a);
+        case 'tan': return Math.tan(a);
+        case 'atan': return Math.atan(a);
         case 'tanh': return Math.tanh(a);
+        case 'uramp': return a > 0 ? a : 0;
+        case 'sgn': return a > 0 ? 1 : a < 0 ? -1 : 0;
+        case 'u': return a > 0 ? 1 : 0;
+        case 'floor': return Math.floor(a);
+        case 'ceil': return Math.ceil(a);
         default:
           throw new Error(`unsupported behavioral function '${fn}' in '${rawExpr}'`);
       }

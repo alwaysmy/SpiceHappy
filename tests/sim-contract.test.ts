@@ -337,4 +337,74 @@ describe('auto solver routing & comparisonVerdict', () => {
     for (let i = 0; i < sv.length; i++) if (sv[i]! > vmax) vmax = sv[i]!;
     expect(vmax - 1.0).toBeLessThan(3.5e-4);
   });
+
+  it('supports LTspice behavioral funcs (uramp/sgn/u/floor/ceil/tan/atan/atan2/pow), .meas PP/INTEG/DERIV, and .step temp', () => {
+    const behNet = [
+      '* LTspice behavioral functions',
+      'V1 in 0 -2',
+      'B1 out_uramp 0 V=uramp(v(in)+3.5)',
+      'B2 out_sgn 0 V=sgn(v(in))',
+      'B3 out_u 0 V=u(v(in)+3)',
+      'B4 out_floor 0 V=floor(1.7)',
+      'B5 out_ceil 0 V=ceil(1.2)',
+      'B6 out_atan 0 V=atan(1)',
+      'B7 out_atan2 0 V=atan2(1,1)',
+      'B8 out_pow 0 V=pow(2,3)',
+      'R1 out_uramp 0 1k',
+      'R2 out_sgn 0 1k',
+      'R3 out_u 0 1k',
+      'R4 out_floor 0 1k',
+      'R5 out_ceil 0 1k',
+      'R6 out_atan 0 1k',
+      'R7 out_atan2 0 1k',
+      'R8 out_pow 0 1k',
+      '.op',
+      '.end',
+    ].join('\n');
+    const behRes = runNativeAnalysis(behNet, '.op');
+    const op = behRes.raw.plots[0]!;
+    const vOf = (name: string) => op.series[op.variables.findIndex((v) => v.name === name)]!.data[0]!;
+    expect(vOf('v(out_uramp)')).toBeCloseTo(1.5, 6);
+    expect(vOf('v(out_sgn)')).toBeCloseTo(-1, 6);
+    expect(vOf('v(out_u)')).toBeCloseTo(1, 6);
+    expect(vOf('v(out_floor)')).toBeCloseTo(1, 6);
+    expect(vOf('v(out_ceil)')).toBeCloseTo(2, 6);
+    expect(vOf('v(out_atan)')).toBeCloseTo(Math.PI / 4, 6);
+    expect(vOf('v(out_atan2)')).toBeCloseTo(Math.PI / 4, 6);
+    expect(vOf('v(out_pow)')).toBeCloseTo(8, 6);
+
+    const measNet = [
+      '* .meas PP / INTEG / DERIV',
+      'V1 in 0 PWL(0 0 1 2)',
+      'R1 in 0 1k',
+      '.tran 0.1 1',
+      '.meas tran vpp PP v(in)',
+      '.meas tran vint INTEG v(in) FROM=0 TO=1',
+      '.meas tran vdrv DERIV v(in) AT=0.5',
+      '.end',
+    ].join('\n');
+    const measRes = runNativeAnalysis(measNet, '.tran 0.1 1');
+    const byName = new Map(measRes.measurements.map((m) => [m.name, m.value]));
+    expect(byName.get('vpp')).toBeCloseTo(2, 5);
+    expect(byName.get('vint')).toBeCloseTo(1, 5);
+    expect(byName.get('vdrv')).toBeCloseTo(2, 5);
+
+    const stepTempNet = [
+      '* .step temp sweep',
+      'V1 in 0 5',
+      'R1 in out 1k TC1=0.01',
+      'R2 out 0 1k',
+      '.step temp list 27 127',
+      '.op',
+      '.end',
+    ].join('\n');
+    expect(checkNativeEligibility(stepTempNet, '.op').supported).toBe(true);
+    const stRes = runNativeAnalysis(stepTempNet, '.op');
+    expect(stRes.raw.plots.length).toBe(2);
+    const v27 = stRes.raw.plots[0]!.series[stRes.raw.plots[0]!.variables.findIndex((v) => v.name === 'v(out)')]!.data[0]!;
+    const v127 = stRes.raw.plots[1]!.series[stRes.raw.plots[1]!.variables.findIndex((v) => v.name === 'v(out)')]!.data[0]!;
+    // At 127°C, R1 = 1k*(1 + 0.01*100) = 2k => v(out) = 5 * 1/(2+1) = 1.6667V
+    expect(v27).toBeCloseTo(2.5, 4);
+    expect(v127).toBeCloseTo(5 / 3, 4);
+  });
 });

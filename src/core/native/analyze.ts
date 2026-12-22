@@ -915,9 +915,10 @@ export function runNativeAnalysisOn(
 export interface NativeStepSpec {
   param: string;
   values: number[];
+  isTemp?: boolean;
 }
 
-/** Parse `.step [lin|oct|dec] param <name> ...` cards from a netlist. */
+/** Parse `.step [lin|oct|dec] param <name> ...` or `.step [lin|oct|dec] temp ...` cards from a netlist. */
 export function parseNativeStepCards(netlistText: string): NativeStepSpec[] {
   const specs: NativeStepSpec[] = [];
   for (const raw of netlistText.replace(/^\uFEFF/, '').split(/\r?\n/)) {
@@ -932,21 +933,33 @@ export function parseNativeStepCards(netlistText: string): NativeStepSpec[] {
       mode = first;
       idx++;
     }
-    if (toks[idx]?.toLowerCase() !== 'param') {
-      throw new Error(`native backend only supports '.step param ...' (got '${line}')`);
+    const kindTok = toks[idx]?.toLowerCase();
+    let param: string;
+    let isTemp = false;
+    if (kindTok === 'temp') {
+      isTemp = true;
+      param = 'temp';
+      idx++;
+    } else if (kindTok === 'param') {
+      idx++;
+      const pName = toks[idx]?.toLowerCase();
+      if (!pName) throw new Error(`malformed .step param name: ${line}`);
+      param = pName;
+      idx++;
+    } else {
+      throw new Error(`native backend only supports '.step param ...' or '.step temp ...' (got '${line}')`);
     }
-    idx++;
-    const param = toks[idx]?.toLowerCase();
-    if (!param) throw new Error(`malformed .step param name: ${line}`);
-    idx++;
     if (toks[idx]?.toLowerCase() === 'list') {
       const vals = toks.slice(idx + 1).map((t) => parseSpiceNumber(t));
-      if (vals.length === 0) throw new Error(`.step param ${param} list has no values: ${line}`);
-      specs.push({ param, values: vals });
+      if (vals.length === 0) throw new Error(`.step ${isTemp ? 'temp' : `param ${param}`} list has no values: ${line}`);
+      if (isTemp && vals.some((v) => !Number.isFinite(v) || v <= -273.15)) {
+        throw new Error(`invalid .step temp value (must be > -273.15 °C): ${line}`);
+      }
+      specs.push({ param, values: vals, ...(isTemp ? { isTemp: true } : {}) });
       continue;
     }
     if (toks.length - idx < 3) {
-      throw new Error(`.step param ${param} needs <start> <stop> <step>: ${line}`);
+      throw new Error(`.step ${isTemp ? 'temp' : `param ${param}`} needs <start> <stop> <step>: ${line}`);
     }
     const start = parseSpiceNumber(toks[idx]!);
     const stop = parseSpiceNumber(toks[idx + 1]!);
@@ -970,7 +983,10 @@ export function parseNativeStepCards(netlistText: string): NativeStepSpec[] {
         values.push(start * Math.pow(stop / start, i / count));
       }
     }
-    specs.push({ param, values });
+    if (isTemp && values.some((v) => !Number.isFinite(v) || v <= -273.15)) {
+      throw new Error(`invalid .step temp range (must be > -273.15 °C): ${line}`);
+    }
+    specs.push({ param, values, ...(isTemp ? { isTemp: true } : {}) });
   }
   return specs;
 }
@@ -1017,25 +1033,32 @@ export function runNativeAnalysis(
   let firstAnalysis: NativeAnalysis | null = null;
   let firstDiag: OpDiagnostics | null | undefined;
 
+  const tempStepParams = new Set(stepSpecs.filter((s) => s.isTemp).map((s) => s.param));
   for (let s = 0; s < combos.length; s++) {
-    const overrides = new Map<string, number>(combos[s]!);
+    const overrides = new Map<string, number>();
+    let stepTempC: number | undefined;
+    for (const [k, v] of combos[s]!) {
+      if (tempStepParams.has(k)) stepTempC = v;
+      else overrides.set(k, v);
+    }
     const stepParams = new Map<string, number>();
     const preprocessed = preprocessNativeNetlist(netlistText, {
       ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
-      paramOverrides: overrides,
+      ...(overrides.size > 0 ? { paramOverrides: overrides } : {}),
       rngSeed: s + 1,
       outParams: stepParams,
     });
     const resolvedCard = card.includes('{') ? substituteNativeCardExprs(card, stepParams, s + 1) : card;
-    const parsed = parseNativeNetlist(preprocessed, {
+    const parsedBase = parseNativeNetlist(preprocessed, {
       allowUnsupportedModelParams: true,
       ignoreStep: true,
     });
+    const parsed = stepTempC !== undefined ? rescaleParsedForTemp(parsedBase, stepTempC) : parsedBase;
     const res = runNativeAnalysisOn(parsed, resolvedCard, opts);
     if (firstAnalysis === null) firstAnalysis = res.analysis;
     if (firstDiag === undefined && res.diag !== undefined) firstDiag = res.diag;
     for (const p of res.raw.plots) {
-      for (const [k, v] of overrides) p.rawParams[k] = String(v);
+      for (const [k, v] of combos[s]!) p.rawParams[k] = String(v);
       allPlots.push(p);
     }
     allMeasurements.push(...res.measurements);
@@ -1092,23 +1115,26 @@ export function checkNativeEligibility(
     if (stepSpecs.length > 0) {
       let totalCombos = 1;
       const firstOverrides = new Map<string, number>();
+      let firstTempC: number | undefined;
       for (const spec of stepSpecs) {
         totalCombos *= spec.values.length;
         if (totalCombos > 50_000) {
           return { supported: false, reason: `.step combinations (${totalCombos}) exceed native limit of 50,000` };
         }
-        firstOverrides.set(spec.param, spec.values[0]!);
+        if (spec.isTemp) firstTempC = spec.values[0]!;
+        else firstOverrides.set(spec.param, spec.values[0]!);
       }
       const preprocessed = preprocessNativeNetlist(netlistText, {
         ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
-        paramOverrides: firstOverrides,
+        ...(firstOverrides.size > 0 ? { paramOverrides: firstOverrides } : {}),
         rngSeed: 1,
         outParams: resolvedParams,
       });
-      parsed = parseNativeNetlist(preprocessed, {
+      const parsedBase = parseNativeNetlist(preprocessed, {
         ...parseOpts,
         ignoreStep: true,
       });
+      parsed = firstTempC !== undefined ? rescaleParsedForTemp(parsedBase, firstTempC) : parsedBase;
     } else {
       const needsParamMap =
         (analysisCard !== null && analysisCard.includes('{')) ||

@@ -65,7 +65,7 @@ interface MeasRange {
   last?: boolean;
 }
 
-type ScalarMetric = 'MAX' | 'MIN' | 'AVG' | 'RMS' | 'FINAL';
+type ScalarMetric = 'MAX' | 'MIN' | 'AVG' | 'RMS' | 'FINAL' | 'PP' | 'INTEG';
 
 interface CrossPart {
   expr: MeasExpr;
@@ -77,6 +77,7 @@ type MeasSpec =
   | { kind: 'scalar'; metric: ScalarMetric; expr: MeasExpr; range: MeasRange }
   | { kind: 'when'; expr: MeasExpr; target: number; range: MeasRange }
   | { kind: 'findAt'; expr: MeasExpr; at: number }
+  | { kind: 'derivAt'; expr: MeasExpr; at: number }
   | { kind: 'findWhen'; expr: MeasExpr; whenExpr: MeasExpr; target: number; range: MeasRange }
   | { kind: 'trigTarg'; trig: CrossPart; targ: CrossPart };
 
@@ -90,8 +91,8 @@ export interface ParsedNativeMeas {
 
 const CARD_RE = /^\.meas(?:ure)?\s+(.+)$/i;
 const ANALYSIS_PREFIXES = new Set(['ac', 'tran', 'dc', 'op', 'noise', 'tf', 'pz', 'fra']);
-const SCALAR_METRICS = new Set<string>(['MAX', 'MIN', 'AVG', 'RMS', 'FINAL']);
-const SUPPORTED_TYPES = 'MAX, MIN, AVG, RMS, FINAL, WHEN, FIND, TRIG/TARG (with RISE/FALL/CROSS/LAST)';
+const SCALAR_METRICS = new Set<string>(['MAX', 'MIN', 'AVG', 'RMS', 'FINAL', 'PP', 'INTEG']);
+const SUPPORTED_TYPES = 'MAX, MIN, PP, AVG, RMS, INTEG, FINAL, WHEN, FIND, DERIV, TRIG/TARG (with RISE/FALL/CROSS/LAST)';
 const WRAPPERS: Record<string, MeasTransform> = {
   mag: 'mag',
   abs: 'mag',
@@ -321,6 +322,15 @@ export function parseNativeMeasCard(line: string): ParsedNativeMeas {
   }
   if (type === 'WHEN') return { card, analysisType, name, spec: parseWhen(args, card) };
   if (type === 'FIND') return { card, analysisType, name, spec: parseFind(args, card) };
+  if (type === 'DERIV') {
+    const { exprText, rest: specText } = readExpr(args, card);
+    const expr = parseMeasExpr(exprText, card);
+    const at = /^AT\s*=\s*(\S+)(.*)$/i.exec(specText);
+    if (!at) fail(card, `.meas DERIV needs 'AT=<axis>'`);
+    const tail = at[2]!.trim();
+    if (tail) fail(card, `.meas DERIV AT does not accept '${tail}'`);
+    return { card, analysisType, name, spec: { kind: 'derivAt', expr, at: parseMeasNumber(at[1]!, card) } };
+  }
   return fail(card, `native backend does not support .meas type '${type}' yet — supported: ${SUPPORTED_TYPES}`);
 }
 
@@ -546,8 +556,9 @@ function evalScalar(
   }
   if (metric === 'MAX') return { value: max };
   if (metric === 'MIN') return { value: min };
+  if (metric === 'PP') return { value: max - min };
   if (metric === 'FINAL') return { value: sampleAt(plot, resolved, end) };
-  // Time-weighted mean/RMS (trapezoid over the analysis axis) — the same
+  // Time-weighted mean/RMS/INTEG (trapezoid over the analysis axis) — the same
   // semantics as the existing transient metrics, so cross-solver comparisons of
   // `metrics.mean/rms` and `.meas AVG/RMS` agree.
   let sum = 0;
@@ -562,6 +573,10 @@ function evalScalar(
       sumSq += 0.5 * (v0 * v0 + v1 * v1) * dt;
       total += dt;
     }
+  }
+  if (metric === 'INTEG') {
+    if (!axis || total <= 0) return { value: null, reason: 'no swept span inside FROM/TO window for INTEG' };
+    return { value: sum };
   }
   if (total > 0) {
     return { value: metric === 'AVG' ? sum / total : Math.sqrt(sumSq / total) };
@@ -595,6 +610,28 @@ function evalOne(parsed: ParsedNativeMeas, plot: RawPlot, kind: MeasAnalysisKind
   }
   if (spec.kind === 'findAt') {
     return { value: valueAtAxis(plot, kind, resolveExpr(plot, spec.expr, card), spec.at, card) };
+  }
+  if (spec.kind === 'derivAt') {
+    const axis = plotAxis(plot);
+    if (!axis || plot.nPoints < 2) return { value: null, reason: 'insufficient samples for DERIV' };
+    const resolved = resolveExpr(plot, spec.expr, card);
+    const n = plot.nPoints;
+    const target = spec.at;
+    if (target < axis[0]! - axisTolerance(axis[0]!) || target > axis[n - 1]! + axisTolerance(axis[n - 1]!)) {
+      fail(card, `.meas DERIV AT=${target} is outside [${axis[0]}, ${axis[n - 1]}]`);
+    }
+    let idx = 0;
+    for (let i = 1; i < n; i++) {
+      if (axis[i]! >= target) {
+        idx = i;
+        break;
+      }
+    }
+    const i0 = Math.max(0, idx - 1);
+    const i1 = Math.min(n - 1, i0 + 1);
+    const dx = axis[i1]! - axis[i0]!;
+    if (dx === 0) return { value: null, reason: 'zero axis spacing for DERIV' };
+    return { value: (sampleAt(plot, resolved, i1) - sampleAt(plot, resolved, i0)) / dx };
   }
   if (spec.kind === 'findWhen') {
     const crossings = findCrossings(plot, kind, resolveExpr(plot, spec.whenExpr, card), spec.target, spec.range, card);

@@ -159,8 +159,8 @@ try {
     if (/\.ic`?\s*只支持\s*`?v\(node\)`?\/`?i\(Lname\)`?\s*且必须配\s*UIC/.test(nativeDoc)) {
       issues.push('docs/native-engine.md §7 仍错误声称 .ic v(node) 必须配 UIC（仅 i(L) 需要 UIC）');
     }
-    if (/\.step`?\s*仅支持[^。\n]*与\s*`?TEMP`?\s*扫描/.test(nativeDoc)) {
-      issues.push('docs/native-engine.md §7 仍错误声称 .step 支持 TEMP 扫描（温度扫描为 .dc TEMP）');
+    if (/不支持\s*`?\.step\s+TEMP`?/i.test(nativeDoc)) {
+      issues.push('docs/native-engine.md §7 仍错误声称不支持 .step TEMP（源码已支持）');
     }
   }
 } catch (e) {
